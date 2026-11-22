@@ -96,6 +96,45 @@ class AgentSettingsStore(context: Context) {
         return read()
     }
 
+    /**
+     * Resolves an ephemeral [ModelConfig] for read-only connection probing without
+     * mutating stored settings or returning any saved API key to JS. When [apiKey]
+     * is blank, the stored Keystore credential is reused ONLY if [baseUrl] shares
+     * the exact endpoint trust boundary with the saved configuration.
+     */
+    @Synchronized
+    fun resolveProbeConfig(
+        protocol: String,
+        baseUrl: String,
+        model: String,
+        apiKey: String?,
+    ): ModelConfig? {
+        val cleanUrl = baseUrl.trim()
+        val cleanModel = model.trim()
+        if (cleanUrl.isEmpty() || cleanModel.isEmpty()) return null
+        if (!modelBaseUrlAllowed(cleanUrl)) return null
+        val parsed = ModelProtocol.fromWire(protocol) ?: ModelProtocol.OPENAI_COMPAT
+        val explicitKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedKey = if (explicitKey != null) {
+            explicitKey
+        } else {
+            val savedEndpoint = endpointIdentity(prefs.getString(KEY_BASE_URL, null))
+            val probeEndpoint = endpointIdentity(cleanUrl)
+            if (savedEndpoint == null || savedEndpoint != probeEndpoint) {
+                return null
+            }
+            val cipherText = prefs.getString(KEY_CIPHER, null) ?: return null
+            runCatching { decrypt(cipherText) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        }
+        return ModelConfig(
+            protocol = parsed,
+            baseUrl = cleanUrl,
+            model = cleanModel,
+            apiKey = resolvedKey,
+            maxOutputTokens = 32,
+        )
+    }
+
     /** Returns null when metadata or the API key is missing/unreadable. */
     @Synchronized
     fun modelConfig(): ModelConfig? {

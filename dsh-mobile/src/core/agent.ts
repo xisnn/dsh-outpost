@@ -55,6 +55,61 @@ export interface AgentRecovery {
   updatedAt: number;
 }
 
+export interface AgentMcpTool {
+  name: string;
+  qualifiedName: string;
+  description: string;
+  risk: AgentApprovalRisk;
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
+
+export interface AgentMcpNode {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  allowLanHttp: boolean;
+  allowAutonomousRead: boolean;
+  hasAuthToken: boolean;
+  serverName: string | null;
+  serverVersion: string | null;
+  protocolVersion: string | null;
+  lastStatus: 'idle' | 'online' | 'error' | string;
+  lastError: string | null;
+  lastLatencyMs: number | null;
+  lastSyncedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  tools: AgentMcpTool[];
+}
+
+export interface AgentMcpNodeSummary {
+  totalNodes: number;
+  enabledNodes: number;
+  onlineNodes: number;
+  activeToolCount: number;
+}
+
+export interface AgentMcpDiscoveryResult {
+  ok: boolean;
+  serverName: string | null;
+  serverVersion: string | null;
+  protocolVersion: string | null;
+  latencyMs: number;
+  toolCount: number;
+  errorCode: string | null;
+  message: string | null;
+}
+
+export interface AgentMcpTestResponse {
+  ok: boolean;
+  node: AgentMcpNode;
+  discovery: AgentMcpDiscoveryResult;
+}
+
 export interface AgentSnapshot {
   supported: boolean;
   /** False only on a refused action; `parse` turns that into a thrown code. */
@@ -75,6 +130,7 @@ export interface AgentSnapshot {
   pendingHandoff: AgentHandoff | null;
   queue: AgentQueuedTask[];
   recovery: AgentRecovery | null;
+  remoteMcp?: AgentMcpNodeSummary;
 }
 
 export interface AgentQueuedTask {
@@ -88,7 +144,60 @@ export interface AgentRunEvent {
   toolName: string | null;
   status: string | null;
   detail: string;
+  argsPreview?: string | null;
+  fullDetail?: string | null;
+  durationMs?: number | null;
   at: number;
+}
+
+export interface AgentWorkspaceFile {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size: number;
+  updatedAt: number;
+}
+
+export interface AgentWorkspaceFileContent {
+  path: string;
+  content: string;
+  size: number;
+  updatedAt: number;
+}
+
+export type AgentSkillCategory = 'daily' | 'note' | 'phone' | 'custom';
+
+export interface AgentSkill {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  prompt: string;
+  category: AgentSkillCategory;
+  toolHints: string[];
+  builtin: boolean;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AgentReminder {
+  id: string;
+  title: string;
+  body: string;
+  delaySeconds: number;
+  createdAt: number;
+  triggerAt: number;
+  status: 'scheduled' | 'fired' | 'cancelled' | string;
+  firedAt: number | null;
+}
+
+export interface AgentLocalToolResult {
+  ok: boolean;
+  toolName: string;
+  status: string;
+  content: string;
+  latencyMs: number;
 }
 
 export interface AgentThreadMessage {
@@ -208,6 +317,14 @@ export interface AgentModelSettings {
   hasKey: boolean;
 }
 
+export interface AgentConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  replyPreview?: string;
+  errorCode?: string;
+  message?: string;
+}
+
 interface NativeAgent {
   snapshot(): Promise<string>;
   startDemo(): Promise<string>;
@@ -240,6 +357,40 @@ interface NativeAgent {
     enabled: boolean,
   ): Promise<string>;
   deleteMemory(id: string): Promise<boolean>;
+  listMcpNodes(): Promise<string>;
+  saveMcpNode(
+    id: string | null,
+    name: string,
+    url: string,
+    authToken: string | null,
+    clearToken: boolean,
+    enabled: boolean,
+    allowLanHttp: boolean,
+    allowAutonomousRead: boolean,
+  ): Promise<string>;
+  setMcpNodeEnabled(id: string, enabled: boolean): Promise<string>;
+  deleteMcpNode(id: string): Promise<boolean>;
+  testMcpNode(id: string): Promise<string>;
+  listWorkspaceFiles(relativePath: string | null): Promise<string>;
+  readWorkspaceFile(relativePath: string): Promise<string>;
+  writeWorkspaceFile(relativePath: string, content: string): Promise<string>;
+  deleteWorkspaceFile(relativePath: string): Promise<boolean>;
+  listSkills(): Promise<string>;
+  saveSkill(
+    id: string | null,
+    slug: string,
+    title: string,
+    description: string,
+    prompt: string,
+    category: AgentSkillCategory,
+    toolHintsJson: string | null,
+    enabled: boolean,
+  ): Promise<string>;
+  deleteSkill(id: string): Promise<boolean>;
+  listReminders(): Promise<string>;
+  scheduleReminder(title: string, body: string, delaySeconds: number): Promise<string>;
+  cancelReminder(id: string): Promise<boolean>;
+  runLocalToolDirect(toolName: string, argsJson: string | null): Promise<string>;
   getPhoneCapabilities(): Promise<string>;
   openAccessibilitySettings(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;
@@ -251,6 +402,12 @@ interface NativeAgent {
     apiKey: string | null,
   ): Promise<string>;
   clearModelSettings(): Promise<string>;
+  testModelConnection(
+    protocol: AgentProtocol,
+    baseUrl: string,
+    model: string,
+    apiKey: string | null,
+  ): Promise<string>;
   backgroundStatus(): Promise<string>;
   backgroundStart(): Promise<string>;
   backgroundLaunch(packageName: string): Promise<string>;
@@ -327,6 +484,74 @@ export const agentClient = {
       await native().saveMemoryEntry(id, key, value, kind, pinned, enabled),
     ) as AgentMemoryEntry,
   deleteMemory: async (id: string) => native().deleteMemory(id),
+  listMcpNodes: async () => JSON.parse(await native().listMcpNodes()) as AgentMcpNode[],
+  saveMcpNode: async (input: {
+    id?: string | null;
+    name: string;
+    url: string;
+    authToken?: string | null;
+    clearToken?: boolean;
+    enabled: boolean;
+    allowLanHttp: boolean;
+    allowAutonomousRead: boolean;
+  }) =>
+    JSON.parse(
+      await native().saveMcpNode(
+        input.id ?? null,
+        input.name,
+        input.url,
+        input.authToken ?? null,
+        Boolean(input.clearToken),
+        input.enabled,
+        input.allowLanHttp,
+        input.allowAutonomousRead,
+      ),
+    ) as AgentMcpNode,
+  setMcpNodeEnabled: async (id: string, enabled: boolean) =>
+    JSON.parse(await native().setMcpNodeEnabled(id, enabled)) as AgentMcpNode,
+  deleteMcpNode: async (id: string) => native().deleteMcpNode(id),
+  testMcpNode: async (id: string) =>
+    JSON.parse(await native().testMcpNode(id)) as AgentMcpTestResponse,
+  listWorkspaceFiles: async (relativePath?: string | null) =>
+    JSON.parse(await native().listWorkspaceFiles(relativePath ?? null)) as AgentWorkspaceFile[],
+  readWorkspaceFile: async (relativePath: string) =>
+    JSON.parse(await native().readWorkspaceFile(relativePath)) as AgentWorkspaceFileContent,
+  writeWorkspaceFile: async (relativePath: string, content: string) =>
+    JSON.parse(await native().writeWorkspaceFile(relativePath, content)) as AgentWorkspaceFileContent,
+  deleteWorkspaceFile: async (relativePath: string) =>
+    native().deleteWorkspaceFile(relativePath),
+  listSkills: async () => JSON.parse(await native().listSkills()) as AgentSkill[],
+  saveSkill: async (input: {
+    id?: string | null;
+    slug: string;
+    title: string;
+    description: string;
+    prompt: string;
+    category: AgentSkillCategory;
+    toolHints?: string[];
+    enabled: boolean;
+  }) =>
+    JSON.parse(
+      await native().saveSkill(
+        input.id ?? null,
+        input.slug,
+        input.title,
+        input.description,
+        input.prompt,
+        input.category,
+        input.toolHints ? JSON.stringify(input.toolHints) : null,
+        input.enabled,
+      ),
+    ) as AgentSkill,
+  deleteSkill: async (id: string) => native().deleteSkill(id),
+  listReminders: async () => JSON.parse(await native().listReminders()) as AgentReminder[],
+  scheduleReminder: async (title: string, body: string, delaySeconds: number) =>
+    JSON.parse(await native().scheduleReminder(title, body, delaySeconds)) as AgentReminder,
+  cancelReminder: async (id: string) => native().cancelReminder(id),
+  runLocalToolDirect: async (toolName: string, args?: Record<string, unknown>) =>
+    JSON.parse(
+      await native().runLocalToolDirect(toolName, args ? JSON.stringify(args) : null),
+    ) as AgentLocalToolResult,
   getPhoneCapabilities: async () =>
     JSON.parse(await native().getPhoneCapabilities()) as PhoneCapabilities,
   openAccessibilitySettings: async () => native().openAccessibilitySettings(),
@@ -339,6 +564,15 @@ export const agentClient = {
     apiKey: string | null,
   ) => parseSettings(await native().saveModelSettings(protocol, baseUrl, model, apiKey)),
   clearModelSettings: async () => parseSettings(await native().clearModelSettings()),
+  testModelConnection: async (
+    protocol: AgentProtocol,
+    baseUrl: string,
+    model: string,
+    apiKey: string | null,
+  ) =>
+    JSON.parse(
+      await native().testModelConnection(protocol, baseUrl, model, apiKey),
+    ) as AgentConnectionTestResult,
   backgroundStatus: async () =>
     JSON.parse(await native().backgroundStatus()) as BackgroundDisplayStatus,
   backgroundStart: async () =>

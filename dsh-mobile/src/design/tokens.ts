@@ -101,8 +101,16 @@ export interface Palette {
   accentWash: string;
   onAccent: string;
 
+  brand: string;
+  brandHover: string;
+  brandWash: string;
+  onBrand: string;
+
   blue: string;
   blueWash: string;
+
+  surfaceElevated: string;
+  fillControl: string;
 
   bubbleUser: string;
   bubbleUserBorder: string;
@@ -144,14 +152,22 @@ export const lightPalette: Palette = {
   textTertiary: '#8b8f96',
   textFaint: '#b4b8be',
 
-  accent: '#2f6bb0',
-  accentBright: '#24568f',
+  accent: '#2a78d6',
+  accentBright: '#184f95',
   accentDim: '#8fb4dc',
-  accentWash: 'rgba(47,107,176,0.09)',
+  accentWash: 'rgba(42,120,214,0.09)',
   onAccent: '#ffffff',
 
-  blue: '#2f6bb0',
-  blueWash: 'rgba(47,107,176,0.09)',
+  brand: '#c6613f',
+  brandHover: '#d97757',
+  brandWash: 'rgba(198,97,63,0.11)',
+  onBrand: '#ffffff',
+
+  blue: '#2a78d6',
+  blueWash: 'rgba(42,120,214,0.09)',
+
+  surfaceElevated: '#ffffff',
+  fillControl: 'rgba(0,0,0,0.055)',
 
   bubbleUser: '#f1f1f2',
   bubbleUserBorder: 'rgba(0,0,0,0.055)',
@@ -179,25 +195,33 @@ export const lightPalette: Palette = {
 
 /** 暖白主题（纸张感，长时间阅读更柔和） */
 export const warmPalette: Palette = {
-  bg: '#fbfaf7',
-  bgRaised: '#f6f4ef',
-  bgCard: '#f0ede6',
+  bg: '#f9f9f7',
+  bgRaised: '#fcfcfb',
+  bgCard: '#f1eee7',
   bgOverlay: '#e8e4db',
   bgHover: '#e0dbd0',
 
   text: '#1c1a16',
-  textSecondary: '#635e54',
-  textTertiary: '#8e887c',
+  textSecondary: '#52514e',
+  textTertiary: '#898781',
   textFaint: '#b6afa1',
 
-  accent: '#2f6bb0',
-  accentBright: '#24568f',
+  accent: '#2a78d6',
+  accentBright: '#184f95',
   accentDim: '#8fb4dc',
-  accentWash: 'rgba(47,107,176,0.09)',
+  accentWash: 'rgba(42,120,214,0.09)',
   onAccent: '#ffffff',
 
-  blue: '#2f6bb0',
-  blueWash: 'rgba(47,107,176,0.09)',
+  brand: '#c6613f',
+  brandHover: '#d97757',
+  brandWash: 'rgba(198,97,63,0.11)',
+  onBrand: '#ffffff',
+
+  blue: '#2a78d6',
+  blueWash: 'rgba(42,120,214,0.09)',
+
+  surfaceElevated: '#ffffff',
+  fillControl: 'rgba(0,0,0,0.055)',
 
   bubbleUser: '#efebe2',
   bubbleUserBorder: 'rgba(0,0,0,0.055)',
@@ -225,27 +249,35 @@ export const warmPalette: Palette = {
 
 /** 深色主题 */
 export const darkPalette: Palette = {
-  bg: '#0f1115',
-  bgRaised: '#161a21',
-  bgCard: '#1c2129',
-  bgOverlay: '#232a34',
-  bgHover: '#2a323d',
+  bg: '#0f0f0e',
+  bgRaised: '#161615',
+  bgCard: '#1f1f1d',
+  bgOverlay: '#272724',
+  bgHover: '#30302c',
 
-  text: '#e9ecf2',
-  textSecondary: '#9aa3b5',
-  textTertiary: '#6b7488',
-  textFaint: '#4a5262',
+  text: '#f0efec',
+  textSecondary: '#c3c2b7',
+  textTertiary: '#898781',
+  textFaint: '#595852',
 
-  accent: '#6fa3e0',
+  accent: '#6da7ec',
   accentBright: '#8fbdf0',
   accentDim: '#3f6fa8',
-  accentWash: 'rgba(111,163,224,0.14)',
+  accentWash: 'rgba(109,167,236,0.14)',
   onAccent: '#0b1220',
+
+  brand: '#d97757',
+  brandHover: '#e2886a',
+  brandWash: 'rgba(217,119,87,0.16)',
+  onBrand: '#ffffff',
 
   blue: '#5b9cf5',
   blueWash: 'rgba(91,156,245,0.14)',
 
-  bubbleUser: '#232936',
+  surfaceElevated: '#1a1a19',
+  fillControl: 'rgba(255,255,255,0.09)',
+
+  bubbleUser: '#242422',
   bubbleUserBorder: 'rgba(255,255,255,0.06)',
 
   border: 'rgba(255,255,255,0.075)',

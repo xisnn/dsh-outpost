@@ -1,0 +1,535 @@
+/**
+ * Rurea × CDS UI 语义与配置预设层（纯 TS，零原生依赖，可完整单测）：
+ *
+ * - 9 个主流模型服务商一键预设与当前配置自动识别（全部预设严格使用 HTTPS）；
+ * - 11 个手机/工作区工具的中文动词、图标与类别映射；
+ * - 审批动作摘要、执行步骤时间线摘要与模型胶囊徽标格式化；
+ * - 首页空白画布引导示例任务（Starter Prompts）。
+ *
+ * 严格约束：只能使用 `import type` 引入类型，绝不触发 `react-native` 运行时加载。
+ */
+import type {
+  AgentApproval,
+  AgentApprovalRisk,
+  AgentModelSettings,
+  AgentProtocol,
+  AgentRunEvent,
+} from './agent';
+
+export type ModelProviderPresetId =
+  | 'deepseek'
+  | 'openai'
+  | 'anthropic'
+  | 'gemini'
+  | 'qwen'
+  | 'zhipu'
+  | 'siliconflow'
+  | 'openrouter'
+  | 'custom';
+
+export interface ModelProviderPreset {
+  id: ModelProviderPresetId;
+  name: string;
+  badge: string;
+  protocol: AgentProtocol;
+  baseUrl: string;
+  defaultModel: string;
+  models: readonly string[];
+  keyPlaceholder: string;
+  description: string;
+}
+
+export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    badge: '性价比推荐',
+    protocol: 'OPENAI_COMPAT',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    keyPlaceholder: 'sk-...',
+    description: 'DeepSeek 官方接口（OpenAI 兼容），适合日常手机任务与工具调用',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    badge: 'Responses',
+    protocol: 'OPENAI_RESPONSES',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o',
+    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-5'],
+    keyPlaceholder: 'sk-proj-...',
+    description: 'OpenAI 官方 Responses 接口',
+  },
+  {
+    id: 'anthropic',
+    name: 'Claude',
+    badge: 'Anthropic',
+    protocol: 'ANTHROPIC',
+    baseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-20250514',
+    models: [
+      'claude-sonnet-4-20250514',
+      'claude-3-7-sonnet-latest',
+      'claude-3-5-haiku-latest',
+    ],
+    keyPlaceholder: 'sk-ant-...',
+    description: 'Anthropic Messages 原生接口',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    badge: 'Google',
+    protocol: 'GEMINI',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    defaultModel: 'gemini-2.5-flash',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    keyPlaceholder: 'AIza...',
+    description: 'Google Gemini generateContent 原生接口',
+  },
+  {
+    id: 'qwen',
+    name: '通义千问',
+    badge: '阿里云',
+    protocol: 'OPENAI_COMPAT',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+    models: ['qwen-max', 'qwen-plus', 'qwen-turbo'],
+    keyPlaceholder: 'sk-...',
+    description: '阿里云百炼通义千问 OpenAI 兼容端点',
+  },
+  {
+    id: 'zhipu',
+    name: '智谱 GLM',
+    badge: 'BigModel',
+    protocol: 'OPENAI_COMPAT',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4-plus',
+    models: ['glm-4-plus', 'glm-4-flash'],
+    keyPlaceholder: '输入智谱 API Key',
+    description: '智谱开放平台 BigModel V4 OpenAI 兼容端点',
+  },
+  {
+    id: 'siliconflow',
+    name: '硅基流动',
+    badge: '多模型聚合',
+    protocol: 'OPENAI_COMPAT',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'deepseek-ai/DeepSeek-V3',
+    models: ['deepseek-ai/DeepSeek-V3', 'Qwen/Qwen2.5-72B-Instruct'],
+    keyPlaceholder: 'sk-...',
+    description: 'SiliconFlow 多模型推理托管端点',
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    badge: '全球路由',
+    protocol: 'OPENAI_COMPAT',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'anthropic/claude-sonnet-4',
+    models: ['anthropic/claude-sonnet-4', 'openai/gpt-4o', 'google/gemini-2.5-flash'],
+    keyPlaceholder: 'sk-or-v1-...',
+    description: 'OpenRouter 统一路由多种海内外大模型',
+  },
+  {
+    id: 'custom',
+    name: '自定义',
+    badge: '中转 / 本地',
+    protocol: 'OPENAI_COMPAT',
+    baseUrl: '',
+    defaultModel: '',
+    models: [],
+    keyPlaceholder: '输入对应服务商 API Key',
+    description: '手动指定接口协议、HTTPS 中转站地址（或本机回环测试地址）及模型名',
+  },
+];
+
+function normalizeUrlForMatch(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\/+$/, '');
+}
+
+export function detectProviderPreset(
+  protocol: AgentProtocol,
+  baseUrl: string,
+): ModelProviderPresetId {
+  const clean = normalizeUrlForMatch(baseUrl);
+  if (!clean) return 'custom';
+  for (const preset of MODEL_PROVIDER_PRESETS) {
+    if (preset.id === 'custom' || !preset.baseUrl) continue;
+    const presetBase = normalizeUrlForMatch(preset.baseUrl);
+    if (clean === presetBase || clean.startsWith(`${presetBase}/`)) {
+      if (preset.protocol === protocol) return preset.id;
+    }
+  }
+  for (const preset of MODEL_PROVIDER_PRESETS) {
+    if (preset.id === 'custom' || !preset.baseUrl) continue;
+    const presetBase = normalizeUrlForMatch(preset.baseUrl);
+    if (clean === presetBase || clean.startsWith(`${presetBase}/`)) {
+      return preset.id;
+    }
+  }
+  return 'custom';
+}
+
+export interface AgentToolVisualMeta {
+  title: string;
+  icon: string;
+  category: 'phone' | 'workspace' | 'remote' | 'other';
+}
+
+export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
+  phone_screen: { title: '读取当前屏幕', icon: '◎', category: 'phone' },
+  phone_apps: { title: '查看已安装应用', icon: '⊞', category: 'phone' },
+  phone_open: { title: '打开应用', icon: '↗', category: 'phone' },
+  phone_tap: { title: '点击屏幕元素', icon: '◉', category: 'phone' },
+  phone_type: { title: '输入文本', icon: '✎', category: 'phone' },
+  phone_scroll: { title: '滑动屏幕', icon: '↕', category: 'phone' },
+  phone_key: { title: '按键操作', icon: '⌨', category: 'phone' },
+  phone_handoff: { title: '请求人工接管', icon: '✋', category: 'phone' },
+  phone_device_info: { title: '查看手机状态', icon: '◐', category: 'phone' },
+  phone_clipboard_read: { title: '读取剪贴板', icon: '⎘', category: 'phone' },
+  phone_clipboard_write: { title: '写入剪贴板', icon: '✎', category: 'phone' },
+  phone_open_url: { title: '打开外部链接', icon: '↗', category: 'phone' },
+  phone_share: { title: '调起系统分享', icon: '⤴', category: 'phone' },
+  phone_remind: { title: '设定本地提醒', icon: '⏰', category: 'phone' },
+  workspace_list: { title: '列出工作区文件', icon: '☰', category: 'workspace' },
+  workspace_read: { title: '读取工作区文件', icon: '◷', category: 'workspace' },
+  workspace_write: { title: '写入工作区文件', icon: '✎', category: 'workspace' },
+  memory_search: { title: '检索本机记忆', icon: '⌕', category: 'workspace' },
+  memory_save: { title: '写入本机记忆', icon: '✦', category: 'workspace' },
+};
+
+export function describeAgentTool(toolName: string | null | undefined): AgentToolVisualMeta {
+  const clean = toolName?.trim() ?? '';
+  if (!clean) return { title: '执行工具', icon: '•', category: 'other' };
+  if (clean.startsWith('mcp__')) {
+    const secondSep = clean.indexOf('__', 5);
+    const remoteName = secondSep > 5 ? clean.slice(secondSep + 2).trim() : '';
+    return {
+      title: `远端 · ${remoteName || clean}`,
+      icon: '⌁',
+      category: 'remote',
+    };
+  }
+  return AGENT_TOOL_META[clean] ?? { title: clean, icon: '•', category: 'other' };
+}
+
+function formatArgValue(val: unknown, maxLen = 48): string {
+  if (val === null || val === undefined) return '';
+  const text = typeof val === 'string' ? val.replace(/\s+/g, ' ').trim() : JSON.stringify(val);
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1)}…`;
+}
+
+const ARG_LABEL_MAP: Record<string, string> = {
+  package: '应用包名',
+  packageName: '应用包名',
+  app: '目标应用',
+  nodeId: '目标元素',
+  element: '目标元素',
+  text: '输入内容',
+  direction: '滚动方向',
+  key: '按键',
+  path: '文件路径',
+  file: '文件路径',
+  content: '写入内容',
+  reason: '说明',
+  query: '筛选关键词',
+  command: '执行命令',
+  cwd: '工作目录',
+  repo: '代码仓库',
+  branch: '分支',
+  url: '目标地址',
+  delaySeconds: '倒计时(秒)',
+  title: '标题',
+  body: '内容',
+  subject: '主题',
+  value: '记忆内容',
+  kind: '分类',
+  pinned: '置顶',
+};
+
+const RISK_META: Record<
+  AgentApprovalRisk,
+  { label: string; tone: 'accent' | 'warning' | 'danger' }
+> = {
+  read: { label: '只读查询', tone: 'accent' },
+  write: { label: '写入文件', tone: 'warning' },
+  phone: { label: '手机操作', tone: 'warning' },
+  dangerous: { label: '高风险操作', tone: 'danger' },
+};
+
+export interface ApprovalActionSummary {
+  toolTitle: string;
+  toolIcon: string;
+  headline: string;
+  riskLabel: string;
+  riskTone: 'accent' | 'warning' | 'danger';
+  previewArgs: Array<{ label: string; value: string }>;
+}
+
+export function summarizeApprovalAction(
+  approval: Pick<AgentApproval, 'toolName' | 'arguments' | 'risk'>,
+): ApprovalActionSummary {
+  const meta = describeAgentTool(approval.toolName);
+  const args = approval.arguments ?? {};
+  const riskInfo = RISK_META[approval.risk] ?? RISK_META.phone;
+
+  let headline = meta.title;
+  const target =
+    formatArgValue(args.package ?? args.packageName ?? args.app, 36) ||
+    formatArgValue(args.path ?? args.file, 36) ||
+    formatArgValue(args.url, 36) ||
+    formatArgValue(args.title ?? args.key, 32) ||
+    formatArgValue(args.nodeId ?? args.element, 24) ||
+    formatArgValue(args.text, 28) ||
+    formatArgValue(args.direction ?? args.kind, 24);
+  if (target) {
+    headline = `${meta.title} · ${target}`;
+  }
+
+  const previewArgs = Object.entries(args)
+    .filter(([, value]) => value !== undefined && value !== null && String(value).length > 0)
+    .slice(0, 2)
+    .map(([key, value]) => ({
+      label: key === 'key' && approval.toolName === 'memory_save' ? '记忆键' : ARG_LABEL_MAP[key] ?? key,
+      value: formatArgValue(value, 64),
+    }));
+
+  return {
+    toolTitle: meta.title,
+    toolIcon: meta.icon,
+    headline,
+    riskLabel: riskInfo.label,
+    riskTone: riskInfo.tone,
+    previewArgs,
+  };
+}
+
+export interface TimelineStepSummary {
+  title: string;
+  stepCount: number;
+  statusTone: 'brand' | 'success' | 'warning' | 'danger';
+  hasAlerts: boolean;
+}
+
+export function summarizeTimelineSteps(
+  events: readonly AgentRunEvent[],
+  running: boolean,
+): TimelineStepSummary {
+  if (events.length === 0) {
+    return {
+      title: running ? '正在规划步骤…' : '暂无工具调用记录',
+      stepCount: 0,
+      statusTone: running ? 'brand' : 'success',
+      hasAlerts: false,
+    };
+  }
+
+  let finishedCount = 0;
+  let startedCount = 0;
+  let hasError = false;
+  let hasWarning = false;
+  let latestActiveTool: string | null = null;
+
+  for (const event of events) {
+    if (event.type === 'tool_started') {
+      startedCount += 1;
+      latestActiveTool = event.toolName;
+    } else if (event.type === 'tool_finished') {
+      finishedCount += 1;
+      if (event.status === 'ERROR') hasError = true;
+      else if (event.status === 'DENIED') hasWarning = true;
+    } else if (event.type === 'approval_expired') {
+      hasWarning = true;
+    }
+  }
+
+  const stepCount = Math.max(finishedCount, startedCount, events.length);
+  const hasAlerts = hasError || hasWarning;
+
+  if (running) {
+    const activeMeta = describeAgentTool(latestActiveTool ?? events[events.length - 1]?.toolName);
+    return {
+      title: `正在${activeMeta.title}…`,
+      stepCount,
+      statusTone: hasError ? 'danger' : 'brand',
+      hasAlerts,
+    };
+  }
+
+  if (hasError) {
+    return {
+      title: `部分步骤执行异常（共 ${stepCount} 步）`,
+      stepCount,
+      statusTone: 'danger',
+      hasAlerts: true,
+    };
+  }
+  if (hasWarning) {
+    return {
+      title: `已拦截或中止部分动作（共 ${stepCount} 步）`,
+      stepCount,
+      statusTone: 'warning',
+      hasAlerts: true,
+    };
+  }
+  return {
+    title: `已完成 ${stepCount} 个执行步骤`,
+    stepCount,
+    statusTone: 'success',
+    hasAlerts: false,
+  };
+}
+
+export interface TimelineTurnStep {
+  id: string;
+  seq: number;
+  toolName: string | null;
+  status: 'busy' | 'ok' | 'warning' | 'error';
+  label: string;
+  argsPreview: string | null;
+  fullOutput: string | null;
+  durationMs: number | null;
+  at: number;
+}
+
+function normalizeStepSnippet(raw: string | null | undefined, maxLen = 88): string {
+  const clean = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}…`;
+}
+
+export function pairTimelineSteps(events: readonly AgentRunEvent[]): TimelineTurnStep[] {
+  const steps: TimelineTurnStep[] = [];
+  for (const event of events) {
+    if (event.type === 'tool_started') {
+      steps.push({
+        id: `${event.seq}-${event.toolName ?? 'tool'}`,
+        seq: event.seq,
+        toolName: event.toolName ?? null,
+        status: 'busy',
+        label: '正在执行工具…',
+        argsPreview: event.argsPreview?.trim() || null,
+        fullOutput: null,
+        durationMs: null,
+        at: event.at,
+      });
+      continue;
+    }
+
+    if (event.type === 'tool_finished') {
+      const nextStatus: TimelineTurnStep['status'] =
+        event.status === 'ERROR'
+          ? 'error'
+          : event.status === 'DENIED'
+            ? 'warning'
+            : 'ok';
+      const prefix =
+        nextStatus === 'error' ? '失败' : nextStatus === 'warning' ? '已拦截' : '完成';
+      const brief = normalizeStepSnippet(event.detail);
+      const label = brief ? `${prefix} · ${brief}` : prefix;
+      const fullOut = event.fullDetail?.trim() || event.detail?.trim() || null;
+
+      let pairedIndex = -1;
+      for (let i = steps.length - 1; i >= 0; i -= 1) {
+        if (steps[i].status === 'busy' && steps[i].toolName === (event.toolName ?? null)) {
+          pairedIndex = i;
+          break;
+        }
+      }
+      if (pairedIndex >= 0) {
+        const existing = steps[pairedIndex];
+        steps[pairedIndex] = {
+          ...existing,
+          status: nextStatus,
+          label,
+          argsPreview: event.argsPreview?.trim() || existing.argsPreview,
+          fullOutput: fullOut,
+          durationMs:
+            typeof event.durationMs === 'number'
+              ? event.durationMs
+              : Math.max(0, event.at - existing.at) || null,
+        };
+      } else {
+        steps.push({
+          id: `${event.seq}-${event.toolName ?? 'tool'}`,
+          seq: event.seq,
+          toolName: event.toolName ?? null,
+          status: nextStatus,
+          label,
+          argsPreview: event.argsPreview?.trim() || null,
+          fullOutput: fullOut,
+          durationMs: typeof event.durationMs === 'number' ? event.durationMs : null,
+          at: event.at,
+        });
+      }
+      continue;
+    }
+
+    const msg =
+      event.type === 'approval_expired'
+        ? '审批已超时自动拒绝'
+        : normalizeStepSnippet(event.detail) || event.type;
+    steps.push({
+      id: `${event.seq}-${event.type}`,
+      seq: event.seq,
+      toolName: event.toolName ?? null,
+      status: event.type === 'approval_expired' ? 'warning' : 'ok',
+      label: msg,
+      argsPreview: event.argsPreview?.trim() || null,
+      fullOutput: event.fullDetail?.trim() || event.detail?.trim() || null,
+      durationMs: typeof event.durationMs === 'number' ? event.durationMs : null,
+      at: event.at,
+    });
+  }
+  return steps;
+}
+
+export function formatModelBadge(
+  settings: Pick<AgentModelSettings, 'model' | 'hasKey'> | null | undefined,
+): { text: string; ready: boolean } {
+  const cleanModel = settings?.model?.trim() ?? '';
+  if (settings?.hasKey && cleanModel) {
+    return { text: cleanModel, ready: true };
+  }
+  if (cleanModel) {
+    return { text: `${cleanModel} · 缺 Key`, ready: false };
+  }
+  return { text: '配置模型', ready: false };
+}
+
+export interface RureaStarterPrompt {
+  id: string;
+  title: string;
+  subtitle: string;
+  goal: string;
+}
+
+export const RUREA_STARTER_PROMPTS: readonly RureaStarterPrompt[] = [
+  {
+    id: 'workspace_check',
+    title: '查看工作区',
+    subtitle: '检查本机文档与笔记目录',
+    goal: '帮我列出本机工作区里现有的文件，并总结它们的内容概览。',
+  },
+  {
+    id: 'read_screen',
+    title: '识别当前屏幕',
+    subtitle: '只读分析屏幕结构',
+    goal: '请先只读查看当前手机屏幕内容或最近界面状态，然后用中文告诉我看到了什么。',
+  },
+  {
+    id: 'open_settings',
+    title: '检查系统设置',
+    subtitle: '打开系统设置（需你确认）',
+    goal: '请帮我查看已安装应用，如需要再申请确认后打开手机系统设置页。',
+  },
+  {
+    id: 'daily_note',
+    title: '写一份待办摘要',
+    subtitle: '整理想法到工作区文件',
+    goal: '请在工作区新建或更新 todo-summary.md，帮我整理今天的三件重点事项模板。',
+  },
+];

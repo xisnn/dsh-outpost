@@ -99,11 +99,11 @@ class AgentOverlayController(
             }
         }
         statusText?.text = when {
-            handoff != null -> "Agent · 请接管手机"
-            approval != null -> "Agent · 等待确认"
-            paused -> "Agent · 已暂停"
-            phase == "stopping" -> "Agent · 停止中"
-            else -> "Agent · 运行中"
+            handoff != null -> "Rurea · 请接管手机"
+            approval != null -> "Rurea · 等待确认"
+            paused -> "Rurea · 已暂停"
+            phase == "stopping" -> "Rurea · 停止中"
+            else -> "Rurea · 运行中"
         }
         pauseButton?.text = if (paused) "继续" else "暂停"
         pauseButton?.isEnabled = handoff == null && approval == null
@@ -132,14 +132,21 @@ class AgentOverlayController(
         // screen while the buttons answer the new one.
         val signature = "approval:$callId:$digest:$backgroundLost:$expired:$remainingSec"
         if (signature != lastSignature) {
-            cardTitle?.text = "确认手机操作 · ${approval.optString("toolName")}"
+            val rawToolName = approval.optString("toolName")
+            val humanTool = toolDisplayName(rawToolName)
+            cardTitle?.text = "需要你确认 · $humanTool"
             val reason = approval.optString("reason")
             val args = approval.optJSONObject("arguments")?.toString().orEmpty()
             cardBody?.text = buildString {
                 if (reason.isNotBlank()) append(reason).append('\n')
-                append(args.take(240))
-                if (args.length > 240) append("…")
-                if (digest.isNotBlank()) append("\n摘要 ").append(digest.take(12)).append("…")
+                if (args.isNotBlank() && args != "{}") {
+                    append(args.take(220))
+                    if (args.length > 220) append("…")
+                }
+                if (digest.isNotBlank()) {
+                    if (isNotEmpty()) append('\n')
+                    append("校验摘要 ").append(digest.take(12)).append("…")
+                }
                 if (expired) {
                     append("\n审批已超时失效，本次操作不会执行。")
                 } else if (remainingSec >= 0L) {
@@ -199,23 +206,29 @@ class AgentOverlayController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(7), dp(8), dp(7))
-            background = rounded(0xEE111827.toInt(), 24)
+            background = roundedStroke(0xEE1A1A19.toInt(), 0xFF33332E.toInt(), 24)
             elevation = dp(6).toFloat()
         }
         statusText = TextView(app).apply {
-            text = "Agent · 运行中"
-            setTextColor(Color.WHITE)
+            text = "Rurea · 运行中"
+            setTextColor(0xFFF0EFEC.toInt())
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
         }
         root.addView(statusText, LinearLayout.LayoutParams(0, WRAP, 1f))
-        pauseButton = smallButton("暂停", 0xFF2F6BB0.toInt()) {
+        pauseButton = smallButton("暂停", 0xFF2B2B28.toInt(), 0xFFF0EFEC.toInt()) {
             val paused = runtime.snapshot().optBoolean("paused", false)
             if (paused) runtime.resume() else runtime.pause()
         }
         root.addView(pauseButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
-        root.addView(smallButton("停止", 0xFFB23A2E.toInt()) { runtime.stop() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) })
-        root.addView(smallButton("打开", 0xFF374151.toInt()) { openApp() }, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) })
+        root.addView(
+            smallButton("停止", 0xFF3A1F1C.toInt(), 0xFFF28B82.toInt()) { runtime.stop() },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) },
+        )
+        root.addView(
+            smallButton("打开", 0xFF2A78D6.toInt(), Color.WHITE) { openApp() },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) },
+        )
         val params = overlayParams(Gravity.TOP or Gravity.CENTER_HORIZONTAL, dp(58))
         windowManager.addView(root, params)
         statusView = root
@@ -225,18 +238,19 @@ class AgentOverlayController(
         val root = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(14), dp(18), dp(14))
-            background = rounded(0xFF111827.toInt(), 18)
+            background = roundedStroke(0xFF1A1A19.toInt(), 0xFF33332E.toInt(), 18)
             elevation = dp(8).toFloat()
         }
         cardTitle = TextView(app).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(0xFFF0EFEC.toInt())
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
         }
         cardBody = TextView(app).apply {
-            setTextColor(0xFFD1D5DB.toInt())
+            setTextColor(0xFFC3C2B7.toInt())
             textSize = 12f
-            setPadding(0, dp(6), 0, dp(10))
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, dp(6), 0, dp(12))
         }
         root.addView(cardTitle)
         root.addView(cardBody)
@@ -244,7 +258,7 @@ class AgentOverlayController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        allowButton = smallButton("允许一次", 0xFF2F6BB0.toInt()) {
+        allowButton = smallButton("允许一次", 0xFFC6613F.toInt(), Color.WHITE) {
             // Only answer the approval that was actually rendered on this
             // card; a new approval may have arrived since the tap. The digest
             // sent is the rendered one, so the runtime rejects the decision if
@@ -256,7 +270,7 @@ class AgentOverlayController(
                 runtime.decide(callId, renderedApprovalDigest.orEmpty(), true)
             }
         }
-        rejectButton = smallButton("拒绝", 0xFFB23A2E.toInt()) {
+        rejectButton = smallButton("拒绝", 0xFF2B2B28.toInt(), 0xFFF0EFEC.toInt()) {
             val expected = renderedApprovalCallId
             val pending = runtime.snapshot().optJSONObject("pendingApproval")
             val callId = pending?.optString("callId").orEmpty()
@@ -264,10 +278,10 @@ class AgentOverlayController(
                 runtime.decide(callId, renderedApprovalDigest.orEmpty(), false)
             }
         }
-        retryApprovalButton = smallButton("重试后台屏", 0xFF374151.toInt()) {
+        retryApprovalButton = smallButton("重试后台屏", 0xFF2A78D6.toInt(), Color.WHITE) {
             BackgroundDisplayController.retryIfExists()
         }.apply { visibility = View.GONE }
-        resumeHandoffButton = smallButton("已接管，继续", 0xFF2F6BB0.toInt()) {
+        resumeHandoffButton = smallButton("已接管，继续", 0xFFC6613F.toInt(), Color.WHITE) {
             runtime.resumeHandoff()
         }
         actions.addView(retryApprovalButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
@@ -320,18 +334,23 @@ class AgentOverlayController(
         this.y = y
     }
 
-    private fun smallButton(label: String, color: Int, action: () -> Unit): Button =
+    private fun smallButton(
+        label: String,
+        color: Int,
+        textColor: Int = Color.WHITE,
+        action: () -> Unit,
+    ): Button =
         Button(app).apply {
             text = label
             textSize = 11f
-            setTextColor(Color.WHITE)
+            setTextColor(textColor)
             isAllCaps = false
             minWidth = 0
             minimumWidth = 0
             minHeight = 0
             minimumHeight = 0
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = rounded(color, 14)
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            background = rounded(color, 12)
             setOnClickListener { action() }
         }
 
@@ -340,6 +359,34 @@ class AgentOverlayController(
             setColor(color)
             cornerRadius = dp(radiusDp).toFloat()
         }
+
+    private fun roundedStroke(color: Int, strokeColor: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            setStroke(dp(1).coerceAtLeast(1), strokeColor)
+            cornerRadius = dp(radiusDp).toFloat()
+        }
+
+    private fun toolDisplayName(toolName: String): String = when (toolName) {
+        "phone_screen" -> "读取当前屏幕"
+        "phone_apps" -> "查看已安装应用"
+        "phone_open" -> "打开应用"
+        "phone_tap" -> "点击屏幕元素"
+        "phone_type" -> "输入文本"
+        "phone_scroll" -> "滑动屏幕"
+        "phone_key" -> "按键操作"
+        "phone_handoff" -> "请求人工接管"
+        "workspace_list" -> "列出工作区文件"
+        "workspace_read" -> "读取工作区文件"
+        "workspace_write" -> "写入工作区文件"
+        else -> if (toolName.startsWith("mcp__")) {
+            val parts = toolName.split("__", limit = 3)
+            val remoteName = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: toolName
+            "远端工具 · $remoteName"
+        } else {
+            toolName.ifBlank { "手机操作" }
+        }
+    }
 
     private fun openApp() {
         val intent = Intent(app, MainActivity::class.java).apply {

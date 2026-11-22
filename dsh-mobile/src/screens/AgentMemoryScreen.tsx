@@ -1,5 +1,5 @@
 /**
- * P6 本机 Agent 的显式用户记忆。只接受用户主动保存的 key/value，不会自动
+ * Rurea C3 本机显式用户记忆：只接受用户主动保存的 key/value，不会自动
  * 从聊天或屏幕提取；支持偏好/项目/事实分类、置顶优先级、停用开关与 2400 字注入预算视图。
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -162,12 +162,14 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
 
   return (
     <View style={styles.root}>
-      <Header title="管家记忆" subtitle="本机 Agent" />
+      <Header title="管家记忆" subtitle="Rurea" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.notice}>
-          只保存你主动写下的偏好、项目与事实；不会从聊天、屏幕或工具结果自动提取。
-          已启用的条目会按置顶与时间顺序以用户数据附加到本机 Agent 的提示词，可能发送给你配置的模型服务商。
-        </Text>
+        <View style={styles.noticeBox}>
+          <View style={styles.noticeDot} />
+          <Text style={styles.notice}>
+            只保存你主动写下的偏好、项目与事实；不会从聊天、屏幕或工具结果自动提取。已启用的条目会按置顶与更新时间附带给配置好的模型服务商。
+          </Text>
+        </View>
 
         {storageNotice ? (
           <View
@@ -423,22 +425,35 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
-    notice: {
-      color: C.textSecondary,
-      fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.6,
+    noticeBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
       marginHorizontal: tv.layout.screenPadding,
       marginTop: tv.space.md,
       padding: tv.space.md,
       borderRadius: tv.radius.md,
-      backgroundColor: C.accentWash,
+      backgroundColor: C.brandWash,
+    },
+    noticeDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: C.brand,
+      marginTop: 6,
+    },
+    notice: {
+      flex: 1,
+      color: C.textSecondary,
+      fontSize: tv.type.xs,
+      lineHeight: tv.type.xs * 1.55,
     },
     card: {
       marginHorizontal: tv.layout.screenPadding,
       marginTop: tv.space.md,
-      padding: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
+      padding: tv.space.lg,
+      borderRadius: tv.radius.lg,
+      backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
@@ -453,17 +468,27 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flexWrap: 'wrap',
       gap: 6,
     },
-    budgetMeta: { color: C.textSecondary, fontSize: tv.type.xs },
+    budgetMeta: {
+      color: C.textSecondary,
+      fontSize: tv.type.xs,
+      fontVariant: ['tabular-nums'],
+    },
     budgetTrack: {
       height: 6,
       borderRadius: 3,
-      backgroundColor: C.border,
+      backgroundColor: C.fillControl,
       overflow: 'hidden',
       marginTop: tv.space.sm,
     },
-    budgetFill: { height: '100%', backgroundColor: C.accent },
+    budgetFill: { height: '100%', backgroundColor: C.brand },
     budgetFillWarn: { backgroundColor: C.warning },
-    budgetHint: { color: C.textTertiary, fontSize: tv.type.micro, marginTop: 6, lineHeight: tv.type.micro * 1.45 },
+    budgetHint: {
+      color: C.textTertiary,
+      fontSize: tv.type.micro,
+      marginTop: 6,
+      lineHeight: tv.type.micro * 1.45,
+      fontVariant: ['tabular-nums'],
+    },
     label: {
       color: C.textTertiary,
       fontSize: tv.type.micro,
@@ -472,6 +497,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginHorizontal: tv.layout.screenPadding,
       marginTop: tv.space.lg,
       marginBottom: tv.space.xs,
+      fontVariant: ['tabular-nums'],
     },
     filterWrap: { marginHorizontal: tv.layout.screenPadding },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: tv.space.sm },
@@ -479,14 +505,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: tv.radius.pill,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-      backgroundColor: C.bg,
+      backgroundColor: C.fillControl,
     },
-    chipSelected: { borderColor: C.accent, backgroundColor: C.accentWash },
-    chipPinned: { borderColor: C.warning, backgroundColor: C.warningWash },
+    chipSelected: { backgroundColor: C.brandWash },
+    chipPinned: { backgroundColor: C.warningWash },
     chipText: { color: C.textSecondary, fontSize: tv.type.xs },
-    chipTextSelected: { color: C.accent, fontWeight: '600' },
+    chipTextSelected: { color: C.brand, fontWeight: '600' },
     chipTextPinned: { color: C.warning, fontWeight: '600' },
     input: {
       backgroundColor: C.bg,
@@ -504,31 +528,30 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     error: { color: C.danger, fontSize: tv.type.xs, marginTop: tv.space.sm },
     actions: { flexDirection: 'row', gap: 8, marginTop: tv.space.md },
     primaryBtn: {
-      minHeight: 40,
-      paddingHorizontal: 14,
-      borderRadius: tv.radius.sm,
-      backgroundColor: C.accent,
+      minHeight: 42,
+      paddingHorizontal: 16,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.brand,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    primaryText: { color: C.onAccent, fontSize: tv.type.sm, fontWeight: '600' },
+    primaryText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
     secondaryBtn: {
-      minHeight: 40,
+      minHeight: 42,
       paddingHorizontal: 14,
-      borderRadius: tv.radius.sm,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.fillControl,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    secondaryText: { color: C.text, fontSize: tv.type.sm },
+    secondaryText: { color: C.text, fontSize: tv.type.sm, fontWeight: '500' },
     muted: { opacity: 0.55 },
     hint: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5 },
     row: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      paddingTop: tv.space.sm,
-      marginTop: tv.space.sm,
+      paddingTop: tv.space.sm + 2,
+      marginTop: tv.space.sm + 2,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.border,
     },
@@ -536,26 +559,24 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     entryBody: { flex: 1 },
     badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4 },
     tag: {
-      paddingHorizontal: 6,
+      paddingHorizontal: 7,
       paddingVertical: 2,
       borderRadius: tv.radius.xs,
-      backgroundColor: C.bg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
+      backgroundColor: C.fillControl,
     },
-    tagPin: { borderColor: C.warning, backgroundColor: C.warningWash },
+    tagPin: { backgroundColor: C.warningWash },
     tagPinText: { color: C.warning, fontSize: tv.type.micro, fontWeight: '600' },
-    tagOk: { borderColor: C.success, backgroundColor: C.successWash },
-    tagOkText: { color: C.success },
-    tagWarn: { borderColor: C.warning, backgroundColor: C.warningWash },
-    tagWarnText: { color: C.warning },
+    tagOk: { backgroundColor: C.successWash },
+    tagOkText: { color: C.success, fontWeight: '600' },
+    tagWarn: { backgroundColor: C.warningWash },
+    tagWarnText: { color: C.warning, fontWeight: '600' },
     tagMuted: { opacity: 0.7 },
     tagText: { color: C.textSecondary, fontSize: tv.type.micro },
     entryKey: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
     entryValue: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: 3 },
     rowActions: { alignItems: 'flex-end', gap: 4, marginLeft: tv.space.sm },
     smallBtn: { paddingHorizontal: 8, paddingVertical: 4 },
-    smallBtnText: { color: C.accent, fontSize: tv.type.xs },
+    smallBtnText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '500' },
     deleteBtn: { paddingHorizontal: 8, paddingVertical: 4 },
     deleteText: { color: C.danger, fontSize: tv.type.xs },
   });

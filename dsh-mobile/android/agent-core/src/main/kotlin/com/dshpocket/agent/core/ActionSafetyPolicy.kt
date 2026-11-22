@@ -108,6 +108,12 @@ object ActionSafetyPolicy {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app cannot be opened")
                 }
             }
+            if (ctx.toolName == "phone_open_url") {
+                val url = ctx.arguments["url"] as? String
+                if (LocalActionUrlPolicy.isPaymentScheme(url) || isPaymentText(url)) {
+                    return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment link is hard-denied")
+                }
+            }
         }
 
         // Tier 2 / 3: conservative autonomous whitelist vs fail-closed user approval.
@@ -147,6 +153,11 @@ object ActionSafetyPolicy {
             }
             "phone_type" -> Verdict(Tier.REQUIRE_APPROVAL, "TYPE_APPROVAL", "text input requires user approval")
             "workspace_write" -> Verdict(Tier.REQUIRE_APPROVAL, "WRITE_APPROVAL", "workspace write requires user approval")
+            "phone_clipboard_write" -> Verdict(Tier.REQUIRE_APPROVAL, "CLIPBOARD_WRITE_APPROVAL", "writing clipboard requires user approval")
+            "phone_open_url" -> Verdict(Tier.REQUIRE_APPROVAL, "OPEN_URL_APPROVAL", "opening external link requires user approval")
+            "phone_share" -> Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "sharing content externally requires user approval")
+            "phone_remind" -> Verdict(Tier.REQUIRE_APPROVAL, "REMINDER_APPROVAL", "scheduling a phone reminder requires user approval")
+            "memory_save" -> Verdict(Tier.REQUIRE_APPROVAL, "MEMORY_WRITE_APPROVAL", "saving phone memory requires user approval")
             else -> Verdict(Tier.REQUIRE_APPROVAL, "DEFAULT_APPROVAL", "tool ${ctx.toolName} requires approval")
         }
     }

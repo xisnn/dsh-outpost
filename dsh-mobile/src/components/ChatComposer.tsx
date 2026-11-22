@@ -18,6 +18,7 @@ export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
   queueOnly = false, attachmentsEnabled = true, placeholder = '发消息…',
+  brandSend = false, footerLeft,
 }: {
   value: string;
   attachments: readonly ComposerAttachment[];
@@ -33,6 +34,10 @@ export function ChatComposer({
   /** 本机管家暂不支持附件上传。 */
   attachmentsEnabled?: boolean;
   placeholder?: string;
+  /** CDS 品牌陶土主发送键与抬升输入终端底色 */
+  brandSend?: boolean;
+  /** 工具栏左侧自定义指示胶囊 */
+  footerLeft?: React.ReactNode;
   onChangeText: (value: string) => void;
   focusRequest?: number;
   selection?: {start: number; end: number};
@@ -54,7 +59,7 @@ export function ChatComposer({
   const [wrapped, setWrapped] = useState<{length: number; width: number; scale: number} | null>(null);
   // Latch a measured wrap until the draft gets shorter. Measuring the wider
   // expanded input must not immediately collapse it and cause a layout loop.
-  const expanded = running || uploading || attachments.length > 0 || value.includes('\n') || value.length >= maxLength ||
+  const expanded = running || uploading || attachments.length > 0 || Boolean(footerLeft) || value.includes('\n') || value.length >= maxLength ||
     !!(value.length && wrapped && value.length >= wrapped.length && wrapped.width === surfaceWidth && wrapped.scale === fontScale);
   const canSend = enabled && !sending && (!!value.trim() || attachments.length > 0);
   const scope = useMemo(() => ({}), [sendScope, running, enabled]);
@@ -74,7 +79,7 @@ export function ChatComposer({
   };
 
   return (
-    <View style={[styles.surface, focused ? styles.surfaceFocused : null, !expanded && styles.surfaceCompact]}
+    <View style={[styles.surface, focused ? styles.surfaceFocused : null, !expanded && styles.surfaceCompact, brandSend ? styles.surfaceBrand : null]}
       onLayout={event => setSurfaceWidth(event.nativeEvent.layout.width)}>
       {attachments.length > 0 ? (
         <ScrollView
@@ -153,6 +158,7 @@ export function ChatComposer({
 
       <View pointerEvents="box-none" style={[styles.toolbar, !expanded && styles.toolbarCompact]}>
         <View pointerEvents="box-none" style={styles.actions}>
+          {footerLeft}
           {attachmentsEnabled ? (
             <Pressable
               onPress={onAddAttachment}
@@ -176,13 +182,13 @@ export function ChatComposer({
         <Pressable
           onPress={submit}
           disabled={!canSend}
-          style={[styles.send, !canSend ? styles.sendDisabled : null]}
+          style={[styles.send, brandSend ? styles.sendBrand : null, !canSend ? styles.sendDisabled : null]}
           accessibilityRole="button"
           accessibilityLabel="发送消息"
           accessibilityHint={running ? queueOnly ? '排到当前任务之后执行' : mode === 'steer' ? '将这条消息插话到当前轮' : '将这条消息排到下一轮' : undefined}
           accessibilityState={{ disabled: !canSend, busy: sending }}
         >
-          {sending ? <ActivityIndicator color={tv.colors.textSecondary} size="small" /> : <Text style={[styles.sendIcon, !canSend ? styles.sendIconDisabled : null]}>↑</Text>}
+          {sending ? <ActivityIndicator color={tv.colors.textSecondary} size="small" /> : <Text style={[styles.sendIcon, brandSend ? styles.sendBrandIcon : null, !canSend ? styles.sendIconDisabled : null]}>↑</Text>}
         </Pressable>
       </View>
     </View>
@@ -202,6 +208,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingBottom: tv.space.xs,
     },
     surfaceFocused: { borderColor: C.accentDim },
+    surfaceBrand: { backgroundColor: C.surfaceElevated },
     surfaceCompact: {paddingTop: tv.space.xs},
     inputCompact: {marginHorizontal: 52, paddingHorizontal: tv.space.xs},
     toolbarCompact: {position: 'absolute', left: 0, right: 0, bottom: tv.space.xs, paddingTop: 0},
@@ -252,8 +259,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     stopDot: { width: 8, height: 8, borderRadius: 2, backgroundColor: C.danger, marginRight: tv.space.xs },
     stopText: { color: C.danger, fontSize: tv.type.sm },
     send: { width: 44, height: 44, borderRadius: tv.radius.pill, backgroundColor: C.accent, justifyContent: 'center', alignItems: 'center' },
+    sendBrand: { backgroundColor: C.brand },
     sendDisabled: { backgroundColor: C.bgOverlay },
     sendIcon: { color: C.onAccent, fontSize: 22, fontWeight: tv.weight.semibold, marginTop: -2 },
+    sendBrandIcon: { color: C.onBrand },
     sendIconDisabled: { color: C.textTertiary },
   });
 }

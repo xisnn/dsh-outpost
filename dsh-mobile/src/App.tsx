@@ -77,6 +77,8 @@ import { AgentDemoScreen } from './screens/AgentDemoScreen';
 import { AgentSettingsScreen } from './screens/AgentSettingsScreen';
 import { AgentMemoryScreen } from './screens/AgentMemoryScreen';
 import { AgentHistoryScreen } from './screens/AgentHistoryScreen';
+import { AgentNodesScreen } from './screens/AgentNodesScreen';
+import { AgentWorkspaceScreen } from './screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from './screens/BackgroundDisplayScreen';
 
 // 旧版本明文凭据键（@dsh/cookie / @dsh/lastCookie / @dsh/gatewayToken /
@@ -1637,6 +1639,18 @@ function renderScreen(screen: Screen, active: boolean) {
       return <AgentMemoryScreen active={active} />;
     case 'AgentHistory':
       return <AgentHistoryScreen active={active} />;
+    case 'AgentNodes':
+      return <AgentNodesScreen active={active} />;
+    case 'AgentWorkspace':
+      return (
+        <AgentWorkspaceScreen
+          active={active}
+          initialTab={
+            (screen.params?.initialTab as 'files' | 'skills' | 'reminders' | 'tools' | undefined) ??
+            'files'
+          }
+        />
+      );
     case 'BackgroundDisplay':
       return <BackgroundDisplayScreen />;
     case 'Subagent':

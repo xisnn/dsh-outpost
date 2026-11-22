@@ -1,8 +1,8 @@
 /**
- * Rurea C3 本机任务执行历史与核对页（独立外壳页面，不耦合 dsh App 上下文）：
+ * Rurea C3 本机任务执行历史与核对页（独立外壳页面）：
  * - 展示持久化 FileRunStore 历史任务、阶段状态、步数与创建/更新时间；
  * - 突出展示未核对崩溃/未知副作用（requiresReconciliation）并提供「确认已核对」持久化动作；
- * - 可折叠查看持久化的精简工具执行时间线。
+ * - 可折叠查看持久化的中文工具执行时间线。
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -19,6 +19,7 @@ import {
   formatCrashRecoveryReason,
   formatTimelineEvent,
 } from '../core/agentRecovery';
+import { describeAgentTool } from '../core/agentUi';
 import {
   filterHistoryItems,
   formatHistoryPhase,
@@ -81,13 +82,14 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header
         title="任务历史"
-        subtitle="本机 Agent"
+        subtitle="Rurea"
         right={
           <Pressable
             onPress={() => void load()}
             accessibilityRole="button"
             accessibilityLabel="刷新任务历史"
             hitSlop={8}
+            style={styles.refreshBtn}
           >
             <Text style={styles.headerAction}>刷新</Text>
           </Pressable>
@@ -148,6 +150,7 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
           const startedText = formatShortTime(item.createdAt ?? item.updatedAt);
           const updatedText = formatShortTime(item.updatedAt);
           const reconciledText = formatShortTime(item.reconciledAt);
+          const lastToolMeta = item.lastToolName ? describeAgentTool(item.lastToolName) : null;
           const reasonCopy =
             item.phase === 'interrupted' || item.requiresReconciliation
               ? formatCrashRecoveryReason({
@@ -201,7 +204,7 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
                 {startedText ? `开始 ${startedText}` : `Run ${item.runId.slice(0, 8)}`}
                 {updatedText && updatedText !== startedText ? ` · 更新 ${updatedText}` : ''}
                 {typeof item.step === 'number' && item.step > 0 ? ` · ${item.step} 步` : ''}
-                {item.lastToolName ? ` · 最后工具 ${item.lastToolName}` : ''}
+                {lastToolMeta ? ` · ${lastToolMeta.title}` : ''}
               </Text>
 
               {reasonCopy ? <Text style={styles.reasonText}>{reasonCopy}</Text> : null}
@@ -250,19 +253,20 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
                     style={styles.eventsToggle}
                   >
                     <Text style={styles.eventsToggleText}>
-                      {expanded ? `收起执行记录（${events.length}）` : `查看执行记录（${events.length}）`}
+                      {expanded ? `收起执行记录（${events.length}） ⌃` : `查看执行记录（${events.length}） ⌄`}
                     </Text>
                   </Pressable>
                   {expanded ? (
                     <View style={styles.eventsList}>
                       {events.map((evt) => {
                         const formatted = formatTimelineEvent(evt);
+                        const meta = describeAgentTool(evt.toolName);
                         return (
                           <Text
                             key={`${item.runId}-${evt.seq}-${evt.type}`}
                             style={styles.eventLine}
                           >
-                            • {formatted.label}
+                            {meta.icon} {meta.title} · {formatted.label}
                           </Text>
                         );
                       })}
@@ -283,7 +287,13 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
-    headerAction: { color: C.accent, fontSize: tv.type.sm, fontWeight: '600' },
+    refreshBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+    },
+    headerAction: { color: C.text, fontSize: tv.type.xs, fontWeight: '600' },
     filterRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -295,19 +305,17 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: tv.radius.pill,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-      backgroundColor: C.bgRaised,
+      backgroundColor: C.fillControl,
     },
-    chipSelected: { borderColor: C.accent, backgroundColor: C.accentWash },
+    chipSelected: { backgroundColor: C.brandWash },
     chipText: { color: C.textSecondary, fontSize: tv.type.xs },
-    chipTextSelected: { color: C.accent, fontWeight: '600' },
+    chipTextSelected: { color: C.brand, fontWeight: '600' },
     card: {
       marginHorizontal: tv.layout.screenPadding,
       marginTop: tv.space.md,
-      padding: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
+      padding: tv.space.lg,
+      borderRadius: tv.radius.lg,
+      backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
@@ -325,24 +333,28 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: tv.radius.xs,
-      borderWidth: StyleSheet.hairlineWidth,
     },
-    tagSuccess: { borderColor: C.success, backgroundColor: C.successWash },
-    tagDanger: { borderColor: C.danger, backgroundColor: C.dangerWash },
-    tagWarning: { borderColor: C.warning, backgroundColor: C.warningWash },
-    tagNeutral: { borderColor: C.border, backgroundColor: C.bg },
+    tagSuccess: { backgroundColor: C.successWash },
+    tagDanger: { backgroundColor: C.dangerWash },
+    tagWarning: { backgroundColor: C.warningWash },
+    tagNeutral: { backgroundColor: C.fillControl },
     phaseText: { color: C.textSecondary, fontSize: tv.type.micro, fontWeight: '600' },
     textSuccess: { color: C.success },
     textDanger: { color: C.danger },
     textWarning: { color: C.warning },
-    metaText: { color: C.textTertiary, fontSize: tv.type.micro, marginTop: 6 },
+    metaText: {
+      color: C.textTertiary,
+      fontSize: tv.type.micro,
+      marginTop: 6,
+      fontVariant: ['tabular-nums'],
+    },
     reasonText: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: 6 },
     resultText: {
       color: C.textSecondary,
       fontSize: tv.type.xs,
       lineHeight: tv.type.xs * 1.5,
-      marginTop: 6,
-      padding: tv.space.sm,
+      marginTop: 8,
+      padding: tv.space.sm + 2,
       borderRadius: tv.radius.sm,
       backgroundColor: C.bg,
     },
@@ -350,28 +362,31 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     errorText: { color: C.danger, fontSize: tv.type.xs },
     reconcileBox: {
       marginTop: tv.space.sm,
-      padding: tv.space.sm,
+      padding: tv.space.sm + 2,
       borderRadius: tv.radius.sm,
       backgroundColor: C.warningWash,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.warning,
     },
     reconcileTitle: { color: C.warning, fontSize: tv.type.xs, fontWeight: '600', marginBottom: 4 },
     ackBtn: {
       alignSelf: 'flex-start',
       marginTop: tv.space.sm,
-      paddingHorizontal: 12,
-      paddingVertical: 7,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
       borderRadius: tv.radius.sm,
-      backgroundColor: C.accent,
+      backgroundColor: C.brand,
     },
-    ackText: { color: C.onAccent, fontSize: tv.type.xs, fontWeight: '600' },
-    reconciledBadge: { color: C.success, fontSize: tv.type.micro, marginTop: 6 },
+    ackText: { color: C.onBrand, fontSize: tv.type.xs, fontWeight: '600' },
+    reconciledBadge: {
+      color: C.success,
+      fontSize: tv.type.micro,
+      marginTop: 6,
+      fontVariant: ['tabular-nums'],
+    },
     eventsWrap: { marginTop: tv.space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingTop: 6 },
     eventsToggle: { alignSelf: 'flex-start', paddingVertical: 4 },
-    eventsToggleText: { color: C.accent, fontSize: tv.type.xs, fontWeight: '600' },
-    eventsList: { marginTop: 4, gap: 3 },
-    eventLine: { color: C.textSecondary, fontSize: tv.type.micro, lineHeight: tv.type.micro * 1.45 },
+    eventsToggleText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '600' },
+    eventsList: { marginTop: 4, gap: 4 },
+    eventLine: { color: C.textSecondary, fontSize: tv.type.micro + 0.5, lineHeight: (tv.type.micro + 0.5) * 1.45 },
     muted: { opacity: 0.55 },
   });
 }
