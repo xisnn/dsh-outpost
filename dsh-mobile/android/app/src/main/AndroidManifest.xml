@@ -51,6 +51,9 @@
         android:exported="false"
         android:stopWithTask="false"
         android:foregroundServiceType="dataSync" />
+      <receiver
+        android:name="com.dshpocket.agent.AgentReminderReceiver"
+        android:exported="false" />
       <service
         android:name="com.dshpocket.agent.OutpostAccessibilityService"
         android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

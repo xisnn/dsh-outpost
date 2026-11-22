@@ -17,6 +17,11 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.background.BackgroundModeStore
+import com.dshpocket.agent.core.AgentMessage
+import com.dshpocket.agent.core.CloudModelClient
+import com.dshpocket.agent.core.ModelReply
+import com.dshpocket.agent.core.ModelRequest
+import com.dshpocket.agent.core.modelBaseUrlAllowed
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -48,6 +53,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     /** Daemon, so a pending background-display wait can never hold the process open. */
     private val startExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "dsh-agent-start").apply { isDaemon = true }
+    }
+
+    /** Daemon executor for non-blocking model connectivity probes. */
+    private val probeExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "dsh-agent-probe").apply { isDaemon = true }
     }
 
     @ReactMethod
@@ -323,6 +333,209 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun listMcpNodes(promise: Promise) {
+        if (!supported()) { promise.resolve("[]"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).listMcpNodes().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun saveMcpNode(
+        id: String?,
+        name: String,
+        url: String,
+        authToken: String?,
+        clearToken: Boolean,
+        enabled: Boolean,
+        allowLanHttp: Boolean,
+        allowAutonomousRead: Boolean,
+        promise: Promise,
+    ) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(
+                AgentRuntime.get(react).saveMcpNode(
+                    id = id,
+                    name = name,
+                    url = url,
+                    authToken = authToken,
+                    clearToken = clearToken,
+                    enabled = enabled,
+                    allowLanHttp = allowLanHttp,
+                    allowAutonomousRead = allowAutonomousRead,
+                ).toString(),
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setMcpNodeEnabled(id: String, enabled: Boolean, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).setMcpNodeEnabled(id, enabled).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun deleteMcpNode(id: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).deleteMcpNode(id))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun testMcpNode(id: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        probeExecutor.execute {
+            try {
+                promise.resolve(AgentRuntime.get(react).testMcpNode(id).toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun listWorkspaceFiles(relativePath: String?, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).listWorkspaceFiles(relativePath).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun readWorkspaceFile(relativePath: String, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).readWorkspaceFile(relativePath).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun writeWorkspaceFile(relativePath: String, content: String, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).writeWorkspaceFile(relativePath, content).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun deleteWorkspaceFile(relativePath: String, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).deleteWorkspaceFile(relativePath))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun listSkills(promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).listSkills().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun saveSkill(
+        id: String?,
+        slug: String,
+        title: String,
+        description: String,
+        prompt: String,
+        category: String,
+        toolHintsJson: String?,
+        enabled: Boolean,
+        promise: Promise,
+    ) {
+        try {
+            val hints = mutableListOf<String>()
+            if (!toolHintsJson.isNullOrBlank()) {
+                val arr = org.json.JSONArray(toolHintsJson)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i).trim()
+                    if (item.isNotEmpty()) hints += item
+                }
+            }
+            promise.resolve(
+                AgentRuntime.get(react).saveSkill(
+                    id = id,
+                    slug = slug,
+                    title = title,
+                    description = description,
+                    prompt = prompt,
+                    category = category,
+                    toolHints = hints,
+                    enabled = enabled,
+                ).toString(),
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun deleteSkill(id: String, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).deleteSkill(id))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun listReminders(promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).listReminders().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun scheduleReminder(title: String, body: String, delaySeconds: Double, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).scheduleReminder(title, body, delaySeconds.toLong()).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun cancelReminder(id: String, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).cancelReminder(id))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun runLocalToolDirect(toolName: String, argsJson: String?, promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(AgentRuntime.get(react).runLocalToolDirect(toolName, argsJson).toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
     fun dismissRecovery(promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {
@@ -549,6 +762,113 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         }
     }
 
+    /**
+     * Read-only connectivity probe against the configured endpoint. Runs on a
+     * daemon executor without touching foreground service state, history, memory,
+     * or exposing any saved Keystore credential back to JS.
+     */
+    @ReactMethod
+    fun testModelConnection(
+        protocol: String,
+        baseUrl: String,
+        model: String,
+        apiKey: String?,
+        promise: Promise,
+    ) {
+        if (!supported()) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("latencyMs", 0)
+                    .put("errorCode", "AGENT_UNSUPPORTED")
+                    .put("message", "当前系统版本不支持本机 Agent")
+                    .toString(),
+            )
+            return
+        }
+        val cleanUrl = baseUrl.trim()
+        val cleanModel = model.trim()
+        if (cleanUrl.isEmpty() || !modelBaseUrlAllowed(cleanUrl)) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("latencyMs", 0)
+                    .put("errorCode", "insecure-base-url")
+                    .put("message", "Base URL 必须使用 HTTPS（仅 localhost / 127.0.0.1 可用 HTTP）")
+                    .toString(),
+            )
+            return
+        }
+        if (cleanModel.isEmpty()) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("latencyMs", 0)
+                    .put("errorCode", "missing-model")
+                    .put("message", "请先填写模型名称")
+                    .toString(),
+            )
+            return
+        }
+        val config = try {
+            AgentSettingsStore(react).resolveProbeConfig(protocol, cleanUrl, cleanModel, apiKey)
+        } catch (error: Exception) {
+            fail(promise, error)
+            return
+        }
+        if (config == null) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("latencyMs", 0)
+                    .put("errorCode", "missing-key")
+                    .put("message", "请填写 API Key；更改服务商地址后需重新输入")
+                    .toString(),
+            )
+            return
+        }
+        probeExecutor.execute {
+            val startedAt = System.currentTimeMillis()
+            try {
+                val reply = CloudModelClient(config).complete(
+                    ModelRequest(
+                        messages = listOf(AgentMessage.User("Reply with OK.")),
+                        tools = emptyList(),
+                    ),
+                )
+                val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                val payload = when (reply) {
+                    is ModelReply.Text -> JSONObject()
+                        .put("ok", true)
+                        .put("latencyMs", latencyMs)
+                        .put("replyPreview", reply.text.trim().take(80))
+
+                    is ModelReply.Calls -> JSONObject()
+                        .put("ok", true)
+                        .put("latencyMs", latencyMs)
+                        .put("replyPreview", reply.text?.trim()?.take(80).orEmpty())
+
+                    is ModelReply.Failure -> JSONObject()
+                        .put("ok", false)
+                        .put("latencyMs", latencyMs)
+                        .put("errorCode", reply.code)
+                        .put("message", reply.message)
+                }
+                promise.resolve(payload.toString())
+            } catch (error: Exception) {
+                val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                promise.resolve(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("latencyMs", latencyMs)
+                        .put("errorCode", "model-transport")
+                        .put("message", error.message?.take(300) ?: error.javaClass.simpleName)
+                        .toString(),
+                )
+            }
+        }
+    }
+
     @ReactMethod
     fun addListener(eventName: String) {
         if (eventName != STREAM_EVENT_NAME || !supported()) return
@@ -569,6 +889,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         // Interrupts an in-flight startAndWait, which treats interruption as "stop
         // waiting" and returns rather than blocking on a module being torn down.
         runCatching { startExecutor.shutdownNow() }
+        runCatching { probeExecutor.shutdownNow() }
         runCatching { BackgroundDisplayController.close(react) }
         super.invalidate()
     }

@@ -27,13 +27,33 @@ import { AgentDemoScreen } from '../screens/AgentDemoScreen';
 import { AgentSettingsScreen } from '../screens/AgentSettingsScreen';
 import { AgentMemoryScreen } from '../screens/AgentMemoryScreen';
 import { AgentHistoryScreen } from '../screens/AgentHistoryScreen';
+import { AgentNodesScreen } from '../screens/AgentNodesScreen';
+import { AgentWorkspaceScreen, type WorkspaceTab } from '../screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from '../screens/BackgroundDisplayScreen';
 import DshApp from '../App';
 
-const THEME_KEY = '***';
+const THEME_KEY = 'rurea_theme_v1';
 
 function readThemeMode(raw: string | null): ThemeMode {
-  return raw && raw in themeLabels ? (raw as ThemeMode) : 'light';
+  return raw && raw in themeLabels ? (raw as ThemeMode) : 'warm';
+}
+
+function ThemeHydrator() {
+  const { setMode } = useTheme();
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(THEME_KEY)
+      .then((v) => {
+        if (!cancelled && v && v in themeLabels) {
+          setMode(readThemeMode(v));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setMode]);
+  return null;
 }
 
 function renderScreen(screen: Screen, active: boolean) {
@@ -45,6 +65,15 @@ function renderScreen(screen: Screen, active: boolean) {
       return <AgentMemoryScreen active={active} />;
     case 'AgentHistory':
       return <AgentHistoryScreen active={active} />;
+    case 'AgentNodes':
+      return <AgentNodesScreen active={active} />;
+    case 'AgentWorkspace':
+      return (
+        <AgentWorkspaceScreen
+          active={active}
+          initialTab={(screen.params?.initialTab as WorkspaceTab | undefined) ?? 'files'}
+        />
+      );
     case 'BackgroundDisplay':
       return <BackgroundDisplayScreen />;
     case 'AgentDemo':
@@ -68,21 +97,16 @@ function ThemedStatusBar() {
 }
 
 export default function RureaApp() {
-  const [initialMode, setInitialMode] = useState<ThemeMode>('light');
-  useEffect(() => {
-    AsyncStorage.getItem(THEME_KEY)
-      .then((v) => setInitialMode(readThemeMode(v)))
-      .catch(() => {});
-  }, []);
   const onThemeChange = useCallback((m: ThemeMode) => {
     void AsyncStorage.setItem(THEME_KEY, m);
   }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <ThemeProvider initial={initialMode} onChange={onThemeChange}>
+        <ThemeProvider initial="warm" onChange={onThemeChange}>
           <MotionProvider>
             <BottomSheetModalProvider>
+              <ThemeHydrator />
               <ThemedStatusBar />
               <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} />
             </BottomSheetModalProvider>

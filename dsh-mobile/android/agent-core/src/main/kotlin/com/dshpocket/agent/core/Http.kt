@@ -15,7 +15,11 @@ data class HttpResponse(
     val status: Int,
     val body: String,
     val contentType: String? = null,
-)
+    val headers: Map<String, String> = emptyMap(),
+) {
+    fun header(name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+}
 
 /** Small seam for adapter tests; production uses [UrlConnectionTransport]. */
 interface HttpTransport {
@@ -69,7 +73,8 @@ class UrlConnectionTransport : HttpTransport {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            return HttpResponse(status, body, connection.contentType)
+            val headers = collectResponseHeaders(connection)
+            return HttpResponse(status, body, connection.contentType, headers)
         } finally {
             active = null
             connection.disconnect()
@@ -95,9 +100,10 @@ class UrlConnectionTransport : HttpTransport {
             connection.setFixedLengthStreamingMode(bytes.size)
             connection.outputStream.use { it.write(bytes) }
             val status = connection.responseCode
+            val headers = collectResponseHeaders(connection)
             if (status !in 200..299) {
                 val body = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                return HttpResponse(status, body, connection.contentType)
+                return HttpResponse(status, body, connection.contentType, headers)
             }
             val raw = StringBuilder()
             val accumulator = SseAccumulator(onEvent)
@@ -109,12 +115,22 @@ class UrlConnectionTransport : HttpTransport {
                 }
             }
             accumulator.finish()
-            return HttpResponse(status, raw.toString(), connection.contentType)
+            return HttpResponse(status, raw.toString(), connection.contentType, headers)
         } finally {
             active = null
             connection.disconnect()
         }
     }
+}
+
+private fun collectResponseHeaders(connection: HttpURLConnection): Map<String, String> {
+    val result = linkedMapOf<String, String>()
+    for ((name, values) in connection.headerFields) {
+        if (name == null || values.isNullOrEmpty()) continue
+        val value = values.firstOrNull { !it.isNullOrBlank() }?.trim() ?: continue
+        result[name.lowercase()] = value
+    }
+    return result
 }
 
 private class SseAccumulator(private val onEvent: (SseEvent) -> Unit) {

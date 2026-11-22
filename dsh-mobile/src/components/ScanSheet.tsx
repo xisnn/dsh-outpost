@@ -23,11 +23,15 @@ export function ScanSheet({
   visible,
   onClose,
   onScanned,
+  title = '扫描二维码',
+  subtitle = '配对 DSH · 扫一次 30 天免登录',
 }: {
   visible: boolean;
   onClose: () => void;
   /** 拿到二维码文本（调用方负责解析/连接） */
   onScanned: (text: string) => void;
+  title?: string;
+  subtitle?: string;
 }) {
   const tv = useTheme();
   const insets = useSafeAreaInsets();
@@ -153,8 +157,8 @@ export function ScanSheet({
 
         {/* 顶部标题 */}
         <View style={[styles.top, { paddingTop: insets.top + 14 }]}>
-          <Text style={styles.title}>扫描二维码</Text>
-          <Text style={styles.subtitle}>配对 DSH · 扫一次 30 天免登录</Text>
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.subtitle}>{subtitle}</Text>
         </View>
 
         {state !== 'ready' ? (

@@ -17,6 +17,7 @@ import com.dshpocket.agent.core.ApprovalTtl
 import com.dshpocket.agent.core.CloudModelClient
 import com.dshpocket.agent.core.FileRunStore
 import com.dshpocket.agent.core.InterruptPolicy
+import com.dshpocket.agent.core.McpToolAdapter
 import com.dshpocket.agent.core.ModelClient
 import com.dshpocket.agent.core.ModelConfig
 import com.dshpocket.agent.core.ModelReply
@@ -30,6 +31,7 @@ import com.dshpocket.agent.core.RunRecovery
 import com.dshpocket.agent.core.RunSnapshot
 import com.dshpocket.agent.core.RunSpec
 import com.dshpocket.agent.core.StorageMigrator
+import com.dshpocket.agent.core.StreamableHttpMcpClient
 import com.dshpocket.agent.core.StreamingModelClient
 import com.dshpocket.agent.core.ToolCall
 import com.dshpocket.agent.core.ToolOutput
@@ -46,9 +48,11 @@ import com.dshpocket.agent.background.BackgroundModeStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.ArrayDeque
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -69,6 +73,11 @@ class AgentRuntime private constructor(context: Context) {
             }
 
         private const val MAX_QUEUED_TASKS = 8
+
+        private const val LOCAL_TOOLS_PROMPT_ADDENDUM =
+            "\n\nStandalone mobile tools available even without a paired PC or accessibility focus:\n" +
+                "- Read-only: phone_device_info (time/battery/network/reminders), phone_clipboard_read, memory_search.\n" +
+                "- Approval-gated: phone_clipboard_write, phone_open_url (safe web/mailto/geo links; payment schemes denied), phone_share, phone_remind (local notification reminder 5s..7d), memory_save."
     }
 
     private val app = context.applicationContext
@@ -79,6 +88,10 @@ class AgentRuntime private constructor(context: Context) {
     private val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath())
     private val memory = AgentMemoryStore(app)
     private val thread = AgentThreadStore(app)
+    private val mcpStore = AgentMcpStore(app)
+    private val skills = AgentSkillStore(app)
+    private val reminders = AgentReminderStore(app)
+    private val localUtilityTools = LocalUtilityTools(app, memory, reminders)
     private val queue = ArrayDeque<QueuedTask>()
     private var recovery: RunSnapshot? = if (migrationReport.status == StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) {
         null
@@ -103,6 +116,8 @@ class AgentRuntime private constructor(context: Context) {
     @Volatile private var approvalIssuedAt: Long? = null
     @Volatile private var runStartedAt: Long? = null
     @Volatile private var activeModel: ModelClient? = null
+    @Volatile private var activeMcpClients: List<StreamableHttpMcpClient> = emptyList()
+    @Volatile private var activeRedactionTokens: List<String> = emptyList()
     @Volatile private var networkInFlight = false
     @Volatile private var toolLoopRunning = false
     @Volatile private var streamListener: ((StreamUpdate) -> Unit)? = null
@@ -316,6 +331,7 @@ class AgentRuntime private constructor(context: Context) {
                 maxSteps = 12,
                 recordThread = true,
                 backgroundExpected = backgroundExpected,
+                includeRemoteMcp = true,
             )
         }
         return snapshot()
@@ -366,6 +382,7 @@ class AgentRuntime private constructor(context: Context) {
         maxSteps: Int,
         recordThread: Boolean = false,
         backgroundExpected: Boolean = expectedBackground(),
+        includeRemoteMcp: Boolean = false,
     ) {
         val trackedModel = TrackedModelClient(model)
         runStartedAt = System.currentTimeMillis()
@@ -380,11 +397,12 @@ class AgentRuntime private constructor(context: Context) {
         var recordedStopReason = "stopped-by-user"
         var backgroundBound = false
         try {
-            val toolList = mutableListOf(
+            val toolList = mutableListOf<AgentTool>(
                 WorkspaceReadTool(workspace),
                 WorkspaceWriteTool(workspace),
                 WorkspaceListTool(workspace),
             )
+            toolList += localUtilityTools.all()
             if (Build.VERSION.SDK_INT >= 31 && PhoneBridge.isConnected()) {
                 toolList += PhoneTools(app) { reason -> awaitHandoff(reason) }.all()
                 // Keep the enqueue-time expectation. If the display is gone,
@@ -394,7 +412,50 @@ class AgentRuntime private constructor(context: Context) {
                 PhoneBridge.beginRun(backgroundExpected)
                 backgroundBound = true
             }
+            val remoteClients = mutableListOf<StreamableHttpMcpClient>()
+            val remoteTokens = mutableListOf<String>()
+            val remotePromptLines = mutableListOf<String>()
+            val seenNames = toolList.mapTo(HashSet()) { it.spec.name }
+            var mountedRemoteCount = 0
+            if (includeRemoteMcp) {
+                val bindings = mcpStore.activeNodeBindings()
+                for (binding in bindings) {
+                    if (mountedRemoteCount >= AgentMcpStore.MAX_ACTIVE_REMOTE_TOOLS) break
+                    val client = StreamableHttpMcpClient(binding.config)
+                    val nodeToolNames = mutableListOf<String>()
+                    for (remoteTool in binding.tools) {
+                        if (mountedRemoteCount >= AgentMcpStore.MAX_ACTIVE_REMOTE_TOOLS) break
+                        val adapter = McpToolAdapter(
+                            nodeId = binding.config.id,
+                            nodeName = binding.config.name,
+                            remoteTool = remoteTool,
+                            client = client,
+                            allowAutonomousRead = binding.config.allowAutonomousRead,
+                        )
+                        if (seenNames.add(adapter.spec.name)) {
+                            toolList += adapter
+                            nodeToolNames += adapter.spec.name
+                            mountedRemoteCount += 1
+                        }
+                    }
+                    if (nodeToolNames.isNotEmpty()) {
+                        remoteClients += client
+                        binding.config.authToken?.trim()?.takeIf { it.isNotEmpty() }?.let { remoteTokens += it }
+                        remotePromptLines += "- Node \"${binding.config.name}\": ${nodeToolNames.joinToString(", ")}"
+                    }
+                }
+            }
+            activeMcpClients = remoteClients
+            activeRedactionTokens = remoteTokens
+            val mcpPromptBlock = if (remotePromptLines.isEmpty()) {
+                ""
+            } else {
+                "\n\nConnected remote MCP computer/agent nodes (use these prefixed tools when computer workspace or coding tools are needed; every call goes through user approval unless marked read-only and explicitly permitted):\n" +
+                    remotePromptLines.joinToString("\n")
+            }
             val gate = ApprovalGate { request -> awaitApproval(request) }
+            val toolStartTimes = ConcurrentHashMap<String, Long>()
+            val toolArgsPreviews = ConcurrentHashMap<String, String>()
             val observer = object : RunObserver {
                 override fun onStepStarted(step: Int) {
                     val update: StreamUpdate?
@@ -428,12 +489,39 @@ class AgentRuntime private constructor(context: Context) {
 
                 override fun onToolStarted(call: com.dshpocket.agent.core.ToolCall) {
                     toolLoopRunning = true
-                    appendEvent(id, "tool_started", call.name, null, call.id)
+                    toolStartTimes[call.id] = System.currentTimeMillis()
+                    val argsPreview = if (call.arguments.isNotEmpty()) {
+                        runCatching { JSONObject(call.arguments).toString().take(600) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (argsPreview != null) toolArgsPreviews[call.id] = argsPreview
+                    appendEvent(
+                        targetRunId = id,
+                        type = "tool_started",
+                        toolName = call.name,
+                        status = null,
+                        detail = call.id,
+                        argsPreview = argsPreview,
+                    )
                 }
 
                 override fun onToolFinished(call: com.dshpocket.agent.core.ToolCall, result: ToolResult) {
                     toolLoopRunning = false
-                    appendEvent(id, "tool_finished", call.name, result.status.name, result.content.take(120))
+                    val durationMs = toolStartTimes.remove(call.id)?.let {
+                        (System.currentTimeMillis() - it).coerceAtLeast(0L)
+                    }
+                    val argsPreview = toolArgsPreviews.remove(call.id)
+                    appendEvent(
+                        targetRunId = id,
+                        type = "tool_finished",
+                        toolName = call.name,
+                        status = result.status.name,
+                        detail = result.content.take(120),
+                        argsPreview = argsPreview,
+                        fullDetail = result.content.take(2400),
+                        durationMs = durationMs,
+                    )
                 }
             }
             val runResult = AgentLoop(
@@ -500,7 +588,10 @@ class AgentRuntime private constructor(context: Context) {
                     },
                 ),
                 runs,
-                systemPrompt = AgentLoop.DEFAULT_SYSTEM_PROMPT + memory.promptBlock(),
+                systemPrompt = AgentLoop.DEFAULT_SYSTEM_PROMPT +
+                    LOCAL_TOOLS_PROMPT_ADDENDUM +
+                    memory.promptBlock() +
+                    mcpPromptBlock,
                 control = object : RunControl {
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
                     override fun isStopped(): Boolean = this@AgentRuntime.isRunStopped()
@@ -548,6 +639,8 @@ class AgentRuntime private constructor(context: Context) {
         } finally {
             networkInFlight = false
             toolLoopRunning = false
+            activeMcpClients = emptyList()
+            activeRedactionTokens = emptyList()
             if (backgroundBound) PhoneBridge.endRun()
             if (recordThread) {
                 val answer = result?.finalText
@@ -608,6 +701,7 @@ class AgentRuntime private constructor(context: Context) {
                         maxSteps = 12,
                         recordThread = true,
                         backgroundExpected = useBackground,
+                        includeRemoteMcp = true,
                     )
                 }
             } else {
@@ -671,7 +765,27 @@ class AgentRuntime private constructor(context: Context) {
         return snapshot()
     }
 
-    private fun appendEvent(targetRunId: String?, type: String, toolName: String?, status: String?, detail: String) {
+    private fun redactRunText(raw: String): String {
+        var safe = raw
+        for (token in activeRedactionTokens) {
+            if (token.isNotEmpty()) safe = safe.replace(token, "[redacted]")
+        }
+        return safe
+    }
+
+    private fun appendEvent(
+        targetRunId: String?,
+        type: String,
+        toolName: String?,
+        status: String?,
+        detail: String,
+        argsPreview: String? = null,
+        fullDetail: String? = null,
+        durationMs: Long? = null,
+    ) {
+        val safeDetail = redactRunText(detail)
+        val safeArgs = argsPreview?.let { redactRunText(it) }
+        val safeFull = fullDetail?.let { redactRunText(it) }
         val record: RunEventRecord
         lock.lock()
         try {
@@ -684,7 +798,7 @@ class AgentRuntime private constructor(context: Context) {
                 type = type,
                 toolName = toolName,
                 status = status,
-                detail = detail,
+                detail = safeDetail,
                 at = now,
             )
             liveEvents += JSONObject()
@@ -692,8 +806,13 @@ class AgentRuntime private constructor(context: Context) {
                 .put("type", type)
                 .put("toolName", toolName ?: JSONObject.NULL)
                 .put("status", status ?: JSONObject.NULL)
-                .put("detail", detail)
+                .put("detail", safeDetail)
                 .put("at", now)
+                .apply {
+                    if (safeArgs != null) put("argsPreview", safeArgs)
+                    if (safeFull != null) put("fullDetail", safeFull)
+                    if (durationMs != null) put("durationMs", durationMs)
+                }
             while (liveEvents.size > 40) liveEvents.removeAt(0)
         } finally {
             lock.unlock()
@@ -802,6 +921,184 @@ class AgentRuntime private constructor(context: Context) {
     fun deleteMemory(id: String): Boolean {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
         return memory.delete(id)
+    }
+
+    fun listMcpNodes(): JSONArray = mcpStore.listJson()
+
+    fun saveMcpNode(
+        id: String?,
+        name: String,
+        url: String,
+        authToken: String?,
+        clearToken: Boolean,
+        enabled: Boolean,
+        allowLanHttp: Boolean,
+        allowAutonomousRead: Boolean,
+    ): JSONObject {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        return mcpStore.saveNode(
+            id = id,
+            name = name,
+            url = url,
+            authToken = authToken,
+            clearToken = clearToken,
+            enabled = enabled,
+            allowLanHttp = allowLanHttp,
+            allowAutonomousRead = allowAutonomousRead,
+        )
+    }
+
+    fun setMcpNodeEnabled(id: String, enabled: Boolean): JSONObject {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        return mcpStore.setEnabled(id, enabled)
+    }
+
+    fun deleteMcpNode(id: String): Boolean {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        return mcpStore.deleteNode(id)
+    }
+
+    fun testMcpNode(id: String): JSONObject {
+        val config = mcpStore.resolveNodeConfig(id)
+            ?: throw IllegalArgumentException("MCP_NODE_NOT_FOUND")
+        val discovery = StreamableHttpMcpClient(config).discover()
+        val updatedNode = mcpStore.recordDiscovery(
+            id = id,
+            result = discovery,
+            persist = !isStorageDowngradeBlocked(),
+        )
+        return JSONObject()
+            .put("ok", discovery.ok)
+            .put("node", updatedNode)
+            .put(
+                "discovery",
+                JSONObject()
+                    .put("ok", discovery.ok)
+                    .put("serverName", discovery.serverName ?: JSONObject.NULL)
+                    .put("serverVersion", discovery.serverVersion ?: JSONObject.NULL)
+                    .put("protocolVersion", discovery.protocolVersion ?: JSONObject.NULL)
+                    .put("latencyMs", discovery.latencyMs)
+                    .put("toolCount", discovery.tools.size)
+                    .put("errorCode", discovery.errorCode ?: JSONObject.NULL)
+                    .put("message", discovery.message ?: JSONObject.NULL),
+            )
+    }
+
+    fun listWorkspaceFiles(relativePath: String? = null): JSONArray {
+        val cleanRel = relativePath?.trim()?.takeIf { it.isNotEmpty() } ?: "."
+        val dir = workspace.resolve(cleanRel)
+        require(Files.isDirectory(dir)) { "not a directory: $cleanRel" }
+        val entries = Files.list(dir).use { stream ->
+            stream.collect(java.util.stream.Collectors.toList())
+        }.filter { entry ->
+            val name = entry.fileName.toString()
+            !name.startsWith(".agent-") && !name.endsWith(".tmp")
+        }.sortedWith(
+            compareByDescending<java.nio.file.Path> { Files.isDirectory(it) }
+                .thenBy { it.fileName.toString().lowercase() },
+        )
+        return JSONArray().apply {
+            for (entry in entries) {
+                val isDir = Files.isDirectory(entry)
+                val rel = workspace.root.relativize(entry).toString().replace('\\', '/')
+                val size = if (isDir) 0L else runCatching { Files.size(entry) }.getOrDefault(0L)
+                val updatedAt = runCatching { Files.getLastModifiedTime(entry).toMillis() }.getOrDefault(0L)
+                put(
+                    JSONObject()
+                        .put("name", entry.fileName.toString())
+                        .put("path", rel)
+                        .put("isDirectory", isDir)
+                        .put("size", size)
+                        .put("updatedAt", updatedAt),
+                )
+            }
+        }
+    }
+
+    fun readWorkspaceFile(relativePath: String): JSONObject {
+        val target = workspace.resolve(relativePath)
+        require(Files.isRegularFile(target)) { "file not found: $relativePath" }
+        val size = Files.size(target)
+        require(size <= 256 * 1024) { "file exceeds 256 KB preview limit" }
+        val rel = workspace.root.relativize(target).toString().replace('\\', '/')
+        val updatedAt = runCatching { Files.getLastModifiedTime(target).toMillis() }.getOrDefault(0L)
+        return JSONObject()
+            .put("path", rel)
+            .put("content", String(Files.readAllBytes(target), StandardCharsets.UTF_8))
+            .put("size", size)
+            .put("updatedAt", updatedAt)
+    }
+
+    fun writeWorkspaceFile(relativePath: String, content: String): JSONObject {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        val target = workspace.resolve(relativePath)
+        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+        require(bytes.size <= 256 * 1024) { "file content exceeds 256 KB limit" }
+        StorageMigrator.atomicWriteBytes(
+            target = target,
+            bytes = bytes,
+            tempPrefix = ".agent-ws-",
+        )
+        val rel = workspace.root.relativize(target).toString().replace('\\', '/')
+        val updatedAt = runCatching { Files.getLastModifiedTime(target).toMillis() }.getOrDefault(System.currentTimeMillis())
+        return JSONObject()
+            .put("path", rel)
+            .put("size", bytes.size.toLong())
+            .put("updatedAt", updatedAt)
+    }
+
+    fun deleteWorkspaceFile(relativePath: String): Boolean {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        val target = workspace.resolve(relativePath)
+        if (!Files.isRegularFile(target)) return false
+        return Files.deleteIfExists(target)
+    }
+
+    fun listSkills(): JSONArray = skills.list()
+
+    fun saveSkill(
+        id: String?,
+        slug: String,
+        title: String,
+        description: String,
+        prompt: String,
+        category: String,
+        toolHints: List<String>,
+        enabled: Boolean,
+    ): JSONObject {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        return skills.save(id, slug, title, description, prompt, category, toolHints, enabled)
+    }
+
+    fun deleteSkill(id: String): Boolean {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        return skills.delete(id)
+    }
+
+    fun listReminders(): JSONArray = reminders.list()
+
+    fun scheduleReminder(title: String, body: String, delaySeconds: Long): JSONObject {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        return reminders.schedule(title, body, delaySeconds)
+    }
+
+    fun cancelReminder(id: String): Boolean {
+        if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
+        return reminders.cancel(id)
+    }
+
+    fun runLocalToolDirect(toolName: String, argsJson: String?): JSONObject {
+        val args = mutableMapOf<String, Any?>()
+        if (!argsJson.isNullOrBlank()) {
+            val obj = JSONObject(argsJson)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val raw = obj.opt(key)
+                args[key] = if (raw == JSONObject.NULL) null else raw
+            }
+        }
+        return localUtilityTools.runDirect(toolName, args)
     }
 
     fun history(): JSONArray {
@@ -930,8 +1227,10 @@ class AgentRuntime private constructor(context: Context) {
         val cancelAction = InterruptPolicy.decision(true, networkInFlight, toolLoopRunning)
         if (cancelAction == InterruptPolicy.Action.ABORT_IN_FLIGHT) {
             activeModel?.cancelInFlight()
+            activeMcpClients.forEach { runCatching { it.cancelInFlight() } }
             OutpostAccessibilityService.instance?.cancelRequested = true
         } else if (cancelAction == InterruptPolicy.Action.ABORT_AT_NEXT_CHECK) {
+            activeMcpClients.forEach { runCatching { it.cancelInFlight() } }
             OutpostAccessibilityService.instance?.cancelRequested = true
         }
         paused = false
@@ -1050,11 +1349,12 @@ class AgentRuntime private constructor(context: Context) {
                     .put("reason", it.reason ?: JSONObject.NULL)
                     .put("requiresReconciliation", it.requiresReconciliation)
                     .put("goal", it.goal ?: JSONObject.NULL)
-                    .put("lastToolName", it.lastToolName ?: JSONObject.NULL)
-                    .put("lastToolStatus", it.lastToolStatus ?: JSONObject.NULL)
-                    .put("updatedAt", it.updatedAt)
+                .put("lastToolName", it.lastToolName ?: JSONObject.NULL)
+                .put("lastToolStatus", it.lastToolStatus ?: JSONObject.NULL)
+                .put("updatedAt", it.updatedAt)
             } ?: JSONObject.NULL,
         )
+        result.put("remoteMcp", mcpStore.summaryJson())
         return result
     }
 
