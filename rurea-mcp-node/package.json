@@ -1,0 +1,14 @@
+{
+  "name": "rurea-mcp-node",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone zero-dependency Streamable HTTP MCP node exposing a confined PC workspace to Rurea Android",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "test": "node --test tests/mcp-node-spec.mjs"
+  }
+}
