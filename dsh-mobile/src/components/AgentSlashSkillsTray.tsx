@@ -127,7 +127,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     card: {
       borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
+      backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
       overflow: 'hidden',

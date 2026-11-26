@@ -21,7 +21,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ThemeProvider, useTheme } from '../design/theme';
 import { MotionProvider } from '../design/motion';
 import { themeLabels, type ThemeMode } from '../design/tokens';
+import { agentClient } from '../core/agent';
+import { RUREA_SPLASH_PALETTE } from '../core/rureaSplash';
 import { NavHost, type Screen } from '../nav/NavHost';
+import { RureaSplashOverlay } from './RureaSplashOverlay';
 import { AgentButlerScreen } from '../screens/AgentButlerScreen';
 import { AgentDemoScreen } from '../screens/AgentDemoScreen';
 import { AgentSettingsScreen } from '../screens/AgentSettingsScreen';
@@ -38,7 +41,7 @@ function readThemeMode(raw: string | null): ThemeMode {
   return raw && raw in themeLabels ? (raw as ThemeMode) : 'warm';
 }
 
-function ThemeHydrator() {
+function ThemeHydrator({ onReady }: { onReady: () => void }) {
   const { setMode } = useTheme();
   useEffect(() => {
     let cancelled = false;
@@ -48,11 +51,14 @@ function ThemeHydrator() {
           setMode(readThemeMode(v));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) onReady();
+      });
     return () => {
       cancelled = true;
     };
-  }, [setMode]);
+  }, [onReady, setMode]);
   return null;
 }
 
@@ -86,17 +92,24 @@ function renderScreen(screen: Screen, active: boolean) {
   }
 }
 
-function ThemedStatusBar() {
+function ThemedStatusBar({ splashActive }: { splashActive: boolean }) {
   const tv = useTheme();
+  useEffect(() => {
+    void agentClient.setOverlayTheme(tv.resolvedMode).catch(() => {});
+  }, [tv.resolvedMode]);
   return (
     <StatusBar
-      barStyle={tv.isDark ? 'light-content' : 'dark-content'}
-      backgroundColor={tv.colors.bg}
+      barStyle={splashActive || !tv.isDark ? 'dark-content' : 'light-content'}
+      backgroundColor={splashActive ? RUREA_SPLASH_PALETTE.bg : tv.colors.bg}
     />
   );
 }
 
 export default function RureaApp() {
+  const [showSplash, setShowSplash] = useState(true);
+  const [themeHydrated, setThemeHydrated] = useState(false);
+  const handleHydrated = useCallback(() => setThemeHydrated(true), []);
+  const handleSplashFinished = useCallback(() => setShowSplash(false), []);
   const onThemeChange = useCallback((m: ThemeMode) => {
     void AsyncStorage.setItem(THEME_KEY, m);
   }, []);
@@ -106,9 +119,12 @@ export default function RureaApp() {
         <ThemeProvider initial="warm" onChange={onThemeChange}>
           <MotionProvider>
             <BottomSheetModalProvider>
-              <ThemeHydrator />
-              <ThemedStatusBar />
+              <ThemeHydrator onReady={handleHydrated} />
+              <ThemedStatusBar splashActive={showSplash} />
               <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} />
+              {showSplash ? (
+                <RureaSplashOverlay ready={themeHydrated} onFinished={handleSplashFinished} />
+              ) : null}
             </BottomSheetModalProvider>
           </MotionProvider>
         </ThemeProvider>

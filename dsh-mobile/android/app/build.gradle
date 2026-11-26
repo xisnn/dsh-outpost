@@ -259,6 +259,8 @@ gradle.taskGraph.whenReady { graph ->
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("com.facebook.fresco:animated-webp:3.6.0")
+    implementation("com.facebook.fresco:webpsupport:3.6.0")
     implementation project(':agent-core')
     implementation project(':adb-pairing')
     implementation "org.conscrypt:conscrypt-android:2.9.0"

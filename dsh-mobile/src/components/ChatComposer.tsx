@@ -34,7 +34,7 @@ export function ChatComposer({
   /** 本机管家暂不支持附件上传。 */
   attachmentsEnabled?: boolean;
   placeholder?: string;
-  /** CDS 品牌陶土主发送键与抬升输入终端底色 */
+  /** CDS 品牌主发送键与抬升输入终端底色 */
   brandSend?: boolean;
   /** 工具栏左侧自定义指示胶囊 */
   footerLeft?: React.ReactNode;
