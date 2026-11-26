@@ -4,7 +4,7 @@
  * 视觉：背景与内容同色，靠底部细描边分隔；安全区自动适配。
  */
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../design/theme';
@@ -98,14 +98,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       alignItems: 'center',
       justifyContent: 'center',
     },
-    backIcon: { color: colors.accent, fontSize: 30, marginTop: -4 },
+    backIcon: { color: colors.brand, fontSize: 30, marginTop: -4 },
     left: { alignItems: 'flex-start', justifyContent: 'center' },
     center: { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: space.xs },
     title: {
       color: colors.text,
+      fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
       fontSize: type.lg,
       fontWeight: weight.semibold,
-      letterSpacing: -0.2,
+      letterSpacing: 0.2,
       textAlign: 'center',
       maxWidth: '100%',
     },

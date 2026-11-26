@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 const sourceRoot = new URL('../../src/', import.meta.url);
 export function loadSource(file, modules = {}) {
   const exports = {};
+  const assetIds = new Map();
   const code = ts.transpileModule(fs.readFileSync(new URL(file, sourceRoot), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, jsx: ts.JsxEmit.React },
   }).outputText;
@@ -14,8 +15,20 @@ export function loadSource(file, modules = {}) {
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timer.unref(); return timer; }, clearTimeout,
     require(name) {
     if (name in modules) return modules[name];
+    if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
+      if (!assetIds.has(name)) assetIds.set(name, assetIds.size + 1);
+      return assetIds.get(name);
+    }
     assert.ok(name.startsWith('.'), `Unmocked native dependency: ${name}`);
-    return loadSource(path.posix.normalize(path.posix.join(path.posix.dirname(file), name)) + '.ts', modules);
+    const base = path.posix.normalize(path.posix.join(path.posix.dirname(file), name));
+    const resolved = /\.(ts|tsx|js|mjs)$/.test(base)
+      ? base
+      : fs.existsSync(new URL(base + '.ts', sourceRoot))
+        ? base + '.ts'
+        : fs.existsSync(new URL(base + '.tsx', sourceRoot))
+          ? base + '.tsx'
+          : base + '.ts';
+    return loadSource(resolved, modules);
   } });
   return exports;
 }
@@ -36,8 +49,31 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
   react.default = react;
   const theme = { ...tokens, colors: tokens.lightPalette };
   const native = { ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Text', 'View'].map(name => [name, name])),
-    StyleSheet: { create: value => value, hairlineWidth: 1 }, Platform: { OS: 'android', select: values => values.android ?? values.default },
-    Animated: { Value: class { interpolate() { return 0; } }, View: 'Animated.View' },
+    AccessibilityInfo: {
+      isReduceMotionEnabled: async () => false,
+      addEventListener: () => ({ remove() {} }),
+    },
+    StyleSheet: {
+      create: value => value,
+      hairlineWidth: 1,
+      absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+    },
+    Platform: { OS: 'android', select: values => values.android ?? values.default },
+    Easing: { linear: x => x, inOut: fn => fn, out: fn => fn, in: fn => fn, sin: x => x, cubic: x => x },
+    Animated: {
+      Value: class {
+        constructor(v = 0) { this._value = v; }
+        setValue(v) { this._value = v; }
+        interpolate() { return 0; }
+      },
+      View: 'Animated.View',
+      Image: 'Animated.Image',
+      timing: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
+      spring: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
+      sequence: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
+      parallel: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
+      loop: () => ({ start: () => undefined, stop: () => undefined }),
+    },
     useWindowDimensions: () => ({ width: 360, height: 800 }),
   };
   const modules = { react, 'react-native': native, '../design/theme': { useTheme: () => theme },

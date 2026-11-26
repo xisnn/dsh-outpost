@@ -22,7 +22,7 @@
  */
 
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 import { useTheme } from '../design/theme';
@@ -222,6 +222,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     wrap: { paddingHorizontal: tv.layout.screenPadding },
     heading: {
       color: C.text,
+      fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
       fontWeight: tv.weight.semibold,
       marginTop: tv.space.md,
       marginBottom: tv.space.xs,
@@ -237,8 +238,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     inlineCode: {
       fontFamily: 'monospace',
       fontSize: tv.type.sm,
-      color: C.accentBright,
-      backgroundColor: C.bgCard,
+      color: C.brand,
+      backgroundColor: C.brandWash,
+      borderRadius: 4,
     },
     link: { color: C.accent, textDecorationLine: 'underline' },
     codeBox: {
@@ -286,7 +288,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     quote: {
       borderLeftWidth: 3,
-      borderLeftColor: C.border,
+      borderLeftColor: C.brand,
       paddingLeft: tv.space.sm,
       marginVertical: tv.space.sm,
     },

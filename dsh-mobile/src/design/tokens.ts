@@ -1,7 +1,8 @@
 /**
  * 设计令牌 —— 支持明暗两套色板，可运行时切换。
  *
- * 视觉元素与动效借鉴 open-claude-ui 的 CDS 规范，配色用中性灰阶 + 深蓝强调色。
+ * 视觉元素与动效借鉴 open-claude-ui 的 CDS 规范，配色对齐 Rurea × 小依姐妹视觉体系
+ * （宣纸粉白 × 紫藤墨调 × 星蓝与萤火微金）。
  *
  * 用法：
  *   const t = useTheme();           // 在组件里
@@ -125,6 +126,11 @@ export interface Palette {
   danger: string;
   dangerWash: string;
 
+  gold: string;
+  goldWash: string;
+  sakura: string;
+  sakuraWash: string;
+
   toolBg: string;
   toolBorder: string;
 
@@ -139,166 +145,181 @@ export interface Palette {
   fadeBase: string;
 }
 
-/** 纯白主题 */
+/** 纯白主题（素白纸面 × 紫藤星蓝） */
 export const lightPalette: Palette = {
-  bg: '#ffffff',
-  bgRaised: '#fafafa',
-  bgCard: '#f4f4f5',
-  bgOverlay: '#ededee',
-  bgHover: '#e6e6e8',
+  bg: '#FFFFFF',
+  bgRaised: '#FBFAFC',
+  bgCard: '#F4F1F6',
+  bgOverlay: '#ECE7F0',
+  bgHover: '#E4DDE9',
 
-  text: '#17181a',
-  textSecondary: '#5f6368',
-  textTertiary: '#8b8f96',
-  textFaint: '#b4b8be',
+  text: '#24212E',
+  textSecondary: '#5B556B',
+  textTertiary: '#857F96',
+  textFaint: '#B5AFC4',
 
-  accent: '#2a78d6',
-  accentBright: '#184f95',
-  accentDim: '#8fb4dc',
-  accentWash: 'rgba(42,120,214,0.09)',
-  onAccent: '#ffffff',
+  accent: '#4F6FA6',
+  accentBright: '#395587',
+  accentDim: 'rgba(117,100,151,0.45)',
+  accentWash: 'rgba(79,111,166,0.09)',
+  onAccent: '#FFFFFF',
 
-  brand: '#c6613f',
-  brandHover: '#d97757',
-  brandWash: 'rgba(198,97,63,0.11)',
-  onBrand: '#ffffff',
+  brand: '#756497',
+  brandHover: '#8776A9',
+  brandWash: 'rgba(117,100,151,0.10)',
+  onBrand: '#FFFFFF',
 
-  blue: '#2a78d6',
-  blueWash: 'rgba(42,120,214,0.09)',
+  blue: '#4F6FA6',
+  blueWash: 'rgba(79,111,166,0.09)',
 
-  surfaceElevated: '#ffffff',
-  fillControl: 'rgba(0,0,0,0.055)',
+  surfaceElevated: '#FFFFFF',
+  fillControl: 'rgba(70,66,88,0.055)',
 
-  bubbleUser: '#f1f1f2',
-  bubbleUserBorder: 'rgba(0,0,0,0.055)',
+  bubbleUser: '#F2EFF5',
+  bubbleUserBorder: 'rgba(117,100,151,0.12)',
 
-  border: 'rgba(0,0,0,0.075)',
-  borderStrong: 'rgba(0,0,0,0.13)',
+  border: 'rgba(70,66,88,0.085)',
+  borderStrong: 'rgba(70,66,88,0.15)',
 
-  success: '#2e7d52',
-  successWash: 'rgba(46,125,82,0.10)',
-  warning: '#966a08',
-  warningWash: 'rgba(150,106,8,0.10)',
-  danger: '#b23a2e',
-  dangerWash: 'rgba(178,58,46,0.09)',
+  success: '#4D7C6B',
+  successWash: 'rgba(77,124,107,0.10)',
+  warning: '#A6722E',
+  warningWash: 'rgba(166,114,46,0.10)',
+  danger: '#A64456',
+  dangerWash: 'rgba(166,68,86,0.09)',
 
-  toolBg: 'rgba(0,0,0,0.022)',
-  toolBorder: 'rgba(0,0,0,0.065)',
+  gold: '#C99355',
+  goldWash: 'rgba(201,147,85,0.11)',
+  sakura: '#C96D89',
+  sakuraWash: 'rgba(201,109,137,0.10)',
 
-  scrim: 'rgba(0,0,0,0.26)',
+  toolBg: 'rgba(70,66,88,0.025)',
+  toolBorder: 'rgba(70,66,88,0.075)',
 
-  iconFrom: 'rgba(47,107,176,0.16)',
-  iconTo: 'rgba(47,107,176,0.04)',
-  iconText: '#24568f',
-  fadeBase: '#f1f1f2',
+  scrim: 'rgba(28,24,36,0.28)',
+
+  iconFrom: 'rgba(117,100,151,0.16)',
+  iconTo: 'rgba(168,196,240,0.08)',
+  iconText: '#5D4D7E',
+  fadeBase: '#F2EFF5',
 };
 
-/** 暖白主题（纸张感，长时间阅读更柔和） */
+/** 暖白主题（Rurea 宣纸粉白 × 紫藤墨调 × 星蓝微金） */
 export const warmPalette: Palette = {
-  bg: '#f9f9f7',
-  bgRaised: '#fcfcfb',
-  bgCard: '#f1eee7',
-  bgOverlay: '#e8e4db',
-  bgHover: '#e0dbd0',
+  bg: '#FAF6F5',
+  bgRaised: '#FCF9F8',
+  bgCard: '#F3ECEF',
+  bgOverlay: '#EAE1E6',
+  bgHover: '#E2D7DE',
 
-  text: '#1c1a16',
-  textSecondary: '#52514e',
-  textTertiary: '#898781',
-  textFaint: '#b6afa1',
+  text: '#2A2635',
+  textSecondary: '#5D566D',
+  textTertiary: '#878098',
+  textFaint: '#B5AEC4',
 
-  accent: '#2a78d6',
-  accentBright: '#184f95',
-  accentDim: '#8fb4dc',
-  accentWash: 'rgba(42,120,214,0.09)',
-  onAccent: '#ffffff',
+  accent: '#5472A6',
+  accentBright: '#3E5989',
+  accentDim: 'rgba(117,100,151,0.48)',
+  accentWash: 'rgba(84,114,166,0.10)',
+  onAccent: '#FFFFFF',
 
-  brand: '#c6613f',
-  brandHover: '#d97757',
-  brandWash: 'rgba(198,97,63,0.11)',
-  onBrand: '#ffffff',
+  brand: '#756497',
+  brandHover: '#8776A9',
+  brandWash: 'rgba(117,100,151,0.11)',
+  onBrand: '#FFFFFF',
 
-  blue: '#2a78d6',
-  blueWash: 'rgba(42,120,214,0.09)',
+  blue: '#5472A6',
+  blueWash: 'rgba(84,114,166,0.10)',
 
-  surfaceElevated: '#ffffff',
-  fillControl: 'rgba(0,0,0,0.055)',
+  surfaceElevated: '#FFFFFF',
+  fillControl: 'rgba(70,66,88,0.065)',
 
-  bubbleUser: '#efebe2',
-  bubbleUserBorder: 'rgba(0,0,0,0.055)',
+  bubbleUser: '#F1E9EE',
+  bubbleUserBorder: 'rgba(117,100,151,0.14)',
 
-  border: 'rgba(0,0,0,0.08)',
-  borderStrong: 'rgba(0,0,0,0.14)',
+  border: 'rgba(70,66,88,0.10)',
+  borderStrong: 'rgba(70,66,88,0.17)',
 
-  success: '#2e7d52',
-  successWash: 'rgba(46,125,82,0.10)',
-  warning: '#8a6106',
-  warningWash: 'rgba(138,97,6,0.10)',
-  danger: '#ad3628',
-  dangerWash: 'rgba(173,54,40,0.09)',
+  success: '#4D7C6B',
+  successWash: 'rgba(77,124,107,0.11)',
+  warning: '#A6722E',
+  warningWash: 'rgba(166,114,46,0.11)',
+  danger: '#A64456',
+  dangerWash: 'rgba(166,68,86,0.10)',
 
-  toolBg: 'rgba(0,0,0,0.024)',
-  toolBorder: 'rgba(0,0,0,0.07)',
+  gold: '#C99355',
+  goldWash: 'rgba(201,147,85,0.12)',
+  sakura: '#C96D89',
+  sakuraWash: 'rgba(201,109,137,0.11)',
 
-  scrim: 'rgba(0,0,0,0.26)',
+  toolBg: 'rgba(70,66,88,0.03)',
+  toolBorder: 'rgba(70,66,88,0.09)',
 
-  iconFrom: 'rgba(47,107,176,0.16)',
-  iconTo: 'rgba(47,107,176,0.04)',
-  iconText: '#24568f',
-  fadeBase: '#efebe2',
+  scrim: 'rgba(34,29,44,0.34)',
+
+  iconFrom: 'rgba(117,100,151,0.18)',
+  iconTo: 'rgba(168,196,240,0.10)',
+  iconText: '#5D4D7E',
+  fadeBase: '#F1E9EE',
 };
 
-/** 深色主题 */
+/** 深色主题（暮夜墨紫 × 浅紫藤 × 暖金萤火） */
 export const darkPalette: Palette = {
-  bg: '#0f0f0e',
-  bgRaised: '#161615',
-  bgCard: '#1f1f1d',
-  bgOverlay: '#272724',
-  bgHover: '#30302c',
+  bg: '#111014',
+  bgRaised: '#17161C',
+  bgCard: '#201E26',
+  bgOverlay: '#2A2732',
+  bgHover: '#34303E',
 
-  text: '#f0efec',
-  textSecondary: '#c3c2b7',
-  textTertiary: '#898781',
-  textFaint: '#595852',
+  text: '#ECE9F1',
+  textSecondary: '#B9B3C4',
+  textTertiary: '#8B8599',
+  textFaint: '#5D5869',
 
-  accent: '#6da7ec',
-  accentBright: '#8fbdf0',
-  accentDim: '#3f6fa8',
-  accentWash: 'rgba(109,167,236,0.14)',
-  onAccent: '#0b1220',
+  accent: '#8FAFE2',
+  accentBright: '#ADC7F0',
+  accentDim: 'rgba(164,150,196,0.52)',
+  accentWash: 'rgba(143,175,226,0.16)',
+  onAccent: '#101420',
 
-  brand: '#d97757',
-  brandHover: '#e2886a',
-  brandWash: 'rgba(217,119,87,0.16)',
-  onBrand: '#ffffff',
+  brand: '#A496C4',
+  brandHover: '#B4A7D2',
+  brandWash: 'rgba(164,150,196,0.18)',
+  onBrand: '#14121B',
 
-  blue: '#5b9cf5',
-  blueWash: 'rgba(91,156,245,0.14)',
+  blue: '#8FAFE2',
+  blueWash: 'rgba(143,175,226,0.16)',
 
-  surfaceElevated: '#1a1a19',
-  fillControl: 'rgba(255,255,255,0.09)',
+  surfaceElevated: '#1A1820',
+  fillControl: 'rgba(235,230,245,0.09)',
 
-  bubbleUser: '#242422',
-  bubbleUserBorder: 'rgba(255,255,255,0.06)',
+  bubbleUser: '#24212D',
+  bubbleUserBorder: 'rgba(164,150,196,0.14)',
 
-  border: 'rgba(255,255,255,0.075)',
-  borderStrong: 'rgba(255,255,255,0.14)',
+  border: 'rgba(235,230,245,0.09)',
+  borderStrong: 'rgba(235,230,245,0.16)',
 
-  success: '#4ec98a',
-  successWash: 'rgba(78,201,138,0.12)',
-  warning: '#e0b054',
-  warningWash: 'rgba(224,176,84,0.12)',
-  danger: '#e0695f',
-  dangerWash: 'rgba(224,105,95,0.12)',
+  success: '#739B8A',
+  successWash: 'rgba(115,155,138,0.16)',
+  warning: '#E0B06A',
+  warningWash: 'rgba(224,176,106,0.16)',
+  danger: '#E898AA',
+  dangerWash: 'rgba(232,152,170,0.16)',
 
-  toolBg: 'rgba(255,255,255,0.028)',
-  toolBorder: 'rgba(255,255,255,0.06)',
+  gold: '#F7D291',
+  goldWash: 'rgba(247,210,145,0.16)',
+  sakura: '#FFA8C0',
+  sakuraWash: 'rgba(255,168,192,0.16)',
 
-  scrim: 'rgba(0,0,0,0.55)',
+  toolBg: 'rgba(235,230,245,0.035)',
+  toolBorder: 'rgba(235,230,245,0.08)',
 
-  iconFrom: 'rgba(111,163,224,0.24)',
-  iconTo: 'rgba(111,163,224,0.06)',
-  iconText: '#8fbdf0',
-  fadeBase: '#232936',
+  scrim: 'rgba(8,7,12,0.62)',
+
+  iconFrom: 'rgba(164,150,196,0.26)',
+  iconTo: 'rgba(143,175,226,0.08)',
+  iconText: '#C3B7E0',
+  fadeBase: '#24212D',
 };
 
 export type ThemeMode = 'light' | 'warm' | 'dark' | 'system';

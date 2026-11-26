@@ -9,13 +9,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
 /**
- * 启动页：满屏显示品牌图（centerCrop），短暂停留后进 MainActivity。
+ * 启动页：居中完整展示羽化原画（fitCenter），短暂停留后无缝切换至 MainActivity。
  *
- * 用独立 Activity 而不是 windowBackground，是因为窗口背景的 bitmap
- * 只能 center/fill，做不到等比裁剪铺满。
- *
- * 背景色取品牌图顶部天空的深藏蓝（@color/splash_background，Android 12+ 的
- * 系统闪屏也用同色），系统闪屏 → 这里不会有颜色跳变。
+ * 背景色采用 Rurea 宣纸粉白（@color/splash_background，Android 12+ 系统闪屏与
+ * RN 开屏遮罩层均使用同一底色），系统闪屏 → 首帧 → RN 开屏动效之间零跳变。
  */
 class SplashActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -26,6 +23,8 @@ class SplashActivity : AppCompatActivity() {
         val next = Intent(this, MainActivity::class.java)
         ShareInbox.forwardGrants(source, next)
         startActivity(next)
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
         finish()
     }
 
@@ -46,14 +45,14 @@ class SplashActivity : AppCompatActivity() {
 
         val image = ImageView(this).apply {
             setImageResource(R.drawable.splash)
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(
                 ContextCompat.getColor(this@SplashActivity, R.color.splash_background)
             )
         }
         setContentView(image)
 
-        handler.postDelayed(openMain, 650)
+        handler.postDelayed(openMain, 260)
     }
 
     override fun onDestroy() {

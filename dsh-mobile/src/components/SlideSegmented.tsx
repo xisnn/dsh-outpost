@@ -212,22 +212,29 @@ export function SlideSegmented<T extends string>({
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
+  const pillRadius = tv.radius?.pill ?? 999;
+  const isDarkSurface = tv.isDark ?? C.bg === '#111014';
+  const thumbBg = (isDarkSurface ? C.bgOverlay : C.surfaceElevated) ?? C.bgRaised;
   return StyleSheet.create({
     track: {
       flexDirection: 'row',
       alignItems: 'center',
       padding: PADDING,
-      borderRadius: 14,
-      backgroundColor: C.bgCard,
+      borderRadius: pillRadius,
+      backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
-    trackCompact: { borderRadius: 12, padding: 2 },
+    trackCompact: { borderRadius: pillRadius, padding: 2 },
     thumb: {
       position: 'absolute',
       top: PADDING,
       bottom: PADDING,
       left: PADDING,
-      borderRadius: 11,
-      backgroundColor: C.accent,
+      borderRadius: pillRadius,
+      backgroundColor: thumbBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.borderStrong,
     },
     tab: {
       paddingVertical: 7,
@@ -236,6 +243,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     label: { color: C.textSecondary, fontSize: tv.type.sm },
     labelCompact: { fontSize: tv.type.xs, paddingVertical: 1 },
-    labelActive: { color: C.onAccent, fontWeight: tv.weight.semibold },
+    labelActive: { color: C.text, fontWeight: tv.weight.semibold },
   });
 }

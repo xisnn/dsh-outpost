@@ -94,7 +94,7 @@ export function AgentExecutionTimeline({
                   key={idx}
                   style={[
                     styles.waveDot,
-                    { backgroundColor: tv.colors.brand },
+                    { backgroundColor: idx === 1 ? tv.colors.gold : tv.colors.brand },
                     idx === activeDot ? styles.waveDotActive : null,
                   ]}
                 />
@@ -233,7 +233,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     wrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
     card: {
       borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
+      backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       overflow: 'hidden',

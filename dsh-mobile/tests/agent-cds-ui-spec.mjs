@@ -22,6 +22,7 @@ import { componentHarness, loadSource } from './support/component-harness.mjs';
 
 const tokens = loadSource('design/tokens.ts');
 const agentUi = loadSource('core/agentUi.ts');
+const rureaAvatarMotion = loadSource('core/rureaAvatarMotion.ts');
 const {
   AGENT_TOOL_META,
   MODEL_PROVIDER_PRESETS,
@@ -245,10 +246,41 @@ test('AgentWelcomeCanvas switches between 3-step onboarding and ready prompt gri
 
 test('CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell isolation hold across layers', () => {
   for (const palette of [tokens.lightPalette, tokens.warmPalette, tokens.darkPalette]) {
-    for (const key of ['brand', 'brandHover', 'brandWash', 'onBrand', 'surfaceElevated', 'fillControl']) {
+    for (const key of ['brand', 'brandHover', 'brandWash', 'onBrand', 'surfaceElevated', 'fillControl', 'gold', 'goldWash', 'sakura', 'sakuraWash']) {
       assert.equal(typeof palette[key], 'string', `missing token ${key}`);
       assert.ok(palette[key].length > 0, `empty token ${key}`);
     }
+  }
+  assert.equal(tokens.warmPalette.bg, '#FAF6F5');
+  assert.equal(tokens.warmPalette.brand, '#756497');
+  assert.equal(tokens.darkPalette.brand, '#A496C4');
+  assert.equal(tokens.darkPalette.onBrand, '#14121B');
+
+  const avatarStat = fs.statSync(new URL('../src/rurea/assets/rurea-avatar.jpg', import.meta.url));
+  assert.ok(avatarStat.isFile() && avatarStat.size > 0, 'rurea-avatar.jpg must exist and be non-empty');
+
+  const overlayKt = fs.readFileSync(
+    new URL('../android/app/src/main/java/com/dshpocket/agent/AgentOverlayController.kt', import.meta.url),
+    'utf8',
+  );
+  assert.match(overlayKt, /0xFF756497/);
+  assert.doesNotMatch(overlayKt, /0xFFC6613F/);
+
+  const welcomeCanvas = componentHarness('components/AgentWelcomeCanvas.tsx', 'AgentWelcomeCanvas', {
+    settings: { supported: true, protocol: 'OPENAI_COMPAT', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', hasKey: true },
+    phone: { supported: true, accessibilityEnabled: true, accessibilityConnected: true, overlayAllowed: true, screenLocked: false },
+    configured: true,
+    onOpenSettings: () => undefined,
+    onOpenAccessibility: () => undefined,
+    onSelectPrompt: () => undefined,
+  });
+  for (const colors of [tokens.lightPalette, tokens.warmPalette, tokens.darkPalette]) {
+    welcomeCanvas.theme.colors = colors;
+    welcomeCanvas.render();
+    assert.ok(
+      welcomeCanvas.nodes().some((node) => node.type === 'Image' && node.props.accessibilityLabel === 'Rurea 头像'),
+      'AgentWelcomeCanvas must render portrait avatar across all palettes',
+    );
   }
 
   const settingsStore = fs.readFileSync(
@@ -283,8 +315,106 @@ test('CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell 
     '../src/components/AgentWelcomeCanvas.tsx',
     '../src/components/AgentRecoveryCard.tsx',
     '../src/components/AgentStreamingBubble.tsx',
+    '../src/components/RureaLiveAvatar.tsx',
+    '../src/core/rureaAvatarMotion.ts',
   ]) {
     const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /useApp\(/, `${rel} must remain isolated from dsh AppContext`);
   }
+});
+
+test('RureaLiveAvatar motion helpers, WebP assets, reduceMotion fallback, and welcome tap whisper work end-to-end', () => {
+  const {
+    RUREA_AVATAR_TIMING,
+    RUREA_AVATAR_TAP_WHISPERS,
+    pickNextAvatarWhisper,
+    resolveAvatarAuraTone,
+  } = rureaAvatarMotion;
+
+  for (const [key, val] of Object.entries(RUREA_AVATAR_TIMING)) {
+    assert.equal(typeof val, 'number', `timing ${key} must be numeric`);
+    assert.ok(val > 0, `timing ${key} must be positive`);
+  }
+  assert.ok(RUREA_AVATAR_TAP_WHISPERS.length >= 4, 'must provide at least 4 whisper lines');
+  const firstWhisper = pickNextAvatarWhisper(-1);
+  assert.equal(firstWhisper.index, 0);
+  assert.equal(firstWhisper.text, RUREA_AVATAR_TAP_WHISPERS[0]);
+  const wrappedWhisper = pickNextAvatarWhisper(RUREA_AVATAR_TAP_WHISPERS.length - 1);
+  assert.equal(wrappedWhisper.index, 0);
+  assert.equal(wrappedWhisper.text, RUREA_AVATAR_TAP_WHISPERS[0]);
+  for (const state of ['idle', 'active', 'unconfigured']) {
+    const tone = resolveAvatarAuraTone(state);
+    assert.equal(typeof tokens.warmPalette[tone.ringRole], 'string', `missing ringRole palette token for ${state}`);
+    assert.equal(typeof tokens.warmPalette[tone.haloRole], 'string', `missing haloRole palette token for ${state}`);
+    assert.equal(typeof tokens.warmPalette[tone.dotRole], 'string', `missing dotRole palette token for ${state}`);
+  }
+
+  const webpBuf = fs.readFileSync(new URL('../src/rurea/assets/rurea-avatar-live.webp', import.meta.url));
+  assert.ok(webpBuf.length > 10000, 'rurea-avatar-live.webp must exceed 10KB');
+  assert.equal(webpBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(webpBuf.subarray(8, 12).toString('ascii'), 'WEBP');
+  assert.ok(webpBuf.subarray(0, 128).toString('latin1').includes('ANIM'), 'animated WebP must contain ANIM chunk');
+
+  const blinkBuf = fs.readFileSync(new URL('../src/rurea/assets/rurea-avatar-blink.png', import.meta.url));
+  assert.ok(blinkBuf.length > 100, 'rurea-avatar-blink.png must exceed 100 bytes');
+  assert.deepEqual([...blinkBuf.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+
+  const gradleSrc = fs.readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
+  assert.match(gradleSrc, /com\.facebook\.fresco:animated-webp:3\.6\.0/);
+  assert.match(gradleSrc, /com\.facebook\.fresco:webpsupport:3\.6\.0/);
+
+  const liveHero = componentHarness('components/RureaLiveAvatar.tsx', 'RureaLiveAvatar', {
+    variant: 'hero',
+    reduceMotionOverride: false,
+    imageAccessibilityLabel: 'Rurea 头像',
+  });
+  const liveImages = liveHero.nodes().filter((node) => node.type === 'Image');
+  assert.ok(liveImages.length >= 2, 'live hero avatar should render live WebP image and blink patch overlay');
+  const livePortrait = liveImages.find((node) => node.props.accessibilityLabel === 'Rurea 头像');
+  assert.ok(livePortrait, 'live hero portrait Image must preserve accessibilityLabel');
+
+  const staticHero = componentHarness('components/RureaLiveAvatar.tsx', 'RureaLiveAvatar', {
+    variant: 'hero',
+    reduceMotionOverride: true,
+    imageAccessibilityLabel: 'Rurea 头像',
+  });
+  const staticImages = staticHero.nodes().filter((node) => node.type === 'Image');
+  assert.equal(staticImages.length, 1, 'reduceMotion hero must render single static image without blink overlay');
+  assert.notEqual(
+    livePortrait.props.source,
+    staticImages[0].props.source,
+    'live animated hero and static reduceMotion hero should reference distinct image assets',
+  );
+
+  const compactAvatar = componentHarness('components/RureaLiveAvatar.tsx', 'RureaLiveAvatar', {
+    variant: 'compact',
+    size: 22,
+    active: true,
+    statusDotColor: tokens.warmPalette.gold,
+    reduceMotionOverride: false,
+  });
+  assert.equal(compactAvatar.nodes().filter((node) => node.type === 'Image').length, 1);
+
+  const welcomeTap = componentHarness('components/AgentWelcomeCanvas.tsx', 'AgentWelcomeCanvas', {
+    settings: { supported: true, protocol: 'OPENAI_COMPAT', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', hasKey: true },
+    phone: { supported: true, accessibilityEnabled: true, accessibilityConnected: true, overlayAllowed: true, screenLocked: false },
+    configured: true,
+    onOpenSettings: () => undefined,
+    onOpenAccessibility: () => undefined,
+    onSelectPrompt: () => undefined,
+  });
+  const interactBtn = welcomeTap.button('与 Rurea 互动');
+  assert.ok(interactBtn, 'AgentWelcomeCanvas must expose interactive avatar button');
+  interactBtn.props.onPress();
+  welcomeTap.render();
+  assert.ok(
+    welcomeTap.text().includes(RUREA_AVATAR_TAP_WHISPERS[0]),
+    'tapping welcome avatar should show first whisper line',
+  );
+  welcomeTap.button('与 Rurea 互动').props.onPress();
+  welcomeTap.render();
+  assert.ok(
+    welcomeTap.text().includes(RUREA_AVATAR_TAP_WHISPERS[1]),
+    'tapping welcome avatar again should advance to second whisper line',
+  );
 });
