@@ -1,0 +1,212 @@
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { MotionModal as Modal } from './MotionModal';
+import { MotionPressable as Pressable } from './MotionPressable';
+import { RureaLiveAvatar } from './RureaLiveAvatar';
+import { SlideSegmented } from './SlideSegmented';
+import { type AgentButlerStyles } from './AgentButlerStyles';
+import { type BackgroundDisplayStatus, type AgentSnapshot } from '../core/agent';
+import { type ThemeMode } from '../design/tokens';
+
+export function AgentMoreMenuSheet({
+  visible,
+  styles,
+  tv,
+  running,
+  configured,
+  modelLabel,
+  remoteMcp,
+  background,
+  threadLength,
+  themeOptions,
+  themeValue,
+  onThemeChange,
+  onClose,
+  onOpenSettings,
+  onOpenNodes,
+  onOpenWorkspace,
+  onOpenMemory,
+  onOpenHistory,
+  onOpenBackground,
+  onClearThread,
+}: {
+  visible: boolean;
+  styles: AgentButlerStyles;
+  tv: {
+    colors: {
+      success: string;
+    };
+    setMode: (mode: ThemeMode) => void;
+  };
+  running: boolean;
+  configured: boolean;
+  modelLabel: string;
+  remoteMcp: AgentSnapshot['remoteMcp'];
+  background: BackgroundDisplayStatus | null;
+  threadLength: number;
+  themeOptions: Array<{ value: ThemeMode; label: string }>;
+  themeValue: ThemeMode;
+  onThemeChange: (mode: ThemeMode) => void;
+  onClose: () => void;
+  onOpenSettings: () => void;
+  onOpenNodes: () => void;
+  onOpenWorkspace: () => void;
+  onOpenMemory: () => void;
+  onOpenHistory: () => void;
+  onOpenBackground: () => void;
+  onClearThread: () => void;
+}) {
+  const closeAnd = (action: () => void) => {
+    onClose();
+    action();
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View style={styles.sheetBackdrop}>
+        <Pressable
+          feedback="none"
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessible={false}
+        />
+        <View style={styles.sheetCard}>
+          <View style={styles.sheetHandle} />
+          <View style={styles.menuBrandHeader}>
+            <RureaLiveAvatar variant="compact" size={28} active={running} />
+            <View style={styles.menuBrandTextWrap}>
+              <Text style={styles.sheetTitle}>Rurea 工作台</Text>
+              <Text style={styles.sheetSub}>萤火剑意 · 随身执行与本机管家</Text>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenSettings)}
+            accessibilityRole="button"
+            accessibilityLabel="打开模型与凭据设置"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>模型与 API Key 设置</Text>
+              <Text style={styles.menuDesc}>{modelLabel}</Text>
+            </View>
+            <View style={[styles.menuTag, configured ? styles.menuTagOk : styles.menuTagWarn]}>
+              <Text style={[styles.menuTagText, configured ? styles.menuTagTextOk : styles.menuTagTextWarn]}>
+                {configured ? '已配置' : '待配置'}
+              </Text>
+            </View>
+          </Pressable>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenNodes)}
+            accessibilityRole="button"
+            accessibilityLabel="打开电脑节点与 MCP 管理"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>电脑节点与 MCP</Text>
+              <Text style={styles.menuDesc}>
+                {(remoteMcp?.activeToolCount ?? 0) > 0
+                  ? `已启用 ${remoteMcp?.enabledNodes ?? 0} 个节点 · ${remoteMcp?.activeToolCount} 个远端工具`
+                  : '按需挂载电脑工作区 / 编程 Agent 工具'}
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.menuArrow,
+                (remoteMcp?.activeToolCount ?? 0) > 0 ? { color: tv.colors.success } : null,
+              ]}
+            >
+              {(remoteMcp?.activeToolCount ?? 0) > 0 ? '●' : '›'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenWorkspace)}
+            accessibilityRole="button"
+            accessibilityLabel="打开手机工作台"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>手机工作台（文件 · 技能 · 提醒 · 自测）</Text>
+              <Text style={styles.menuDesc}>脱离电脑与 API Key 也能浏览笔记、管技能与直测本机工具</Text>
+            </View>
+            <Text style={styles.menuArrow}>›</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenMemory)}
+            accessibilityRole="button"
+            accessibilityLabel="打开管家记忆"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>管家记忆</Text>
+              <Text style={styles.menuDesc}>查看与管理显式偏好、项目背景与事实笔记</Text>
+            </View>
+            <Text style={styles.menuArrow}>›</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenHistory)}
+            accessibilityRole="button"
+            accessibilityLabel="打开任务历史"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>任务历史与核对</Text>
+              <Text style={styles.menuDesc}>查看运行时间线、崩溃恢复与待核对记录</Text>
+            </View>
+            <Text style={styles.menuArrow}>›</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenBackground)}
+            accessibilityRole="button"
+            accessibilityLabel="打开后台屏实验"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>后台虚拟屏（Shizuku）</Text>
+              <Text style={styles.menuDesc}>
+                {background?.connected ? `已连接 #${background.displayId}` : '未连接 · 点击管理或查看画面'}
+              </Text>
+            </View>
+            <Text style={[styles.menuArrow, background?.connected ? { color: tv.colors.success } : null]}>
+              {background?.connected ? '●' : '›'}
+            </Text>
+          </Pressable>
+
+          <View style={styles.menuThemeSection}>
+            <Text style={styles.menuThemeTitle}>外观主题</Text>
+            <SlideSegmented<ThemeMode>
+              compact
+              options={themeOptions}
+              value={themeValue}
+              onChange={onThemeChange}
+              accessibilityLabel="快速切换外观主题"
+            />
+          </View>
+
+          {threadLength > 0 ? (
+            <Pressable
+              onPress={onClearThread}
+              accessibilityRole="button"
+              accessibilityLabel="清空本机对话"
+              style={[styles.menuRow, styles.menuDangerRow]}
+            >
+              <Text style={styles.menuDangerText}>清空当前对话</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </Modal>
+  );
+}

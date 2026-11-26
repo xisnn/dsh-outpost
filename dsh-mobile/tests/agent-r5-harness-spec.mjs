@@ -289,10 +289,12 @@ test('Phase R5 cross-layer wiring and isolation invariants hold across Kotlin an
   assert.match(agentModule, /fun setProfileContextWindow\(/);
 
   const butler = readRel('../src/screens/AgentButlerScreen.tsx');
+  const sessionsSheet = readRel('../src/components/AgentSessionsSheet.tsx');
+  const butlerUi = `${butler}\n${sessionsSheet}`;
   assert.match(butler, /resumeFromCheckpoint/);
   assert.match(butler, /compactActiveSession/);
-  assert.match(butler, /切换备用模型并从断点续跑/);
-  assert.match(butler, /已压缩/);
+  assert.match(butlerUi, /切换备用模型并从断点续跑/);
+  assert.match(butlerUi, /已压缩/);
 
   const history = readRel('../src/screens/AgentHistoryScreen.tsx');
   assert.match(history, /从断点续跑/);
@@ -301,6 +303,14 @@ test('Phase R5 cross-layer wiring and isolation invariants hold across Kotlin an
     '../src/components/AgentThinkingAccordion.tsx',
     '../src/components/AgentModelEffortSheet.tsx',
     '../src/components/AgentHealthChecklistCard.tsx',
+    '../src/components/AgentApprovalPrompt.tsx',
+    '../src/components/AgentBackgroundRecoveryNotice.tsx',
+    '../src/components/AgentButlerStyles.ts',
+    '../src/components/AgentMemoryDraftCard.tsx',
+    '../src/components/AgentMoreMenuSheet.tsx',
+    '../src/components/AgentSessionsSheet.tsx',
+    '../src/components/AgentStreamingReply.tsx',
+    '../src/components/AgentThreadMessageRow.tsx',
     '../src/screens/AgentButlerScreen.tsx',
     '../src/screens/AgentHistoryScreen.tsx',
     '../src/screens/AgentSettingsScreen.tsx',
