@@ -274,7 +274,7 @@ class WorkspaceWriteTool(private val workspace: Workspace) : AgentTool {
         ),
     )
 
-    override fun execute(call: ToolCall): ToolOutput {
+    override fun execute(call: ToolCall): ToolOutput = synchronized(workspace) {
         val path = workspace.resolve(stringArgument(call, "path"))
         val content = stringArgument(call, "content")
         val bytes = content.toByteArray(StandardCharsets.UTF_8)
@@ -291,7 +291,7 @@ class WorkspaceWriteTool(private val workspace: Workspace) : AgentTool {
         } finally {
             Files.deleteIfExists(temporary)
         }
-        return ToolOutput(ToolStatus.OK, "wrote ${bytes.size} bytes to ${path.name}")
+        ToolOutput(ToolStatus.OK, "wrote ${bytes.size} bytes to ${path.name}")
     }
 }
 

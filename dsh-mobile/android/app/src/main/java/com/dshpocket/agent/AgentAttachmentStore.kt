@@ -12,10 +12,12 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import com.dshpocket.agent.core.AttachmentWorkspaceCopies
 import com.dshpocket.agent.core.ModelImagePart
-import com.dshpocket.agent.core.StorageMigrator
+import com.dshpocket.agent.core.PdfPreviewCache
 import com.dshpocket.agent.core.ToolOutput
 import com.dshpocket.agent.core.ToolStatus
+import com.dshpocket.agent.core.Workspace
 import com.dshpocket.agent.core.WorkspaceRichReader
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,9 +29,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.zip.ZipInputStream
 
 data class AgentAttachmentMeta(
@@ -108,104 +108,70 @@ data class AgentAttachmentMeta(
  */
 class AgentAttachmentStore(
     private val app: Context,
-    private val workspaceRoot: File,
+    workspace: Workspace,
 ) {
+    private val workspaceRoot = workspace.root.toFile()
     private val attachmentsRoot = File(app.filesDir, "agent-attachments").apply { mkdirs() }
-    private val pdfCacheRoot = File(app.cacheDir, "agent-pdf-pages").apply { mkdirs() }
+    private val workspaceCopies = AttachmentWorkspaceCopies(workspace, attachmentsRoot)
+    private val pdfCache = PdfPreviewCache(File(app.cacheDir, "agent-pdf-pages"))
 
+    @Synchronized
     fun stageItems(sessionId: String, items: JSONArray): JSONArray {
         require(items.length() <= MAX_ATTACHMENTS_PER_MESSAGE) {
             "ATTACHMENTS_LIMIT_EXCEEDED: 单条消息最多上传 $MAX_ATTACHMENTS_PER_MESSAGE 个附件"
         }
-        val cleanSession = sanitizeSegment(sessionId.ifBlank { "default" })
-        val sessionDir = File(attachmentsRoot, cleanSession).apply { mkdirs() }
-        val uploadsDir = File(workspaceRoot, "uploads").apply { mkdirs() }
-        val result = JSONArray()
+        val sessionDir = sessionDirectory(sessionId.ifBlank { "default" })
+        return workspaceCopies.stageBatch(sessionDir) { newId ->
+            val result = JSONArray()
+            for (i in 0 until items.length()) {
+                val obj = items.optJSONObject(i)
+                    ?: throw IllegalArgumentException("INVALID_ATTACHMENT_ITEM")
+                val rawUri = obj.optString("uri").trim()
+                require(rawUri.isNotEmpty()) { "MISSING_ATTACHMENT_URI" }
 
-        for (i in 0 until items.length()) {
-            val obj = items.optJSONObject(i)
-                ?: throw IllegalArgumentException("INVALID_ATTACHMENT_ITEM")
-            val rawUri = obj.optString("uri").trim()
-            require(rawUri.isNotEmpty()) { "MISSING_ATTACHMENT_URI" }
+                val rawName = obj.optString("name").trim().ifEmpty { "attachment_${i + 1}" }
+                val safeName = sanitizeFileName(rawName)
+                val id = newId()
+                val destFile = File(sessionDir, "${id}_$safeName")
+                val sizeBytes = copySourceWithLimit(rawUri, destFile)
+                val declaredMime = obj.optString("mime").trim().takeIf { it.isNotEmpty() }
+                val resolvedMime = resolveMimeType(safeName, declaredMime, rawUri)
+                val isImage = obj.optString("kind") == "image" || resolvedMime.startsWith("image/")
+                val dimensions = if (isImage) {
+                    prepareModelImage(destFile, File(sessionDir, "model_$id.jpg"), MAX_MODEL_IMAGE_SIDE_PX, 85)
+                } else null
+                val pageCount = if (!isImage && isPdf(safeName, resolvedMime)) readPdfPageCount(destFile) else null
+                val workspacePath = workspaceCopies.upload(sessionDir, id, safeName, destFile)
 
-            val rawName = obj.optString("name").trim().ifEmpty { "attachment_${i + 1}" }
-            val safeName = sanitizeFileName(rawName)
-            val id = "att-" + UUID.randomUUID().toString().replace("-", "").take(12)
-            val destFile = File(sessionDir, "${id}_$safeName")
-
-            val sizeBytes = copySourceWithLimit(rawUri, destFile)
-            val declaredMime = obj.optString("mime").trim().takeIf { it.isNotEmpty() }
-            val resolvedMime = resolveMimeType(safeName, declaredMime, rawUri)
-            val isImage = obj.optString("kind") == "image" || resolvedMime.startsWith("image/")
-            val kind = if (isImage) "image" else "file"
-
-            var width: Int? = null
-            var height: Int? = null
-            var pageCount: Int? = null
-            var workspacePath: String? = null
-
-            if (isImage) {
-                val modelFile = File(sessionDir, "model_${id}.jpg")
-                val dims = prepareModelImage(destFile, modelFile, MAX_MODEL_IMAGE_SIDE_PX, 85)
-                if (dims != null) {
-                    width = dims.first
-                    height = dims.second
-                }
-                val wsFile = uniqueDestination(uploadsDir, safeName)
-                destFile.copyTo(wsFile, overwrite = true)
-                workspacePath = "uploads/${wsFile.name}"
-            } else {
-                val wsFile = uniqueDestination(uploadsDir, safeName)
-                destFile.copyTo(wsFile, overwrite = true)
-                workspacePath = "uploads/${wsFile.name}"
-                if (isPdf(safeName, resolvedMime)) {
-                    pageCount = readPdfPageCount(destFile)
-                }
+                result.put(AgentAttachmentMeta(
+                    id = id,
+                    kind = if (isImage) "image" else "file",
+                    name = rawName.take(120),
+                    mimeType = resolvedMime,
+                    sizeBytes = sizeBytes,
+                    localPath = destFile.canonicalPath,
+                    uri = Uri.fromFile(destFile).toString(),
+                    width = dimensions?.first,
+                    height = dimensions?.second,
+                    pageCount = pageCount,
+                    workspacePath = workspacePath,
+                ).toJson())
             }
-
-            val meta = AgentAttachmentMeta(
-                id = id,
-                kind = kind,
-                name = rawName.take(120),
-                mimeType = resolvedMime,
-                sizeBytes = sizeBytes,
-                localPath = destFile.canonicalPath,
-                uri = Uri.fromFile(destFile).toString(),
-                width = width,
-                height = height,
-                pageCount = pageCount,
-                workspacePath = workspacePath,
-            )
-            result.put(meta.toJson())
+            result
         }
-        return result
     }
 
-    fun removeAttachment(id: String): Boolean {
-        val cleanId = sanitizeSegment(id)
-        if (cleanId.isBlank()) return false
-        var deleted = false
-        val sessionDirs = attachmentsRoot.listFiles() ?: return false
-        for (dir in sessionDirs) {
-            if (!dir.isDirectory) continue
-            val files = dir.listFiles() ?: continue
-            for (file in files) {
-                val name = file.name
-                if (name.startsWith("${cleanId}_") || name.startsWith("model_${cleanId}.")) {
-                    if (file.delete()) deleted = true
-                }
-            }
-        }
-        return deleted
-    }
+    @Synchronized
+    fun removeAttachment(id: String): Boolean = workspaceCopies.removeAttachment(id)
 
-    fun deleteSessionAttachments(sessionId: String) {
-        val cleanSession = sanitizeSegment(sessionId)
-        if (cleanSession.isBlank()) return
-        val dir = File(attachmentsRoot, cleanSession)
-        if (dir.exists()) {
-            dir.deleteRecursively()
-        }
+    @Synchronized
+    fun deleteSessionAttachments(sessionId: String, removedIds: Set<String>, retainedIds: Set<String>) =
+        workspaceCopies.deleteSessionAttachments(sessionDirectory(sessionId), removedIds, retainedIds)
+
+    private fun sessionDirectory(id: String): File {
+        val segment = sanitizeSegment(id)
+        require(segment.isNotBlank() && segment != "." && segment != "..") { "INVALID_SESSION_ID" }
+        return File(attachmentsRoot, segment)
     }
 
     fun renderPdfPages(
@@ -214,46 +180,42 @@ class AgentAttachmentStore(
         maxSidePx: Int = 1440,
     ): JSONObject {
         val file = verifyAccessibleStoredFile(localPath)
-        val cacheKey = sha256Short("${file.canonicalPath}:${file.length()}:${file.lastModified()}:$maxPages:$maxSidePx")
-        val targetDir = File(pdfCacheRoot, cacheKey).apply { mkdirs() }
-        val pagesArray = JSONArray()
-
-        val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        pfd.use { fd ->
-            PdfRenderer(fd).use { renderer ->
-                val total = renderer.pageCount
-                val limit = minOf(total, maxPages.coerceIn(1, 25))
-                for (index in 0 until limit) {
-                    val pageFile = File(targetDir, "page_${index + 1}.jpg")
-                    val dims = if (pageFile.isFile && pageFile.length() > 0L) {
-                        readImageBounds(pageFile)
-                    } else {
-                        null
-                    }
-                    val renderedDims = dims ?: renderer.openPage(index).use { page ->
-                        val bitmap = renderPdfPageToBitmap(page, maxSidePx)
-                        try {
-                            FileOutputStream(pageFile).use { out ->
-                                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        val pageLimit = maxPages.coerceIn(1, 25)
+        val sideLimit = maxSidePx.coerceIn(1, 1440)
+        val cacheKey = sha256Short("2:${file.canonicalPath}:${file.length()}:${file.lastModified()}:$pageLimit:$sideLimit")
+        return pdfCache.useEntry(cacheKey) { targetDir ->
+            val pagesArray = JSONArray()
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                PdfRenderer(fd).use { renderer ->
+                    val total = renderer.pageCount
+                    for (index in 0 until minOf(total, pageLimit)) {
+                        val pageFile = File(targetDir, "page_${index + 1}.jpg")
+                        val dims = if (pageFile.isFile && pageFile.length() > 0L) readImageBounds(pageFile) else null
+                        val renderedDims = dims ?: renderer.openPage(index).use { page ->
+                            val bitmap = renderPdfPageToBitmap(page, sideLimit)
+                            try {
+                                pdfCache.writePage(pageFile) { out ->
+                                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) { "PDF_PREVIEW_ENCODE_FAILED" }
+                                }
+                                bitmap.width to bitmap.height
+                            } finally {
+                                bitmap.recycle()
                             }
-                            bitmap.width to bitmap.height
-                        } finally {
-                            bitmap.recycle()
                         }
+                        pagesArray.put(
+                            JSONObject()
+                                .put("page", index + 1)
+                                .put("width", renderedDims.first)
+                                .put("height", renderedDims.second)
+                                .put("uri", Uri.fromFile(pageFile).toString()),
+                        )
                     }
-                    pagesArray.put(
-                        JSONObject()
-                            .put("page", index + 1)
-                            .put("width", renderedDims.first)
-                            .put("height", renderedDims.second)
-                            .put("uri", Uri.fromFile(pageFile).toString()),
-                    )
+                    JSONObject()
+                        .put("ok", true)
+                        .put("pageCount", total)
+                        .put("renderedCount", pagesArray.length())
+                        .put("pages", pagesArray)
                 }
-                return JSONObject()
-                    .put("ok", true)
-                    .put("pageCount", total)
-                    .put("renderedCount", pagesArray.length())
-                    .put("pages", pagesArray)
             }
         }
     }
@@ -295,7 +257,7 @@ class AgentAttachmentStore(
                 ext == "docx" -> {
                     val extracted = runCatching { extractDocxText(file) }.getOrNull().orEmpty()
                     if (extracted.isNotBlank()) {
-                        mirrorExtractedWorkspaceCopy(att.workspacePath, ".txt", extracted)
+                        mirrorExtractedWorkspaceCopy(att, file, ".txt", extracted)
                         val (clipped, truncated) = clipText(extracted, MAX_TEXT_EXTRACT_CHARS)
                         notes += buildFileBlock(att, clipped, truncated, "DOCX text")
                     } else {
@@ -306,7 +268,7 @@ class AgentAttachmentStore(
                 ext == "xlsx" -> {
                     val extracted = runCatching { extractXlsxTsv(file) }.getOrNull().orEmpty()
                     if (extracted.isNotBlank()) {
-                        mirrorExtractedWorkspaceCopy(att.workspacePath, ".tsv", extracted)
+                        mirrorExtractedWorkspaceCopy(att, file, ".tsv", extracted)
                         val (clipped, truncated) = clipText(extracted, MAX_SHEET_EXTRACT_CHARS)
                         notes += buildFileBlock(att, clipped, truncated, "XLSX sheets")
                     } else {
@@ -351,16 +313,16 @@ class AgentAttachmentStore(
         return "[ATTACHED_FILE_START name=\"${att.name}\" kind=\"$kindLabel\"$wsAttr]\n$content$truncNote\n[ATTACHED_FILE_END]"
     }
 
-    private fun mirrorExtractedWorkspaceCopy(workspacePath: String?, suffix: String, content: String) {
-        if (workspacePath.isNullOrBlank()) return
+    @Synchronized
+    private fun mirrorExtractedWorkspaceCopy(att: AgentAttachmentMeta, file: File, suffix: String, content: String) {
+        if (att.workspacePath.isNullOrBlank()) return
         runCatching {
-            val target = File(workspaceRoot, "$workspacePath$suffix")
-            val wsCanon = workspaceRoot.canonicalPath
-            if (!target.canonicalPath.startsWith(wsCanon)) return@runCatching
-            StorageMigrator.atomicWriteBytes(
-                target = target.toPath(),
-                bytes = content.take(MAX_WORKSPACE_MIRROR_CHARS).toByteArray(StandardCharsets.UTF_8),
-                tempPrefix = ".agent-att-",
+            val sessionDir = file.parentFile ?: return
+            if (sessionDir.parentFile != attachmentsRoot.canonicalFile || !file.name.startsWith("${att.id}_")) return
+            if (!file.isFile) return
+            workspaceCopies.mirror(
+                sessionDir, att.id, att.workspacePath, suffix,
+                content.take(MAX_WORKSPACE_MIRROR_CHARS).toByteArray(StandardCharsets.UTF_8),
             )
         }
     }
@@ -531,7 +493,7 @@ class AgentAttachmentStore(
         val scale = minOf(
             maxSidePx.toFloat() / maxOf(pageW, pageH).toFloat(),
             2.2f,
-        ).coerceAtLeast(0.5f)
+        )
         val w = (pageW * scale).toInt().coerceAtLeast(1)
         val h = (pageH * scale).toInt().coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -736,16 +698,6 @@ class AgentAttachmentStore(
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             else -> "application/octet-stream"
         }
-    }
-
-    private fun uniqueDestination(dir: File, fileName: String): File {
-        val first = File(dir, fileName)
-        if (!first.exists()) return first
-        val dot = fileName.lastIndexOf('.')
-        val stem = if (dot > 0) fileName.substring(0, dot) else fileName
-        val ext = if (dot > 0) fileName.substring(dot) else ""
-        val suffix = UUID.randomUUID().toString().take(4)
-        return File(dir, "${stem}_${suffix}$ext")
     }
 
     private fun extractDocxText(file: File): String {
