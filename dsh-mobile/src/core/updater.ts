@@ -213,7 +213,7 @@ export async function downloadAndInstall(
   onProgress?: (p: DownloadProgress) => void,
 ): Promise<void> {
   const dir = ReactNativeBlobUtil.fs.dirs.CacheDir;
-  const path = `${dir}/dsh-outpost-${release.version}.apk`;
+  const path = `${dir}/rurea-${release.version}.apk`;
 
   // 缓存能不能用，必须校验大小。
   //
@@ -382,7 +382,7 @@ export async function cleanupApks(): Promise<void> {
     const list = await ReactNativeBlobUtil.fs.ls(dir);
     await Promise.all(
       list
-        .filter((n) => /^dsh-outpost-.*\.apk$/i.test(n))
+        .filter((n) => /^(?:rurea|dsh-outpost)-.*\.apk$/i.test(n))
         .map((n) => ReactNativeBlobUtil.fs.unlink(`${dir}/${n}`).catch(() => undefined)),
     );
   } catch {
