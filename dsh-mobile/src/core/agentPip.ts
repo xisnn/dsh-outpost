@@ -129,7 +129,7 @@ export function resolveAgentPipViewModel(input: {
   const bg = input.background ?? null;
   const connected = Boolean(bg && bg.connected && bg.displayId > 0);
   const connecting = Boolean(
-    bg && !connected && (bg.state === 'binding' || bg.state === 'retrying'),
+    bg && !connected && ['starting', 'binding', 'retrying'].includes(bg.state),
   );
   const visible = connected || connecting;
   const displayId = connected ? bg!.displayId : -1;

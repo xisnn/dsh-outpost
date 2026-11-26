@@ -27,7 +27,7 @@ class AdbClient(
     private var tlsActive = false
     private var maxPayload = AdbWireProtocol.MAX_PAYLOAD
 
-    fun connect(timeoutMs: Int = DEFAULT_TIMEOUT_MS) {
+    fun connect(timeoutMs: Int = DEFAULT_TIMEOUT_MS, requireTls: Boolean = false) {
         close()
         val tcp = Socket()
         tcp.tcpNoDelay = true
@@ -52,6 +52,7 @@ class AdbClient(
             val msg = readPacket()
             when (msg.command) {
                 AdbWireProtocol.A_CNXN -> {
+                    check(!requireTls || tlsActive) { "需要使用无线调试 TLS 连接端口" }
                     maxPayload = msg.arg1.coerceIn(4096, AdbWireProtocol.MAX_PAYLOAD)
                     return
                 }
@@ -69,6 +70,7 @@ class AdbClient(
                 }
 
                 AdbWireProtocol.A_AUTH -> {
+                    check(!requireTls || tlsActive) { "需要使用无线调试 TLS 连接端口" }
                     check(msg.arg0 == AdbWireProtocol.ADB_AUTH_TOKEN) {
                         "Unexpected ADB auth challenge type=${msg.arg0}"
                     }
@@ -158,20 +160,21 @@ class AdbClient(
      * authenticated Wireless Debugging TLS session so loopback `127.0.0.1:5555` remains available
      * on 5G mobile data even after Wi-Fi is turned off (until device reboot).
      */
-    fun enableTcpip(tcpPort: Int = 5555, timeoutMs: Int = 4_000): String {
+    fun enableTcpip(tcpPort: Int, timeoutMs: Int, sendIfEnabled: (() -> Unit) -> Boolean): Boolean {
         val curSocket = socket ?: error("AdbClient not connected")
         curSocket.soTimeout = timeoutMs
 
         val localId = streamIdCounter.getAndIncrement()
         var remoteId = 0
-        val outBytes = ByteArrayOutputStream()
-
-        writePacket(
-            AdbWireProtocol.A_OPEN,
-            localId,
-            0,
-            "tcpip:$tcpPort\u0000".toByteArray(Charsets.UTF_8),
-        )
+        val sent = sendIfEnabled {
+            writePacket(
+                AdbWireProtocol.A_OPEN,
+                localId,
+                0,
+                "tcpip:$tcpPort\u0000".toByteArray(Charsets.UTF_8),
+            )
+        }
+        if (!sent) return false
 
         runCatching {
             while (true) {
@@ -187,9 +190,6 @@ class AdbClient(
                         if (msg.arg1 == localId) {
                             if (remoteId == 0) {
                                 remoteId = msg.arg0
-                            }
-                            if (msg.data.isNotEmpty()) {
-                                outBytes.write(msg.data)
                             }
                             runCatching { writePacket(AdbWireProtocol.A_OKAY, localId, remoteId) }
                         }
@@ -209,7 +209,7 @@ class AdbClient(
             }
         }
 
-        return outBytes.toString(Charsets.UTF_8.name())
+        return true
     }
 
     private fun writePacket(

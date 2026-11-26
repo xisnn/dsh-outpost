@@ -455,6 +455,7 @@ export interface BackgroundDisplayStatus {
   connectHost?: string;
   discovering?: boolean;
   wifiConnected?: boolean;
+  tcpKeepaliveEnabled?: boolean;
   tcpKeepaliveActive?: boolean;
   pairingGuideActive?: boolean;
   notificationsEnabled?: boolean;
@@ -632,6 +633,7 @@ interface NativeAgent {
     apiKey: string | null,
   ): Promise<string>;
   backgroundStatus(): Promise<string>;
+  setBackgroundTcpKeepalive(enabled: boolean): Promise<string>;
   backgroundStart(): Promise<string>;
   backgroundLaunch(packageName: string): Promise<string>;
   backgroundStop(): Promise<string>;
@@ -934,6 +936,8 @@ export const agentClient = {
     ) as AgentConnectionTestResult,
   backgroundStatus: async () =>
     JSON.parse(await native().backgroundStatus()) as BackgroundDisplayStatus,
+  setBackgroundTcpKeepalive: async (enabled: boolean) =>
+    JSON.parse(await native().setBackgroundTcpKeepalive(enabled)) as BackgroundDisplayStatus,
   backgroundStart: async () =>
     JSON.parse(await native().backgroundStart()) as BackgroundDisplayStatus,
   backgroundLaunch: async (packageName: string) =>

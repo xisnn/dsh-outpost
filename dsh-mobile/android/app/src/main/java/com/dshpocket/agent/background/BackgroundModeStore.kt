@@ -42,7 +42,22 @@ class BackgroundModeStore(context: Context) {
         prefs.edit().putInt(KEY_LAST_CONNECT_PORT, port).apply()
     }
 
+    fun tcpKeepaliveEnabled(): Boolean = prefs.getBoolean(KEY_TCP_KEEPALIVE_ENABLED, true)
+
+    fun setTcpKeepaliveEnabled(value: Boolean) = synchronized(tcpKeepaliveLock) {
+        prefs.edit().putBoolean(KEY_TCP_KEEPALIVE_ENABLED, value).apply()
+    }
+
+    /** Serialize the ADB packet write with disabling the preference. */
+    fun sendIfTcpKeepaliveEnabled(send: () -> Unit): Boolean = synchronized(tcpKeepaliveLock) {
+        if (!tcpKeepaliveEnabled()) return@synchronized false
+        send()
+        true
+    }
+
     private companion object {
+        val tcpKeepaliveLock = Any()
+        const val KEY_TCP_KEEPALIVE_ENABLED = "tcp_keepalive_enabled"
         const val KEY_ENABLED = "enabled"
         const val KEY_EVER_AUTHORIZED = "ever_authorized"
         const val KEY_BUILTIN_PAIRED = "builtin_paired"

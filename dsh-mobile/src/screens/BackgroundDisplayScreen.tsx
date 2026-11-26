@@ -71,6 +71,7 @@ export function BackgroundDisplayScreen() {
   const [frame, setFrame] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [autoStart, setAutoStart] = useState(false);
+  const [savingKeepalive, setSavingKeepalive] = useState(false);
   const [pairCode, setPairCode] = useState('');
   const [pairPortInput, setPairPortInput] = useState('');
   const [connectPortInput, setConnectPortInput] = useState('');
@@ -284,6 +285,20 @@ export function BackgroundDisplayScreen() {
     }
   }, []);
 
+  const toggleTcpKeepalive = useCallback(async (enabled: boolean) => {
+    setSavingKeepalive(true);
+    errorSource.current = null;
+    setError(null);
+    try {
+      setStatus(await agentClient.setBackgroundTcpKeepalive(enabled));
+    } catch (failure) {
+      errorSource.current = 'action';
+      setError(failureText(failure));
+    } finally {
+      setSavingKeepalive(false);
+    }
+  }, []);
+
   const retry = useCallback(async () => {
     setBusy(true);
     errorSource.current = null;
@@ -335,7 +350,7 @@ export function BackgroundDisplayScreen() {
   const usable = connected && status.permissionGranted;
   const needsAuthorize = status.shizukuRunning && !status.permissionGranted && status.backend !== 'builtin';
   const startLabel = needsAuthorize ? '重新授权后台屏' : '启动后台屏';
-  const connecting = status.state === 'binding' || status.state === 'retrying';
+  const connecting = ['starting', 'binding', 'retrying'].includes(status.state);
   const canStop = canStopBackgroundDisplay(status);
   const canRetry = isBackgroundFailureState(status.state) && !status.connected;
   const stopLabel = status.connected ? '停止并释放' : '取消连接';
@@ -356,20 +371,21 @@ export function BackgroundDisplayScreen() {
     status.connectPort && status.connectPort > 0
       ? `${status.connectHost || '127.0.0.1'}:${status.connectPort}`
       : '未检测到（可开启无线调试或手填端口）';
-  const wifiLabel = status.tcpKeepaliveActive
+  const keepaliveEnabled = status.tcpKeepaliveEnabled ?? true;
+  const offlineReady = keepaliveEnabled && status.tcpKeepaliveActive === true;
+  const wifiLabel = offlineReady
     ? '5G / 离线可用（本机 5555 保活已开启）'
     : status.wifiConnected
       ? '已连接 Wi-Fi（可直接无线调试）'
-      : '未连接 Wi-Fi（首次或重启后需连一次 Wi-Fi）';
-  const showWifiWarning =
-    !connected && status.wifiConnected === false && !status.tcpKeepaliveActive;
+      : '未连接 Wi-Fi';
+  const showWifiWarning = !connected && status.wifiConnected === false && !offlineReady;
 
   return (
     <View style={styles.root}>
       <Header title="后台屏（实验）" subtitle="免电脑通知栏配对 / 5G 离线保活" />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.notice}>
-          实验功能。全程免连电脑、免装 Shizuku：首次在 Wi-Fi 下点「通知栏配对 · 打开无线调试设置」，直接在下拉通知栏填入 6 位配对码即可自动激活本机 5555 保活——之后断开 Wi-Fi 用 5G 流量也能随时启动副屏。
+          首次使用内置副屏时，请连接 Wi-Fi，点击「通知栏配对 · 打开无线调试设置」，在通知栏输入系统的 6 位配对码。
         </Text>
 
         <View style={styles.card}>
@@ -394,7 +410,9 @@ export function BackgroundDisplayScreen() {
             <View style={styles.wifiBanner}>
               <Text style={styles.wifiBannerTitle}>当前未连接 Wi-Fi（纯移动数据）</Text>
               <Text style={styles.wifiBannerBody}>
-                Android 系统要求首次配对（或手机重启后首次激活）在 Wi-Fi 下开启「无线调试」。连上任意 Wi-Fi 或热点激活一次后，Rurea 会自动开启本机 5555 保活，之后关掉 Wi-Fi 用 5G 也能继续启动副屏。
+                {keepaliveEnabled
+                  ? '请连接 Wi-Fi 或热点并开启「无线调试」。激活 5G 保活后，断开 Wi-Fi 也能启动副屏。'
+                  : '5G 保活已关闭。请连接 Wi-Fi 或热点并开启「无线调试」，也可使用 Shizuku。'}
               </Text>
               <View style={styles.builtinRow}>
                 <Pressable
@@ -414,7 +432,7 @@ export function BackgroundDisplayScreen() {
             styles={styles}
             label="网络条件"
             value={wifiLabel}
-            good={Boolean(status.wifiConnected || status.tcpKeepaliveActive)}
+            good={Boolean(status.wifiConnected || offlineReady)}
           />
           <Row
             styles={styles}
@@ -422,15 +440,30 @@ export function BackgroundDisplayScreen() {
             value={status.builtinPaired ? '已完成（重启仍有效）' : '未配对（仅首次需输一次 6 位码）'}
             good={Boolean(status.builtinPaired)}
           />
+          <View style={styles.row}>
+            <Text style={[styles.label, styles.inputFlex]}>5G 离线副屏保活（本机 5555 端口）</Text>
+            <Switch
+              value={keepaliveEnabled}
+              disabled={!status.supported || savingKeepalive}
+              onValueChange={toggleTcpKeepalive}
+              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.accentDim }}
+              thumbColor={keepaliveEnabled ? tv.colors.accent : tv.colors.textTertiary}
+              accessibilityLabel="5G 离线副屏保活（本机 5555 端口）"
+            />
+          </View>
+          <Text style={styles.hint}>
+            开启后，离开 Wi-Fi 切到 5G 也能使用副屏。在公共 Wi-Fi 上，5555 端口可能被扫描，可随时关闭自动开启。
+          </Text>
+          {!keepaliveEnabled && status.tcpKeepaliveActive ? (
+            <Text style={styles.wifiBannerBody}>
+              已停止自动开启。当前周期已开启的端口会在重启手机或关闭无线调试后彻底关闭。
+            </Text>
+          ) : null}
           <Row
             styles={styles}
-            label="5G 保活"
-            value={
-              status.tcpKeepaliveActive
-                ? '已激活（127.0.0.1:5555，断 Wi-Fi 可用）'
-                : '待激活（连接一次无线调试后自动开启）'
-            }
-            good={Boolean(status.tcpKeepaliveActive)}
+            label="5G 保活端口"
+            value={status.tcpKeepaliveActive ? '仍在监听' : keepaliveEnabled ? '待激活' : '未检测到监听'}
+            good={offlineReady}
           />
           <Row
             styles={styles}
@@ -532,7 +565,7 @@ export function BackgroundDisplayScreen() {
               placeholder={
                 status.connectPort && status.connectPort > 0
                   ? `连接端口 ${status.connectPort}`
-                  : '连接端口（自动 / 5555）'
+                  : keepaliveEnabled ? '连接端口（自动 / 5555）' : '无线调试连接端口（自动）'
               }
               placeholderTextColor={tv.colors.textFaint}
               keyboardType="number-pad"
@@ -676,7 +709,7 @@ export function BackgroundDisplayScreen() {
         <View style={styles.card}>
           <Text style={styles.hint}>1. 首次激活先连接任意 Wi-Fi（或手机热点），点上方「通知栏配对 · 打开无线调试设置」。</Text>
           <Text style={styles.hint}>2. 在系统「开发者选项 → 无线调试」开启开关并点「使用配对码配对设备」，保持弹窗不关，直接下拉通知栏填入 6 位配对码。</Text>
-          <Text style={styles.hint}>3. Rurea 会自动完成配对、启动副屏并开启本机 5555 保活；之后就算关闭 Wi-Fi 切回 5G 流量，也能免电脑随时启动副屏（手机重启后连一次 Wi-Fi 开启无线调试即可恢复保活）。</Text>
+          <Text style={styles.hint}>3. Rurea 会完成配对并启动副屏。开启 5G 保活时，手机重启后需再连接一次 Wi-Fi 并开启无线调试以恢复保活。</Text>
           <Text style={styles.hint}>4. 小米 / 澎湃 OS 用户请同时开启开发者选项中的「USB 调试（安全设置）」，以允许副屏注入点击与输入。</Text>
           <Text style={styles.hint}>
             注意：后台屏未连接或授权失效时，前台管家与聊天功能照常可用，绝不会悄悄切回主屏抢占控制。

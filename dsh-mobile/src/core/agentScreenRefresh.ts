@@ -36,7 +36,7 @@ export function agentScreenPollIntervals(
   backgroundBusy: boolean,
 ) {
   const working = isActiveAgentPhase(phase) || phase === 'stopping' || hasWorkQueued;
-  const connecting = backgroundBusy || background?.state === 'binding' || background?.state === 'retrying';
+  const connecting = backgroundBusy || ['starting', 'binding', 'retrying'].includes(background?.state ?? '');
   return {
     snapshotMs: working ? snapshotPollIntervalMs(phase) : 5_000,
     backgroundMs: working || connecting ? 1_500 : 15_000,

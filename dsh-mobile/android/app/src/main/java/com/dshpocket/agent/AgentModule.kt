@@ -655,6 +655,18 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun setBackgroundTcpKeepalive(enabled: Boolean, promise: Promise) {
+        startExecutor.execute {
+            try {
+                val status = BackgroundDisplayController.get(react).setTcpKeepaliveEnabled(enabled)
+                promise.resolve(status.toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
     fun backgroundStart(promise: Promise) {
         try {
             promise.resolve(BackgroundDisplayController.get(react).start().toString())
