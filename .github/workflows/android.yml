@@ -315,7 +315,7 @@ jobs:
       - name: Upload test APK
         uses: actions/upload-artifact@v5
         with:
-          name: dsh-outpost-test-apk
+          name: rurea-test-apk
           path: |
             dsh-mobile/android/app/build/outputs/apk/debug/app-debug.apk
             out/*.tgz
@@ -590,7 +590,7 @@ jobs:
           VERSION="${{ steps.ver.outputs.tag }}"
           mkdir -p out
           APK="dsh-mobile/android/app/build/outputs/apk/release/app-release.apk"
-          cp "$APK" "out/dsh-outpost-${VERSION}.apk"
+          cp "$APK" "out/rurea-${VERSION}.apk"
           npm pack ./dsh-outpost-butler --pack-destination out
           test -f "out/DSH-Outpost-Desktop-${{ steps.ver.outputs.version }}-win-x64.zip"
           # SHA256SUMS covers Android, the installable Host bundle and desktop.
@@ -606,7 +606,7 @@ jobs:
       - name: Upload signed APK as artifact
         uses: actions/upload-artifact@v5
         with:
-          name: dsh-outpost-release-apk
+          name: rurea-release-apk
           path: |
             out/*.apk
             out/*.tgz
@@ -627,38 +627,26 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
-            ## DSH Outpost ${{ steps.ver.outputs.tag }} · 文件预览、会话操作与界面优化
+            ## Rurea ${{ steps.ver.outputs.tag }} · 独立手机 AI 助手
 
-            ### 本次更新
+            Rurea 是面向手机端执行的独立 AI 助手。模型服务商、API Key 和本机记忆由用户自己管理，任务在自己的 Android 设备上执行。
 
-            - 文件卡片支持部分正文预览与全文阅读；查看图片时可连续滑动切换前后图片。
-            - 管家审批在主聊天内显示，提交后收起；修复普通聊天误显示「管家已完成」。
-            - 支持运行中插话或排到下一轮；手机可查看管家持续任务通知，Android 系统分享内容先进入草稿。
-            - 新增聊天正文搜索、回复 Markdown 导出与本地诊断。
-            - 输入 `@` 可引用文件、逐级补全目录或引用其他会话，保留已有草稿。
-            - 电脑端排队的纯文本消息可撤回编辑：成功确认后追加到现有草稿；结果未确认时保留副本，不自动重试或回填。
-            - 长按已完成轮次的最终回答可分叉继续：保留对应轮次历史，原会话和草稿保留，不自动发送或回滚项目文件。
-            - 统一手机与大屏布局，收紧聊天顶部和输入区域，提高次要文字可读性，沿用现有主题与动效设置。
+            ### 安装与升级
 
-            > 文件／会话引用、排队撤回和分叉依赖 Host 提供对应接口。
-            > 已完成自动化与隔离 Android 模拟器验收，新增会话操作使用 Mock Host；本轮未做真实 Host 联调、实体 Android 手机或 iOS 验收。
+            1. 下载 `rurea-${{ steps.ver.outputs.tag }}.apk`。
+            2. 在 Android 设置中允许当前安装来源安装未知应用，然后安装 APK。
+            3. 首次打开 Rurea，配置自己的模型服务商和 API Key。
+            4. 若使用电脑节点或配套 Host，再按需配置 MCP 节点与工作区。
 
-            ### 安装
+            Android applicationId 继续使用 `com.dshpocket`，用于保持已有安装的覆盖升级、Keystore 凭据和本机聊天数据连续性。正式包使用受保护的发布证书，安装前请核对本 Release 附带的 SHA-256 信息。
 
-            1. 下载 `dsh-outpost-${{ steps.ver.outputs.tag }}.apk`
-            2. 手机上允许「安装未知来源应用」后安装
-            3. 电脑上运行 `start-dsh-web.ps1` 启动 DSH 服务
-            4. 打开 App 扫码配对
-
-            Windows 桌面助手下载 `DSH-Outpost-Desktop-${{ steps.ver.outputs.version }}-win-x64.zip`，退出旧版后解压到新目录运行。
-
-            ### 管家任务
-
-            手机「任务」页可交代目标、查看进度、处理审批并打开交付物。任务由电脑上的 DSH goal driver 持续执行。
-            下载本次附带的 `local-dsh-outpost-butler-*.tgz`，安装到所选 DSH profile 后重启；审批仍需移动网关。
-            安装、升级、单 Host 约束和恢复行为见 `docs/butler-tasks.md`。bundle 版本与 App 版本分别管理。
+            Windows 配套助手仍发布为 `DSH-Outpost-Desktop-${{ steps.ver.outputs.version }}-win-x64.zip`。下载后退出旧版，解压到新目录运行。
 
             ### 产物校验
+
+            - `rurea-${{ steps.ver.outputs.tag }}.apk` 是手机安装包。
+            - `SHA256SUMS.txt` 同时记录 APK、Host bundle 和 Windows ZIP 的 SHA-256。
+            - Release 资产的包名、versionName、versionCode、签名方案和证书指纹均经过 CI 门禁核验。
 
             ```
             SHA-256: ${{ steps.verify.outputs.SHA256 }}
