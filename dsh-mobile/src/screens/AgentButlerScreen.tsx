@@ -7,49 +7,44 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   AppState,
-  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  StyleSheet,
   Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AgentApprovalCard } from '../components/AgentApprovalCard';
 import { AgentAttachmentSheet, type PickedAgentAttachmentItem } from '../components/AgentAttachmentSheet';
+import { AgentApprovalPrompt } from '../components/AgentApprovalPrompt';
+import { AgentBackgroundRecoveryNotice } from '../components/AgentBackgroundRecoveryNotice';
+import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
+import { AgentMoreMenuSheet } from '../components/AgentMoreMenuSheet';
+import { AgentSessionsSheet } from '../components/AgentSessionsSheet';
+import { AgentStreamingReply } from '../components/AgentStreamingReply';
+import { AgentThreadHistory } from '../components/AgentThreadMessageRow';
+import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
 import { AgentFloatingPip } from '../components/AgentFloatingPip';
-import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
 import { AgentModelEffortSheet } from '../components/AgentModelEffortSheet';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { AgentScreenOffNotice } from '../components/AgentScreenOffNotice';
 import { AgentSlashSkillsTray } from '../components/AgentSlashSkillsTray';
-import { AgentStreamingBubble } from '../components/AgentStreamingBubble';
 import { AgentThinkingAccordion } from '../components/AgentThinkingAccordion';
 import { AgentWelcomeCanvas } from '../components/AgentWelcomeCanvas';
-import { copyTextToClipboard } from '../components/clipboard';
 import { ChatComposer } from '../components/ChatComposer';
 import { JumpToBottomFab } from '../components/JumpToBottomFab';
-import { MarkdownView } from '../components/MarkdownView';
-import { MotionModal as Modal } from '../components/MotionModal';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
-import { SlideSegmented } from '../components/SlideSegmented';
 import { useNav } from '../nav/NavHost';
 import { useTheme } from '../design/theme';
 import { type ThemeMode } from '../design/tokens';
 import { useReduceMotion } from '../design/useReduceMotion';
 import {
   agentClient,
-  APPROVAL_BACKGROUND_LOST_TEXT,
-  isApprovalAllowBlocked,
   type AgentApproval,
   type AgentAttachment,
   type AgentMemoryKind,
@@ -71,18 +66,10 @@ import { subscribeLivePhoneCapabilities } from '../core/agentCapabilities';
 import { formatCheckpointSummary, shouldOfferFailoverResume } from '../core/agentR5';
 import {
   buildMemoryDraftFromMessage,
-  formatShortTime,
   formatStorageNotice,
-  MEMORY_KIND_LABELS,
-  MEMORY_KINDS,
   truncateSessionTitle,
 } from '../core/agentPersistence';
-import {
-  approvalRemainingMs,
-  formatApprovalCountdown,
-  isApprovalAllowDisabled,
-  isApprovalExpired,
-} from '../core/agentApproval';
+import { isApprovalAllowDisabled } from '../core/agentApproval';
 import {
   classifyAgentFailure,
   extractAgentError,
@@ -102,21 +89,16 @@ import {
 } from '../core/agentPip';
 import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
 
-const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 import {
   applySkillToDraft,
   consumePendingSkillDraft,
   parseSlashSkillQuery,
 } from '../core/agentSkills';
 import {
-  advanceRevealedLength,
   applyStreamEvent,
   isActiveAgentPhase,
   isTerminalAgentPhase,
   resolveStreamingBubble,
-  safeSlice,
-  type StreamingBubbleState,
-  TYPEWRITER_TICK_MS,
 } from '../core/agentStream';
 import {
   agentScreenPollIntervals,
@@ -134,7 +116,6 @@ import {
 const CONSENT_KEY = 'agent_consent_v1';
 const MAX_DRAFT = 4000;
 const MAX_STAGED_ATTACHMENTS = 6;
-const RUREA_AVATAR_STATIC = require('../rurea/assets/rurea-avatar.jpg');
 const isAppForeground = () => AppState.currentState === 'active';
 
 const QUICK_THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
@@ -157,7 +138,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const windowDims = useWindowDimensions();
   const screenAspectRatio =
     windowDims.width > 0 ? windowDims.height / windowDims.width : undefined;
-  const styles = useMemo(() => makeStyles(tv), [tv]);
+  const styles = useMemo(() => makeAgentButlerStyles(tv), [tv]);
   const [foreground, setForeground] = useState(isAppForeground);
   const visible = active && foreground;
   const [snapshot, setSnapshot] = useState<AgentSnapshot | null>(null);
@@ -1368,7 +1349,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             />
           ) : null}
 
-          <ThreadHistory
+          <AgentThreadHistory
             thread={thread}
             styles={styles}
             onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
@@ -1386,73 +1367,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           ) : null}
 
           {memoryDraft ? (
-            <View style={[styles.systemCard, styles.setupCard]}>
-              <Text style={styles.systemTitle}>显式存为本机记忆</Text>
-              <Text style={styles.systemHint}>只在你确认保存后写入本机记忆；不会自动提取对话。</Text>
-              <View style={styles.draftKindRow}>
-                {MEMORY_KINDS.map((option) => {
-                  const selected = memoryDraft.kind === option;
-                  return (
-                    <Pressable
-                      key={option}
-                      onPress={() => setMemoryDraft((prev) => (prev ? { ...prev, kind: option } : null))}
-                      style={[styles.draftChip, selected ? styles.draftChipActive : null]}
-                    >
-                      <Text style={[styles.draftChipText, selected ? styles.draftChipTextActive : null]}>
-                        {MEMORY_KIND_LABELS[option]}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-                <Pressable
-                  onPress={() => setMemoryDraft((prev) => (prev ? { ...prev, pinned: !prev.pinned } : null))}
-                  style={[styles.draftChip, memoryDraft.pinned ? styles.draftChipActive : null]}
-                >
-                  <Text style={[styles.draftChipText, memoryDraft.pinned ? styles.draftChipTextActive : null]}>
-                    {memoryDraft.pinned ? '★ 置顶' : '☆ 置顶'}
-                  </Text>
-                </Pressable>
-              </View>
-              <TextInput
-                style={styles.draftInput}
-                value={memoryDraft.key}
-                onChangeText={(nextKey) => setMemoryDraft((prev) => (prev ? { ...prev, key: nextKey } : null))}
-                placeholder="记忆名称"
-                placeholderTextColor={tv.colors.textFaint}
-                maxLength={80}
-                accessibilityLabel="快捷存记忆名称"
-              />
-              <TextInput
-                style={[styles.draftInput, styles.draftValueInput]}
-                value={memoryDraft.value}
-                onChangeText={(nextValue) => setMemoryDraft((prev) => (prev ? { ...prev, value: nextValue } : null))}
-                placeholder="记忆内容"
-                placeholderTextColor={tv.colors.textFaint}
-                maxLength={2000}
-                multiline
-                accessibilityLabel="快捷存记忆内容"
-              />
-              <View style={styles.actions}>
-                <Pressable
-                  onPress={() => void submitMemoryDraft()}
-                  disabled={memorySaving}
-                  accessibilityRole="button"
-                  accessibilityLabel="确认保存到记忆"
-                  style={[styles.brandBtn, memorySaving ? styles.muted : null]}
-                >
-                  <Text style={styles.brandBtnText}>{memorySaving ? '保存中…' : '保存到记忆'}</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setMemoryDraft(null)}
-                  disabled={memorySaving}
-                  accessibilityRole="button"
-                  accessibilityLabel="取消存为记忆"
-                  style={styles.secondaryBtn}
-                >
-                  <Text style={styles.secondaryText}>取消</Text>
-                </Pressable>
-              </View>
-            </View>
+            <AgentMemoryDraftCard
+              draft={memoryDraft}
+              styles={styles}
+              textFaint={tv.colors.textFaint}
+              saving={memorySaving}
+              onChange={(next) => setMemoryDraft((prev) => (prev ? { ...prev, ...next } : null))}
+              onSubmit={() => void submitMemoryDraft()}
+              onCancel={() => setMemoryDraft(null)}
+            />
           ) : null}
 
           {snapshot?.backgroundLost ? (
@@ -1525,7 +1448,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           ) : null}
 
           {pending ? (
-            <ButlerApprovalCard
+            <AgentApprovalPrompt
               key={`${pending.callId}:${pending.digest}:${pending.expiresAt}`}
               pending={pending}
               active={visible}
@@ -1575,7 +1498,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           />
 
           {streamingBubble.visible && streamingBubble.mode !== 'hidden' ? (
-            <LiveReply
+            <AgentStreamingReply
               key={streamScope}
               bubble={streamingBubble}
               latestEventSummary={latestEventSummary}
@@ -1681,46 +1604,18 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
         style={{ paddingBottom: Math.max(insets.bottom, 4) }}
       >
-        {backgroundNeedsAttention ? (
-          <View style={styles.bgRecovery}>
-            <View style={styles.bgRecoveryText}>
-              <Text style={styles.bgRecoveryTitle}>{backgroundIssueTitle}</Text>
-              <Text style={styles.bgRecoveryHint} numberOfLines={2}>
-                {backgroundIssueHint}
-              </Text>
-            </View>
-            <Pressable
-              onPress={handleBackgroundIssue}
-              disabled={backgroundBusy}
-              accessibilityRole="button"
-              accessibilityLabel={backgroundIssueAction}
-              style={[styles.bgRecoveryAction, backgroundBusy ? styles.muted : null]}
-            >
-              <Text style={styles.bgRecoveryActionText}>
-                {backgroundBusy ? '…' : backgroundIssueAction}
-              </Text>
-            </Pressable>
-            {autoStartEnabled ? (
-              <Pressable
-                onPress={() => void disableAutoStart()}
-                accessibilityRole="button"
-                accessibilityLabel="关闭自动启动后台屏"
-                style={styles.bgRecoveryAction}
-              >
-                <Text style={styles.bgRecoveryActionText}>关闭自动</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={() => setDismissedBgState(background?.state ?? null)}
-                accessibilityRole="button"
-                accessibilityLabel="忽略后台屏提示"
-                style={styles.bgRecoveryAction}
-              >
-                <Text style={styles.bgRecoveryActionText}>忽略</Text>
-              </Pressable>
-            )}
-          </View>
-        ) : null}
+        <AgentBackgroundRecoveryNotice
+          visible={backgroundNeedsAttention}
+          styles={styles}
+          title={backgroundIssueTitle}
+          hint={backgroundIssueHint}
+          actionLabel={backgroundIssueAction}
+          busy={backgroundBusy}
+          autoStartEnabled={autoStartEnabled}
+          onAction={handleBackgroundIssue}
+          onDisableAutoStart={() => void disableAutoStart()}
+          onDismiss={() => setDismissedBgState(background?.state ?? null)}
+        />
 
         <AgentSlashSkillsTray
           visible={showSlashTray}
@@ -1872,281 +1767,52 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         <AgentScreenOffNotice />
       </View>
 
-      {/* 4. 会话抽屉 Sheet */}
-      <Modal
+      <AgentSessionsSheet
         visible={sessionsOpen}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setSessionsOpen(false)}
-      >
-        <View style={styles.sheetBackdrop}>
-          <Pressable
-            feedback="none"
-            style={StyleSheet.absoluteFill}
-            onPress={() => setSessionsOpen(false)}
-            accessible={false}
-          />
-          <View style={styles.sheetCard}>
-            <View style={styles.sheetHandle} />
-            <View style={styles.sheetHeader}>
-              <View>
-                <Text style={styles.sheetTitle}>对话列表</Text>
-                <Text style={styles.sheetSub}>共 {sessions.length} 个会话 · 本地持久化保留</Text>
-              </View>
-              <Pressable
-                onPress={() => void createNewSession()}
-                disabled={sessionControlsLocked}
-                accessibilityRole="button"
-                accessibilityLabel="在抽屉中新建对话"
-                style={[styles.newSessionPill, sessionControlsLocked ? styles.muted : null]}
-              >
-                <Text style={styles.newSessionPillText}>＋ 新对话</Text>
-              </Pressable>
-            </View>
+        styles={styles}
+        sessions={sessions}
+        textFaint={tv.colors.textFaint}
+        activeSessionId={sessionsState?.activeSessionId ?? 'default'}
+        sessionControlsLocked={sessionControlsLocked}
+        sessionBusy={sessionBusy}
+        downgradeBlocked={downgradeBlocked}
+        renamingSessionId={renamingSessionId}
+        renameTitle={renameTitle}
+        onClose={() => setSessionsOpen(false)}
+        onCreate={() => void createNewSession()}
+        onSelect={(sessionId) => void selectSession(sessionId)}
+        onBeginRename={(session) => {
+          setRenamingSessionId(session.id);
+          setRenameTitle(session.title);
+        }}
+        onRenameTitleChange={setRenameTitle}
+        onCommitRename={() => void commitRenameSession()}
+        onCancelRename={() => setRenamingSessionId(null)}
+        onDelete={confirmDeleteSession}
+      />
 
-            <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
-              {sessions.map((session) => {
-                const isActive = session.id === (sessionsState?.activeSessionId ?? 'default');
-                const isRenaming = renamingSessionId === session.id;
-                return (
-                  <View key={session.id} style={[styles.sessionRow, isActive ? styles.sessionRowActive : null]}>
-                    {isRenaming ? (
-                      <View style={styles.renameRow}>
-                        <TextInput
-                          style={styles.renameInput}
-                          value={renameTitle}
-                          onChangeText={setRenameTitle}
-                          placeholder="输入会话名称"
-                          placeholderTextColor={tv.colors.textFaint}
-                          maxLength={40}
-                          accessibilityLabel="会话新名称"
-                        />
-                        <Pressable onPress={() => void commitRenameSession()} style={styles.smallActionInline}>
-                          <Text style={styles.smallActionText}>保存</Text>
-                        </Pressable>
-                        <Pressable onPress={() => setRenamingSessionId(null)} style={styles.smallActionInline}>
-                          <Text style={styles.sessionMeta}>取消</Text>
-                        </Pressable>
-                      </View>
-                    ) : (
-                      <View style={styles.sessionItemRow}>
-                        <Pressable
-                          onPress={() => {
-                            if (!isActive && !sessionControlsLocked) void selectSession(session.id);
-                          }}
-                          disabled={sessionControlsLocked}
-                          accessibilityRole="button"
-                          accessibilityLabel={`切换到会话 ${session.title}`}
-                          style={styles.sessionItemMain}
-                        >
-                          <Text
-                            style={[styles.sessionItemTitle, isActive ? styles.sessionItemTitleActive : null]}
-                            numberOfLines={1}
-                          >
-                            {isActive ? '● ' : ''}{session.title}
-                          </Text>
-                          <Text style={styles.sessionMeta} numberOfLines={1}>
-                            {session.messageCount} 条 · {formatShortTime(session.updatedAt) || '新建'}
-                            {session.compactedCount ? ` · 已压缩 ${session.compactedCount} 条` : ''}
-                            {session.preview ? ` · ${session.preview}` : ''}
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => {
-                            setRenamingSessionId(session.id);
-                            setRenameTitle(session.title);
-                          }}
-                          disabled={sessionBusy || downgradeBlocked}
-                          accessibilityRole="button"
-                          accessibilityLabel={`重命名会话 ${session.title}`}
-                          style={styles.smallActionInline}
-                        >
-                          <Text style={styles.smallActionText}>改名</Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => confirmDeleteSession(session)}
-                          disabled={sessionControlsLocked}
-                          accessibilityRole="button"
-                          accessibilityLabel={`删除会话 ${session.title}`}
-                          style={[styles.smallActionInline, sessionControlsLocked ? styles.muted : null]}
-                        >
-                          <Text style={styles.deleteSessionText}>删除</Text>
-                        </Pressable>
-                      </View>
-                    )}
-                  </View>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 5. 功能菜单 Sheet */}
-      <Modal
+      <AgentMoreMenuSheet
         visible={menuOpen}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setMenuOpen(false)}
-      >
-        <View style={styles.sheetBackdrop}>
-          <Pressable
-            feedback="none"
-            style={StyleSheet.absoluteFill}
-            onPress={() => setMenuOpen(false)}
-            accessible={false}
-          />
-          <View style={styles.sheetCard}>
-            <View style={styles.sheetHandle} />
-            <View style={styles.menuBrandHeader}>
-              <RureaLiveAvatar variant="compact" size={28} active={running} />
-              <View style={styles.menuBrandTextWrap}>
-                <Text style={styles.sheetTitle}>Rurea 工作台</Text>
-                <Text style={styles.sheetSub}>萤火剑意 · 随身执行与本机管家</Text>
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
-                nav.push('AgentSettings');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="打开模型与凭据设置"
-              style={styles.menuRow}
-            >
-              <View style={styles.menuMain}>
-                <Text style={styles.menuLabel}>模型与 API Key 设置</Text>
-                <Text style={styles.menuDesc}>{modelBadge.text}</Text>
-              </View>
-              <View style={[styles.menuTag, configured ? styles.menuTagOk : styles.menuTagWarn]}>
-                <Text style={[styles.menuTagText, configured ? styles.menuTagTextOk : styles.menuTagTextWarn]}>
-                  {configured ? '已配置' : '待配置'}
-                </Text>
-              </View>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
-                nav.push('AgentNodes');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="打开电脑节点与 MCP 管理"
-              style={styles.menuRow}
-            >
-              <View style={styles.menuMain}>
-                <Text style={styles.menuLabel}>电脑节点与 MCP</Text>
-                <Text style={styles.menuDesc}>
-                  {(snapshot?.remoteMcp?.activeToolCount ?? 0) > 0
-                    ? `已启用 ${snapshot?.remoteMcp?.enabledNodes ?? 0} 个节点 · ${snapshot?.remoteMcp?.activeToolCount} 个远端工具`
-                    : '按需挂载电脑工作区 / 编程 Agent 工具'}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.menuArrow,
-                  (snapshot?.remoteMcp?.activeToolCount ?? 0) > 0 ? { color: tv.colors.success } : null,
-                ]}
-              >
-                {(snapshot?.remoteMcp?.activeToolCount ?? 0) > 0 ? '●' : '›'}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
-                nav.push('AgentWorkspace');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="打开手机工作台"
-              style={styles.menuRow}
-            >
-              <View style={styles.menuMain}>
-                <Text style={styles.menuLabel}>手机工作台（文件 · 技能 · 提醒 · 自测）</Text>
-                <Text style={styles.menuDesc}>脱离电脑与 API Key 也能浏览笔记、管技能与直测本机工具</Text>
-              </View>
-              <Text style={styles.menuArrow}>›</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
-                nav.push('AgentMemory');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="打开管家记忆"
-              style={styles.menuRow}
-            >
-              <View style={styles.menuMain}>
-                <Text style={styles.menuLabel}>管家记忆</Text>
-                <Text style={styles.menuDesc}>查看与管理显式偏好、项目背景与事实笔记</Text>
-              </View>
-              <Text style={styles.menuArrow}>›</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
-                nav.push('AgentHistory');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="打开任务历史"
-              style={styles.menuRow}
-            >
-              <View style={styles.menuMain}>
-                <Text style={styles.menuLabel}>任务历史与核对</Text>
-                <Text style={styles.menuDesc}>查看运行时间线、崩溃恢复与待核对记录</Text>
-              </View>
-              <Text style={styles.menuArrow}>›</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                setMenuOpen(false);
-                nav.push('BackgroundDisplay');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="打开后台屏实验"
-              style={styles.menuRow}
-            >
-              <View style={styles.menuMain}>
-                <Text style={styles.menuLabel}>后台虚拟屏（Shizuku）</Text>
-                <Text style={styles.menuDesc}>
-                  {background?.connected ? `已连接 #${background.displayId}` : '未连接 · 点击管理或查看画面'}
-                </Text>
-              </View>
-              <Text style={[styles.menuArrow, background?.connected ? { color: tv.colors.success } : null]}>
-                {background?.connected ? '●' : '›'}
-              </Text>
-            </Pressable>
-
-            <View style={styles.menuThemeSection}>
-              <Text style={styles.menuThemeTitle}>外观主题</Text>
-              <SlideSegmented<ThemeMode>
-                compact
-                options={QUICK_THEME_OPTIONS}
-                value={tv.mode === 'system' ? 'warm' : tv.mode}
-                onChange={(next) => tv.setMode(next)}
-                accessibilityLabel="快速切换外观主题"
-              />
-            </View>
-
-            {thread.length > 0 ? (
-              <Pressable
-                onPress={clearThread}
-                accessibilityRole="button"
-                accessibilityLabel="清空本机对话"
-                style={[styles.menuRow, styles.menuDangerRow]}
-              >
-                <Text style={styles.menuDangerText}>清空当前对话</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
+        styles={styles}
+        tv={tv}
+        running={running}
+        configured={configured}
+        modelLabel={modelBadge.text}
+        remoteMcp={snapshot?.remoteMcp}
+        background={background}
+        threadLength={thread.length}
+        themeOptions={QUICK_THEME_OPTIONS}
+        themeValue={tv.mode === 'system' ? 'warm' : tv.mode}
+        onThemeChange={(next) => tv.setMode(next)}
+        onClose={() => setMenuOpen(false)}
+        onOpenSettings={() => nav.push('AgentSettings')}
+        onOpenNodes={() => nav.push('AgentNodes')}
+        onOpenWorkspace={() => nav.push('AgentWorkspace')}
+        onOpenMemory={() => nav.push('AgentMemory')}
+        onOpenHistory={() => nav.push('AgentHistory')}
+        onOpenBackground={() => nav.push('BackgroundDisplay')}
+        onClearThread={clearThread}
+      />
 
       <AgentModelEffortSheet
         visible={modelSheetOpen}
@@ -2179,627 +1845,4 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       />
     </KeyboardAvoidingView>
   );
-}
-
-function LiveReply({
-  bubble,
-  latestEventSummary,
-  active,
-  stopDisabled,
-  reduceMotion,
-  onStop,
-  onAdvance,
-}: {
-  bubble: StreamingBubbleState;
-  latestEventSummary: string | null;
-  active: boolean;
-  stopDisabled: boolean;
-  reduceMotion: boolean;
-  onStop: () => void;
-  onAdvance: () => void;
-}) {
-  const targetLen = bubble.targetText.length;
-  const instantReveal = reduceMotion || bubble.mode === 'settling' || bubble.mode === 'stopping';
-  const [revealedLen, setRevealedLen] = useState(() => advanceRevealedLength(0, targetLen, instantReveal));
-  const text = instantReveal ? bubble.targetText : safeSlice(bubble.targetText, revealedLen);
-
-  useEffect(() => {
-    if (instantReveal || revealedLen > targetLen) {
-      setRevealedLen(targetLen);
-      return;
-    }
-    if (!active || revealedLen === targetLen) return;
-    const timer = setTimeout(() => {
-      if (isAppForeground()) {
-        setRevealedLen((current) => advanceRevealedLength(current, targetLen, false));
-      }
-    }, TYPEWRITER_TICK_MS);
-    return () => clearTimeout(timer);
-  }, [active, instantReveal, revealedLen, targetLen]);
-
-  useEffect(() => {
-    if (active && text.length > 0) onAdvance();
-  }, [active, onAdvance, text.length]);
-
-  if (bubble.mode === 'hidden') return null;
-  return (
-    <AgentStreamingBubble
-      mode={bubble.mode}
-      statusLabel={latestEventSummary && bubble.mode === 'working'
-        ? `${bubble.statusLabel} · ${latestEventSummary}`
-        : bubble.statusLabel}
-      text={text}
-      showCursor={bubble.showCursor}
-      canStop={bubble.canStop}
-      stopDisabled={stopDisabled}
-      reduceMotion={reduceMotion || !active}
-      onStop={onStop}
-    />
-  );
-}
-
-function ButlerApprovalCard({
-  pending,
-  active,
-  busy,
-  backgroundBusy,
-  onDecide,
-  onRetryBackground,
-}: {
-  pending: AgentApproval;
-  active: boolean;
-  busy: boolean;
-  backgroundBusy: boolean;
-  onDecide: (approval: AgentApproval, allow: boolean) => Promise<void>;
-  onRetryBackground: () => Promise<void>;
-}) {
-  const [approvalNow, setApprovalNow] = useState(() => Date.now());
-  const allowBlocked = isApprovalAllowBlocked(pending);
-
-  useEffect(() => {
-    if (!active) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      if (!isAppForeground()) return;
-      const now = Date.now();
-      setApprovalNow(now);
-      const remaining = approvalRemainingMs(pending, now);
-      if (remaining) timer = setTimeout(tick, ((remaining - 1) % 1000) + 1);
-    };
-    tick();
-    return () => clearTimeout(timer);
-  }, [active, pending.expiresAt]);
-
-  return (
-    <AgentApprovalCard
-      approval={pending}
-      busy={busy}
-      backgroundBusy={backgroundBusy}
-      allowDisabled={isApprovalAllowDisabled(pending, approvalNow)}
-      approvalExpired={isApprovalExpired(pending, approvalNow)}
-      allowBlocked={allowBlocked}
-      countdownText={formatApprovalCountdown(pending, approvalNow)}
-      expiredWarningText="审批已超时失效，本次操作不会执行。"
-      backgroundBlockedText={`${APPROVAL_BACKGROUND_LOST_TEXT}先重试后台屏，或拒绝这次操作。`}
-      onAllow={() => void onDecide(pending, true)}
-      onReject={() => void onDecide(pending, false)}
-      onRetryBackground={allowBlocked ? () => void onRetryBackground() : undefined}
-    />
-  );
-}
-
-type HistoryRowProps = {
-  message: AgentThreadMessage;
-  styles: ReturnType<typeof makeStyles>;
-  onSaveToMemory?: (message: AgentThreadMessage) => void;
-};
-
-const ThreadHistory = React.memo(function ThreadHistory({
-  thread,
-  styles,
-  onSaveToMemory,
-}: Omit<HistoryRowProps, 'message'> & { thread: AgentThreadMessage[] }) {
-  return (
-    <>
-      {thread.map((message, index) => {
-        const Bubble = message.role === 'user' ? UserBubble : AssistantBubble;
-        return (
-          <Bubble
-            key={`${message.at}-${index}`}
-            message={message}
-            styles={styles}
-            onSaveToMemory={onSaveToMemory}
-          />
-        );
-      })}
-    </>
-  );
-});
-
-const UserBubble = React.memo(function UserBubble({ message, styles, onSaveToMemory }: HistoryRowProps) {
-  const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
-  return (
-    <View style={styles.userRow}>
-      {message.attachments?.length ? <AgentMessageAttachments attachments={message.attachments} /> : null}
-      {message.text.trim().length > 0 ? (
-        <View style={styles.userBubble}>
-          <Text style={styles.userText} selectable>{message.text}</Text>
-        </View>
-      ) : null}
-      {onSaveToMemory ? (
-        <Pressable
-          onPress={handleSave}
-          accessibilityRole="button"
-          accessibilityLabel="将我的消息存为记忆"
-          hitSlop={6}
-          style={styles.bubbleSaveBtn}
-        >
-          <Text style={styles.bubbleSaveText}>存为记忆</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-});
-
-const AssistantBubble = React.memo(function AssistantBubble({ message, styles, onSaveToMemory }: HistoryRowProps) {
-  const { text } = message;
-  const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
-  const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(
-    () => () => {
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-    },
-    [],
-  );
-
-  const handleCopy = useCallback(() => {
-    if (!copyTextToClipboard(text)) return;
-    setCopied(true);
-    if (copyTimer.current) clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => setCopied(false), 1500);
-  }, [text]);
-
-  return (
-    <View style={styles.assistantRow}>
-      <View style={styles.assistantEditorial}>
-        <View style={styles.assistantHeader}>
-          <Image source={RUREA_AVATAR_STATIC} style={styles.historyAvatar} resizeMode="cover" />
-          <Text style={styles.assistantLabel}>Rurea</Text>
-        </View>
-        <MarkdownView text={text} inset={false} />
-        <View style={styles.assistantActions}>
-          <Pressable
-            onPress={handleCopy}
-            accessibilityRole="button"
-            accessibilityLabel="复制回复全文"
-            hitSlop={6}
-            style={styles.bubbleSaveBtn}
-          >
-            <Text style={[styles.bubbleSaveText, copied ? styles.bubbleCopiedText : null]}>
-              {copied ? '✓ 已复制' : '复制'}
-            </Text>
-          </Pressable>
-          {onSaveToMemory ? (
-            <Pressable
-              onPress={handleSave}
-              accessibilityRole="button"
-              accessibilityLabel="将管家回复存为记忆"
-              hitSlop={6}
-              style={styles.bubbleSaveBtn}
-            >
-              <Text style={styles.bubbleSaveText}>存为记忆</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-    </View>
-  );
-});
-
-function makeStyles(tv: ReturnType<typeof useTheme>) {
-  const C = tv.colors;
-  return StyleSheet.create({
-    root: { flex: 1, backgroundColor: C.bg },
-    topBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: tv.layout.screenPadding,
-      paddingBottom: 10,
-      backgroundColor: C.bg,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: C.border,
-      gap: 10,
-    },
-    sessionPill: {
-      flexShrink: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 7,
-      minHeight: 36,
-      paddingLeft: 5,
-      paddingRight: 11,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    sessionPillTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', maxWidth: 190 },
-    sessionPillMeta: { color: C.textTertiary, fontSize: 11 },
-    topBarRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    iconBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: C.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    iconBtnPlus: { color: C.text, fontSize: 17, fontWeight: '500' },
-    iconBtnMore: { color: C.text, fontSize: 16, fontWeight: '700' },
-    bgHeaderDot: {
-      position: 'absolute',
-      top: 6,
-      right: 6,
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-      backgroundColor: C.success,
-    },
-    bodyWrap: { flex: 1, position: 'relative' },
-    scroll: { flex: 1 },
-    messages: { paddingTop: tv.space.xs, paddingBottom: tv.space.xl },
-    systemCardWrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
-    bubbleSaveBtn: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: tv.radius.xs },
-    bubbleSaveText: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, fontWeight: '500' },
-    bubbleCopiedText: { color: C.brand },
-    memoryToastRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    draftKindRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: tv.space.sm },
-    draftChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.fillControl,
-    },
-    draftChipActive: { backgroundColor: C.brandWash },
-    draftChipText: { color: C.textSecondary, fontSize: tv.type.micro + 0.5 },
-    draftChipTextActive: { color: C.brand, fontWeight: '600' },
-    draftInput: {
-      backgroundColor: C.bg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-      borderRadius: tv.radius.sm,
-      color: C.text,
-      fontSize: tv.type.xs,
-      paddingHorizontal: tv.space.sm,
-      paddingVertical: 8,
-      marginTop: tv.space.sm,
-    },
-    draftValueInput: { minHeight: 68, textAlignVertical: 'top' },
-    userRow: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.lg, alignItems: 'flex-end' },
-    userBubble: {
-      maxWidth: '84%',
-      paddingHorizontal: tv.space.lg,
-      paddingVertical: tv.space.sm + 2,
-      borderRadius: tv.radius.bubble,
-      backgroundColor: C.bubbleUser,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.bubbleUserBorder,
-    },
-    userText: { color: C.text, fontSize: tv.type.base, lineHeight: tv.type.base * 1.48 },
-    assistantRow: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.lg, alignItems: 'flex-start' },
-    assistantEditorial: { width: '100%', paddingHorizontal: tv.layout.assistantInset },
-    assistantHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
-    historyAvatar: { width: 18, height: 18, borderRadius: 9, backgroundColor: C.brandWash },
-    assistantLabel: {
-      color: C.textSecondary,
-      fontFamily: SERIF_FONT,
-      fontSize: tv.type.xs,
-      fontWeight: '600',
-      letterSpacing: 0.4,
-    },
-    assistantActions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, marginLeft: -8 },
-    systemCard: {
-      marginHorizontal: tv.layout.screenPadding,
-      marginTop: tv.space.md,
-      padding: tv.space.lg,
-      borderRadius: tv.radius.lg,
-      backgroundColor: C.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    attentionCard: { borderColor: C.warning },
-    setupCard: { borderColor: C.accent },
-    errorCard: { borderColor: C.danger },
-    systemTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
-    systemText: { color: C.text, fontSize: tv.type.sm, lineHeight: tv.type.sm * 1.5, marginTop: tv.space.xs },
-    systemHint: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: tv.space.xs },
-    smallAction: { alignSelf: 'flex-start', paddingVertical: 8, paddingHorizontal: 10 },
-    smallActionText: { color: C.accentBright, fontSize: tv.type.sm, fontWeight: '600' },
-    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: tv.space.md },
-    brandBtn: {
-      alignSelf: 'flex-start',
-      minHeight: 42,
-      paddingHorizontal: 16,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.brand,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    brandBtnText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
-    secondaryBtn: {
-      alignSelf: 'flex-start',
-      minHeight: 42,
-      paddingHorizontal: 14,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.fillControl,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    secondaryText: { color: C.text, fontSize: tv.type.sm, fontWeight: '500' },
-    dangerBtn: {
-      alignSelf: 'flex-start',
-      minHeight: 42,
-      paddingHorizontal: 14,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.dangerWash,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    dangerText: { color: C.danger, fontSize: tv.type.sm, fontWeight: '500' },
-    queueWrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
-    queueChip: {
-      paddingHorizontal: tv.space.md,
-      paddingVertical: tv.space.sm + 2,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.accentWash,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.accentDim,
-    },
-    queueTitle: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '600' },
-    queueLine: { color: C.text, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: 2 },
-    queueHint: { color: C.textTertiary, fontSize: tv.type.micro, marginTop: 4 },
-    bgRecovery: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      marginHorizontal: tv.layout.screenPadding,
-      marginBottom: tv.space.xs + 2,
-      padding: tv.space.sm,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.warning,
-    },
-    bgRecoveryText: { flex: 1 },
-    bgRecoveryTitle: { color: C.warning, fontSize: tv.type.xs, fontWeight: '600' },
-    bgRecoveryHint: { color: C.textSecondary, fontSize: tv.type.micro, lineHeight: tv.type.micro * 1.4, marginTop: 2 },
-    bgRecoveryAction: {
-      minHeight: 32,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.sm,
-      backgroundColor: C.fillControl,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    bgRecoveryActionText: { color: C.text, fontSize: tv.type.micro + 0.5, fontWeight: '500' },
-    bgPipWrap: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      marginHorizontal: tv.layout.screenPadding,
-      marginBottom: tv.space.xs + 2,
-      padding: 8,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    bgPip: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-    bgPipThumb: { width: 34, height: 60, borderRadius: tv.radius.xs + 2, backgroundColor: '#000' },
-    bgPipThumbEmpty: { alignItems: 'center', justifyContent: 'center' },
-    bgPipText: { flex: 1 },
-    bgPipTitle: { color: C.text, fontSize: tv.type.xs, fontWeight: '600' },
-    bgPipHint: { color: C.textTertiary, fontSize: tv.type.micro, lineHeight: tv.type.micro * 1.4, marginTop: 2 },
-    bgPipStop: {
-      minHeight: 32,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.sm,
-      backgroundColor: C.fillControl,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    bgPipStopText: { color: C.textSecondary, fontSize: tv.type.xs, fontWeight: '500' },
-    composerFooterScroll: { flexShrink: 1, flexGrow: 0 },
-    composerFooterLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4, paddingRight: 6 },
-    composerModelPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      minHeight: 30,
-      maxWidth: 185,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.bgRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    dotSmall: { width: 6, height: 6, borderRadius: 3 },
-    composerModelText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500', flexShrink: 1 },
-    composerCapPill: {
-      minHeight: 30,
-      paddingHorizontal: 9,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.bgRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-      justifyContent: 'center',
-    },
-    composerCapPillActive: {
-      backgroundColor: C.brandWash,
-      borderColor: C.accentDim,
-    },
-    composerCapText: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, fontWeight: '500' },
-    sheetBackdrop: {
-      flex: 1,
-      justifyContent: 'flex-end',
-      backgroundColor: C.scrim,
-      padding: tv.space.md,
-      paddingBottom: tv.space.xl,
-    },
-    sheetCard: {
-      backgroundColor: C.surfaceElevated,
-      borderRadius: tv.radius.xl,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-      paddingBottom: tv.space.md,
-      maxHeight: '78%',
-      overflow: 'hidden',
-    },
-    sheetHandle: {
-      alignSelf: 'center',
-      width: 36,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: C.borderStrong,
-      marginTop: tv.space.sm,
-    },
-    sheetHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: tv.space.lg,
-      paddingTop: tv.space.md,
-      paddingBottom: tv.space.sm,
-    },
-    sheetTitle: { color: C.text, fontFamily: SERIF_FONT, fontSize: tv.type.base, fontWeight: '700', letterSpacing: 0.3 },
-    sheetSub: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, marginTop: 2 },
-    newSessionPill: {
-      minHeight: 34,
-      paddingHorizontal: 12,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.brand,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    newSessionPillText: { color: C.onBrand, fontSize: tv.type.xs, fontWeight: '600' },
-    sheetScroll: { paddingHorizontal: tv.space.md, paddingTop: tv.space.xs },
-    sessionRow: {
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
-      marginBottom: 8,
-    },
-    sessionRowActive: { backgroundColor: C.brandWash },
-    sessionItemRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    sessionItemMain: { flex: 1 },
-    sessionItemTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
-    sessionItemTitleActive: { color: C.brand },
-    sessionMeta: { color: C.textTertiary, fontSize: tv.type.micro, marginTop: 2 },
-    smallActionInline: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: tv.radius.xs },
-    deleteSessionText: { color: C.danger, fontSize: tv.type.xs },
-    renameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    renameInput: {
-      flex: 1,
-      backgroundColor: C.bg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-      borderRadius: tv.radius.xs,
-      color: C.text,
-      fontSize: tv.type.xs,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
-    },
-    menuBrandHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingHorizontal: tv.space.lg,
-      paddingTop: tv.space.md,
-      paddingBottom: tv.space.sm,
-    },
-    menuBrandTextWrap: { flex: 1 },
-    menuRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: tv.space.lg,
-      paddingVertical: 13,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: C.border,
-      gap: 10,
-    },
-    menuMain: { flex: 1 },
-    menuLabel: { color: C.text, fontSize: tv.type.sm + 0.5, fontWeight: '600' },
-    menuDesc: { color: C.textTertiary, fontSize: tv.type.xs, marginTop: 2 },
-    menuArrow: { color: C.textTertiary, fontSize: 18, fontWeight: '600' },
-    menuTag: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: tv.radius.pill },
-    menuTagOk: { backgroundColor: C.successWash },
-    menuTagWarn: { backgroundColor: C.warningWash },
-    menuTagText: { fontSize: tv.type.micro, fontWeight: '600' },
-    menuTagTextOk: { color: C.success },
-    menuTagTextWarn: { color: C.warning },
-    menuThemeSection: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: C.border,
-      paddingHorizontal: tv.space.lg,
-      paddingTop: tv.space.md,
-      paddingBottom: tv.space.sm,
-      gap: 8,
-    },
-    menuThemeTitle: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '600' },
-    menuDangerRow: { justifyContent: 'center' },
-    menuDangerText: { color: C.danger, fontSize: tv.type.sm, fontWeight: '600' },
-    usagePillWrap: {
-      flexDirection: 'row',
-      justifyContent: 'flex-start',
-      marginBottom: tv.space.xs,
-    },
-    usagePill: {
-      paddingHorizontal: 9,
-      paddingVertical: 3,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.fillControl,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    usagePillText: {
-      color: C.textTertiary,
-      fontSize: tv.type.micro,
-      fontFamily: 'monospace',
-    },
-    runtimeNoticePill: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.fillControl,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    runtimeNoticeText: {
-      color: C.textSecondary,
-      fontSize: tv.type.micro,
-    },
-    failoverBtn: {
-      alignSelf: 'flex-start',
-      marginLeft: tv.layout.screenPadding,
-      marginTop: 6,
-      marginBottom: tv.space.xs,
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: tv.radius.sm,
-      backgroundColor: C.brandWash,
-    },
-    failoverBtnText: {
-      color: C.brand,
-      fontSize: tv.type.xs,
-      fontWeight: '600',
-    },
-    muted: { opacity: 0.5 },
-  });
 }

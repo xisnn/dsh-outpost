@@ -344,6 +344,7 @@ test('R8 Kotlin, Native Bridge, RN integration and Rurea isolation invariants ho
   const sheetSrc = readSrc('src/components/AgentAttachmentSheet.tsx');
   const pdfSrc = readSrc('src/components/AgentPdfViewerModal.tsx');
   const msgAttSrc = readSrc('src/components/AgentMessageAttachments.tsx');
+  const historySrc = readSrc('src/components/AgentThreadMessageRow.tsx');
 
   assert.match(contracts, /data class ModelImagePart/);
   assert.match(contracts, /val goalImages: List<ModelImagePart>/);
@@ -395,7 +396,7 @@ test('R8 Kotlin, Native Bridge, RN integration and Rurea isolation invariants ho
 
   assert.match(butlerScreen, /attachmentsEnabled/);
   assert.match(butlerScreen, /AgentAttachmentSheet/);
-  assert.match(butlerScreen, /AgentMessageAttachments/);
+  assert.match(historySrc, /AgentMessageAttachments/);
   assert.match(butlerScreen, /listSharedMessages/);
 
   for (const [label, src] of [
@@ -403,6 +404,7 @@ test('R8 Kotlin, Native Bridge, RN integration and Rurea isolation invariants ho
     ['AgentAttachmentSheet.tsx', sheetSrc],
     ['AgentPdfViewerModal.tsx', pdfSrc],
     ['AgentMessageAttachments.tsx', msgAttSrc],
+    ['AgentThreadMessageRow.tsx', historySrc],
   ]) {
     assert.ok(!/\buseApp\b/.test(src), `${label} must stay isolated from AppContext (useApp)`);
     assert.ok(!/context\/AppContext/.test(src), `${label} must not import AppContext`);

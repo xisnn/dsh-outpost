@@ -147,23 +147,22 @@ test('reminder clock only wakes at the next displayed countdown change', () => {
 });
 
 test('chat refresh follows native thread commits and live state is scoped outside memoized history', () => {
-  const source = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
-  const screen = source.slice(0, source.indexOf('function LiveReply('));
-  const liveReply = source.slice(source.indexOf('function LiveReply('), source.indexOf('function ButlerApprovalCard('));
-  const approval = source.slice(source.indexOf('function ButlerApprovalCard('), source.indexOf('type HistoryRowProps'));
-  const assistant = source.slice(source.indexOf('const AssistantBubble ='), source.indexOf('function makeStyles('));
+  const screen = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const streaming = fs.readFileSync(new URL('../src/components/AgentStreamingReply.tsx', import.meta.url), 'utf8');
+  const approval = fs.readFileSync(new URL('../src/components/AgentApprovalPrompt.tsx', import.meta.url), 'utf8');
+  const history = fs.readFileSync(new URL('../src/components/AgentThreadMessageRow.tsx', import.meta.url), 'utf8');
   assert.match(screen, /if \(!visible\) return;[\s\S]*subscribeStream/);
   assert.match(screen, /if \(event\.threadChanged\) \{\s*void refreshThread\(\)/);
   assert.match(screen, /if \(visible\) return startAgentScreenPoll\(refreshBackground,/);
   assert.doesNotMatch(screen, /setInterval|setRevealedLen|setApprovalNow/);
   assert.match(screen, /onSaveToMemory=\{downgradeBlocked \? undefined : openSaveToMemory\}/);
   assert.match(screen, /onContentSizeChange=[\s\S]{0,145}nearBottomRef\.current[\s\S]{0,40}scrollToEnd/);
-  for (const component of ['ThreadHistory', 'UserBubble', 'AssistantBubble']) {
-    assert.ok(source.includes(`const ${component} = React.memo(function ${component}(`));
+  for (const component of ['AgentThreadHistory', 'AgentUserBubble', 'AgentAssistantBubble']) {
+    assert.match(history, new RegExp(`export const ${component} = React\\.memo\\(function ${component}\\(`));
   }
-  assert.match(assistant, /<Image source=\{RUREA_AVATAR_STATIC\}/);
-  assert.doesNotMatch(assistant, /<RureaLiveAvatar/);
-  assert.match(liveReply, /setRevealedLen[\s\S]*onAdvance\(\)/);
+  assert.match(history, /<Image source=\{RUREA_AVATAR_STATIC\}/);
+  assert.doesNotMatch(history, /<RureaLiveAvatar/);
+  assert.match(streaming, /setRevealedLen[\s\S]*onAdvance\(\)/);
   assert.match(approval, /setApprovalNow[\s\S]*approvalRemainingMs\(pending, now\)/);
 
   const runtime = fs.readFileSync(new URL('../android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt', import.meta.url), 'utf8');
@@ -448,8 +447,9 @@ test('end-to-end streaming wiring spans CloudModel (4/4 protocols), AgentRuntime
   assert.match(moduleSrc, /detachStreamListener\(\)/);
 
   const screenSrc = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const streamingSrc = fs.readFileSync(new URL('../src/components/AgentStreamingReply.tsx', import.meta.url), 'utf8');
   assert.match(screenSrc, /agentClient\.subscribeStream\(/);
-  assert.match(screenSrc, /<AgentStreamingBubble\b/);
+  assert.match(streamingSrc, /<AgentStreamingBubble\b/);
   assert.match(screenSrc, /resolveStreamingBubble\(/);
   assert.match(screenSrc, /distanceFromBottom\(/);
 });
