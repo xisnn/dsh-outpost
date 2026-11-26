@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { Header } from '../components/Header';
 import { MarkdownView } from '../components/MarkdownView';
 import { MotionModal as Modal } from '../components/MotionModal';
@@ -24,13 +25,25 @@ import { useTheme } from '../design/theme';
 import { useNav } from '../nav/NavHost';
 import {
   agentClient,
+  type BackgroundDisplayStatus,
   type AgentLocalToolResult,
+  type AgentModelSettings,
   type AgentReminder,
   type AgentSkill,
   type AgentSkillCategory,
   type AgentWorkspaceFile,
+  type PhoneCapabilities,
 } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
+import {
+  requestOrOpenNotificationPermission,
+  subscribeLivePhoneCapabilities,
+} from '../core/agentCapabilities';
+import {
+  formatDailyTime,
+  parseDailyTimeInput,
+  type HealthItemAction,
+} from '../core/agentR4';
 import {
   SKILL_CATEGORIES,
   SKILL_CATEGORY_LABELS,
@@ -99,10 +112,21 @@ export function AgentWorkspaceScreen({
   const [reminderBusy, setReminderBusy] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // 离线工具直测状态
+  // 离线工具直测 & 本机健康自检状态
   const [clipInput, setClipInput] = useState('Rurea 手机工作台剪贴板测试');
+  const [webQueryInput, setWebQueryInput] = useState('今天人工智能最新进展');
+  const [webUrlInput, setWebUrlInput] = useState('https://kotlinlang.org');
   const [toolBusy, setToolBusy] = useState(false);
   const [toolResult, setToolResult] = useState<AgentLocalToolResult | null>(null);
+  const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
+  const [modelSettings, setModelSettings] = useState<AgentModelSettings | null>(null);
+  const [backgroundStatus, setBackgroundStatus] = useState<BackgroundDisplayStatus | null>(null);
+
+  // 技能定时调度 Modal 状态
+  const [routineSkill, setRoutineSkill] = useState<AgentSkill | null>(null);
+  const [routineDaily, setRoutineDaily] = useState(true);
+  const [routineTimeText, setRoutineTimeText] = useState('08:30');
+  const [routineBusy, setRoutineBusy] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -144,12 +168,38 @@ export function AgentWorkspaceScreen({
     }
   }, []);
 
+  const loadHealthState = useCallback(async () => {
+    try {
+      const [cap, cfg, bg] = await Promise.all([
+        agentClient.getPhoneCapabilities().catch(() => null),
+        agentClient.getModelSettings().catch(() => null),
+        agentClient.backgroundStatus().catch(() => null),
+      ]);
+      if (cap) setPhone(cap);
+      if (cfg) setModelSettings(cfg);
+      if (bg) setBackgroundStatus(bg);
+    } catch {
+      // Optional health checklist metadata.
+    }
+  }, []);
+
   useEffect(() => {
     if (!active) return;
     if (tab === 'files') void loadFiles(cwd);
     else if (tab === 'skills') void loadSkills();
     else if (tab === 'reminders') void loadReminders();
-  }, [active, tab, cwd, loadFiles, loadSkills, loadReminders]);
+    else if (tab === 'tools') void loadHealthState();
+  }, [active, tab, cwd, loadFiles, loadSkills, loadReminders, loadHealthState]);
+
+  useEffect(() => {
+    if (!active || tab !== 'tools') return;
+    return subscribeLivePhoneCapabilities({
+      onUpdate: (cap) => setPhone(cap),
+      onForeground: () => {
+        void loadHealthState();
+      },
+    });
+  }, [active, tab, loadHealthState]);
 
   useEffect(() => {
     if (!active || tab !== 'reminders') return;
@@ -316,6 +366,74 @@ export function AgentWorkspaceScreen({
     setPendingSkillDraft(skill.prompt);
     nav.pop();
   }, [nav]);
+
+  const openSkillRoutineModal = useCallback((skill: AgentSkill) => {
+    setRoutineSkill(skill);
+    setRoutineDaily(true);
+    setRoutineTimeText('08:30');
+    setError(null);
+  }, []);
+
+  const submitSkillRoutine = useCallback(
+    async (quickTestSeconds?: number) => {
+      if (!routineSkill) return;
+      const isQuickTest = typeof quickTestSeconds === 'number' && quickTestSeconds > 0;
+      const parsedTime = !isQuickTest && routineDaily ? parseDailyTimeInput(routineTimeText) : null;
+      if (!isQuickTest && routineDaily && !parsedTime) {
+        setError('请输入 24 小时制每日时间，例如 08:30 或 21:15');
+        return;
+      }
+      setRoutineBusy(true);
+      setError(null);
+      try {
+        await agentClient.scheduleSkillRoutine({
+          skillSlug: routineSkill.slug,
+          title: `定时 · /${routineSkill.slug}`,
+          prompt: routineSkill.prompt,
+          delaySeconds: isQuickTest ? quickTestSeconds : 300,
+          repeatDaily: !isQuickTest && routineDaily,
+          dailyHour: parsedTime?.hour ?? null,
+          dailyMinute: parsedTime?.minute ?? null,
+        });
+        setRoutineSkill(null);
+        showToast(isQuickTest ? '已安排 10 秒通知自测' : '已安排每日 /技能 自动提醒');
+        await loadReminders();
+      } catch (failure) {
+        setError(String((failure as Error)?.message ?? failure));
+      } finally {
+        setRoutineBusy(false);
+      }
+    },
+    [loadReminders, routineDaily, routineSkill, routineTimeText, showToast],
+  );
+
+  const handleHealthAction = useCallback(
+    (action: HealthItemAction) => {
+      switch (action) {
+        case 'openModelSettings':
+          nav.push('AgentSettings');
+          break;
+        case 'openAccessibility':
+          void agentClient.openAccessibilitySettings().catch((f) => setError(String(f)));
+          break;
+        case 'openOverlay':
+          void agentClient.openOverlaySettings().catch((f) => setError(String(f)));
+          break;
+        case 'openNotifications':
+          void requestOrOpenNotificationPermission(Boolean(phone?.notificationsEnabled))
+            .then(() => loadHealthState())
+            .catch((f) => setError(String(f)));
+          break;
+        case 'openBattery':
+          void agentClient.openBatteryOptimizationSettings().catch((f) => setError(String(f)));
+          break;
+        default:
+          nav.push('BackgroundDisplay');
+          break;
+      }
+    },
+    [loadHealthState, nav, phone?.notificationsEnabled],
+  );
 
   const createReminder = useCallback(async () => {
     const cleanTitle = reminderTitle.trim() || 'Rurea 本地提醒';
@@ -513,6 +631,14 @@ export function AgentWorkspaceScreen({
                     <Text style={styles.primaryMiniText}>填入对话</Text>
                   </Pressable>
                   <Pressable
+                    onPress={() => openSkillRoutineModal(skill)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`定时执行技能 ${skill.title}`}
+                    style={styles.secondaryMiniBtn}
+                  >
+                    <Text style={styles.secondaryMiniText}>定时</Text>
+                  </Pressable>
+                  <Pressable
                     onPress={() => void toggleSkillEnabled(skill)}
                     disabled={skillBusy}
                     accessibilityRole="button"
@@ -609,12 +735,27 @@ export function AgentWorkspaceScreen({
               reminders.map((item) => {
                 const countdown = formatReminderCountdown(item.triggerAt, item.status, nowMs);
                 const isScheduled = item.status === 'scheduled';
+                const dailyClock = item.repeatDaily
+                  ? formatDailyTime(item.dailyHour, item.dailyMinute)
+                  : null;
                 return (
                   <View key={item.id} style={styles.itemCard}>
                     <View style={styles.itemMain}>
-                      <Text style={styles.itemTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
+                      <View style={styles.reminderTitleRow}>
+                        <Text style={styles.itemTitle} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        {item.skillSlug ? (
+                          <View style={styles.slugBadge}>
+                            <Text style={styles.slugBadgeText}>/{item.skillSlug}</Text>
+                          </View>
+                        ) : null}
+                        {dailyClock ? (
+                          <View style={styles.tagPill}>
+                            <Text style={styles.tagText}>每日 {dailyClock}</Text>
+                          </View>
+                        ) : null}
+                      </View>
                       {item.body ? (
                         <Text style={styles.itemMeta} numberOfLines={2}>
                           {item.body}
@@ -718,6 +859,50 @@ export function AgentWorkspaceScreen({
                   <Text style={styles.primaryMiniText}>写入剪贴板</Text>
                 </Pressable>
               </View>
+
+              <View style={styles.clipWriteRow}>
+                <TextInput
+                  value={webQueryInput}
+                  onChangeText={setWebQueryInput}
+                  placeholder="输入关键词直测 web_search"
+                  placeholderTextColor={tv.colors.textTertiary}
+                  style={[styles.input, { flex: 1 }]}
+                />
+                <Pressable
+                  onPress={() =>
+                    void runDirectTool('web_search', { query: webQueryInput, count: 3 })
+                  }
+                  disabled={toolBusy || !webQueryInput.trim()}
+                  accessibilityRole="button"
+                  accessibilityLabel="直测联网搜索"
+                  style={styles.secondaryMiniBtn}
+                >
+                  <Text style={styles.secondaryMiniText}>🌐 直测搜索</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.clipWriteRow}>
+                <TextInput
+                  value={webUrlInput}
+                  onChangeText={setWebUrlInput}
+                  placeholder="输入 https:// 网址直测 web_fetch"
+                  placeholderTextColor={tv.colors.textTertiary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.input, { flex: 1 }]}
+                />
+                <Pressable
+                  onPress={() =>
+                    void runDirectTool('web_fetch', { url: webUrlInput, maxChars: 4000 })
+                  }
+                  disabled={toolBusy || !webUrlInput.trim()}
+                  accessibilityRole="button"
+                  accessibilityLabel="直测读取网页正文"
+                  style={styles.secondaryMiniBtn}
+                >
+                  <Text style={styles.secondaryMiniText}>◪ 读网页</Text>
+                </Pressable>
+              </View>
             </View>
 
             {toolResult ? (
@@ -746,6 +931,17 @@ export function AgentWorkspaceScreen({
                 </Text>
               </View>
             ) : null}
+
+            <AgentHealthChecklistCard
+              modelConfigured={Boolean(modelSettings?.hasKey && modelSettings.model)}
+              modelSummary={
+                modelSettings?.hasKey && modelSettings.model ? modelSettings.model : null
+              }
+              phone={phone}
+              background={backgroundStatus}
+              onAction={handleHealthAction}
+              onRefresh={() => void loadHealthState()}
+            />
           </View>
         ) : null}
       </ScrollView>
@@ -936,6 +1132,96 @@ export function AgentWorkspaceScreen({
               >
                 <Text style={styles.primaryMiniText}>
                   {skillBusy ? '保存中…' : '保存技能'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 定时执行 /技能 Modal */}
+      <Modal
+        visible={Boolean(routineSkill)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setRoutineSkill(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {routineSkill ? `定时运行 /${routineSkill.slug}` : '定时运行技能'}
+              </Text>
+              <Pressable
+                onPress={() => setRoutineSkill(null)}
+                accessibilityRole="button"
+                accessibilityLabel="关闭技能定时设置"
+              >
+                <Text style={styles.modalClose}>关闭</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.modalFields}>
+              <Text style={styles.skillDesc}>
+                到点后系统会推送离线通知；点开通知即可自动填入该技能指令并一键执行。
+              </Text>
+              <View style={styles.presetRow}>
+                <Pressable
+                  onPress={() => setRoutineDaily(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="设为每日重复"
+                  style={[styles.presetChip, routineDaily ? styles.presetChipActive : null]}
+                >
+                  <Text style={[styles.presetText, routineDaily ? styles.presetTextActive : null]}>
+                    每日定时
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setRoutineDaily(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="设为单次延时 5 分钟"
+                  style={[styles.presetChip, !routineDaily ? styles.presetChipActive : null]}
+                >
+                  <Text style={[styles.presetText, !routineDaily ? styles.presetTextActive : null]}>
+                    5 分钟后单次
+                  </Text>
+                </Pressable>
+              </View>
+
+              {routineDaily ? (
+                <TextInput
+                  value={routineTimeText}
+                  onChangeText={setRoutineTimeText}
+                  placeholder="24 小时制时间，如 08:30 或 21:00"
+                  placeholderTextColor={tv.colors.textTertiary}
+                  style={styles.input}
+                  keyboardType="numbers-and-punctuation"
+                  maxLength={8}
+                  accessibilityLabel="每日触发时间 HH:mm"
+                />
+              ) : null}
+            </View>
+
+            <View style={styles.modalFooter}>
+              <Pressable
+                onPress={() => void submitSkillRoutine(10)}
+                disabled={routineBusy}
+                accessibilityRole="button"
+                accessibilityLabel="10 秒后测试技能通知"
+                style={styles.secondaryMiniBtn}
+              >
+                <Text style={styles.secondaryMiniText}>10 秒测试</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void submitSkillRoutine()}
+                disabled={routineBusy}
+                accessibilityRole="button"
+                accessibilityLabel="确认保存技能定时"
+                style={styles.primaryMiniBtn}
+              >
+                <Text style={styles.primaryMiniText}>
+                  {routineBusy ? '安排中…' : routineDaily ? '开启每日定时' : '5 分钟后触发'}
                 </Text>
               </Pressable>
             </View>
@@ -1210,6 +1496,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       alignItems: 'center',
       justifyContent: 'flex-end',
       gap: 8,
+    },
+    reminderTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexWrap: 'wrap',
     },
     muted: { opacity: 0.5 },
   });

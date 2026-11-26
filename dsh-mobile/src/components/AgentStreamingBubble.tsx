@@ -5,11 +5,14 @@
  * - 完成落盘前的 `settling` 过渡态与 `AssistantBubble` 视觉齐平，消除完成瞬间闪烁。
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
+import { RureaLiveAvatar } from './RureaLiveAvatar';
 import { useTheme } from '../design/theme';
 import type { StreamingBubbleMode } from '../core/agentStream';
+
+const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
 export const STREAM_CURSOR = '▍';
 const CURSOR_BLINK_MS = 530;
@@ -63,7 +66,7 @@ export function AgentStreamingBubble({
       <View style={styles.row}>
         <View style={styles.editorialWrap}>
           <View style={styles.settledHeader}>
-            <View style={styles.settledDot} />
+            <RureaLiveAvatar variant="compact" size={18} reduceMotionOverride={reduceMotion} />
             <Text style={styles.label}>{statusLabel}</Text>
           </View>
           <Text style={styles.bodyText} selectable>{text}</Text>
@@ -77,12 +80,19 @@ export function AgentStreamingBubble({
       <View style={styles.editorialWrap}>
         <View style={styles.headerRow}>
           <View style={styles.statusGroup}>
+            <RureaLiveAvatar
+              variant="compact"
+              size={18}
+              active={mode !== 'stopping'}
+              reduceMotionOverride={reduceMotion}
+            />
             <View style={styles.dotsRow}>
               {[0, 1, 2].map((idx) => (
                 <View
                   key={idx}
                   style={[
                     styles.waveDot,
+                    { backgroundColor: idx === 1 ? tv.colors.gold : tv.colors.brand },
                     idx === activeDot || reduceMotion ? styles.waveDotActive : null,
                   ]}
                 />
@@ -134,13 +144,13 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 6,
       marginBottom: 4,
     },
-    settledDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-      backgroundColor: C.brand,
+    label: {
+      color: C.textSecondary,
+      fontFamily: SERIF_FONT,
+      fontSize: tv.type.xs,
+      fontWeight: '600',
+      letterSpacing: 0.4,
     },
-    label: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '600' },
     bodyText: { color: C.text, fontSize: tv.type.base, lineHeight: tv.type.base * 1.55 },
     headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
     statusGroup: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
@@ -162,6 +172,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: 10,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
     stopDot: { width: 6, height: 6, borderRadius: 1.5, backgroundColor: C.danger },
     stopText: { color: C.danger, fontSize: tv.type.xs, fontWeight: '600' },

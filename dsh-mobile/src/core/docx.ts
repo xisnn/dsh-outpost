@@ -82,7 +82,7 @@ export type DocKind = 'md' | 'text' | 'docx' | 'sheet' | 'unsupported';
 export function docKindOf(name: string): DocKind {
   const ext = name.toLowerCase().split('.').pop() ?? '';
   if (['md', 'markdown'].includes(ext)) return 'md';
-  if (['txt', 'json', 'jsonc', 'log', 'yaml', 'yml', 'toml', 'ini', 'xml', 'html', 'htm', 'css', 'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'py', 'sh', 'ps1', 'sql'].includes(ext)) return 'text';
+  if (['txt', 'json', 'jsonc', 'log', 'yaml', 'yml', 'toml', 'ini', 'xml', 'html', 'htm', 'css', 'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'py', 'sh', 'ps1', 'sql', 'kt', 'kts', 'java', 'c', 'cpp', 'h', 'go', 'rs', 'rb', 'php', 'swift', 'gradle', 'properties', 'tsv'].includes(ext)) return 'text';
   if (ext === 'docx') return 'docx';
   if (['xlsx', 'xls', 'csv'].includes(ext)) return 'sheet';
   return 'unsupported';

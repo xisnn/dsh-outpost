@@ -25,6 +25,7 @@ import {
   isApprovalAllowDisabled,
   isApprovalExpired,
 } from '../core/agentApproval';
+import { subscribeLivePhoneCapabilities } from '../core/agentCapabilities';
 import {
   classifyAgentFailure,
   extractAgentError,
@@ -131,6 +132,17 @@ export function AgentDemoScreen({ active = true }: { active?: boolean }) {
     if (!active) return;
     void refreshSettings();
   }, [active, refreshSettings]);
+
+  useEffect(() => {
+    if (!active) return;
+    return subscribeLivePhoneCapabilities({
+      onUpdate: (cap) => {
+        setPhone(cap);
+        setPhoneError(null);
+      },
+      onError: (failure) => setPhoneError(String((failure as Error)?.message ?? failure)),
+    });
+  }, [active]);
 
   useEffect(() => {
     if (!active) return;

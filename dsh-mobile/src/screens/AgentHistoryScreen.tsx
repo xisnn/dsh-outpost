@@ -10,11 +10,13 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useTheme } from '../design/theme';
+import { useNav } from '../nav/NavHost';
 import {
   agentClient,
   type AgentHistoryItem,
   type AgentStorageStatus,
 } from '../core/agent';
+import { formatCheckpointSummary } from '../core/agentR5';
 import {
   formatCrashRecoveryReason,
   formatTimelineEvent,
@@ -30,6 +32,7 @@ import {
 
 export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
   const tv = useTheme();
+  const nav = useNav();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [items, setItems] = useState<AgentHistoryItem[]>([]);
   const [storage, setStorage] = useState<AgentStorageStatus | null>(null);
@@ -69,6 +72,20 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
       setBusyRunId(null);
     }
   }, [busyRunId, load]);
+
+  const resumeFromHistory = useCallback(async (runId: string) => {
+    if (busyRunId) return;
+    setBusyRunId(runId);
+    setError(null);
+    try {
+      await agentClient.resumeRun(runId);
+      nav.pop();
+    } catch (failure) {
+      setError(String((failure as Error)?.message ?? failure));
+    } finally {
+      setBusyRunId(null);
+    }
+  }, [busyRunId, nav]);
 
   const toggleExpanded = useCallback((runId: string) => {
     setExpandedRunIds((prev) => ({ ...prev, [runId]: !prev[runId] }));
@@ -213,6 +230,48 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
                 <Text style={styles.resultText} numberOfLines={4}>
                   {item.resultText}
                 </Text>
+              ) : null}
+
+              {formatCheckpointSummary(item.checkpoint) ? (
+                <View style={styles.checkpointBox}>
+                  <Text style={styles.checkpointText} numberOfLines={2}>
+                    {formatCheckpointSummary(item.checkpoint)}
+                  </Text>
+                  {item.resumable && !item.requiresReconciliation ? (
+                    <Pressable
+                      onPress={() => void resumeFromHistory(item.runId)}
+                      disabled={busyRunId !== null || downgradeBlocked}
+                      accessibilityRole="button"
+                      accessibilityLabel={`从断点续跑 ${item.runId}`}
+                      style={[
+                        styles.resumeBtn,
+                        busyRunId !== null || downgradeBlocked ? styles.muted : null,
+                      ]}
+                    >
+                      <Text style={styles.resumeText}>
+                        {busyRunId === item.runId ? '续跑中…' : '从断点续跑'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : item.resumable && !item.requiresReconciliation ? (
+                <View style={styles.checkpointBox}>
+                  <Text style={styles.checkpointText}>任务未完成，可基于已记录步骤续跑</Text>
+                  <Pressable
+                    onPress={() => void resumeFromHistory(item.runId)}
+                    disabled={busyRunId !== null || downgradeBlocked}
+                    accessibilityRole="button"
+                    accessibilityLabel={`从断点续跑 ${item.runId}`}
+                    style={[
+                      styles.resumeBtn,
+                      busyRunId !== null || downgradeBlocked ? styles.muted : null,
+                    ]}
+                  >
+                    <Text style={styles.resumeText}>
+                      {busyRunId === item.runId ? '续跑中…' : '从断点续跑'}
+                    </Text>
+                  </Pressable>
+                </View>
               ) : null}
 
               {item.requiresReconciliation ? (
@@ -387,6 +446,23 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     eventsToggleText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '600' },
     eventsList: { marginTop: 4, gap: 4 },
     eventLine: { color: C.textSecondary, fontSize: tv.type.micro + 0.5, lineHeight: (tv.type.micro + 0.5) * 1.45 },
+    checkpointBox: {
+      marginTop: tv.space.sm,
+      padding: tv.space.sm + 2,
+      borderRadius: tv.radius.sm,
+      backgroundColor: C.brandWash,
+      gap: 4,
+    },
+    checkpointText: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.45 },
+    resumeBtn: {
+      alignSelf: 'flex-start',
+      marginTop: 4,
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: tv.radius.sm,
+      backgroundColor: C.brand,
+    },
+    resumeText: { color: C.onBrand, fontSize: tv.type.xs, fontWeight: '600' },
     muted: { opacity: 0.55 },
   });
 }
