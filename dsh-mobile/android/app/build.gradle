@@ -260,6 +260,8 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation project(':agent-core')
+    implementation project(':adb-pairing')
+    implementation "org.conscrypt:conscrypt-android:2.9.0"
     implementation "dev.rikka.shizuku:api:13.1.5"
     implementation "dev.rikka.shizuku:provider:13.1.5"
 

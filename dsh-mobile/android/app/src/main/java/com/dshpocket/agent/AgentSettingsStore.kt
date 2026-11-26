@@ -4,21 +4,33 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.ModelConfig
 import com.dshpocket.agent.core.ModelProtocol
+import com.dshpocket.agent.core.ModelWindowCatalog
+import com.dshpocket.agent.core.StorageMigrator
+import com.dshpocket.agent.core.ThinkingEffort
+import com.dshpocket.agent.core.WebSearchConfig
+import com.dshpocket.agent.core.WebSearchMode
+import com.dshpocket.agent.core.WebSearchProvider
+import com.dshpocket.agent.core.WebUrlPolicy
+import com.dshpocket.agent.core.mcpEndpointAllowed
 import com.dshpocket.agent.core.modelBaseUrlAllowed
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.URI
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Stores cloud-model metadata in private SharedPreferences and the API key as
- * AES/GCM ciphertext backed by Android Keystore. The key is never returned to
- * the JS layer after a save; only [hasKey] is exposed.
+ * Stores cloud-model metadata and named multi-provider profiles atomically,
+ * encrypting each API key in Android Keystore AES/GCM. Plaintext keys are never
+ * returned back to JS; only [hasKey] booleans are exposed.
  */
 class AgentSettingsStore(context: Context) {
     private companion object {
@@ -27,10 +39,24 @@ class AgentSettingsStore(context: Context) {
         const val KEY_BASE_URL = "baseUrl"
         const val KEY_MODEL = "model"
         const val KEY_CIPHER = "apiKeyCipher"
+        const val KEY_ACTIVE_PROFILE_ID = "activeProfileId"
+        const val KEY_THINKING_EFFORT = "thinkingEffort"
+        const val KEY_APPROVAL_MODE = "approvalMode"
+        const val KEY_CONTEXT_WINDOW = "contextWindow"
+        const val KEY_WEB_SEARCH_MODE = "webSearchMode"
+        const val KEY_WEB_SEARCH_PROVIDER = "webSearchProvider"
+        const val KEY_WEB_SEARCH_BASE_URL = "webSearchBaseUrl"
+        const val KEY_WEB_SEARCH_CIPHER = "webSearchApiKeyCipher"
+        const val KEY_WEB_SEARCH_ALLOW_LAN_HTTP = "webSearchAllowLanHttp"
+        const val PROFILE_CIPHER_PREFIX = "profileCipher_"
         const val KEY_ALIAS = "dsh.agent.model.key.v1"
+        const val PROFILES_FILE = "agent-model-profiles.json"
+        const val MAX_PROFILES = 12
     }
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val profilesFile = File(app.filesDir, PROFILES_FILE)
 
     @Synchronized
     fun read(): JSONObject {
@@ -38,12 +64,21 @@ class AgentSettingsStore(context: Context) {
             ?: ModelProtocol.OPENAI_COMPAT
         val cipherText = prefs.getString(KEY_CIPHER, null)
         val readable = cipherText != null && runCatching { decrypt(cipherText) }.isSuccess
+        val currentModel = prefs.getString(KEY_MODEL, null) ?: ""
+        val explicitWindow = prefs.getInt(KEY_CONTEXT_WINDOW, 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
+        val effectiveWindow = ModelWindowCatalog.inferContextWindow(currentModel, explicitWindow)
         return JSONObject()
             .put("supported", true)
             .put("protocol", protocol.name)
             .put("baseUrl", prefs.getString(KEY_BASE_URL, null) ?: ModelConfig.defaultBaseUrl(protocol))
-            .put("model", prefs.getString(KEY_MODEL, null) ?: "")
+            .put("model", currentModel)
             .put("hasKey", readable)
+            .put("activeProfileId", prefs.getString(KEY_ACTIVE_PROFILE_ID, null) ?: JSONObject.NULL)
+            .put("thinkingEffort", thinkingEffort().name.lowercase())
+            .put("approvalMode", approvalMode().name.lowercase())
+            .put("webSearchMode", webSearchMode().name.lowercase())
+            .put("contextWindow", effectiveWindow)
+            .put("explicitContextWindow", explicitWindow ?: JSONObject.NULL)
     }
 
     @Synchronized
@@ -54,21 +89,466 @@ class AgentSettingsStore(context: Context) {
             "baseUrl must use HTTPS, or HTTP on loopback for local testing"
         }
         require(model.isNotBlank()) { "model required" }
+        val cleanUrl = baseUrl.trim()
+        val cleanModel = model.trim()
         val previousEndpoint = endpointIdentity(prefs.getString(KEY_BASE_URL, null))
         val edit = prefs.edit()
             .putString(KEY_PROTOCOL, parsed.name)
-            .putString(KEY_BASE_URL, baseUrl.trim())
-            .putString(KEY_MODEL, model.trim())
+            .putString(KEY_BASE_URL, cleanUrl)
+            .putString(KEY_MODEL, cleanModel)
         if (!apiKey.isNullOrBlank()) {
-            edit.putString(KEY_CIPHER, encrypt(apiKey))
-        } else if (previousEndpoint != endpointIdentity(baseUrl)) {
+            edit.putString(KEY_CIPHER, encrypt(apiKey.trim()))
+        } else if (previousEndpoint != endpointIdentity(cleanUrl)) {
             // Saving a different provider without a new key must not leave the
             // previous credential behind: modelConfig() would pair it with the new
             // endpoint and hand one operator's secret to another.
             edit.remove(KEY_CIPHER)
         }
         check(edit.commit()) { "could not persist model settings" }
+        syncLegacyIntoActiveProfileLocked(parsed, cleanUrl, cleanModel, prefs.getString(KEY_CIPHER, null))
         return read()
+    }
+
+    @Synchronized
+    fun thinkingEffort(): ThinkingEffort =
+        ThinkingEffort.fromWire(prefs.getString(KEY_THINKING_EFFORT, "auto"))
+
+    @Synchronized
+    fun setThinkingEffort(effort: String): JSONObject {
+        val parsed = ThinkingEffort.fromWire(effort)
+        check(prefs.edit().putString(KEY_THINKING_EFFORT, parsed.name.lowercase()).commit()) {
+            "could not persist thinking effort"
+        }
+        val activeId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
+        if (!activeId.isNullOrBlank()) {
+            val profiles = loadAndMigrateProfilesLocked().toMutableList()
+            val idx = profiles.indexOfFirst { it.optString("id") == activeId }
+            if (idx >= 0) {
+                profiles[idx] = JSONObject(profiles[idx].toString())
+                    .put("thinkingEffort", parsed.name.lowercase())
+                    .put("updatedAt", System.currentTimeMillis())
+                writeProfilesLocked(profiles)
+            }
+        }
+        return listProfiles()
+    }
+
+    @Synchronized
+    fun approvalMode(): ActionSafetyPolicy.ApprovalMode =
+        ActionSafetyPolicy.ApprovalMode.fromWire(prefs.getString(KEY_APPROVAL_MODE, "strict"))
+
+    @Synchronized
+    fun setApprovalMode(mode: String): JSONObject {
+        val parsed = ActionSafetyPolicy.ApprovalMode.fromWire(mode)
+        check(prefs.edit().putString(KEY_APPROVAL_MODE, parsed.name.lowercase()).commit()) {
+            "could not persist approval mode"
+        }
+        return JSONObject().put("approvalMode", parsed.name.lowercase())
+    }
+
+    @Synchronized
+    fun webSearchMode(): WebSearchMode =
+        WebSearchMode.fromWire(prefs.getString(KEY_WEB_SEARCH_MODE, "auto"))
+
+    @Synchronized
+    fun webSearchProvider(): WebSearchProvider =
+        WebSearchProvider.fromWire(prefs.getString(KEY_WEB_SEARCH_PROVIDER, "free_auto"))
+
+    @Synchronized
+    fun setWebSearchMode(mode: String): JSONObject {
+        val parsed = WebSearchMode.fromWire(mode)
+        check(prefs.edit().putString(KEY_WEB_SEARCH_MODE, parsed.name.lowercase()).commit()) {
+            "could not persist web search mode"
+        }
+        return listProfiles()
+    }
+
+    @Synchronized
+    fun readSearchSettings(): JSONObject {
+        val cipher = prefs.getString(KEY_WEB_SEARCH_CIPHER, null)
+        val hasKey = cipher != null && runCatching { decrypt(cipher) }.isSuccess
+        return JSONObject()
+            .put("mode", webSearchMode().name.lowercase())
+            .put("provider", webSearchProvider().name.lowercase())
+            .put("customBaseUrl", prefs.getString(KEY_WEB_SEARCH_BASE_URL, "") ?: "")
+            .put("allowPrivateSearxngHttp", prefs.getBoolean(KEY_WEB_SEARCH_ALLOW_LAN_HTTP, false))
+            .put("hasKey", hasKey)
+    }
+
+    @Synchronized
+    fun saveSearchSettings(
+        mode: String,
+        provider: String,
+        customBaseUrl: String?,
+        apiKey: String?,
+        clearKey: Boolean,
+        allowPrivateSearxngHttp: Boolean,
+    ): JSONObject {
+        val parsedMode = WebSearchMode.fromWire(mode)
+        val parsedProvider = WebSearchProvider.fromWire(provider)
+        val cleanUrl = customBaseUrl?.trim().orEmpty()
+        if (cleanUrl.isNotEmpty()) {
+            if (parsedProvider == WebSearchProvider.SEARXNG) {
+                require(mcpEndpointAllowed(cleanUrl, allowPrivateSearxngHttp)) {
+                    "SearXNG endpoint must use HTTPS or allowed LAN HTTP"
+                }
+            } else {
+                require(WebUrlPolicy.isSafeResultUrlSyntax(cleanUrl)) {
+                    "search endpoint must use public HTTPS"
+                }
+            }
+        } else if (parsedProvider == WebSearchProvider.SEARXNG) {
+            throw IllegalArgumentException("SearXNG base URL required")
+        }
+
+        val previousProvider = webSearchProvider()
+        val previousEndpoint = endpointIdentity(prefs.getString(KEY_WEB_SEARCH_BASE_URL, null))
+        val newEndpoint = endpointIdentity(cleanUrl.takeIf { it.isNotEmpty() })
+        val edit = prefs.edit()
+            .putString(KEY_WEB_SEARCH_MODE, parsedMode.name.lowercase())
+            .putString(KEY_WEB_SEARCH_PROVIDER, parsedProvider.name.lowercase())
+            .putBoolean(KEY_WEB_SEARCH_ALLOW_LAN_HTTP, allowPrivateSearxngHttp)
+        if (cleanUrl.isNotEmpty()) edit.putString(KEY_WEB_SEARCH_BASE_URL, cleanUrl) else edit.remove(KEY_WEB_SEARCH_BASE_URL)
+
+        val cleanKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanKey != null) {
+            edit.putString(KEY_WEB_SEARCH_CIPHER, encrypt(cleanKey))
+        } else if (
+            clearKey ||
+            previousProvider != parsedProvider ||
+            (previousEndpoint != null && previousEndpoint != newEndpoint) ||
+            (previousEndpoint == null && newEndpoint != null)
+        ) {
+            edit.remove(KEY_WEB_SEARCH_CIPHER)
+        }
+        check(edit.commit()) { "could not persist web search settings" }
+        return readSearchSettings()
+    }
+
+    @Synchronized
+    fun webSearchConfig(): WebSearchConfig {
+        val cipher = prefs.getString(KEY_WEB_SEARCH_CIPHER, null)
+        val key = cipher?.let { runCatching { decrypt(it) }.getOrNull()?.trim()?.takeIf { k -> k.isNotEmpty() } }
+        return WebSearchConfig(
+            mode = webSearchMode(),
+            provider = webSearchProvider(),
+            apiKey = key,
+            customBaseUrl = prefs.getString(KEY_WEB_SEARCH_BASE_URL, null)?.trim()?.takeIf { it.isNotEmpty() },
+            allowPrivateSearxngHttp = prefs.getBoolean(KEY_WEB_SEARCH_ALLOW_LAN_HTTP, false),
+        )
+    }
+
+    @Synchronized
+    fun resolveSearchProbeConfig(
+        provider: String,
+        customBaseUrl: String?,
+        apiKey: String?,
+        allowPrivateSearxngHttp: Boolean,
+    ): WebSearchConfig {
+        val parsedProvider = WebSearchProvider.fromWire(provider)
+        val cleanUrl = customBaseUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val explicitKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedKey = if (explicitKey != null) {
+            explicitKey
+        } else {
+            val savedProvider = webSearchProvider()
+            val savedUrl = endpointIdentity(prefs.getString(KEY_WEB_SEARCH_BASE_URL, null))
+            val probeUrl = endpointIdentity(cleanUrl)
+            if (savedProvider == parsedProvider && savedUrl == probeUrl) {
+                prefs.getString(KEY_WEB_SEARCH_CIPHER, null)
+                    ?.let { runCatching { decrypt(it) }.getOrNull()?.trim()?.takeIf { k -> k.isNotEmpty() } }
+            } else {
+                null
+            }
+        }
+        return WebSearchConfig(
+            mode = WebSearchMode.AUTO,
+            provider = parsedProvider,
+            apiKey = resolvedKey,
+            customBaseUrl = cleanUrl,
+            allowPrivateSearxngHttp = allowPrivateSearxngHttp,
+        )
+    }
+
+    @Synchronized
+    fun listProfiles(): JSONObject {
+        val rows = loadAndMigrateProfilesLocked()
+        val activeId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
+        val arr = JSONArray()
+        for (row in rows) {
+            val id = row.optString("id")
+            val cipher = prefs.getString(PROFILE_CIPHER_PREFIX + id, null)
+            val hasKey = cipher != null && runCatching { decrypt(cipher) }.isSuccess
+            val modelName = row.optString("model")
+            val explicitWindow = row.optInt("contextWindow", 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
+            val effectiveWindow = ModelWindowCatalog.inferContextWindow(modelName, explicitWindow)
+            arr.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("name", row.optString("name"))
+                    .put("protocol", row.optString("protocol"))
+                    .put("baseUrl", row.optString("baseUrl"))
+                    .put("model", modelName)
+                    .put("thinkingEffort", row.optString("thinkingEffort", "auto"))
+                    .put("contextWindow", effectiveWindow)
+                    .put("explicitContextWindow", explicitWindow ?: JSONObject.NULL)
+                    .put("hasKey", hasKey)
+                    .put("active", id == activeId)
+                    .put("updatedAt", row.optLong("updatedAt", 0L)),
+            )
+        }
+        return JSONObject()
+            .put("activeProfileId", activeId ?: JSONObject.NULL)
+            .put("thinkingEffort", thinkingEffort().name.lowercase())
+            .put("approvalMode", approvalMode().name.lowercase())
+            .put("webSearchMode", webSearchMode().name.lowercase())
+            .put("profiles", arr)
+    }
+
+    @Synchronized
+    fun setProfileContextWindow(id: String, contextWindow: Int?): JSONObject {
+        val cleanId = id.trim()
+        val rows = loadAndMigrateProfilesLocked().toMutableList()
+        val idx = rows.indexOfFirst { it.optString("id") == cleanId }
+        if (idx < 0) throw IllegalArgumentException("MODEL_PROFILE_NOT_FOUND")
+        val updated = JSONObject(rows[idx].toString())
+        val validated = contextWindow
+            ?.takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
+            ?.coerceAtMost(ModelWindowCatalog.MAX_WINDOW)
+        if (validated != null) {
+            updated.put("contextWindow", validated)
+        } else {
+            updated.remove("contextWindow")
+        }
+        updated.put("updatedAt", System.currentTimeMillis())
+        rows[idx] = updated
+        writeProfilesLocked(rows)
+        if (prefs.getString(KEY_ACTIVE_PROFILE_ID, null) == cleanId) {
+            applyActiveProfileToPrefsLocked(cleanId, updated)
+        }
+        return listProfiles()
+    }
+
+    @Synchronized
+    fun saveProfile(
+        id: String?,
+        name: String,
+        protocol: String,
+        baseUrl: String,
+        model: String,
+        apiKey: String?,
+        clearKey: Boolean,
+        thinkingEffort: String,
+        activate: Boolean,
+    ): JSONObject {
+        val cleanName = name.trim().takeIf { it.isNotEmpty() } ?: model.trim()
+        require(cleanName.isNotEmpty() && cleanName.length <= 40) { "profile name must be 1-40 characters" }
+        val parsedProtocol = ModelProtocol.fromWire(protocol) ?: ModelProtocol.OPENAI_COMPAT
+        require(baseUrl.isNotBlank()) { "baseUrl required" }
+        val cleanUrl = baseUrl.trim()
+        require(modelBaseUrlAllowed(cleanUrl)) {
+            "baseUrl must use HTTPS, or HTTP on loopback for local testing"
+        }
+        val cleanModel = model.trim()
+        require(cleanModel.isNotEmpty()) { "model required" }
+        val effort = ThinkingEffort.fromWire(thinkingEffort).name.lowercase()
+        val now = System.currentTimeMillis()
+        val rows = loadAndMigrateProfilesLocked().toMutableList()
+        val editId = id?.trim()?.takeIf { it.isNotEmpty() }
+        val existingIdx = if (editId != null) rows.indexOfFirst { it.optString("id") == editId } else -1
+        val targetId = if (existingIdx >= 0) editId!! else "p-${UUID.randomUUID().toString().take(8)}"
+        val previousEndpoint = if (existingIdx >= 0) endpointIdentity(rows[existingIdx].optString("baseUrl")) else null
+        val preservedWindow = if (existingIdx >= 0) {
+            rows[existingIdx].optInt("contextWindow", 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
+        } else {
+            null
+        }
+
+        if (existingIdx < 0 && rows.size >= MAX_PROFILES) {
+            throw IllegalArgumentException("maximum of $MAX_PROFILES model profiles reached")
+        }
+
+        val cipherKey = PROFILE_CIPHER_PREFIX + targetId
+        val edit = prefs.edit()
+        val cleanKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanKey != null) {
+            edit.putString(cipherKey, encrypt(cleanKey))
+        } else if (clearKey || (previousEndpoint != null && previousEndpoint != endpointIdentity(cleanUrl))) {
+            edit.remove(cipherKey)
+        }
+        check(edit.commit()) { "could not persist profile credential" }
+
+        val record = JSONObject()
+            .put("id", targetId)
+            .put("name", cleanName)
+            .put("protocol", parsedProtocol.name)
+            .put("baseUrl", cleanUrl)
+            .put("model", cleanModel)
+            .put("thinkingEffort", effort)
+            .put("updatedAt", now)
+            .apply {
+                if (preservedWindow != null) put("contextWindow", preservedWindow)
+            }
+        if (existingIdx >= 0) rows[existingIdx] = record else rows += record
+        writeProfilesLocked(rows)
+
+        val currentActive = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
+        if (activate || rows.size == 1 || currentActive == targetId) {
+            applyActiveProfileToPrefsLocked(targetId, record)
+        }
+        return listProfiles()
+    }
+
+    @Synchronized
+    fun selectProfile(id: String): JSONObject {
+        val cleanId = id.trim()
+        val rows = loadAndMigrateProfilesLocked()
+        val match = rows.firstOrNull { it.optString("id") == cleanId }
+            ?: throw IllegalArgumentException("MODEL_PROFILE_NOT_FOUND")
+        applyActiveProfileToPrefsLocked(cleanId, match)
+        return listProfiles()
+    }
+
+    @Synchronized
+    fun deleteProfile(id: String): JSONObject {
+        val cleanId = id.trim()
+        val rows = loadAndMigrateProfilesLocked().toMutableList()
+        val removed = rows.removeAll { it.optString("id") == cleanId }
+        if (removed) {
+            prefs.edit().remove(PROFILE_CIPHER_PREFIX + cleanId).commit()
+            writeProfilesLocked(rows)
+            if (prefs.getString(KEY_ACTIVE_PROFILE_ID, null) == cleanId) {
+                if (rows.isNotEmpty()) {
+                    applyActiveProfileToPrefsLocked(rows[0].optString("id"), rows[0])
+                } else {
+                    prefs.edit()
+                        .remove(KEY_ACTIVE_PROFILE_ID)
+                        .remove(KEY_MODEL)
+                        .remove(KEY_BASE_URL)
+                        .remove(KEY_CIPHER)
+                        .remove(KEY_CONTEXT_WINDOW)
+                        .commit()
+                }
+            }
+        }
+        return listProfiles()
+    }
+
+    private fun applyActiveProfileToPrefsLocked(profileId: String, profile: JSONObject) {
+        val protocol = ModelProtocol.fromWire(profile.optString("protocol")) ?: ModelProtocol.OPENAI_COMPAT
+        val baseUrl = profile.optString("baseUrl")
+        val model = profile.optString("model")
+        val effort = ThinkingEffort.fromWire(profile.optString("thinkingEffort")).name.lowercase()
+        val explicitWindow = profile.optInt("contextWindow", 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
+        val cipher = prefs.getString(PROFILE_CIPHER_PREFIX + profileId, null)
+        val edit = prefs.edit()
+            .putString(KEY_ACTIVE_PROFILE_ID, profileId)
+            .putString(KEY_PROTOCOL, protocol.name)
+            .putString(KEY_BASE_URL, baseUrl)
+            .putString(KEY_MODEL, model)
+            .putString(KEY_THINKING_EFFORT, effort)
+        if (explicitWindow != null) edit.putInt(KEY_CONTEXT_WINDOW, explicitWindow) else edit.remove(KEY_CONTEXT_WINDOW)
+        if (cipher != null) edit.putString(KEY_CIPHER, cipher) else edit.remove(KEY_CIPHER)
+        check(edit.commit()) { "could not activate model profile" }
+    }
+
+    private fun syncLegacyIntoActiveProfileLocked(
+        protocol: ModelProtocol,
+        baseUrl: String,
+        model: String,
+        cipher: String?,
+    ) {
+        val rows = loadAndMigrateProfilesLocked().toMutableList()
+        val now = System.currentTimeMillis()
+        val activeId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)?.takeIf { it.isNotBlank() }
+        val targetId = activeId ?: if (rows.isNotEmpty()) rows[0].optString("id") else "default"
+        val idx = rows.indexOfFirst { it.optString("id") == targetId }
+        val existingName = if (idx >= 0) rows[idx].optString("name").takeIf { it.isNotBlank() } else null
+        val updated = JSONObject()
+            .put("id", targetId)
+            .put("name", existingName ?: model)
+            .put("protocol", protocol.name)
+            .put("baseUrl", baseUrl)
+            .put("model", model)
+            .put("thinkingEffort", thinkingEffort().name.lowercase())
+            .put("updatedAt", now)
+        if (idx >= 0) rows[idx] = updated else rows += updated
+        writeProfilesLocked(rows)
+        val edit = prefs.edit().putString(KEY_ACTIVE_PROFILE_ID, targetId)
+        if (cipher != null) edit.putString(PROFILE_CIPHER_PREFIX + targetId, cipher) else edit.remove(PROFILE_CIPHER_PREFIX + targetId)
+        edit.commit()
+    }
+
+    private fun loadAndMigrateProfilesLocked(): List<JSONObject> {
+        val parsed = readProfilesRawLocked()
+        val arr = parsed.optJSONArray("profiles")
+        val rows = mutableListOf<JSONObject>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim().takeIf { it.isNotEmpty() } ?: continue
+                val baseUrl = obj.optString("baseUrl").trim().takeIf { it.isNotEmpty() } ?: continue
+                val model = obj.optString("model").trim().takeIf { it.isNotEmpty() } ?: continue
+                rows += JSONObject()
+                    .put("id", id)
+                    .put("name", obj.optString("name").trim().ifEmpty { model })
+                    .put("protocol", (ModelProtocol.fromWire(obj.optString("protocol")) ?: ModelProtocol.OPENAI_COMPAT).name)
+                    .put("baseUrl", baseUrl)
+                    .put("model", model)
+                    .put("thinkingEffort", ThinkingEffort.fromWire(obj.optString("thinkingEffort")).name.lowercase())
+                    .put("updatedAt", obj.optLong("updatedAt", System.currentTimeMillis()))
+            }
+        }
+        if (rows.isEmpty()) {
+            val legacyModel = prefs.getString(KEY_MODEL, null)?.trim().orEmpty()
+            val legacyUrl = prefs.getString(KEY_BASE_URL, null)?.trim().orEmpty()
+            val legacyProtocol = ModelProtocol.fromWire(prefs.getString(KEY_PROTOCOL, null)) ?: ModelProtocol.OPENAI_COMPAT
+            if (legacyModel.isNotEmpty() && legacyUrl.isNotEmpty() && modelBaseUrlAllowed(legacyUrl)) {
+                val id = "default"
+                val seeded = JSONObject()
+                    .put("id", id)
+                    .put("name", legacyModel)
+                    .put("protocol", legacyProtocol.name)
+                    .put("baseUrl", legacyUrl)
+                    .put("model", legacyModel)
+                    .put("thinkingEffort", thinkingEffort().name.lowercase())
+                    .put("updatedAt", System.currentTimeMillis())
+                rows += seeded
+                writeProfilesLocked(rows)
+                val legacyCipher = prefs.getString(KEY_CIPHER, null)
+                val edit = prefs.edit().putString(KEY_ACTIVE_PROFILE_ID, id)
+                if (legacyCipher != null) edit.putString(PROFILE_CIPHER_PREFIX + id, legacyCipher)
+                edit.commit()
+            }
+        }
+        return rows
+    }
+
+    private fun readProfilesRawLocked(): JSONObject {
+        if (!profilesFile.isFile) return JSONObject()
+        return try {
+            val obj = JSONObject(profilesFile.readText(Charsets.UTF_8))
+            val arr = obj.opt("profiles")
+            if (arr != null && arr !is JSONArray) {
+                StorageMigrator.quarantineCorruptFile(profilesFile.toPath())
+                return JSONObject()
+            }
+            obj
+        } catch (_: Exception) {
+            StorageMigrator.quarantineCorruptFile(profilesFile.toPath())
+            JSONObject()
+        }
+    }
+
+    private fun writeProfilesLocked(rows: List<JSONObject>) {
+        val payload = JSONObject()
+            .put("version", 1)
+            .put("profiles", JSONArray(rows))
+        StorageMigrator.atomicWriteBytes(
+            target = profilesFile.toPath(),
+            bytes = payload.toString().toByteArray(Charsets.UTF_8),
+            tempPrefix = ".agent-profiles-",
+        )
     }
 
     /**
@@ -86,7 +566,12 @@ class AgentSettingsStore(context: Context) {
 
     @Synchronized
     fun clear(): JSONObject {
-        check(prefs.edit().clear().commit()) { "could not clear model settings" }
+        val effort = prefs.getString(KEY_THINKING_EFFORT, "auto") ?: "auto"
+        val approval = prefs.getString(KEY_APPROVAL_MODE, "strict") ?: "strict"
+        check(prefs.edit().clear().putString(KEY_THINKING_EFFORT, effort).putString(KEY_APPROVAL_MODE, approval).commit()) {
+            "could not clear model settings"
+        }
+        runCatching { profilesFile.delete() }
         // Delete the wrapping key too: an old ciphertext must not remain
         // decryptable after the user removes the provider configuration.
         runCatching {
@@ -143,7 +628,15 @@ class AgentSettingsStore(context: Context) {
         val model = prefs.getString(KEY_MODEL, null)?.takeIf { it.isNotBlank() } ?: return null
         val cipherText = prefs.getString(KEY_CIPHER, null) ?: return null
         val apiKey = runCatching { decrypt(cipherText) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
-        return ModelConfig(protocol, baseUrl, model, apiKey)
+        val explicitWindow = prefs.getInt(KEY_CONTEXT_WINDOW, 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
+        return ModelConfig(
+            protocol = protocol,
+            baseUrl = baseUrl,
+            model = model,
+            apiKey = apiKey,
+            thinkingEffort = thinkingEffort(),
+            contextWindowTokens = ModelWindowCatalog.inferContextWindow(model, explicitWindow),
+        )
     }
 
     private fun encrypt(value: String): String {

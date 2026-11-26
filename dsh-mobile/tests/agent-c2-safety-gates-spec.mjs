@@ -8,7 +8,7 @@
  *        有界 awaitApproval TTL 自动过期 + 有界 RunDeadline 暂停/接管等待 +
  *        实时 networkInFlight/toolLoopRunning 取消判定；
  *      - PhoneBridge：SENSITIVE_PACKAGES 去重（setOf）+ waitForPackage/stableSnapshot 可取消；
- *      - PhoneTools：5 个手机工具保留 ToolRisk.PHONE + sleepCancellable；
+ *      - PhoneTools：6 个手机工具保留 ToolRisk.PHONE + sleepCancellable；
  *      - AgentService：onTimeout 传参 fgs-system-timeout；
  *      - AgentOverlayController / AgentButlerScreen / AgentDemoScreen：消费 expiresAt 与过期禁用。
  */
@@ -79,7 +79,7 @@ test('PhoneBridge, PhoneTools, and AgentService enforce C2 safety invariants and
     'utf8',
   );
   const phoneRiskMatches = tools.match(/override val risk = ToolRisk\.PHONE/g) || [];
-  assert.equal(phoneRiskMatches.length, 5, `expected all 5 action tools to keep ToolRisk.PHONE, got ${phoneRiskMatches.length}`);
+  assert.equal(phoneRiskMatches.length, 6, `expected all 6 action tools to keep ToolRisk.PHONE, got ${phoneRiskMatches.length}`);
   assert.match(tools, /private fun sleepCancellable\(/);
 
   const service = fs.readFileSync(

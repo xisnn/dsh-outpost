@@ -296,6 +296,24 @@ class AgentSkillStore(context: Context) {
                 category = "phone",
                 toolHints = listOf("phone_screen"),
             ),
+            BuiltinSeed(
+                id = "builtin-search",
+                slug = "search",
+                title = "联网深搜求证",
+                description = "使用联网搜索与网页精读检索最新信息并附来源链接",
+                prompt = "请使用 web_search 联网检索以下问题的最新权威信息（必要时用 web_fetch 精读关键网页），综合多方信源给出准确结论并附上 Markdown 来源链接：\n",
+                category = "daily",
+                toolHints = listOf("web_search", "web_fetch"),
+            ),
+            BuiltinSeed(
+                id = "builtin-digest",
+                slug = "digest",
+                title = "网页链接精读",
+                description = "抓取指定 HTTPS 网页正文并提炼结构化重点摘要",
+                prompt = "请使用 web_fetch 读取以下 HTTPS 网页正文，提炼核心事实、关键数据与要点摘要（忽略页面广告或无关导航）：\n",
+                category = "note",
+                toolHints = listOf("web_fetch"),
+            ),
         )
     }
 }

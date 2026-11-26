@@ -1,11 +1,15 @@
 package com.dshpocket.agent
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
@@ -21,6 +25,11 @@ import com.dshpocket.agent.core.AgentMessage
 import com.dshpocket.agent.core.CloudModelClient
 import com.dshpocket.agent.core.ModelReply
 import com.dshpocket.agent.core.ModelRequest
+import com.dshpocket.agent.core.WebSearchClient
+import com.dshpocket.agent.core.WebSearchMode
+import com.dshpocket.agent.core.WebSearchProvider
+import com.dshpocket.agent.core.WebUrlPolicy
+import com.dshpocket.agent.core.mcpEndpointAllowed
 import com.dshpocket.agent.core.modelBaseUrlAllowed
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -30,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class AgentModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
     companion object {
         private const val STREAM_EVENT_NAME = "agentStream"
+        private const val CAPABILITIES_EVENT_NAME = "agentCapabilitiesChanged"
         private const val STREAM_THROTTLE_MS = 40L
     }
 
@@ -48,6 +58,20 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             item
         }
         if (next != null) emitStreamNow(next)
+    }
+
+    private val capabilityEmitRunnable = Runnable { emitCapabilitiesNow() }
+    private val capabilityListener: (String) -> Unit = { reason ->
+        streamMain.post { emitCapabilitiesNow() }
+        if (reason == "activity_resume" || reason == "window_focus") {
+            streamMain.removeCallbacks(capabilityEmitRunnable)
+            streamMain.postDelayed(capabilityEmitRunnable, 600L)
+        }
+    }
+
+    override fun initialize() {
+        super.initialize()
+        PhoneBridge.addCapabilityListener(capabilityListener)
     }
 
     /** Daemon, so a pending background-display wait can never hold the process open. */
@@ -101,50 +125,86 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                 promise.reject("MODEL_NOT_CONFIGURED", "MODEL_NOT_CONFIGURED")
                 return
             }
-            if (!BackgroundModeStore(react).enabled()) {
-                launchRun(goal, promise)
-                return
-            }
-            // Never pop a permission dialog from send: the task would be
-            // rejected anyway. The chat offers an explicit re-authorize
-            // action; a grant made there or in the manager is detected by
-            // the controller and the next send can use the display.
-            //
-            // startAndWait polls for up to 5s. Every @ReactMethod here shares the
-            // native-modules queue, so waiting inline would stall snapshot polling
-            // and approval decisions for the whole wait — exactly while the user is
-            // looking at the send they just made.
-            startExecutor.execute {
-                val status = try {
-                    BackgroundDisplayController.get(react).startAndWait(5_000, requestPermission = false)
-                } catch (error: Exception) {
-                    fail(promise, error)
-                    return@execute
-                }
-                if (!status.optBoolean("connected") ||
-                    !status.optBoolean("permissionGranted") ||
-                    status.optInt("displayId", -1) <= 0
-                ) {
-                    val reason = status.optString("error").ifBlank { "后台模式已开启，但后台屏未就绪" }
-                    android.util.Log.w("DshAgentModule", "startCloud rejected BACKGROUND_NOT_READY: $reason")
-                    promise.reject("BACKGROUND_NOT_READY", reason)
-                    return@execute
-                }
-                try {
-                    launchRun(goal, promise)
-                } catch (error: Exception) {
-                    fail(promise, error)
-                }
-            }
+            // On-demand background virtual display: normal chat turns start
+            // immediately without waking the virtual display. AgentRuntime wakes
+            // the virtual display lazily inside preApproval only when the model
+            // actually invokes a screen-control phone_* tool.
+            launchRun(goal, promise)
         } catch (error: Exception) {
             fail(promise, error)
         }
     }
 
-    private fun launchRun(goal: String, promise: Promise) {
+    private fun launchRun(goal: String, promise: Promise, attachmentsJson: String? = null) {
         val intent = Intent(react, AgentService::class.java).setAction(AgentService.ACTION_RUN)
         if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)
-        promise.resolve(AgentRuntime.get(react).startCloud(goal).toString())
+        val result = if (!attachmentsJson.isNullOrBlank()) {
+            AgentRuntime.get(react).startCloudWithAttachments(goal, attachmentsJson)
+        } else {
+            AgentRuntime.get(react).startCloud(goal)
+        }
+        promise.resolve(result.toString())
+    }
+
+    @ReactMethod
+    fun startCloudWithAttachments(goal: String, attachmentsJson: String?, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        val hasAttachments = runCatching {
+            !attachmentsJson.isNullOrBlank() && org.json.JSONArray(attachmentsJson).length() > 0
+        }.getOrDefault(false)
+        if (goal.isBlank() && !hasAttachments) {
+            promise.reject("EMPTY_GOAL", "EMPTY_GOAL")
+            return
+        }
+        if (AgentRuntime.get(react).isStorageDowngradeBlocked()) {
+            promise.reject("STORAGE_DOWNGRADE_BLOCKED", "STORAGE_DOWNGRADE_BLOCKED")
+            return
+        }
+        try {
+            if (AgentSettingsStore(react).modelConfig() == null) {
+                promise.reject("MODEL_NOT_CONFIGURED", "MODEL_NOT_CONFIGURED")
+                return
+            }
+            launchRun(goal, promise, attachmentsJson)
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun stageAgentAttachments(itemsJson: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        probeExecutor.execute {
+            try {
+                promise.resolve(AgentRuntime.get(react).stageAttachments(itemsJson).toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun removeStagedAgentAttachment(id: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        probeExecutor.execute {
+            try {
+                promise.resolve(AgentRuntime.get(react).removeStagedAttachment(id))
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun renderAgentPdfPages(localPath: String, maxPages: Int, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        probeExecutor.execute {
+            try {
+                promise.resolve(AgentRuntime.get(react).renderPdfPages(localPath, maxPages).toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
     }
 
     @ReactMethod
@@ -657,6 +717,116 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun backgroundStartDiscovery(promise: Promise) {
+        try {
+            promise.resolve(BackgroundDisplayController.get(react).startDiscovery().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun backgroundStopDiscovery(promise: Promise) {
+        try {
+            promise.resolve(BackgroundDisplayController.get(react).stopDiscovery().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun backgroundStartPairingGuide(promise: Promise) {
+        try {
+            promise.resolve(BackgroundDisplayController.get(react).startPairingGuide().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun backgroundStopPairingGuide(promise: Promise) {
+        try {
+            promise.resolve(BackgroundDisplayController.get(react).stopPairingGuide().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun openWifiSettings(promise: Promise) {
+        try {
+            val candidates = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(Intent(Settings.Panel.ACTION_WIFI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                add(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                add(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                add(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            var launched = false
+            for (intent in candidates) {
+                if (runCatching { react.startActivity(intent); true }.getOrDefault(false)) {
+                    launched = true
+                    break
+                }
+            }
+            promise.resolve(JSONObject().put("opened", launched).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun backgroundPairWireless(pairCode: String, port: Int, promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(
+                    BackgroundDisplayController.get(react).pairWireless(pairCode, port).toString(),
+                )
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun backgroundConnectBuiltin(port: Int, promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(
+                    BackgroundDisplayController.get(react).connectBuiltin(port).toString(),
+                )
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun openWirelessDebuggingSettings(promise: Promise) {
+        try {
+            val devIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val launched = runCatching {
+                react.startActivity(devIntent)
+                true
+            }.getOrElse {
+                val settingsIntent = Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching {
+                    react.startActivity(settingsIntent)
+                    true
+                }.getOrDefault(false)
+            }
+            promise.resolve(JSONObject().put("opened", launched).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
     fun backgroundFrame(promise: Promise) {
         try {
             promise.resolve(BackgroundDisplayController.get(react).frameBase64())
@@ -689,18 +859,50 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         }
     }
 
+    private fun buildPhoneCapabilitiesJson(): JSONObject {
+        val supported = Build.VERSION.SDK_INT >= 31
+        val keyguard = react.getSystemService(KeyguardManager::class.java)
+        val managerEnabled = react.getSystemService(NotificationManager::class.java)
+            ?.areNotificationsEnabled() != false
+        val postPermGranted = if (Build.VERSION.SDK_INT >= 33) {
+            react.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        val notificationsEnabled = managerEnabled && postPermGranted
+        val ignoringBatteryOptimizations = if (Build.VERSION.SDK_INT >= 23) {
+            react.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(react.packageName) == true
+        } else {
+            true
+        }
+        val a11yDiag = if (supported) OutpostAccessibilityService.diagnose(react) else null
+        return JSONObject()
+            .put("supported", supported)
+            .put("accessibilityEnabled", supported && (a11yDiag?.enabled == true))
+            .put("accessibilityConnected", supported && (a11yDiag?.connected == true))
+            .put("accessibilityShortcutOnly", supported && (a11yDiag?.shortcutOnly == true))
+            .put("accessibilityDiagnostic", a11yDiag?.diagnostic ?: JSONObject.NULL)
+            .put("overlayAllowed", PhoneBridge.canDrawOverlays(react))
+            .put("screenLocked", keyguard?.isKeyguardLocked == true)
+            .put("notificationsEnabled", notificationsEnabled)
+            .put("ignoringBatteryOptimizations", ignoringBatteryOptimizations)
+    }
+
+    private fun emitCapabilitiesNow() {
+        if (!react.hasActiveReactInstance()) return
+        val payload = runCatching { buildPhoneCapabilitiesJson().toString() }.getOrNull() ?: return
+        runCatching {
+            react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit(CAPABILITIES_EVENT_NAME, payload)
+        }
+    }
+
     @ReactMethod
     fun getPhoneCapabilities(promise: Promise) {
         try {
-            val supported = Build.VERSION.SDK_INT >= 31
-            val keyguard = react.getSystemService(KeyguardManager::class.java)
-            val result = JSONObject()
-                .put("supported", supported)
-                .put("accessibilityEnabled", supported && PhoneBridge.isEnabled(react))
-                .put("accessibilityConnected", supported && PhoneBridge.isConnected())
-                .put("overlayAllowed", PhoneBridge.canDrawOverlays(react))
-                .put("screenLocked", keyguard?.isKeyguardLocked == true)
-            promise.resolve(result.toString())
+            promise.resolve(buildPhoneCapabilitiesJson().toString())
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -709,10 +911,27 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun openAccessibilitySettings(promise: Promise) {
         try {
-            react.startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
+            val component = ComponentName(
+                react.packageName,
+                OutpostAccessibilityService::class.java.name,
+            ).flattenToString()
+            val targeted = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(":settings:fragment_args_key", component)
+                .putExtra(
+                    ":settings:show_fragment_args",
+                    Bundle().apply { putString(":settings:fragment_args_key", component) },
+                )
+            val launched = runCatching {
+                react.startActivity(targeted)
+                true
+            }.getOrDefault(false)
+            if (!launched) {
+                react.startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
             promise.resolve(true)
         } catch (error: Exception) {
             fail(promise, error)
@@ -726,6 +945,83 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${react.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
+            promise.resolve(true)
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setOverlayTheme(mode: String, promise: Promise) {
+        try {
+            AgentOverlayController.saveThemeMode(react, mode)
+            promise.resolve(true)
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun openNotificationSettings(promise: Promise) {
+        try {
+            val opened = if (Build.VERSION.SDK_INT >= 26) {
+                runCatching {
+                    react.startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, react.packageName)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (!opened) {
+                react.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${react.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            promise.resolve(true)
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun openBatteryOptimizationSettings(promise: Promise) {
+        try {
+            var opened = false
+            if (Build.VERSION.SDK_INT >= 23) {
+                val ignoring = react.getSystemService(PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(react.packageName) == true
+                if (!ignoring) {
+                    opened = runCatching {
+                        react.startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${react.packageName}"),
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        true
+                    }.getOrDefault(false)
+                }
+                if (!opened) {
+                    opened = runCatching {
+                        react.startActivity(
+                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        true
+                    }.getOrDefault(false)
+                }
+            }
+            if (!opened) {
+                react.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${react.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
             promise.resolve(true)
         } catch (error: Exception) {
             fail(promise, error)
@@ -757,6 +1053,323 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {
             promise.resolve(AgentSettingsStore(react).clear().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun listModelProfiles(promise: Promise) {
+        if (!supported()) {
+            promise.resolve(
+                JSONObject()
+                    .put("supported", false)
+                    .put("activeProfileId", "default")
+                    .put("thinkingEffort", "auto")
+                    .put("approvalMode", "strict")
+                    .put("webSearchMode", "auto")
+                    .put("profiles", org.json.JSONArray())
+                    .toString(),
+            )
+            return
+        }
+        try {
+            promise.resolve(AgentSettingsStore(react).listProfiles().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun saveModelProfile(
+        id: String?,
+        name: String,
+        protocol: String,
+        baseUrl: String,
+        model: String,
+        apiKey: String?,
+        clearKey: Boolean,
+        thinkingEffort: String?,
+        activate: Boolean,
+        promise: Promise,
+    ) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(
+                AgentSettingsStore(react).saveProfile(
+                    id = id,
+                    name = name,
+                    protocol = protocol,
+                    baseUrl = baseUrl,
+                    model = model,
+                    apiKey = apiKey,
+                    clearKey = clearKey,
+                    thinkingEffort = thinkingEffort ?: "auto",
+                    activate = activate,
+                ).toString(),
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun selectModelProfile(id: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            val result = AgentSettingsStore(react).selectProfile(id)
+            runCatching { AgentRuntime.get(react).setSessionProfile(null, id) }
+            promise.resolve(result.toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setProfileContextWindow(id: String, contextWindow: Double, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            val override = if (contextWindow > 0) contextWindow.toInt() else null
+            promise.resolve(AgentSettingsStore(react).setProfileContextWindow(id, override).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun resumeRun(runId: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).resumeRun(runId).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun compactSession(promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        probeExecutor.execute {
+            try {
+                promise.resolve(AgentRuntime.get(react).compactActiveSession().toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun setSessionProfile(sessionId: String, profileId: String?, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).setSessionProfile(sessionId, profileId).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun deleteModelProfile(id: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentSettingsStore(react).deleteProfile(id).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setThinkingEffort(effort: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentSettingsStore(react).setThinkingEffort(effort).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setApprovalMode(mode: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentSettingsStore(react).setApprovalMode(mode).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setWebSearchMode(mode: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentSettingsStore(react).setWebSearchMode(mode).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun getWebSearchSettings(promise: Promise) {
+        if (!supported()) {
+            promise.resolve(
+                JSONObject()
+                    .put("mode", "auto")
+                    .put("provider", "free_auto")
+                    .put("customBaseUrl", "")
+                    .put("allowPrivateSearxngHttp", false)
+                    .put("hasKey", false)
+                    .toString(),
+            )
+            return
+        }
+        try {
+            promise.resolve(AgentSettingsStore(react).readSearchSettings().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun saveWebSearchSettings(
+        mode: String,
+        provider: String,
+        customBaseUrl: String?,
+        apiKey: String?,
+        clearKey: Boolean,
+        allowPrivateSearxngHttp: Boolean,
+        promise: Promise,
+    ) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(
+                AgentSettingsStore(react).saveSearchSettings(
+                    mode = mode,
+                    provider = provider,
+                    customBaseUrl = customBaseUrl,
+                    apiKey = apiKey,
+                    clearKey = clearKey,
+                    allowPrivateSearxngHttp = allowPrivateSearxngHttp,
+                ).toString(),
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun testWebSearch(
+        provider: String,
+        customBaseUrl: String?,
+        apiKey: String?,
+        allowPrivateSearxngHttp: Boolean,
+        query: String?,
+        promise: Promise,
+    ) {
+        if (!supported()) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("latencyMs", 0)
+                    .put("errorCode", "AGENT_UNSUPPORTED")
+                    .put("message", "当前系统版本不支持本机 Agent")
+                    .toString(),
+            )
+            return
+        }
+        val parsedProvider = WebSearchProvider.fromWire(provider)
+        val cleanUrl = customBaseUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanUrl != null) {
+            val urlAllowed = if (parsedProvider == WebSearchProvider.SEARXNG) {
+                mcpEndpointAllowed(cleanUrl, allowPrivateSearxngHttp)
+            } else {
+                WebUrlPolicy.isSafeResultUrlSyntax(cleanUrl)
+            }
+            if (!urlAllowed) {
+                promise.resolve(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("latencyMs", 0)
+                        .put("errorCode", "WEB_URL_BLOCKED")
+                        .put("message", "搜索端点地址不合法：请使用公网 HTTPS（仅 SearXNG 可勾选局域网 HTTP）")
+                        .toString(),
+                )
+                return
+            }
+        }
+        val cfg = try {
+            AgentSettingsStore(react).resolveSearchProbeConfig(
+                provider = provider,
+                customBaseUrl = customBaseUrl,
+                apiKey = apiKey,
+                allowPrivateSearxngHttp = allowPrivateSearxngHttp,
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+            return
+        }
+        val testQuery = query?.trim()?.takeIf { it.isNotEmpty() } ?: "today UTC time"
+        probeExecutor.execute {
+            val startedAt = System.currentTimeMillis()
+            try {
+                val res = WebSearchClient().search(cfg, testQuery, count = 3)
+                val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                val preview = res.items.firstOrNull()?.let { "${it.title}\n${it.url}" }
+                val payload = JSONObject()
+                    .put("ok", res.ok)
+                    .put("latencyMs", latencyMs)
+                    .put("providerUsed", res.providerUsed)
+                    .put("resultCount", res.items.size)
+                    .put("preview", preview ?: JSONObject.NULL)
+                    .put("errorCode", res.errorCode ?: JSONObject.NULL)
+                    .put("message", res.message ?: JSONObject.NULL)
+                promise.resolve(payload.toString())
+            } catch (error: Exception) {
+                val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                promise.resolve(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("latencyMs", latencyMs)
+                        .put("errorCode", "SEARCH_TRANSPORT")
+                        .put("message", error.message?.take(300) ?: error.javaClass.simpleName)
+                        .toString(),
+                )
+            }
+        }
+    }
+
+    @ReactMethod
+    fun scheduleSkillRoutine(
+        skillSlug: String,
+        title: String,
+        prompt: String,
+        delaySeconds: Double,
+        repeatDaily: Boolean,
+        dailyHour: Double,
+        dailyMinute: Double,
+        promise: Promise,
+    ) {
+        try {
+            promise.resolve(
+                AgentRuntime.get(react).scheduleSkillRoutine(
+                    skillSlug = skillSlug,
+                    title = title,
+                    prompt = prompt,
+                    delaySeconds = if (delaySeconds > 0) delaySeconds.toLong() else null,
+                    repeatDaily = repeatDaily,
+                    dailyHour = if (dailyHour >= 0) dailyHour.toInt() else null,
+                    dailyMinute = if (dailyMinute >= 0) dailyMinute.toInt() else null,
+                ).toString(),
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun consumePendingSkillLaunch(promise: Promise) {
+        try {
+            val payload = AgentRuntime.consumePendingSkillLaunch()
+            promise.resolve(payload?.toString() ?: "")
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -885,6 +1498,8 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     override fun invalidate() {
+        PhoneBridge.removeCapabilityListener(capabilityListener)
+        streamMain.removeCallbacks(capabilityEmitRunnable)
         detachStreamListener()
         // Interrupts an in-flight startAndWait, which treats interruption as "stop
         // waiting" and returns rather than blocking on a module being torn down.
@@ -926,6 +1541,12 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             .put("phase", update.phase)
             .put("step", update.step)
             .put("streamText", update.streamText ?: JSONObject.NULL)
+            .put("thinkingText", update.thinkingText ?: JSONObject.NULL)
+            .put("thinkingLive", update.thinkingLive)
+            .put("thinkingMs", update.thinkingMs ?: JSONObject.NULL)
+            .put("usage", update.usage ?: JSONObject.NULL)
+            .put("compactionNotice", update.compactionNotice ?: JSONObject.NULL)
+            .put("retryNotice", update.retryNotice ?: JSONObject.NULL)
             .toString()
         runCatching {
             react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)

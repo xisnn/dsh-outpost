@@ -1,11 +1,16 @@
 package com.dshpocket.agent.background
 
+import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.media.ImageReader
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -14,10 +19,16 @@ import android.util.Base64
 import android.util.Log
 import com.dshpocket.BuildConfig
 import com.dshpocket.agent.PhoneBridge
+import com.dshpocket.agent.background.adb.AdbClient
+import com.dshpocket.agent.background.adb.AdbKey
+import com.dshpocket.agent.background.adb.AdbMdnsDiscovery
+import com.dshpocket.agent.background.adb.AdbPairingClient
 import com.facebook.react.bridge.ReactApplicationContext
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * App-side owner of the experimental background display.
@@ -28,11 +39,12 @@ import java.io.ByteArrayOutputStream
  * experiment screen asks for status/start.
  */
 class BackgroundDisplayController private constructor(
-    private val react: ReactApplicationContext,
+    private val react: Context,
 ) {
     companion object {
         private const val REQUEST_PERMISSION = 4401
         private const val PREVIEW_WIDTH = 360
+        private const val VISION_MAX_SIDE_PX = 1280
         private const val TAG = "DshBackgroundDisplay"
         private const val MAX_RETRIES = 3
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
@@ -42,6 +54,8 @@ class BackgroundDisplayController private constructor(
         private val FAILURE_STATES = setOf(
             "unsupported",
             "shizuku_not_running",
+            "wireless_setup_required",
+            "wireless_connect_required",
             "permission_required",
             "permission_denied",
             "permission_revoked",
@@ -51,15 +65,21 @@ class BackgroundDisplayController private constructor(
             "not_running",
         )
 
+        private enum class BackendMode {
+            NONE,
+            BUILTIN,
+            SHIZUKU,
+        }
+
         @Volatile
         private var instance: BackgroundDisplayController? = null
 
-        fun get(react: ReactApplicationContext): BackgroundDisplayController =
+        fun get(react: Context): BackgroundDisplayController =
             instance ?: synchronized(this) {
-                instance ?: BackgroundDisplayController(react).also { instance = it }
+                instance ?: BackgroundDisplayController(react.applicationContext).also { instance = it }
             }
 
-        fun close(react: ReactApplicationContext) {
+        fun close(react: Context) {
             synchronized(this) {
                 instance?.shutdown()
                 instance = null
@@ -85,16 +105,53 @@ class BackgroundDisplayController private constructor(
     // the blocking IPC here so the main thread stays free and the timeout works.
     private val bindThread = HandlerThread("dsh-background-bind").apply { start() }
     private val bindHandler = Handler(bindThread.looper)
+    private val daemonExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "dsh-background-daemon").apply { isDaemon = true }
+    }
+    private val modeStore = BackgroundModeStore(react)
+    private val adbKey by lazy { AdbKey(react) }
+    private val mdns by lazy { AdbMdnsDiscovery(react) { onMdnsUpdated() } }
+
+    @Volatile
+    private var activeBackend = BackendMode.NONE
+
+    @Volatile
+    private var cachedFallbackEndpoint: AdbMdnsDiscovery.Endpoint? = null
+
+    @Volatile
+    private var lastEndpointProbeMs = 0L
+
+    @Volatile
+    private var attachedBinder: IBinder? = null
+
+    @Volatile
+    private var builtinDeathRecipient: IBinder.DeathRecipient? = null
+
+    @Volatile
+    private var lastBuiltinEndpoint: AdbMdnsDiscovery.Endpoint? = null
+
+    @Volatile
+    private var tcpKeepaliveActive = false
+
+    @Volatile
+    private var pairingGuideActive = false
+
+    @Volatile
+    private var lastNotifiedPairingPort = -1
+
+    private var pairingGuideTimeoutRunnable: Runnable? = null
     private var retryAttempts = 0
     private var retryRunnable: Runnable? = null
     private var permissionWatchRunnable: Runnable? = null
     private var bindTimeoutRunnable: Runnable? = null
-    private var everConnected = BackgroundModeStore(react).everAuthorized()
+    private var everConnected = modeStore.everAuthorized()
 
     private var service: IBackgroundDisplayService? = null
     private var reader: ImageReader? = null
     private var displayId = -1
+    private var latestDisplaySize: Pair<Int, Int>? = null
     private var latestFrame: Bitmap? = null
+    private var latestVisionFrame: Bitmap? = null
     private var state = "idle"
     private var error: String? = null
     private var startRequested = false
@@ -109,20 +166,31 @@ class BackgroundDisplayController private constructor(
         .version(1)
 
     private val binderReceived = Shizuku.OnBinderReceivedListener {
-        synchronized(lock) {
-            if (state == "idle" || state == "shizuku_stopped") state = "shizuku_ready"
+        val currentBackend = synchronized(lock) {
+            if (activeBackend != BackendMode.BUILTIN &&
+                (state == "idle" || state == "shizuku_stopped" || state == "wireless_setup_required")
+            ) {
+                state = "shizuku_ready"
+            }
+            activeBackend
         }
-        if (startRequested) {
+        if (currentBackend != BackendMode.BUILTIN &&
+            startRequested &&
+            resolveConnectEndpoint() == null
+        ) {
             maybeBind()
             ensurePermissionWatch()
         }
     }
 
     private val binderDead = Shizuku.OnBinderDeadListener {
+        val wasShizuku = synchronized(lock) { activeBackend == BackendMode.SHIZUKU }
+        if (!wasShizuku) return@OnBinderDeadListener
         cancelPermissionWatch()
         cancelBindTimeout()
         synchronized(lock) {
             service = null
+            activeBackend = BackendMode.NONE
             state = "shizuku_stopped"
             error = "Shizuku 已停止；启动后会自动恢复"
             closeReaderLocked()
@@ -133,6 +201,7 @@ class BackgroundDisplayController private constructor(
     }
 
     private val permissionResult = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+        if (synchronized(lock) { activeBackend == BackendMode.BUILTIN }) return@OnRequestPermissionResultListener
         if (grantResult == PackageManager.PERMISSION_GRANTED) {
             synchronized(lock) { error = null }
             retryAttempts = 0
@@ -171,7 +240,11 @@ class BackgroundDisplayController private constructor(
                 return
             }
             val remote = IBackgroundDisplayService.Stub.asInterface(binder)
-            synchronized(lock) { service = remote; stopping = false }
+            synchronized(lock) {
+                service = remote
+                activeBackend = BackendMode.SHIZUKU
+                stopping = false
+            }
             bindHandler.post {
                 runCatching { createDisplay(remote) }
                     .onFailure { fail("后台屏创建失败", it) }
@@ -184,6 +257,7 @@ class BackgroundDisplayController private constructor(
             val permissionLost = !wasStopping && binderAlive() && !hasPermission()
             synchronized(lock) {
                 service = null
+                activeBackend = BackendMode.NONE
                 displayId = -1
                 closeReaderLocked()
                 state = when {
@@ -222,21 +296,280 @@ class BackgroundDisplayController private constructor(
         }
     }
 
-    fun status(): JSONObject = synchronized(lock) {
+    fun status(): JSONObject {
+        maybeTriggerAsyncEndpointProbe()
+        val mdnsState = mdns.currentState()
+        val resolvedConnect = mdnsState.connect ?: cachedFallbackEndpoint
         val binder = runCatching { Shizuku.getBinder() }.getOrNull()
-        val permission = runCatching {
+        val shizukuPermission = runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
-        JSONObject()
-            .put("supported", Build.VERSION.SDK_INT >= 31)
-            .put("installed", isShizukuInstalled())
-            .put("shizukuRunning", binder != null)
-            .put("permissionGranted", permission)
-            .put("connected", service != null)
-            .put("displayId", displayId)
-            .put("frameAvailable", latestFrame != null)
-            .put("state", state)
-            .put("error", error ?: JSONObject.NULL)
+        val installed = isShizukuInstalled()
+        val paired = modeStore.builtinPaired()
+
+        return synchronized(lock) {
+            val builtinConnected = activeBackend == BackendMode.BUILTIN && service != null
+            val permissionGranted = builtinConnected || shizukuPermission
+            val backend = when {
+                service != null && activeBackend == BackendMode.BUILTIN -> "builtin"
+                service != null && activeBackend == BackendMode.SHIZUKU -> "shizuku"
+                resolvedConnect != null -> "builtin"
+                binder != null -> "shizuku"
+                else -> "none"
+            }
+            JSONObject()
+                .put("supported", Build.VERSION.SDK_INT >= 31)
+                .put("installed", installed)
+                .put("shizukuRunning", binder != null)
+                .put("permissionGranted", permissionGranted)
+                .put("connected", service != null)
+                .put("displayId", displayId)
+                .put("frameAvailable", latestFrame != null)
+                .put("state", state)
+                .put("error", error ?: JSONObject.NULL)
+                .put("backend", backend)
+                .put("builtinAvailable", resolvedConnect != null)
+                .put("builtinPaired", paired)
+                .put("pairingPort", mdnsState.pairing?.port ?: -1)
+                .put("pairingHost", mdnsState.pairing?.host ?: "")
+                .put("connectPort", resolvedConnect?.port ?: -1)
+                .put("connectHost", resolvedConnect?.host ?: "")
+                .put("discovering", mdnsState.discovering)
+                .put("wifiConnected", isWifiConnected())
+                .put("tcpKeepaliveActive", tcpKeepaliveActive || resolvedConnect?.port == 5555)
+                .put("pairingGuideActive", pairingGuideActive)
+                .put("notificationsEnabled", areNotificationsAllowed())
+        }
+    }
+
+    fun startDiscovery(): JSONObject {
+        mdns.start()
+        refreshLocalEndpointsAsync()
+        return status()
+    }
+
+    fun stopDiscovery(): JSONObject {
+        if (!pairingGuideActive) {
+            mdns.stop()
+        }
+        return status()
+    }
+
+    /**
+     * Starts mDNS discovery AND posts a persistent notification-shade pairing helper with
+     * [android.app.RemoteInput] so the user can enter the 6-digit Wireless Debugging code without
+     * leaving System Settings or closing the pairing dialog.
+     */
+    fun startPairingGuide(): JSONObject {
+        pairingGuideActive = true
+        lastNotifiedPairingPort = -1
+        schedulePairingGuideTimeout()
+        mdns.start()
+        refreshLocalEndpointsAsync()
+        val currentPairing = mdns.currentState().pairing
+        if (currentPairing != null && currentPairing.port > 0) {
+            lastNotifiedPairingPort = currentPairing.port
+            BackgroundPairingNotification.showPortReadyForInput(react, currentPairing.port)
+        } else {
+            BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
+        }
+        return status()
+    }
+
+    fun stopPairingGuide(): JSONObject {
+        cancelPairingGuideTimeout()
+        pairingGuideActive = false
+        lastNotifiedPairingPort = -1
+        BackgroundPairingNotification.dismiss(react)
+        return status()
+    }
+
+    fun submitNotificationPairCode(rawCode: String, onComplete: (() -> Unit)? = null) {
+        daemonExecutor.execute {
+            try {
+                val cleaned = rawCode.filter { it.isDigit() }
+                val pairingPort = mdns.currentState().pairing?.port ?: lastNotifiedPairingPort
+                if (cleaned.length != 6) {
+                    if (pairingPort > 0) {
+                        BackgroundPairingNotification.showPortReadyForInput(
+                            react,
+                            pairingPort,
+                            "请输入完整的 6 位数字配对码（刚才输入了 ${cleaned.length} 位）",
+                        )
+                    } else {
+                        BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
+                    }
+                    return@execute
+                }
+                if (pairingPort <= 0) {
+                    BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
+                    return@execute
+                }
+
+                BackgroundPairingNotification.showSubmitting(react, pairingPort)
+                pairWireless(cleaned, pairingPort)
+
+                // Wait briefly for NsdManager / local probe to expose the Wireless Debugging connect port.
+                val deadline = android.os.SystemClock.elapsedRealtime() + 2_500L
+                var connectEp: AdbMdnsDiscovery.Endpoint? = null
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    connectEp = discoverOrProbeConnectEndpoint()
+                    if (connectEp != null) break
+                    Thread.sleep(150)
+                }
+
+                val connectedStatus = connectBuiltin(connectEp?.port ?: -1)
+                val ready = connectedStatus.optBoolean("connected") &&
+                    connectedStatus.optInt("displayId", -1) > 0
+                if (ready || modeStore.builtinPaired()) {
+                    cancelPairingGuideTimeout()
+                    pairingGuideActive = false
+                    lastNotifiedPairingPort = -1
+                    BackgroundPairingNotification.showSuccess(
+                        react,
+                        tcpKeepaliveActive = tcpKeepaliveActive ||
+                            connectedStatus.optBoolean("tcpKeepaliveActive"),
+                    )
+                } else {
+                    val errText = if (connectedStatus.isNull("error")) "" else connectedStatus.optString("error")
+                    BackgroundPairingNotification.showPortReadyForInput(
+                        react,
+                        pairingPort,
+                        errText.ifBlank { "配对未完成，请核对当前弹窗上的 6 位配对码重试" },
+                    )
+                }
+            } catch (t: Throwable) {
+                val currentPort = mdns.currentState().pairing?.port ?: lastNotifiedPairingPort
+                val reason = t.message?.takeIf { it.isNotBlank() } ?: "配对码错误或弹窗已关闭，请重新点「使用配对码配对设备」"
+                if (currentPort > 0) {
+                    BackgroundPairingNotification.showPortReadyForInput(react, currentPort, reason)
+                } else {
+                    BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
+                }
+            } finally {
+                onComplete?.invoke()
+            }
+        }
+    }
+
+    private fun schedulePairingGuideTimeout() {
+        cancelPairingGuideTimeout()
+        val runnable = Runnable {
+            if (pairingGuideActive) {
+                pairingGuideActive = false
+                lastNotifiedPairingPort = -1
+                BackgroundPairingNotification.dismiss(react)
+            }
+        }
+        synchronized(lock) { pairingGuideTimeoutRunnable = runnable }
+        mainHandler.postDelayed(runnable, 5 * 60_000L)
+    }
+
+    private fun cancelPairingGuideTimeout() {
+        val runnable = synchronized(lock) {
+            val cur = pairingGuideTimeoutRunnable
+            pairingGuideTimeoutRunnable = null
+            cur
+        }
+        if (runnable != null) mainHandler.removeCallbacks(runnable)
+    }
+
+    private fun isWifiConnected(): Boolean = runCatching {
+        val cm = react.getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any { network ->
+            cm.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+    }.getOrDefault(false)
+
+    private fun areNotificationsAllowed(): Boolean = runCatching {
+        val managerEnabled = react.getSystemService(NotificationManager::class.java)
+            ?.areNotificationsEnabled() != false
+        val postGranted = if (Build.VERSION.SDK_INT >= 33) {
+            react.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        managerEnabled && postGranted
+    }.getOrDefault(true)
+
+    fun pairWireless(pairCode: String, explicitPort: Int = -1): JSONObject {
+        val cleaned = pairCode.filter { it.isDigit() }
+        require(cleaned.length == 6) { "请输入 6 位数字无线调试配对码" }
+
+        val mdnsState = mdns.currentState()
+        val targetPort = if (explicitPort > 0) explicitPort else (mdnsState.pairing?.port ?: -1)
+        check(targetPort > 0) {
+            "未检测到无线调试配对端口；请保持系统「使用配对码配对设备」弹窗开启，或手动填写配对端口"
+        }
+        val targetHost = mdnsState.pairing?.host?.ifBlank { "127.0.0.1" } ?: "127.0.0.1"
+
+        AdbPairingClient(targetHost, targetPort, cleaned, adbKey).start()
+        modeStore.setBuiltinPaired(true)
+        synchronized(lock) {
+            error = null
+            if (state in setOf("wireless_setup_required", "wireless_connect_required", "shizuku_not_running", "error")) {
+                state = "idle"
+            }
+        }
+        refreshLocalEndpointsBlocking()
+        return status()
+    }
+
+    fun connectBuiltin(explicitPort: Int = -1): JSONObject {
+        if (Build.VERSION.SDK_INT < 31) {
+            synchronized(lock) { state = "unsupported"; error = "需要 Android 12 及以上" }
+            return status()
+        }
+        retryAttempts = 0
+        cancelRetry()
+        synchronized(lock) {
+            startRequested = true
+            stopping = false
+            error = null
+        }
+
+        val currentService = synchronized(lock) { service }
+        if (currentService != null && synchronized(lock) { activeBackend == BackendMode.BUILTIN }) {
+            if (synchronized(lock) { displayId } <= 0) {
+                bindHandler.post {
+                    runCatching { createDisplay(currentService) }.onFailure { fail("后台屏创建失败", it) }
+                }
+            }
+            return status()
+        }
+
+        val endpoint = if (explicitPort > 0) {
+            AdbMdnsDiscovery.Endpoint("127.0.0.1", explicitPort, "manual-$explicitPort")
+        } else {
+            discoverOrProbeConnectEndpoint()
+        }
+        if (endpoint == null) {
+            val wifiOn = isWifiConnected()
+            synchronized(lock) {
+                state = if (modeStore.builtinPaired()) {
+                    "wireless_connect_required"
+                } else {
+                    "wireless_setup_required"
+                }
+                error = when {
+                    modeStore.builtinPaired() && !wifiOn ->
+                        "当前处于移动数据（未连接 Wi-Fi）且本机 5555 保活尚未激活；请先连一次 Wi-Fi 开启系统「无线调试」，激活后切回 5G 也能继续用"
+                    modeStore.builtinPaired() ->
+                        "未检测到本地无线调试端口；请打开系统「无线调试」开关或填写连接端口"
+                    !wifiOn ->
+                        "首次免电脑激活副屏需先连接 Wi-Fi，再点「通知栏配对 · 打开无线调试设置」输入 6 位码；激活后切回 5G 也能继续用"
+                    else ->
+                        "请点「通知栏配对 · 打开无线调试设置」，在通知栏直接输入系统 6 位配对码完成激活"
+                }
+            }
+            return status()
+        }
+
+        maybeBindBuiltin(endpoint)
+        return waitForReadyOrFailure(timeoutMs = 8_000L)
     }
 
     fun start(requestPermission: Boolean = true): JSONObject {
@@ -247,14 +580,54 @@ class BackgroundDisplayController private constructor(
             return status()
         }
         synchronized(lock) { startRequested = true; stopping = false; error = null }
+
+        val existingService = synchronized(lock) { service }
+        if (existingService != null) {
+            if (synchronized(lock) { displayId } <= 0) {
+                bindHandler.post {
+                    runCatching { createDisplay(existingService) }.onFailure { fail("后台屏创建失败", it) }
+                }
+            }
+            return status()
+        }
+
+        // 1. Built-in backend takes priority whenever a live daemon binder or local ADB port exists.
+        val liveBinder = BackgroundDisplayBinderProvider.currentLiveBinder()
+        if (liveBinder != null) {
+            onBuiltinBinderConnected(liveBinder)
+            return status()
+        }
+        val endpoint = discoverOrProbeConnectEndpoint()
+        if (endpoint != null && (modeStore.builtinPaired() || endpoint.port == 5555 || !binderAlive())) {
+            maybeBindBuiltin(endpoint)
+            return status()
+        }
+
+        // 2. External Shizuku fallback (preserves legacy users & tests identically).
         val binder = runCatching { Shizuku.getBinder() }.getOrNull()
         if (binder == null) {
             synchronized(lock) {
-                state = "shizuku_not_running"
-                error = if (isShizukuInstalled()) {
-                    "Shizuku 未运行；启动后会自动恢复"
-                } else {
-                    "未安装 Shizuku；请先安装并启动 Shizuku"
+                when {
+                    isShizukuInstalled() -> {
+                        state = "shizuku_not_running"
+                        error = "Shizuku 未运行；启动后会自动恢复，或使用「内置免 Shizuku 通道」"
+                    }
+                    modeStore.builtinPaired() -> {
+                        state = "wireless_connect_required"
+                        error = if (!isWifiConnected()) {
+                            "已配对，但当前未连 Wi-Fi 且本机 5555 保活未激活；请连一次 Wi-Fi 开启「无线调试」激活（之后切回 5G 也能继续用）"
+                        } else {
+                            "已配对，请先开启系统「无线调试」开关后再启动"
+                        }
+                    }
+                    else -> {
+                        state = "wireless_setup_required"
+                        error = if (!isWifiConnected()) {
+                            "首次免电脑激活需先连接 Wi-Fi，在「内置免 Shizuku 通道」通过通知栏输入一次 6 位配对码（激活后切回 5G 也能继续用）"
+                        } else {
+                            "请先在「内置免 Shizuku 通道」通过通知栏完成一次无线调试 6 位配对，或安装 Shizuku"
+                        }
+                    }
                 }
             }
             return status()
@@ -287,7 +660,9 @@ class BackgroundDisplayController private constructor(
             startRequested = true
             stopping = false
         }
+        val endpoint = resolveConnectEndpoint()
         when {
+            endpoint != null && modeStore.builtinPaired() -> maybeBindBuiltin(endpoint)
             hasPermission() -> maybeBind()
             binderAlive() -> {
                 synchronized(lock) {
@@ -302,11 +677,15 @@ class BackgroundDisplayController private constructor(
                 // the user starts Shizuku; no polling while the server is gone.
                 synchronized(lock) {
                     if (state == "idle" || state == "shizuku_ready") {
-                        state = "shizuku_not_running"
-                        error = if (isShizukuInstalled()) {
-                            "Shizuku 未运行；启动后会自动恢复"
+                        if (isShizukuInstalled()) {
+                            state = "shizuku_not_running"
+                            error = "Shizuku 未运行；启动后会自动恢复"
+                        } else if (modeStore.builtinPaired()) {
+                            state = "wireless_connect_required"
+                            error = "已配对，请开启系统「无线调试」后自动恢复"
                         } else {
-                            "未安装 Shizuku；请先安装并启动 Shizuku"
+                            state = "wireless_setup_required"
+                            error = "请先在后台屏设置完成一次无线调试配对，或安装 Shizuku"
                         }
                     }
                 }
@@ -330,14 +709,12 @@ class BackgroundDisplayController private constructor(
         ) {
             return first
         }
+        return waitForReadyOrFailure(timeoutMs)
+    }
+
+    private fun waitForReadyOrFailure(timeoutMs: Long): JSONObject {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(100)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                break
-            }
             val next = status()
             if (next.optBoolean("connected") &&
                 next.optBoolean("permissionGranted") &&
@@ -346,8 +723,276 @@ class BackgroundDisplayController private constructor(
                 return next
             }
             if (next.optString("state") in FAILURE_STATES) return next
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
         }
         return status()
+    }
+
+    private fun onMdnsUpdated() {
+        val current = mdns.currentState()
+        if (pairingGuideActive) {
+            val pairingEp = current.pairing
+            if (pairingEp != null && pairingEp.port > 0 && pairingEp.port != lastNotifiedPairingPort) {
+                lastNotifiedPairingPort = pairingEp.port
+                BackgroundPairingNotification.showPortReadyForInput(react, pairingEp.port)
+            } else if (pairingEp == null && lastNotifiedPairingPort > 0) {
+                lastNotifiedPairingPort = -1
+                BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
+            }
+        }
+        val ep = current.connect ?: return
+        cachedFallbackEndpoint = ep
+        if (startRequested && !stopping && modeStore.builtinPaired()) {
+            val empty = synchronized(lock) { service == null && state != "binding" }
+            if (empty && state in setOf("wireless_connect_required", "wireless_setup_required", "idle", "stopped")) {
+                maybeBindBuiltin(ep)
+            }
+        }
+    }
+
+    private fun maybeTriggerAsyncEndpointProbe() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (synchronized(lock) { service != null }) return
+        if (mdns.currentState().connect != null) return
+        if (now - lastEndpointProbeMs < 2_500L) return
+        lastEndpointProbeMs = now
+        refreshLocalEndpointsAsync()
+    }
+
+    private fun refreshLocalEndpointsAsync() {
+        daemonExecutor.execute {
+            runCatching { refreshLocalEndpointsBlocking() }
+        }
+    }
+
+    private fun refreshLocalEndpointsBlocking(): AdbMdnsDiscovery.Endpoint? {
+        val tcp5555Open = AdbMdnsDiscovery.isTcpReachable("127.0.0.1", 5555, 180)
+        tcpKeepaliveActive = tcp5555Open
+        if (tcp5555Open && modeStore.builtinPaired()) {
+            val ep5555 = AdbMdnsDiscovery.Endpoint("127.0.0.1", 5555, "local-tcp-5555")
+            cachedFallbackEndpoint = ep5555
+            return ep5555
+        }
+        val mdnsConnect = mdns.currentState().connect
+        if (mdnsConnect != null) {
+            cachedFallbackEndpoint = mdnsConnect
+            return mdnsConnect
+        }
+        val candidates = linkedSetOf<Int>()
+        val lastPort = modeStore.lastConnectPort()
+        if (lastPort > 0 && lastPort != 5555) candidates.add(lastPort)
+        if (tcp5555Open) {
+            val ep5555 = AdbMdnsDiscovery.Endpoint("127.0.0.1", 5555, "local-tcp-5555")
+            cachedFallbackEndpoint = ep5555
+            return ep5555
+        }
+        for (port in candidates) {
+            if (AdbMdnsDiscovery.isTcpReachable("127.0.0.1", port, 180)) {
+                val ep = AdbMdnsDiscovery.Endpoint("127.0.0.1", port, "local-tcp-$port")
+                cachedFallbackEndpoint = ep
+                return ep
+            }
+        }
+        cachedFallbackEndpoint = null
+        return null
+    }
+
+    private fun resolveConnectEndpoint(): AdbMdnsDiscovery.Endpoint? =
+        mdns.currentState().connect ?: cachedFallbackEndpoint
+
+    private fun discoverOrProbeConnectEndpoint(): AdbMdnsDiscovery.Endpoint? {
+        resolveConnectEndpoint()?.let { return it }
+        if (!mdns.currentState().discovering) {
+            mdns.start()
+        }
+        val probed = runCatching {
+            daemonExecutor.submit<AdbMdnsDiscovery.Endpoint?> {
+                val quick = refreshLocalEndpointsBlocking()
+                if (quick != null) return@submit quick
+                // Give NsdManager a brief moment to resolve _adb-tls-connect._tcp on first start.
+                val deadline = android.os.SystemClock.elapsedRealtime() + 450L
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    mdns.currentState().connect?.let { return@submit it }
+                    Thread.sleep(60)
+                }
+                mdns.currentState().connect
+            }.get(800, TimeUnit.MILLISECONDS)
+        }.getOrNull()
+        if (probed != null) cachedFallbackEndpoint = probed
+        return probed
+    }
+
+    private fun maybeBindBuiltin(endpoint: AdbMdnsDiscovery.Endpoint) {
+        val existingLive = BackgroundDisplayBinderProvider.currentLiveBinder()
+        if (existingLive != null) {
+            onBuiltinBinderConnected(existingLive)
+            return
+        }
+        val alreadyBinding = synchronized(lock) {
+            if (state == "binding") true else {
+                state = "binding"
+                error = null
+                lastBuiltinEndpoint = endpoint
+                false
+            }
+        }
+        if (alreadyBinding) return
+        startBindTimeout("内置后台服务连接超时")
+
+        daemonExecutor.execute {
+            try {
+                // Zero-PC 5G keepalive promotion: when connected via Wireless Debugging TLS port,
+                // promote adbd to also listen on loopback 127.0.0.1:5555 BEFORE spawning the daemon
+                // (so adbd's TCP listener restart never kills our newly spawned daemon process).
+                var launchEndpoint = endpoint
+                if (endpoint.port != 5555 && !AdbMdnsDiscovery.isTcpReachable("127.0.0.1", 5555, 150)) {
+                    AdbClient(endpoint.host, endpoint.port, adbKey).use { client ->
+                        client.connect(8_000)
+                        runCatching { client.enableTcpip(5555, 4_000) }
+                    }
+                    val tcpDeadline = android.os.SystemClock.elapsedRealtime() + 2_200L
+                    var tcp5555Ready = false
+                    while (android.os.SystemClock.elapsedRealtime() < tcpDeadline) {
+                        if (AdbMdnsDiscovery.isTcpReachable("127.0.0.1", 5555, 150)) {
+                            tcp5555Ready = true
+                            break
+                        }
+                        Thread.sleep(120)
+                    }
+                    if (tcp5555Ready) {
+                        tcpKeepaliveActive = true
+                        launchEndpoint = AdbMdnsDiscovery.Endpoint("127.0.0.1", 5555, "local-tcp-5555")
+                    } else {
+                        launchEndpoint = discoverOrProbeConnectEndpoint() ?: endpoint
+                    }
+                }
+
+                val pending = BackgroundDisplayBinderProvider.armPendingToken(react)
+                val apkPath = react.applicationInfo.sourceDir
+                val pkg = react.packageName
+                val cmd = buildDaemonLaunchCommand(pkg, apkPath, pending.authority, pending.token)
+
+                val usedEndpoint = try {
+                    AdbClient(launchEndpoint.host, launchEndpoint.port, adbKey).use { client ->
+                        client.connect(8_000)
+                        client.shellCommand(cmd, 8_000)
+                    }
+                    launchEndpoint
+                } catch (primaryErr: Throwable) {
+                    val fallbackEp = if (launchEndpoint.port == 5555 && endpoint.port != 5555) {
+                        discoverOrProbeConnectEndpoint() ?: endpoint
+                    } else {
+                        null
+                    }
+                    if (fallbackEp == null || fallbackEp.port == launchEndpoint.port) {
+                        throw primaryErr
+                    }
+                    AdbClient(fallbackEp.host, fallbackEp.port, adbKey).use { client ->
+                        client.connect(8_000)
+                        client.shellCommand(cmd, 8_000)
+                    }
+                    fallbackEp
+                }
+
+                val remoteBinder = pending.await(8_000L)
+                    ?: throw IllegalStateException("未收到内置后台守护进程的 Binder 回传")
+
+                modeStore.setBuiltinPaired(true)
+                modeStore.setLastConnectPort(usedEndpoint.port)
+                if (usedEndpoint.port == 5555) {
+                    tcpKeepaliveActive = true
+                }
+                cachedFallbackEndpoint = usedEndpoint
+                onBuiltinBinderConnected(remoteBinder)
+            } catch (t: Throwable) {
+                cancelBindTimeout()
+                val rawMsg = t.message ?: t.javaClass.simpleName
+                val needsPairing = t is java.io.EOFException ||
+                    t is javax.net.ssl.SSLException ||
+                    rawMsg.contains("rejected", ignoreCase = true)
+                if (needsPairing) {
+                    cancelRetry()
+                    synchronized(lock) {
+                        state = "wireless_setup_required"
+                        error = if (endpoint.port == 5555) {
+                            "请在系统的「允许 USB 调试」弹窗点击允许后再重试，或使用无线调试 6 位配对码配对"
+                        } else {
+                            "内置无线调试尚未配对；请在上方输入系统 6 位配对码完成一次配对"
+                        }
+                    }
+                } else {
+                    fail("内置通道启动失败", t)
+                }
+            }
+        }
+    }
+
+    private fun buildDaemonLaunchCommand(
+        packageName: String,
+        apkPath: String,
+        authority: String,
+        token: String,
+    ): String {
+        val safeApk = apkPath.replace("'", "")
+        return "trap '' HUP; APK='$safeApk'; [ -r \"\$APK\" ] || APK=\$(pm path $packageName | head -n 1 | sed 's/^package://'); " +
+            "CLASSPATH=\"\$APK\" app_process /system/bin --nice-name=rurea_bg_daemon " +
+            "${BackgroundDisplayDaemon::class.java.name} --authority=$authority --token=$token " +
+            "</dev/null >/dev/null 2>&1 & echo STARTED"
+    }
+
+    private fun onBuiltinBinderConnected(binder: IBinder) {
+        cancelBindTimeout()
+        if (!binder.pingBinder()) {
+            fail("内置守护进程 binder 无效", IllegalStateException("dead binder"))
+            return
+        }
+        val usable = synchronized(lock) { startRequested && !stopping }
+        if (!usable) return
+
+        val recipient = IBinder.DeathRecipient { onBuiltinBinderDied() }
+        runCatching { binder.linkToDeath(recipient, 0) }
+
+        val remote = IBackgroundDisplayService.Stub.asInterface(binder)
+        synchronized(lock) {
+            attachedBinder?.let { old ->
+                builtinDeathRecipient?.let { rec -> runCatching { old.unlinkToDeath(rec, 0) } }
+            }
+            attachedBinder = binder
+            builtinDeathRecipient = recipient
+            service = remote
+            activeBackend = BackendMode.BUILTIN
+            stopping = false
+        }
+        bindHandler.post {
+            runCatching { createDisplay(remote) }
+                .onFailure { fail("后台屏创建失败", it) }
+        }
+    }
+
+    private fun onBuiltinBinderDied() {
+        cancelBindTimeout()
+        BackgroundDisplayBinderProvider.clearActiveBinder()
+        val wasStopping = stopping
+        synchronized(lock) {
+            attachedBinder = null
+            builtinDeathRecipient = null
+            service = null
+            activeBackend = BackendMode.NONE
+            displayId = -1
+            closeReaderLocked()
+            state = if (wasStopping) "stopped" else "disconnected"
+            error = if (wasStopping) null else "内置后台服务已断开"
+            stopping = false
+        }
+        PhoneBridge.clearBackgroundDisplay()
+        if (!wasStopping) {
+            scheduleRetry("内置后台服务已断开")
+        }
     }
 
     fun retryNow(): JSONObject {
@@ -394,7 +1039,7 @@ class BackgroundDisplayController private constructor(
         // Revoking the Shizuku permission is not a transient binder failure:
         // retrying cannot succeed and must not turn into a retry_exhausted
         // banner. Stop the retry loop and wait for a new grant instead.
-        if (binderAlive() && !hasPermission()) {
+        if (resolveConnectEndpoint() == null && lastBuiltinEndpoint == null && binderAlive() && !hasPermission()) {
             cancelRetry()
             synchronized(lock) { settlePermissionStateLocked() }
             ensurePermissionWatch()
@@ -416,7 +1061,13 @@ class BackgroundDisplayController private constructor(
                     synchronized(lock) {
                         if (retryRunnable === this) retryRunnable = null
                     }
-                    if (startRequested && !stopping) maybeBind()
+                    if (!startRequested || stopping) return
+                    val builtinEp = resolveConnectEndpoint() ?: lastBuiltinEndpoint
+                    when {
+                        builtinEp != null && (modeStore.builtinPaired() || builtinEp.port == 5555 || !binderAlive()) ->
+                            maybeBindBuiltin(builtinEp)
+                        binderAlive() -> maybeBind()
+                    }
                 }
             }
             retryRunnable = runnable
@@ -572,7 +1223,7 @@ class BackgroundDisplayController private constructor(
         }
     }
 
-    private fun startBindTimeout() {
+    private fun startBindTimeout(timeoutMessage: String = "绑定 Shizuku UserService 超时") {
         cancelBindTimeout()
         val runnable = object : Runnable {
             override fun run() {
@@ -580,13 +1231,13 @@ class BackgroundDisplayController private constructor(
                     if (bindTimeoutRunnable === this) bindTimeoutRunnable = null
                     if (state == "binding" && startRequested && !stopping) {
                         state = "error"
-                        error = "绑定 Shizuku UserService 超时"
+                        error = timeoutMessage
                         true
                     } else {
                         false
                     }
                 }
-                if (timedOut) scheduleRetry("绑定 Shizuku UserService 超时")
+                if (timedOut) scheduleRetry(timeoutMessage)
             }
         }
         synchronized(lock) { bindTimeoutRunnable = runnable }
@@ -629,6 +1280,12 @@ class BackgroundDisplayController private constructor(
             everConnected = true
         }
         BackgroundModeStore(react).markAuthorized()
+        if (pairingGuideActive) {
+            cancelPairingGuideTimeout()
+            pairingGuideActive = false
+            lastNotifiedPairingPort = -1
+            BackgroundPairingNotification.showSuccess(react, tcpKeepaliveActive)
+        }
         retryAttempts = 0
         cancelRetry()
         cancelPermissionWatch()
@@ -729,6 +1386,8 @@ class BackgroundDisplayController private constructor(
         var image: android.media.Image? = null
         try {
             image = source.acquireLatestImage() ?: return
+            val rawWidth = image.width
+            val rawHeight = image.height
             val plane = image.planes[0]
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
@@ -741,11 +1400,31 @@ class BackgroundDisplayController private constructor(
             // preview size below. Recycling unconditionally would then recycle
             // the bitmap still in use, and the catch would drop every frame.
             if (full !== padded) padded.recycle()
-            val previewHeight = (PREVIEW_WIDTH.toLong() * full.height / full.width)
+            val fullMax = maxOf(full.width, full.height).coerceAtLeast(1)
+            val visionBitmap = if (fullMax > VISION_MAX_SIDE_PX) {
+                val scale = VISION_MAX_SIDE_PX.toFloat() / fullMax.toFloat()
+                val vw = (full.width * scale).toInt().coerceAtLeast(1)
+                val vh = (full.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(full, vw, vh, true)
+            } else {
+                full
+            }
+            if (visionBitmap !== full) full.recycle()
+            val previewHeight = (PREVIEW_WIDTH.toLong() * visionBitmap.height / visionBitmap.width)
                 .toInt().coerceAtLeast(1)
-            val preview = Bitmap.createScaledBitmap(full, PREVIEW_WIDTH, previewHeight, true)
-            if (preview !== full) full.recycle()
+            val scaledPreview = Bitmap.createScaledBitmap(visionBitmap, PREVIEW_WIDTH, previewHeight, true)
+            val preview = if (scaledPreview === visionBitmap) {
+                // Keep latestFrame and latestVisionFrame distinct so recycling one never corrupts the other.
+                Bitmap.createBitmap(visionBitmap.width, visionBitmap.height, Bitmap.Config.ARGB_8888).also { copy ->
+                    Canvas(copy).drawBitmap(visionBitmap, 0f, 0f, null)
+                }
+            } else {
+                scaledPreview
+            }
             synchronized(lock) {
+                latestDisplaySize = rawWidth to rawHeight
+                latestVisionFrame?.recycle()
+                latestVisionFrame = visionBitmap
                 latestFrame?.recycle()
                 latestFrame = preview
             }
@@ -754,6 +1433,10 @@ class BackgroundDisplayController private constructor(
         } finally {
             image?.close()
         }
+    }
+
+    fun currentDisplaySize(expectedDisplayId: Int): Pair<Int, Int>? = synchronized(lock) {
+        if (displayId == expectedDisplayId) latestDisplaySize else null
     }
 
     fun frameBase64(): String? = synchronized(lock) {
@@ -769,6 +1452,32 @@ class BackgroundDisplayController private constructor(
         }
     }
 
+    fun captureScreenshotJpeg(expectedDisplayId: Int, waitMs: Long = 1_200L): Pair<ByteArray, Pair<Int, Int>>? {
+        val deadline = System.currentTimeMillis() + waitMs.coerceAtLeast(0L)
+        while (true) {
+            val attempt: Pair<ByteArray, Pair<Int, Int>>? = synchronized(lock) {
+                val frame = if (displayId == expectedDisplayId) latestVisionFrame else null
+                if (frame != null && !frame.isRecycled) {
+                    val out = ByteArrayOutputStream()
+                    val ok = runCatching {
+                        frame.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    }.getOrDefault(false)
+                    if (ok) out.toByteArray() to (frame.width to frame.height) else null
+                } else {
+                    null
+                }
+            }
+            if (attempt != null) return attempt
+            if (PhoneBridge.isCancelled() || System.currentTimeMillis() >= deadline) return null
+            try {
+                Thread.sleep(50L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+    }
+
     fun stop(): JSONObject {
         cancelRetry()
         cancelPermissionWatch()
@@ -777,26 +1486,45 @@ class BackgroundDisplayController private constructor(
         synchronized(lock) { startRequested = false; stopping = true }
         val remote = synchronized(lock) { service }
         val id = synchronized(lock) { displayId }
+        val prevBackend = synchronized(lock) { activeBackend }
+        val prevBinder = synchronized(lock) { attachedBinder }
+        val prevRecipient = synchronized(lock) { builtinDeathRecipient }
+        if (prevBinder != null && prevRecipient != null) {
+            runCatching { prevBinder.unlinkToDeath(prevRecipient, 0) }
+        }
         if (remote != null && id > 0) {
             runCatching { remote.releaseDisplay(id) }
         }
+        if (remote != null && prevBackend == BackendMode.BUILTIN) {
+            runCatching { remote.destroy() }
+        }
+        BackgroundDisplayBinderProvider.clearActiveBinder()
         synchronized(lock) {
             service = null
+            activeBackend = BackendMode.NONE
+            attachedBinder = null
+            builtinDeathRecipient = null
             displayId = -1
             closeReaderLocked()
             state = "stopped"
             error = null
+            stopping = false
         }
         PhoneBridge.clearBackgroundDisplay()
-        runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
+        if (prevBackend == BackendMode.SHIZUKU || prevBackend == BackendMode.NONE) {
+            runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
+        }
         return status()
     }
 
     private fun closeReaderLocked() {
         reader?.close()
         reader = null
+        latestDisplaySize = null
         latestFrame?.recycle()
         latestFrame = null
+        latestVisionFrame?.recycle()
+        latestVisionFrame = null
     }
 
     private fun fail(prefix: String, error: Throwable) {
@@ -828,12 +1556,16 @@ class BackgroundDisplayController private constructor(
     }
 
     fun shutdown() {
+        runCatching { stopPairingGuide() }
         runCatching { stop() }
+        runCatching { mdns.stop() }
         runCatching {
             Shizuku.removeBinderReceivedListener(binderReceived)
             Shizuku.removeBinderDeadListener(binderDead)
             Shizuku.removeRequestPermissionResultListener(permissionResult)
         }
         frameThread.quitSafely()
+        bindThread.quitSafely()
+        runCatching { daemonExecutor.shutdownNow() }
     }
 }

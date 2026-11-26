@@ -4,17 +4,30 @@ import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
+import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.ScreenGuard
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.CopyOnWriteArraySet
 
 data class PhoneApp(
     val label: String,
     val packageName: String,
+)
+
+data class PhoneScreenshotResult(
+    val jpegBytes: ByteArray? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val displayId: Int = Display.DEFAULT_DISPLAY,
+    val error: String? = null,
+    val displayWidth: Int = 0,
+    val displayHeight: Int = 0,
 )
 
 /**
@@ -42,6 +55,25 @@ object PhoneBridge {
     @Volatile
     private var runBackground = false
 
+    @Volatile
+    private var lastShotDisplayId = -1
+
+    @Volatile
+    private var lastShotImageWidth = 0
+
+    @Volatile
+    private var lastShotImageHeight = 0
+
+    @Volatile
+    private var lastShotAtMs = 0L
+
+    private fun clearLastShot() {
+        lastShotDisplayId = -1
+        lastShotImageWidth = 0
+        lastShotImageHeight = 0
+        lastShotAtMs = 0L
+    }
+
     /**
      * Bind one Agent Run to the display it is expected to use. A queued task
      * keeps the expectation captured when it was enqueued, so a display lost
@@ -58,6 +90,7 @@ object PhoneBridge {
     fun endRun() {
         runActive = false
         runBackground = false
+        clearLastShot()
     }
 
     fun runUsesBackground(): Boolean = runActive && runBackground
@@ -129,6 +162,7 @@ object PhoneBridge {
         backgroundLauncher = null
         backgroundKeyHandler = null
         backgroundTextHandler = null
+        clearLastShot()
     }
 
     fun backgroundKey(key: String): String =
@@ -152,6 +186,22 @@ object PhoneBridge {
             packageName == it || packageName.startsWith("$it.")
         }
 
+    private val capabilityListeners = CopyOnWriteArraySet<(String) -> Unit>()
+
+    fun addCapabilityListener(listener: (String) -> Unit) {
+        capabilityListeners.add(listener)
+    }
+
+    fun removeCapabilityListener(listener: (String) -> Unit) {
+        capabilityListeners.remove(listener)
+    }
+
+    fun notifyCapabilitiesChanged(reason: String) {
+        for (listener in capabilityListeners) {
+            runCatching { listener(reason) }
+        }
+    }
+
     fun isConnected(): Boolean = OutpostAccessibilityService.instance != null
 
     fun isEnabled(context: Context): Boolean = OutpostAccessibilityService.isEnabled(context)
@@ -161,15 +211,25 @@ object PhoneBridge {
      * even though the appop is explicitly allowed. Use the app-op as the
      * fallback so the overlay controller and the settings UI agree.
      */
+    @Suppress("DEPRECATION")
     fun canDrawOverlays(context: Context): Boolean {
         if (Settings.canDrawOverlays(context)) return true
         return try {
             val appOps = context.getSystemService(AppOpsManager::class.java) ?: return false
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
-                Process.myUid(),
-                context.packageName,
-            ) == AppOpsManager.MODE_ALLOWED
+            val mode = if (Build.VERSION.SDK_INT >= 29) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    Process.myUid(),
+                    context.packageName,
+                )
+            } else {
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    Process.myUid(),
+                    context.packageName,
+                )
+            }
+            mode == AppOpsManager.MODE_ALLOWED
         } catch (_: Exception) {
             false
         }
@@ -360,4 +420,73 @@ object PhoneBridge {
 
     fun appListText(apps: List<PhoneApp>): String =
         apps.joinToString("\n") { "${it.label}\t${it.packageName}" }
+
+    fun resolveDisplayDimensions(context: Context, displayId: Int): Pair<Int, Int>? {
+        if (displayId > 0 && displayId != Display.DEFAULT_DISPLAY) {
+            BackgroundDisplayController.get(context).currentDisplaySize(displayId)?.let { return it }
+        }
+        return OutpostAccessibilityService.instance?.resolveDisplaySize(displayId)
+    }
+
+    fun recentScreenshotDimensions(displayId: Int, nowMs: Long = System.currentTimeMillis()): Pair<Int, Int>? {
+        if (lastShotDisplayId != displayId) return null
+        if (lastShotImageWidth <= 0 || lastShotImageHeight <= 0) return null
+        if ((nowMs - lastShotAtMs) !in 0L..300_000L) return null
+        return lastShotImageWidth to lastShotImageHeight
+    }
+
+    fun captureScreenshot(context: Context): PhoneScreenshotResult {
+        if (runActive && runBackground && activeDisplayId == Display.DEFAULT_DISPLAY) {
+            return PhoneScreenshotResult(error = "BACKGROUND_DISPLAY_LOST")
+        }
+        val displayId = currentDisplayId()
+        if (displayId < 0) {
+            return PhoneScreenshotResult(error = "BACKGROUND_DISPLAY_LOST")
+        }
+        val service = OutpostAccessibilityService.instance
+            ?: return PhoneScreenshotResult(displayId = displayId, error = "ACCESSIBILITY_NOT_CONNECTED")
+        if (displayId > 0 && displayId != Display.DEFAULT_DISPLAY) {
+            val controllerShot = BackgroundDisplayController.get(context).captureScreenshotJpeg(displayId)
+            if (controllerShot != null) {
+                val imgDims = controllerShot.second
+                val dispDims = resolveDisplayDimensions(context, displayId) ?: imgDims
+                lastShotDisplayId = displayId
+                lastShotImageWidth = imgDims.first
+                lastShotImageHeight = imgDims.second
+                lastShotAtMs = System.currentTimeMillis()
+                return PhoneScreenshotResult(
+                    jpegBytes = controllerShot.first,
+                    width = imgDims.first,
+                    height = imgDims.second,
+                    displayId = displayId,
+                    displayWidth = dispDims.first,
+                    displayHeight = dispDims.second,
+                )
+            }
+        }
+        val a11yShot = service.captureDisplayJpeg(displayId)
+        return a11yShot.fold(
+            onSuccess = { (bytes, dims) ->
+                val dispDims = resolveDisplayDimensions(context, displayId) ?: dims
+                lastShotDisplayId = displayId
+                lastShotImageWidth = dims.first
+                lastShotImageHeight = dims.second
+                lastShotAtMs = System.currentTimeMillis()
+                PhoneScreenshotResult(
+                    jpegBytes = bytes,
+                    width = dims.first,
+                    height = dims.second,
+                    displayId = displayId,
+                    displayWidth = dispDims.first,
+                    displayHeight = dispDims.second,
+                )
+            },
+            onFailure = { error ->
+                PhoneScreenshotResult(
+                    displayId = displayId,
+                    error = error.message ?: "SCREENSHOT_FAILED",
+                )
+            },
+        )
+    }
 }

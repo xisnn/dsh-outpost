@@ -1,7 +1,11 @@
 package com.dshpocket.agent
 
 import android.content.Context
+import android.util.Base64
+import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AgentTool
+import com.dshpocket.agent.core.ModelImagePart
+import com.dshpocket.agent.core.PhoneCoordinatePolicy
 import com.dshpocket.agent.core.PhoneOpenPolicy
 import com.dshpocket.agent.core.ToolCall
 import com.dshpocket.agent.core.ToolOutput
@@ -21,9 +25,11 @@ class PhoneTools(
 ) {
     fun all(): List<AgentTool> = listOf(
         PhoneScreenTool(handoff),
+        PhoneScreenshotTool(context, handoff),
         PhoneAppsTool(context),
         PhoneOpenTool(context, handoff),
         PhoneTapTool(handoff),
+        PhoneTapXyTool(context, handoff),
         PhoneTypeTool(handoff),
         PhoneScrollTool(handoff),
         PhoneKeyTool(handoff),
@@ -49,10 +55,24 @@ private fun guard(handoff: HandoffGate): ToolOutput? {
     return null
 }
 
-private fun screenOutput(prefix: String): ToolOutput {
+private fun screenOutput(prefix: String, allowEmptyWindowOnDisplayId: Int? = null): ToolOutput {
     val screen = PhoneBridge.stableSnapshot()
-    if (screen.error != null) return ToolOutput(ToolStatus.ERROR, "$prefix\n${screen.error}")
-    return ToolOutput(ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen))
+    if (screen.error == null) return ToolOutput(ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen))
+    if (allowEmptyWindowOnDisplayId != null && screen.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW") {
+        val empty = PhoneSnapshot(
+            screenId = 0,
+            packageName = null,
+            elements = emptyList(),
+            sensitive = false,
+            sensitiveReason = null,
+            locked = false,
+            truncated = false,
+            error = null,
+            displayId = allowEmptyWindowOnDisplayId,
+        )
+        return ToolOutput(ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(empty))
+    }
+    return ToolOutput(ToolStatus.ERROR, "$prefix\n${screen.error}")
 }
 
 /**
@@ -367,5 +387,123 @@ private class PhoneHandoffTool(private val handoff: HandoffGate) : AgentTool {
         } else {
             ToolOutput(ToolStatus.DENIED, "HANDOFF_STOPPED")
         }
+    }
+}
+
+private class PhoneScreenshotTool(
+    private val context: Context,
+    private val handoff: HandoffGate,
+) : AgentTool {
+    override val risk = ToolRisk.READ
+    override val spec = ToolSpec(
+        name = "phone_screenshot",
+        description = "Capture a visual screenshot of the current phone screen (background virtual display when active, or foreground display). Use this when phone_screen lacks text on images, charts, canvas UI, or game views; still use phone_screen element ids for tap/type.",
+        parameters = mapOf("type" to "object", "properties" to emptyMap<String, Any>()),
+    )
+
+    override fun execute(call: ToolCall): ToolOutput {
+        val screen = PhoneBridge.stableSnapshot()
+        if (screen.locked) {
+            return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
+        }
+        if (ActionSafetyPolicy.isPaymentPackage(screen.packageName)) {
+            return ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED: payment or banking app cannot be captured")
+        }
+        if (screen.sensitive) {
+            val reason = screen.sensitiveReason ?: "sensitive screen"
+            val resumed = handoff.await("需要你接管手机：$reason")
+            return ToolOutput(
+                ToolStatus.DENIED,
+                "SENSITIVE_SCREEN: $reason; screen image is not sent to the model" +
+                    if (resumed) " (handoff resumed)" else " (handoff stopped)",
+            )
+        }
+        if (screen.error != null && !(PhoneBridge.isBackground() && screen.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW")) {
+            return ToolOutput(ToolStatus.ERROR, screen.error)
+        }
+        val shot = PhoneBridge.captureScreenshot(context)
+        if (shot.error != null || shot.jpegBytes == null) {
+            return ToolOutput(ToolStatus.ERROR, shot.error ?: "SCREENSHOT_EMPTY")
+        }
+        val b64 = Base64.encodeToString(shot.jpegBytes, Base64.NO_WRAP)
+        return ToolOutput(
+            status = ToolStatus.OK,
+            content = "Captured phone screenshot (image=${shot.width}x${shot.height}, display=${shot.displayWidth}x${shot.displayHeight}, displayId=${shot.displayId}, package=${screen.packageName ?: "unknown"}). Prefer phone_screen element ids with phone_tap/phone_type; only when a Canvas/game/icon control is absent from phone_screen, call phone_tap_xy with x/y measured in this ${shot.width}x${shot.height} screenshot space.",
+            images = listOf(ModelImagePart("image/jpeg", b64)),
+        )
+    }
+}
+
+private class PhoneTapXyTool(
+    private val context: Context,
+    private val handoff: HandoffGate,
+) : AgentTool {
+    override val risk = ToolRisk.PHONE
+    override val spec = ToolSpec(
+        name = "phone_tap_xy",
+        description = "Tap screen coordinates (x, y) measured on the latest phone_screenshot ONLY as a fallback for Canvas, game, or custom-drawn controls absent from phone_screen. Always prefer phone_tap with element ids when available. Requires user approval; payment screens/actions are hard-denied.",
+        parameters = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "x" to mapOf("type" to "integer"),
+                "y" to mapOf("type" to "integer"),
+                "reason" to mapOf("type" to "string"),
+                "width" to mapOf("type" to "integer"),
+                "height" to mapOf("type" to "integer"),
+            ),
+            "required" to listOf("x", "y", "reason"),
+        ),
+    )
+
+    override fun execute(call: ToolCall): ToolOutput {
+        val screen = PhoneBridge.stableSnapshot()
+        if (screen.locked) {
+            return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone before using phone tools")
+        }
+        val reason = stringArgument(call, "reason") ?: "tap visual coordinate"
+        if (ActionSafetyPolicy.isPaymentPackage(screen.packageName) || ActionSafetyPolicy.isPaymentText(reason)) {
+            return ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED: payment action or screen is hard-denied")
+        }
+        if (screen.sensitive) {
+            val sensitiveWhy = screen.sensitiveReason ?: "sensitive screen"
+            val resumed = handoff.await("需要你接管手机：$sensitiveWhy")
+            return ToolOutput(
+                ToolStatus.DENIED,
+                "SENSITIVE_SCREEN: $sensitiveWhy; the action was not executed" +
+                    if (resumed) " (handoff resumed)" else " (handoff stopped)",
+            )
+        }
+        val displayId = PhoneBridge.currentDisplayId()
+        if (displayId < 0) return ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST")
+        if (screen.error != null && !(PhoneBridge.isBackground() && screen.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW")) {
+            return ToolOutput(ToolStatus.ERROR, screen.error)
+        }
+        val dispDims = PhoneBridge.resolveDisplayDimensions(context, displayId)
+            ?: return ToolOutput(ToolStatus.ERROR, "DISPLAY_SIZE_UNAVAILABLE")
+        val shotDims = PhoneBridge.recentScreenshotDimensions(displayId)
+        val rawX = call.arguments["x"] as? Number
+        val rawY = call.arguments["y"] as? Number
+        val point = PhoneCoordinatePolicy.resolveDisplayPoint(
+            rawX = rawX,
+            rawY = rawY,
+            explicitWidth = call.arguments["width"] as? Number,
+            explicitHeight = call.arguments["height"] as? Number,
+            screenshotWidth = shotDims?.first ?: 0,
+            screenshotHeight = shotDims?.second ?: 0,
+            displayWidth = dispDims.first,
+            displayHeight = dispDims.second,
+        ).getOrElse { err ->
+            return ToolOutput(ToolStatus.ERROR, err.message ?: "INVALID_COORDINATES")
+        }
+        val result = OutpostAccessibilityService.instance?.tapCoordinates(point.displayX, point.displayY, displayId)
+            ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
+        if (result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
+        if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
+        val allowEmptyDisplayId = if (PhoneBridge.isBackground() && displayId > 0) displayId else null
+        return screenOutput(
+            "TAPPED_XY (${point.displayX.toInt()}, ${point.displayY.toInt()}) " +
+                "[from (${rawX!!.toInt()}, ${rawY!!.toInt()}) in ${point.refWidth}x${point.refHeight}] ($result)",
+            allowEmptyWindowOnDisplayId = allowEmptyDisplayId,
+        )
     }
 }

@@ -2,7 +2,9 @@ package com.dshpocket.agent
 
 import android.content.Context
 import com.dshpocket.agent.core.AgentMessage
+import com.dshpocket.agent.core.ContextCompactor
 import com.dshpocket.agent.core.StorageMigrator
+import com.dshpocket.agent.core.TokenEstimator
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -12,15 +14,15 @@ data class AgentThreadMessage(
     val role: String,
     val text: String,
     val at: Long,
+    val attachments: List<AgentAttachmentMeta> = emptyList(),
 )
 
 /**
  * Multi-session local conversation store (schema v2).
  *
- * Each session holds user goals and assistant final answers; tool messages and
- * approval digests are intentionally not replayed into later model contexts.
- * Transparently reads legacy flat `agent-thread.json`, persists via fd.sync()
- * atomic swaps, and quarantines corrupt JSON files rather than silently wiping them.
+ * Each session holds user goals, assistant final answers, optional rolling
+ * compaction summary of older evicted turns, and a preferred model profile id.
+ * Persists via fd.sync() atomic swaps without breaking schema v2 compatibility.
  */
 class AgentThreadStore(context: Context) {
     private val file = File(context.applicationContext.filesDir, StorageMigrator.THREAD_FILE)
@@ -32,6 +34,10 @@ class AgentThreadStore(context: Context) {
         val createdAt: Long,
         var updatedAt: Long,
         val messages: MutableList<AgentThreadMessage>,
+        var compactedSummary: String? = null,
+        var compactedCount: Int = 0,
+        var compactedAt: Long? = null,
+        var preferredProfileId: String? = null,
     )
 
     private data class ThreadState(
@@ -49,27 +55,35 @@ class AgentThreadStore(context: Context) {
     }
 
     @Synchronized
-    fun append(role: String, text: String) {
-        appendToSession(null, role, text)
+    fun append(role: String, text: String, attachments: List<AgentAttachmentMeta> = emptyList()) {
+        appendToSession(null, role, text, attachments)
     }
 
     @Synchronized
-    fun appendToSession(sessionId: String?, role: String, text: String) {
+    fun appendToSession(
+        sessionId: String?,
+        role: String,
+        text: String,
+        attachments: List<AgentAttachmentMeta> = emptyList(),
+    ) {
         if (role != "user" && role != "assistant") return
         val clean = text.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() && attachments.isEmpty()) return
         val state = loadState()
         val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
             ?: activeSession(state)
         val now = System.currentTimeMillis()
         if (role == "user" && target.messages.isEmpty() && target.title == NEW_SESSION_TITLE) {
             val firstLine = clean.lineSequence().firstOrNull()?.trim().orEmpty()
-            if (firstLine.isNotEmpty()) {
-                target.title = firstLine.take(AUTO_TITLE_MAX_CHARS)
+            val titleSource = firstLine.ifEmpty {
+                attachments.firstOrNull()?.name?.let { "附件：$it" }.orEmpty()
+            }
+            if (titleSource.isNotEmpty()) {
+                target.title = titleSource.take(AUTO_TITLE_MAX_CHARS)
             }
         }
-        target.messages += AgentThreadMessage(role, clean.take(12_000), now)
-        trimMessages(target.messages)
+        target.messages += AgentThreadMessage(role, clean.take(12_000), now, attachments)
+        trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
     }
@@ -79,13 +93,64 @@ class AgentThreadStore(context: Context) {
         val state = loadState()
         val active = activeSession(state)
         active.messages.clear()
+        active.compactedSummary = null
+        active.compactedCount = 0
+        active.compactedAt = null
         active.updatedAt = System.currentTimeMillis()
         saveState(state)
     }
 
     @Synchronized
-    fun priorMessages(): List<AgentMessage> = list().map {
-        if (it.role == "user") AgentMessage.User(it.text) else AgentMessage.Assistant(it.text)
+    fun priorMessages(attachmentStore: AgentAttachmentStore? = null): List<AgentMessage> =
+        priorMessagesForSession(activeSession(loadState()), attachmentStore)
+
+    @Synchronized
+    fun activeCompactionContext(): Triple<String?, List<Pair<String, String>>, Int> {
+        val active = activeSession(loadState())
+        val turns = active.messages.map { it.role to it.text }
+        return Triple(active.compactedSummary, turns, active.messages.size)
+    }
+
+    @Synchronized
+    fun applyCompactionSummary(
+        sessionId: String? = null,
+        summary: String,
+        keepRecent: Int = 6,
+    ): Int {
+        val cleanSummary = summary.trim().take(MAX_SUMMARY_CHARS)
+        if (cleanSummary.isEmpty()) return 0
+        val state = loadState()
+        val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
+            ?: activeSession(state)
+        val kept = keepRecent.coerceAtLeast(2)
+        if (target.messages.size <= kept) return 0
+        val dropCount = target.messages.size - kept
+        repeat(dropCount) { target.messages.removeAt(0) }
+        val now = System.currentTimeMillis()
+        target.compactedSummary = cleanSummary
+        target.compactedCount += dropCount
+        target.compactedAt = now
+        target.updatedAt = now
+        saveState(state)
+        return dropCount
+    }
+
+    @Synchronized
+    fun setPreferredProfile(sessionId: String?, profileId: String?): JSONObject {
+        val state = loadState()
+        val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
+            ?: activeSession(state)
+        target.preferredProfileId = profileId?.trim()?.takeIf { it.isNotEmpty() }
+        saveState(state)
+        return buildSessionsStateJson(state)
+    }
+
+    @Synchronized
+    fun preferredProfileId(sessionId: String? = null): String? {
+        val state = loadState()
+        val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
+            ?: activeSession(state)
+        return target.preferredProfileId
     }
 
     @Synchronized
@@ -95,7 +160,13 @@ class AgentThreadStore(context: Context) {
                 JSONObject()
                     .put("role", item.role)
                     .put("text", item.text)
-                    .put("at", item.at),
+                    .put("at", item.at)
+                    .put(
+                        "attachments",
+                        JSONArray().apply {
+                            for (att in item.attachments) put(att.toJson())
+                        },
+                    ),
             )
         }
     }
@@ -174,6 +245,51 @@ class AgentThreadStore(context: Context) {
     @Synchronized
     fun quarantinedFiles(): List<String> = quarantined.toList()
 
+    private fun priorMessagesForSession(
+        session: SessionRecord,
+        attachmentStore: AgentAttachmentStore? = null,
+    ): List<AgentMessage> = buildList {
+        val summary = session.compactedSummary?.trim()
+        if (!summary.isNullOrEmpty()) {
+            val countTag = if (session.compactedCount > 0) "（已归档 ${session.compactedCount} 条）" else ""
+            add(AgentMessage.User("[历史对话压缩摘要$countTag]\n$summary"))
+            add(AgentMessage.Assistant("已了解历史上下文摘要，我将继续处理。"))
+        }
+        val lastUserWithAttachmentsIdx = session.messages.indexOfLast {
+            it.role == "user" && it.attachments.isNotEmpty()
+        }
+        for ((idx, item) in session.messages.withIndex()) {
+            if (item.role == "user") {
+                if (item.attachments.isEmpty()) {
+                    add(AgentMessage.User(item.text))
+                } else if (
+                    attachmentStore != null &&
+                    idx == lastUserWithAttachmentsIdx &&
+                    idx >= session.messages.size - 2
+                ) {
+                    val (_, imgs) = attachmentStore.buildModelPayload(item.attachments, includeImages = true)
+                    val tag = item.attachments.joinToString("、") { att ->
+                        att.workspacePath?.let { "${att.name} (工作区: $it)" } ?: att.name
+                    }
+                    val mergedText = listOf(item.text, "[上轮附件: $tag]")
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                    add(AgentMessage.User(mergedText, imgs))
+                } else {
+                    val tag = item.attachments.joinToString("、") { att ->
+                        att.workspacePath?.let { "${att.name} (工作区路径: $it)" } ?: att.name
+                    }
+                    val mergedText = listOf(item.text, "[历史已附文件: $tag]")
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                    add(AgentMessage.User(mergedText))
+                }
+            } else {
+                add(AgentMessage.Assistant(item.text))
+            }
+        }
+    }
+
     private fun buildSessionsStateJson(state: ThreadState): JSONObject {
         val ordered = state.sessions.sortedWith(
             compareByDescending<SessionRecord> { it.updatedAt }
@@ -186,17 +302,34 @@ class AgentThreadStore(context: Context) {
                 "sessions",
                 JSONArray().apply {
                     for (session in ordered) {
-                        val preview = session.messages.lastOrNull()?.text
-                            ?.replace('\n', ' ')
-                            ?.trim()
-                            ?.take(60)
-                            .orEmpty()
+                        val lastMsg = session.messages.lastOrNull()
+                        val rawPreview = lastMsg?.let { msg ->
+                            msg.text.ifBlank {
+                                if (msg.attachments.isNotEmpty()) {
+                                    "[附件] ${msg.attachments.joinToString("、") { it.name }}"
+                                } else {
+                                    ""
+                                }
+                            }
+                        }.orEmpty()
+                        val preview = rawPreview
+                            .replace('\n', ' ')
+                            .trim()
+                            .take(60)
+                        val estimated = TokenEstimator.estimateMessagesTokens(priorMessagesForSession(session))
                         put(
                             JSONObject()
                                 .put("id", session.id)
                                 .put("title", session.title)
                                 .put("messageCount", session.messages.size)
                                 .put("preview", preview)
+                                .put("compactedCount", session.compactedCount)
+                                .put(
+                                    "compactedSummaryPreview",
+                                    session.compactedSummary?.replace('\n', ' ')?.trim()?.take(120) ?: JSONObject.NULL,
+                                )
+                                .put("estimatedTokens", estimated)
+                                .put("preferredProfileId", session.preferredProfileId ?: JSONObject.NULL)
                                 .put("createdAt", session.createdAt)
                                 .put("updatedAt", session.updatedAt),
                         )
@@ -235,10 +368,25 @@ class AgentThreadStore(context: Context) {
                 val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
                 val title = obj.optString("title").trim().ifEmpty { DEFAULT_SESSION_TITLE }.take(MAX_TITLE)
                 val messages = parseMessages(obj.optJSONArray("messages"))
-                trimMessages(messages)
+                val summary = obj.optString("compactedSummary").trim().takeIf { it.isNotEmpty() }
+                val compactedCount = obj.optInt("compactedCount", 0).coerceAtLeast(0)
+                val compactedAt = obj.optLong("compactedAt", 0L).takeIf { it > 0L }
+                val preferredProfile = obj.optString("preferredProfileId").trim().takeIf { it.isNotEmpty() }
                 val createdAt = obj.optLong("createdAt", messages.firstOrNull()?.at ?: now)
                 val updatedAt = obj.optLong("updatedAt", messages.lastOrNull()?.at ?: createdAt)
-                sessions += SessionRecord(id, title, createdAt, updatedAt, messages)
+                val rec = SessionRecord(
+                    id = id,
+                    title = title,
+                    createdAt = createdAt,
+                    updatedAt = updatedAt,
+                    messages = messages,
+                    compactedSummary = summary,
+                    compactedCount = compactedCount,
+                    compactedAt = compactedAt,
+                    preferredProfileId = preferredProfile,
+                )
+                trimSessionMessages(rec, now)
+                sessions += rec
             }
             if (sessions.isEmpty()) return defaultOnly()
             val activeId = root.optString("activeSessionId")
@@ -253,14 +401,13 @@ class AgentThreadStore(context: Context) {
             return defaultOnly()
         }
         val messages = parseMessages(rawMessages as? JSONArray)
-        trimMessages(messages)
         val createdAt = messages.firstOrNull()?.at ?: now
         val updatedAt = messages.lastOrNull()?.at ?: createdAt
+        val legacyRec = SessionRecord(DEFAULT_SESSION_ID, DEFAULT_SESSION_TITLE, createdAt, updatedAt, messages)
+        trimSessionMessages(legacyRec, now)
         return ThreadState(
             activeSessionId = DEFAULT_SESSION_ID,
-            sessions = mutableListOf(
-                SessionRecord(DEFAULT_SESSION_ID, DEFAULT_SESSION_TITLE, createdAt, updatedAt, messages),
-            ),
+            sessions = mutableListOf(legacyRec),
         )
     }
 
@@ -271,18 +418,43 @@ class AgentThreadStore(context: Context) {
             val row = array.optJSONObject(index) ?: continue
             val role = row.optString("role")
             val text = row.optString("text").trim()
-            if ((role == "user" || role == "assistant") && text.isNotEmpty()) {
-                rows += AgentThreadMessage(role, text, row.optLong("at"))
+            val attachments = AgentAttachmentMeta.listFromJsonArray(row.optJSONArray("attachments"))
+            if ((role == "user" || role == "assistant") && (text.isNotEmpty() || attachments.isNotEmpty())) {
+                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments)
             }
         }
         return rows
     }
 
-    private fun trimMessages(rows: MutableList<AgentThreadMessage>) {
+    private fun trimSessionMessages(session: SessionRecord, nowMs: Long) {
+        val rows = session.messages
         var total = rows.sumOf { it.text.length }
+        val evicted = mutableListOf<Pair<String, String>>()
         while (rows.size > MAX_MESSAGES || total > MAX_CHARS) {
             val removed = rows.removeAt(0)
             total -= removed.text.length
+            val summaryText = removed.text.ifBlank {
+                if (removed.attachments.isNotEmpty()) {
+                    "[附件: ${removed.attachments.joinToString("、") { it.name }}]"
+                } else {
+                    ""
+                }
+            }
+            if (summaryText.isNotEmpty()) {
+                evicted += removed.role to summaryText
+            }
+        }
+        if (evicted.isNotEmpty()) {
+            val rolled = ContextCompactor.summarizeConversationTurns(
+                turns = evicted,
+                existingSummary = session.compactedSummary,
+                maxSummaryChars = MAX_SUMMARY_CHARS,
+            )
+            if (rolled.isNotEmpty()) {
+                session.compactedSummary = rolled
+            }
+            session.compactedCount += evicted.size
+            session.compactedAt = nowMs
         }
     }
 
@@ -305,6 +477,12 @@ class AgentThreadStore(context: Context) {
                                 .put("title", session.title)
                                 .put("createdAt", session.createdAt)
                                 .put("updatedAt", session.updatedAt)
+                                .apply {
+                                    session.compactedSummary?.let { put("compactedSummary", it) }
+                                    if (session.compactedCount > 0) put("compactedCount", session.compactedCount)
+                                    session.compactedAt?.let { put("compactedAt", it) }
+                                    session.preferredProfileId?.let { put("preferredProfileId", it) }
+                                }
                                 .put(
                                     "messages",
                                     JSONArray().apply {
@@ -313,7 +491,17 @@ class AgentThreadStore(context: Context) {
                                                 JSONObject()
                                                     .put("role", item.role)
                                                     .put("text", item.text)
-                                                    .put("at", item.at),
+                                                    .put("at", item.at)
+                                                    .apply {
+                                                        if (item.attachments.isNotEmpty()) {
+                                                            put(
+                                                                "attachments",
+                                                                JSONArray().apply {
+                                                                    for (att in item.attachments) put(att.toJson())
+                                                                },
+                                                            )
+                                                        }
+                                                    },
                                             )
                                         }
                                     },
@@ -333,6 +521,7 @@ class AgentThreadStore(context: Context) {
         const val MAX_SESSIONS = 20
         const val MAX_MESSAGES = 40
         const val MAX_CHARS = 24_000
+        const val MAX_SUMMARY_CHARS = 3_200
         const val MAX_TITLE = 40
         const val AUTO_TITLE_MAX_CHARS = 24
         const val DEFAULT_SESSION_ID = "default"

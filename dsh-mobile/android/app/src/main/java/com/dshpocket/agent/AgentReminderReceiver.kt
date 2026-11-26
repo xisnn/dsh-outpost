@@ -11,8 +11,8 @@ import android.os.Build
 import com.dshpocket.MainActivity
 
 /**
- * Fires local scheduled reminders created offline or via the `phone_remind` tool
- * without requiring cloud push or a paired PC.
+ * Fires local scheduled reminders and daily skill routine notifications created
+ * offline or via `phone_remind` without requiring cloud push or a paired PC.
  */
 class AgentReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -20,8 +20,25 @@ class AgentReminderReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(EXTRA_ID)?.takeIf { it.isNotBlank() } ?: return
         val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Rurea 提醒"
         val body = intent.getStringExtra(EXTRA_BODY).orEmpty()
-        postNotification(context, id, title, body)
-        runCatching { AgentReminderStore(context).markFired(id) }
+        val skillSlug = intent.getStringExtra(EXTRA_SKILL_SLUG)?.takeIf { it.isNotBlank() }
+        val skillPrompt = intent.getStringExtra(EXTRA_SKILL_PROMPT)?.takeIf { it.isNotBlank() }
+        val repeatDaily = intent.getBooleanExtra(EXTRA_REPEAT_DAILY, false)
+
+        val displayTitle = if (skillSlug != null) "定时技能 · /$skillSlug" else title
+        val displayBody = if (skillSlug != null) {
+            "点击打开 Rurea 填入并执行「$title」"
+        } else {
+            body.ifBlank { "提醒时间到了，打开 Rurea 查看" }
+        }
+        postNotification(context, id, displayTitle, displayBody, skillSlug, skillPrompt)
+        runCatching {
+            val store = AgentReminderStore(context)
+            if (repeatDaily) {
+                store.rescheduleDailyIfNeeded(id)
+            } else {
+                store.markFired(id)
+            }
+        }
     }
 
     companion object {
@@ -30,8 +47,18 @@ class AgentReminderReceiver : BroadcastReceiver() {
         const val EXTRA_ID = "reminder_id"
         const val EXTRA_TITLE = "reminder_title"
         const val EXTRA_BODY = "reminder_body"
+        const val EXTRA_SKILL_SLUG = "reminder_skill_slug"
+        const val EXTRA_SKILL_PROMPT = "reminder_skill_prompt"
+        const val EXTRA_REPEAT_DAILY = "reminder_repeat_daily"
 
-        fun postNotification(context: Context, id: String, title: String, body: String) {
+        fun postNotification(
+            context: Context,
+            id: String,
+            title: String,
+            body: String,
+            skillSlug: String? = null,
+            skillPrompt: String? = null,
+        ) {
             runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java) ?: return
                 if (Build.VERSION.SDK_INT >= 26) {
@@ -40,7 +67,13 @@ class AgentReminderReceiver : BroadcastReceiver() {
                     )
                 }
                 val tapIntent = Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .apply {
+                        if (!skillPrompt.isNullOrBlank()) {
+                            putExtra(EXTRA_SKILL_SLUG, skillSlug ?: "")
+                            putExtra(EXTRA_SKILL_PROMPT, skillPrompt)
+                        }
+                    }
                 val contentIntent = PendingIntent.getActivity(
                     context,
                     id.hashCode(),
