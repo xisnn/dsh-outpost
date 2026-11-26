@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.dshpocket.agent.core.ReminderSchedulePolicy
+import com.dshpocket.agent.core.SkillRoutineSchedulePolicy
+import com.dshpocket.agent.core.SkillSlugPolicy
 import com.dshpocket.agent.core.StorageMigrator
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,7 +15,8 @@ import java.io.File
 import java.util.UUID
 
 /**
- * Atomic persistent store + AlarmManager scheduler for offline mobile reminders.
+ * Atomic persistent store + AlarmManager scheduler for offline mobile reminders
+ * and scheduled/daily `/` skill routine triggers.
  */
 class AgentReminderStore(context: Context) {
     private val app = context.applicationContext
@@ -44,21 +47,86 @@ class AgentReminderStore(context: Context) {
     ): JSONObject {
         val validated = ReminderSchedulePolicy.validate(title, body, delaySeconds, nowMs)
         val id = UUID.randomUUID().toString()
-        val entry = JSONObject()
-            .put("id", id)
-            .put("title", validated.title)
-            .put("body", validated.body)
-            .put("delaySeconds", validated.delaySeconds)
-            .put("createdAt", nowMs)
-            .put("triggerAt", validated.triggerAtMs)
-            .put("status", STATUS_SCHEDULED)
-            .put("firedAt", JSONObject.NULL)
+        val entry = buildEntry(
+            id = id,
+            title = validated.title,
+            body = validated.body,
+            delaySeconds = validated.delaySeconds,
+            createdAt = nowMs,
+            triggerAt = validated.triggerAtMs,
+            status = STATUS_SCHEDULED,
+            firedAt = null,
+            skillSlug = null,
+            skillPrompt = null,
+            repeatDaily = false,
+            dailyHour = null,
+            dailyMinute = null,
+        )
 
         val rows = loadNormalizedLocked(nowMs).toMutableList()
         rows += entry
-        val bounded = trimLocked(rows)
-        writeLocked(bounded)
-        scheduleAlarmLocked(id, validated.title, validated.body, validated.triggerAtMs)
+        writeLocked(trimLocked(rows))
+        scheduleAlarmLocked(entry)
+        return JSONObject(entry.toString())
+    }
+
+    @Synchronized
+    fun scheduleSkillRoutine(
+        skillSlug: String,
+        title: String,
+        prompt: String,
+        delaySeconds: Long?,
+        repeatDaily: Boolean,
+        dailyHour: Int?,
+        dailyMinute: Int?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): JSONObject {
+        val cleanSlug = SkillSlugPolicy.normalize(skillSlug)
+        val cleanTitle = title.trim().ifEmpty { "/$cleanSlug" }.take(ReminderSchedulePolicy.MAX_TITLE_CHARS)
+        val cleanPrompt = prompt.trim()
+        require(cleanPrompt.isNotEmpty() && cleanPrompt.length <= 2000) {
+            "skill routine prompt must be 1-2000 characters"
+        }
+
+        val triggerAtMs: Long
+        val storedDelay: Long
+        if (repeatDaily) {
+            val h = dailyHour ?: throw IllegalArgumentException("dailyHour required for daily routine")
+            val m = dailyMinute ?: throw IllegalArgumentException("dailyMinute required for daily routine")
+            triggerAtMs = SkillRoutineSchedulePolicy.computeNextDailyTriggerMs(h, m, nowMs)
+            storedDelay = ((triggerAtMs - nowMs) / 1000L).coerceAtLeast(1L)
+        } else {
+            val validated = ReminderSchedulePolicy.validate(
+                cleanTitle,
+                "/$cleanSlug",
+                delaySeconds ?: 10L,
+                nowMs,
+            )
+            triggerAtMs = validated.triggerAtMs
+            storedDelay = validated.delaySeconds
+        }
+
+        val id = UUID.randomUUID().toString()
+        val entry = buildEntry(
+            id = id,
+            title = cleanTitle,
+            body = "/$cleanSlug 定时技能提醒",
+            delaySeconds = storedDelay,
+            createdAt = nowMs,
+            triggerAt = triggerAtMs,
+            status = STATUS_SCHEDULED,
+            firedAt = null,
+            skillSlug = cleanSlug,
+            skillPrompt = cleanPrompt,
+            repeatDaily = repeatDaily,
+            dailyHour = if (repeatDaily) dailyHour else null,
+            dailyMinute = if (repeatDaily) dailyMinute else null,
+        )
+
+        val rows = loadNormalizedLocked(nowMs).toMutableList()
+        rows += entry
+        writeLocked(trimLocked(rows))
+        scheduleAlarmLocked(entry)
         return JSONObject(entry.toString())
     }
 
@@ -102,7 +170,40 @@ class AgentReminderStore(context: Context) {
         return changed
     }
 
-    private fun scheduleAlarmLocked(id: String, title: String, body: String, triggerAtMs: Long) {
+    @Synchronized
+    fun rescheduleDailyIfNeeded(id: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return false
+        val rows = loadNormalizedLocked(nowMs).toMutableList()
+        val idx = rows.indexOfFirst { it.optString("id") == cleanId }
+        if (idx < 0) return false
+        val row = rows[idx]
+        if (row.optString("status") != STATUS_SCHEDULED || !row.optBoolean("repeatDaily", false)) {
+            return markFired(cleanId, nowMs)
+        }
+        val hour = row.optInt("dailyHour", -1)
+        val minute = row.optInt("dailyMinute", -1)
+        if (hour !in 0..23 || minute !in 0..59) {
+            return markFired(cleanId, nowMs)
+        }
+        val nextTrigger = SkillRoutineSchedulePolicy.computeNextDailyTriggerMs(hour, minute, nowMs)
+        val updated = JSONObject(row.toString())
+            .put("triggerAt", nextTrigger)
+            .put("firedAt", nowMs)
+        rows[idx] = updated
+        writeLocked(rows)
+        scheduleAlarmLocked(updated)
+        return true
+    }
+
+    private fun scheduleAlarmLocked(entry: JSONObject) {
+        val id = entry.optString("id")
+        val title = entry.optString("title")
+        val body = entry.optString("body")
+        val triggerAtMs = entry.optLong("triggerAt")
+        val skillSlug = entry.optString("skillSlug").takeIf { it.isNotBlank() }
+        val skillPrompt = entry.optString("skillPrompt").takeIf { it.isNotBlank() }
+        val repeatDaily = entry.optBoolean("repeatDaily", false)
         runCatching {
             val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val intent = Intent(app, AgentReminderReceiver::class.java)
@@ -110,6 +211,11 @@ class AgentReminderStore(context: Context) {
                 .putExtra(AgentReminderReceiver.EXTRA_ID, id)
                 .putExtra(AgentReminderReceiver.EXTRA_TITLE, title)
                 .putExtra(AgentReminderReceiver.EXTRA_BODY, body)
+                .putExtra(AgentReminderReceiver.EXTRA_REPEAT_DAILY, repeatDaily)
+                .apply {
+                    if (skillSlug != null) putExtra(AgentReminderReceiver.EXTRA_SKILL_SLUG, skillSlug)
+                    if (skillPrompt != null) putExtra(AgentReminderReceiver.EXTRA_SKILL_PROMPT, skillPrompt)
+                }
             val pi = PendingIntent.getBroadcast(
                 app,
                 id.hashCode(),
@@ -142,6 +248,35 @@ class AgentReminderStore(context: Context) {
         }
     }
 
+    private fun buildEntry(
+        id: String,
+        title: String,
+        body: String,
+        delaySeconds: Long,
+        createdAt: Long,
+        triggerAt: Long,
+        status: String,
+        firedAt: Long?,
+        skillSlug: String?,
+        skillPrompt: String?,
+        repeatDaily: Boolean,
+        dailyHour: Int?,
+        dailyMinute: Int?,
+    ): JSONObject = JSONObject()
+        .put("id", id)
+        .put("title", title)
+        .put("body", body)
+        .put("delaySeconds", delaySeconds)
+        .put("createdAt", createdAt)
+        .put("triggerAt", triggerAt)
+        .put("status", status)
+        .put("firedAt", firedAt ?: JSONObject.NULL)
+        .put("skillSlug", skillSlug ?: JSONObject.NULL)
+        .put("skillPrompt", skillPrompt ?: JSONObject.NULL)
+        .put("repeatDaily", repeatDaily)
+        .put("dailyHour", dailyHour ?: JSONObject.NULL)
+        .put("dailyMinute", dailyMinute ?: JSONObject.NULL)
+
     private fun loadNormalizedLocked(nowMs: Long = System.currentTimeMillis()): List<JSONObject> {
         val root = readRawLocked()
         val arr = root.optJSONArray("reminders") ?: return emptyList()
@@ -154,23 +289,40 @@ class AgentReminderStore(context: Context) {
             val body = item.optString("body")
             val delaySeconds = item.optLong("delaySeconds", 60L).coerceAtLeast(1L)
             val createdAt = item.optLong("createdAt", nowMs)
-            val triggerAt = item.optLong("triggerAt", createdAt + delaySeconds * 1000L)
+            var triggerAt = item.optLong("triggerAt", createdAt + delaySeconds * 1000L)
             var status = item.optString("status", STATUS_SCHEDULED)
             var firedAt = if (item.has("firedAt") && !item.isNull("firedAt")) item.optLong("firedAt") else null
+            val skillSlug = if (item.has("skillSlug") && !item.isNull("skillSlug")) item.optString("skillSlug").takeIf { it.isNotBlank() } else null
+            val skillPrompt = if (item.has("skillPrompt") && !item.isNull("skillPrompt")) item.optString("skillPrompt").takeIf { it.isNotBlank() } else null
+            val repeatDaily = item.optBoolean("repeatDaily", false)
+            val dailyHour = if (item.has("dailyHour") && !item.isNull("dailyHour")) item.optInt("dailyHour") else null
+            val dailyMinute = if (item.has("dailyMinute") && !item.isNull("dailyMinute")) item.optInt("dailyMinute") else null
+
             if (status == STATUS_SCHEDULED && triggerAt <= nowMs - 15_000L) {
-                status = STATUS_FIRED
-                if (firedAt == null) firedAt = triggerAt
-                dirty = true
+                if (repeatDaily && dailyHour in 0..23 && dailyMinute in 0..59) {
+                    triggerAt = SkillRoutineSchedulePolicy.computeNextDailyTriggerMs(dailyHour!!, dailyMinute!!, nowMs)
+                    dirty = true
+                } else {
+                    status = STATUS_FIRED
+                    if (firedAt == null) firedAt = triggerAt
+                    dirty = true
+                }
             }
-            out += JSONObject()
-                .put("id", id)
-                .put("title", title)
-                .put("body", body)
-                .put("delaySeconds", delaySeconds)
-                .put("createdAt", createdAt)
-                .put("triggerAt", triggerAt)
-                .put("status", status)
-                .put("firedAt", firedAt ?: JSONObject.NULL)
+            out += buildEntry(
+                id = id,
+                title = title,
+                body = body,
+                delaySeconds = delaySeconds,
+                createdAt = createdAt,
+                triggerAt = triggerAt,
+                status = status,
+                firedAt = firedAt,
+                skillSlug = skillSlug,
+                skillPrompt = skillPrompt,
+                repeatDaily = repeatDaily,
+                dailyHour = dailyHour,
+                dailyMinute = dailyMinute,
+            )
         }
         if (dirty) writeLocked(out)
         return out

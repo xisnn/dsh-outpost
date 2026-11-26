@@ -2,26 +2,37 @@ package com.dshpocket.agent
 
 import android.content.Context
 import android.content.Intent
-import com.dshpocket.MainActivity
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.dshpocket.MainActivity
+import com.dshpocket.R
 import com.dshpocket.agent.background.BackgroundDisplayController
+import com.dshpocket.runtime.RuntimeSupervisor
 import org.json.JSONObject
 
 /**
- * Native status capsule and bottom confirmation card. It is intentionally
- * independent of RN so the stop/handoff controls remain reachable while
- * another app is in front. It only works when the user granted overlay access.
+ * Native Dynamic Island status capsule and bottom confirmation card.
+ *
+ * Intentionally independent of React Native so stop/pause/approval/handoff
+ * controls remain visible and interactive when another app is in front, while
+ * staying visually synchronized with Rurea's active theme (warm / light / dark).
  */
 class AgentOverlayController(
     context: Context,
@@ -32,8 +43,11 @@ class AgentOverlayController(
     private val windowManager = app.getSystemService(WindowManager::class.java)
     private var statusView: View? = null
     private var cardView: View? = null
+    private var statusHaloView: FrameLayout? = null
+    private var statusDotView: View? = null
     private var statusText: TextView? = null
     private var pauseButton: Button? = null
+    private var openButton: Button? = null
     private var cardTitle: TextView? = null
     private var cardBody: TextView? = null
     private var allowButton: Button? = null
@@ -42,13 +56,43 @@ class AgentOverlayController(
     private var resumeHandoffButton: Button? = null
     private var started = false
     private var destroyed = false
+    private var renderedThemeMode = ""
+    private var renderedInForeground: Boolean? = null
+    private var pulseTick = 0
     private var lastSignature = ""
     private var renderedApprovalCallId: String? = null
     private var renderedApprovalDigest: String? = null
 
+    private data class OverlayPalette(
+        val key: String,
+        val capsuleSurface: Int,
+        val cardSurface: Int,
+        val stroke: Int,
+        val text: Int,
+        val textSecondary: Int,
+        val textTertiary: Int,
+        val brand: Int,
+        val onBrand: Int,
+        val brandWash: Int,
+        val brandWashText: Int,
+        val controlFill: Int,
+        val controlText: Int,
+        val dangerFill: Int,
+        val dangerText: Int,
+        val accent: Int,
+        val onAccent: Int,
+        val gold: Int,
+        val goldHalo: Int,
+        val warning: Int,
+        val warningHalo: Int,
+        val sakura: Int,
+        val sakuraHalo: Int,
+    )
+
     private val tick = object : Runnable {
         override fun run() {
             if (destroyed) return
+            pulseTick = (pulseTick + 1) % 4
             update()
             main.postDelayed(this, 500)
         }
@@ -59,7 +103,11 @@ class AgentOverlayController(
         if (!PhoneBridge.canDrawOverlays(app)) return
         started = true
         try {
-            addStatus()
+            val palette = currentPalette()
+            val inForeground = RuntimeSupervisor.isAppForeground()
+            renderedThemeMode = palette.key
+            renderedInForeground = inForeground
+            addStatus(palette, inForeground)
         } catch (_: Exception) {
             started = false
             return
@@ -87,37 +135,90 @@ class AgentOverlayController(
         val approval = snapshot.optJSONObject("pendingApproval")
         val active = phase in setOf("queued", "preparing", "running", "waiting_user", "stopping")
         if (!active) {
+            renderedInForeground = null
             removeCard()
             removeStatus()
             return
         }
-        if (statusView == null) {
+
+        val palette = currentPalette()
+        val inForeground = RuntimeSupervisor.isAppForeground()
+        if (palette.key != renderedThemeMode || inForeground != renderedInForeground) {
+            val themeChanged = palette.key != renderedThemeMode
+            renderedThemeMode = palette.key
+            renderedInForeground = inForeground
+            val hadCard = cardView != null
+            if (inForeground || themeChanged) {
+                removeCard()
+            }
+            removeStatus()
             try {
-                addStatus()
+                addStatus(palette, inForeground)
+                if (!inForeground && themeChanged && hadCard) addCard(palette)
+            } catch (_: Exception) {
+                return
+            }
+        } else if (statusView == null) {
+            try {
+                addStatus(palette, inForeground)
             } catch (_: Exception) {
                 return
             }
         }
-        statusText?.text = when {
-            handoff != null -> "Rurea · 请接管手机"
-            approval != null -> "Rurea · 等待确认"
-            paused -> "Rurea · 已暂停"
-            phase == "stopping" -> "Rurea · 停止中"
-            else -> "Rurea · 运行中"
+
+        val (stateLabel, dotColor, haloColor) = when {
+            handoff != null -> Triple("请接管手机", palette.sakura, palette.sakuraHalo)
+            approval != null -> Triple("等待确认", palette.warning, palette.warningHalo)
+            paused -> Triple("已暂停", palette.brandWashText, palette.brandWash)
+            phase == "stopping" -> Triple("停止中", palette.textTertiary, palette.brandWash)
+            else -> Triple("运行中", palette.gold, palette.goldHalo)
         }
+
+        statusHaloView?.background = rounded(haloColor, 999)
+        statusDotView?.background = rounded(dotColor, 999)
+        val shouldPulse = handoff == null && approval == null && !paused && phase != "stopping"
+        statusHaloView?.alpha = if (shouldPulse && pulseTick % 2 == 1) 0.62f else 1f
+
+        statusText?.text = buildCapsuleTitle(palette, stateLabel)
         pauseButton?.text = if (paused) "继续" else "暂停"
-        pauseButton?.isEnabled = handoff == null && approval == null
-        if (approval != null) {
-            showApprovalCard(approval)
+        val canTogglePause = handoff == null && approval == null
+        pauseButton?.isEnabled = canTogglePause
+        pauseButton?.alpha = if (canTogglePause) 1f else 0.42f
+        pauseButton?.visibility = if (inForeground) View.GONE else View.VISIBLE
+        openButton?.visibility = if (inForeground) View.GONE else View.VISIBLE
+
+        if (inForeground) {
+            // Rurea's own in-app approval/handoff cards are already visible in front;
+            // suppress the duplicate system-overlay card so bottom sheets and composer stay clear.
+            removeCard()
+        } else if (approval != null) {
+            showApprovalCard(approval, palette)
         } else if (handoff != null) {
-            showHandoffCard(handoff)
+            showHandoffCard(handoff, palette)
         } else {
             removeCard()
         }
     }
 
-    private fun showApprovalCard(approval: JSONObject) {
-        ensureCard()
+    private fun buildCapsuleTitle(palette: OverlayPalette, stateLabel: String): CharSequence {
+        val sb = SpannableStringBuilder()
+        val brandStart = 0
+        sb.append("Rurea")
+        sb.setSpan(StyleSpan(Typeface.BOLD), brandStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(ForegroundColorSpan(palette.text), brandStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val sepStart = sb.length
+        sb.append(" · ")
+        sb.setSpan(ForegroundColorSpan(palette.textTertiary), sepStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val stateStart = sb.length
+        sb.append(stateLabel)
+        sb.setSpan(ForegroundColorSpan(palette.textSecondary), stateStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return sb
+    }
+
+    private fun showApprovalCard(approval: JSONObject, palette: OverlayPalette) {
+        ensureCard(palette)
         val backgroundLost = approval.optBoolean("backgroundLost", false)
         val callId = approval.optString("callId")
         val digest = approval.optString("digest")
@@ -130,7 +231,7 @@ class AgentOverlayController(
         // The digest belongs in the signature: a provider that reuses a call id
         // for a different call would otherwise leave the previous arguments on
         // screen while the buttons answer the new one.
-        val signature = "approval:$callId:$digest:$backgroundLost:$expired:$remainingSec"
+        val signature = "approval:$callId:$digest:$backgroundLost:$expired:$remainingSec:${palette.key}"
         if (signature != lastSignature) {
             val rawToolName = approval.optString("toolName")
             val humanTool = toolDisplayName(rawToolName)
@@ -175,9 +276,9 @@ class AgentOverlayController(
         retryApprovalButton?.visibility = if (backgroundLost) View.VISIBLE else View.GONE
     }
 
-    private fun showHandoffCard(handoff: JSONObject) {
-        ensureCard()
-        val signature = "handoff:${handoff.optString("reason")}"
+    private fun showHandoffCard(handoff: JSONObject, palette: OverlayPalette) {
+        ensureCard(palette)
+        val signature = "handoff:${handoff.optString("reason")}:${palette.key}"
         if (signature != lastSignature) {
             cardTitle?.text = "需要你接管手机"
             renderedApprovalCallId = null
@@ -191,74 +292,139 @@ class AgentOverlayController(
         }
     }
 
-    private fun ensureCard() {
+    private fun ensureCard(palette: OverlayPalette) {
         if (cardView == null) {
             try {
-                addCard()
+                addCard(palette)
             } catch (_: Exception) {
                 // Overlay access can be revoked while a run is active.
             }
         }
     }
 
-    private fun addStatus() {
+    private fun addStatus(
+        palette: OverlayPalette,
+        inForeground: Boolean = RuntimeSupervisor.isAppForeground(),
+    ) {
         val root = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(7), dp(8), dp(7))
-            background = roundedStroke(0xEE1A1A19.toInt(), 0xFF33332E.toInt(), 24)
-            elevation = dp(6).toFloat()
+            if (inForeground) {
+                setPadding(dp(7), dp(5), dp(6), dp(5))
+            } else {
+                setPadding(dp(8), dp(6), dp(7), dp(6))
+            }
+            background = roundedStroke(palette.capsuleSurface, palette.stroke, 999)
+            elevation = dp(10).toFloat()
         }
+
+        // Left Dynamic Island brand status orb + title (tap to return to Rurea)
+        val brandSection = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(6), dp(2))
+            setOnClickListener { openApp() }
+        }
+        val halo = FrameLayout(app).apply {
+            background = rounded(palette.goldHalo, 999)
+        }
+        val dot = View(app).apply {
+            background = rounded(palette.gold, 999)
+        }
+        halo.addView(
+            dot,
+            FrameLayout.LayoutParams(dp(7), dp(7), Gravity.CENTER),
+        )
+        statusHaloView = halo
+        statusDotView = dot
+        brandSection.addView(halo, LinearLayout.LayoutParams(dp(18), dp(18)))
+
         statusText = TextView(app).apply {
-            text = "Rurea · 运行中"
-            setTextColor(0xFFF0EFEC.toInt())
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
+            text = buildCapsuleTitle(palette, "运行中")
+            textSize = if (inForeground) 11.5f else 12f
+            typeface = Typeface.SERIF
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(7), 0, 0, 0)
         }
-        root.addView(statusText, LinearLayout.LayoutParams(0, WRAP, 1f))
-        pauseButton = smallButton("暂停", 0xFF2B2B28.toInt(), 0xFFF0EFEC.toInt()) {
+        brandSection.addView(statusText, LinearLayout.LayoutParams(WRAP, WRAP))
+        root.addView(brandSection, LinearLayout.LayoutParams(WRAP, WRAP))
+
+        pauseButton = smallButton("暂停", palette.controlFill, palette.controlText, compact = inForeground) {
             val paused = runtime.snapshot().optBoolean("paused", false)
             if (paused) runtime.resume() else runtime.pause()
+        }.apply {
+            visibility = if (inForeground) View.GONE else View.VISIBLE
         }
-        root.addView(pauseButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        root.addView(pauseButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
         root.addView(
-            smallButton("停止", 0xFF3A1F1C.toInt(), 0xFFF28B82.toInt()) { runtime.stop() },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) },
+            smallButton("停止", palette.dangerFill, palette.dangerText, compact = inForeground) { runtime.stop() },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(5) },
         )
+        openButton = smallButton("打开", palette.brand, palette.onBrand, compact = inForeground) { openApp() }.apply {
+            visibility = if (inForeground) View.GONE else View.VISIBLE
+        }
         root.addView(
-            smallButton("打开", 0xFF2A78D6.toInt(), Color.WHITE) { openApp() },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(6) },
+            openButton,
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(5) },
         )
-        val params = overlayParams(Gravity.TOP or Gravity.CENTER_HORIZONTAL, dp(58))
+
+        val topInset = statusBarHeightPx() + dp(8)
+        val params = overlayParams(
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            topInset,
+            x = if (inForeground) dp(14) else 0,
+        )
         windowManager.addView(root, params)
         statusView = root
     }
 
-    private fun addCard() {
-        val root = LinearLayout(app).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(14), dp(18), dp(14))
-            background = roundedStroke(0xFF1A1A19.toInt(), 0xFF33332E.toInt(), 18)
-            elevation = dp(8).toFloat()
+    private fun addCard(palette: OverlayPalette) {
+        val outer = FrameLayout(app).apply {
+            setPadding(dp(14), dp(4), dp(14), dp(6))
         }
+        val card = LinearLayout(app).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(15), dp(18), dp(15))
+            background = roundedStroke(palette.cardSurface, palette.stroke, 22)
+            elevation = dp(12).toFloat()
+        }
+
+        val headerRow = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val badge = TextView(app).apply {
+            text = "✦"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(palette.brand)
+            background = rounded(palette.brandWash, 999)
+        }
+        headerRow.addView(badge, LinearLayout.LayoutParams(dp(24), dp(24)))
+
         cardTitle = TextView(app).apply {
-            setTextColor(0xFFF0EFEC.toInt())
+            setTextColor(palette.text)
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), 0, 0, 0)
         }
+        headerRow.addView(cardTitle, LinearLayout.LayoutParams(0, WRAP, 1f))
+
         cardBody = TextView(app).apply {
-            setTextColor(0xFFC3C2B7.toInt())
+            setTextColor(palette.textSecondary)
             textSize = 12f
             setLineSpacing(dp(2).toFloat(), 1f)
-            setPadding(0, dp(6), 0, dp(12))
+            setPadding(0, dp(8), 0, dp(14))
         }
-        root.addView(cardTitle)
-        root.addView(cardBody)
+        card.addView(headerRow)
+        card.addView(cardBody)
+
         val actions = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        allowButton = smallButton("允许一次", 0xFFC6613F.toInt(), Color.WHITE) {
+        allowButton = smallButton("允许一次", palette.brand, palette.onBrand) {
             // Only answer the approval that was actually rendered on this
             // card; a new approval may have arrived since the tap. The digest
             // sent is the rendered one, so the runtime rejects the decision if
@@ -270,7 +436,7 @@ class AgentOverlayController(
                 runtime.decide(callId, renderedApprovalDigest.orEmpty(), true)
             }
         }
-        rejectButton = smallButton("拒绝", 0xFF2B2B28.toInt(), 0xFFF0EFEC.toInt()) {
+        rejectButton = smallButton("拒绝", palette.controlFill, palette.controlText) {
             val expected = renderedApprovalCallId
             val pending = runtime.snapshot().optJSONObject("pendingApproval")
             val callId = pending?.optString("callId").orEmpty()
@@ -278,37 +444,38 @@ class AgentOverlayController(
                 runtime.decide(callId, renderedApprovalDigest.orEmpty(), false)
             }
         }
-        retryApprovalButton = smallButton("重试后台屏", 0xFF2A78D6.toInt(), Color.WHITE) {
+        retryApprovalButton = smallButton("重试后台屏", palette.accent, palette.onAccent) {
             BackgroundDisplayController.retryIfExists()
         }.apply { visibility = View.GONE }
-        resumeHandoffButton = smallButton("已接管，继续", 0xFFC6613F.toInt(), Color.WHITE) {
+        resumeHandoffButton = smallButton("已接管，继续", palette.brand, palette.onBrand) {
             runtime.resumeHandoff()
         }
         actions.addView(retryApprovalButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
         actions.addView(allowButton)
         actions.addView(rejectButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
         actions.addView(resumeHandoffButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
-        root.addView(actions)
-        val params = overlayParams(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, dp(24)).apply {
+        card.addView(actions)
+
+        outer.addView(card, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, WRAP))
+        val params = overlayParams(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, dp(20)).apply {
             width = WindowManager.LayoutParams.MATCH_PARENT
         }
-        windowManager.addView(root, params)
-        cardView = root
+        windowManager.addView(outer, params)
+        cardView = outer
     }
 
     private fun removeStatus() {
-        statusView?.let {
-            try { windowManager.removeView(it) } catch (_: Exception) { }
-        }
+        statusView?.let { detachOverlayView(it) }
         statusView = null
+        statusHaloView = null
+        statusDotView = null
         statusText = null
         pauseButton = null
+        openButton = null
     }
 
     private fun removeCard() {
-        cardView?.let {
-            try { windowManager.removeView(it) } catch (_: Exception) { }
-        }
+        cardView?.let { detachOverlayView(it) }
         cardView = null
         cardTitle = null
         cardBody = null
@@ -321,7 +488,24 @@ class AgentOverlayController(
         lastSignature = ""
     }
 
-    private fun overlayParams(gravity: Int, y: Int, focusable: Boolean = false) = WindowManager.LayoutParams(
+    private fun detachOverlayView(view: View) {
+        view.visibility = View.GONE
+        try {
+            windowManager.removeViewImmediate(view)
+        } catch (_: Exception) {
+            try {
+                windowManager.removeView(view)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun overlayParams(
+        gravity: Int,
+        y: Int,
+        x: Int = 0,
+        focusable: Boolean = false,
+    ) = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -331,26 +515,34 @@ class AgentOverlayController(
         PixelFormat.TRANSLUCENT,
     ).apply {
         this.gravity = gravity
+        this.x = x
         this.y = y
+        this.windowAnimations = R.style.RureaOverlayNoAnimation
     }
 
     private fun smallButton(
         label: String,
         color: Int,
         textColor: Int = Color.WHITE,
+        compact: Boolean = false,
         action: () -> Unit,
     ): Button =
         Button(app).apply {
             text = label
             textSize = 11f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(textColor)
             isAllCaps = false
+            stateListAnimator = null
+            elevation = 0f
             minWidth = 0
             minimumWidth = 0
             minHeight = 0
             minimumHeight = 0
-            setPadding(dp(11), dp(6), dp(11), dp(6))
-            background = rounded(color, 12)
+            val padH = dp(if (compact) 9 else 11)
+            val padV = dp(if (compact) 4 else 5)
+            setPadding(padH, padV, padH, padV)
+            background = rounded(color, 999)
             setOnClickListener { action() }
         }
 
@@ -363,15 +555,32 @@ class AgentOverlayController(
     private fun roundedStroke(color: Int, strokeColor: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
-            setStroke(dp(1).coerceAtLeast(1), strokeColor)
+            setStroke(1, strokeColor)
             cornerRadius = dp(radiusDp).toFloat()
         }
 
+    private fun currentPalette(): OverlayPalette = when (resolveThemeMode(app)) {
+        "dark" -> DARK_PALETTE
+        "light" -> LIGHT_PALETTE
+        else -> WARM_PALETTE
+    }
+
+    private fun statusBarHeightPx(): Int {
+        val resId = app.resources.getIdentifier("status_bar_height", "dimen", "android")
+        if (resId > 0) {
+            val px = app.resources.getDimensionPixelSize(resId)
+            if (px > 0) return px
+        }
+        return dp(32)
+    }
+
     private fun toolDisplayName(toolName: String): String = when (toolName) {
         "phone_screen" -> "读取当前屏幕"
+        "phone_screenshot" -> "截取当前屏幕"
         "phone_apps" -> "查看已安装应用"
         "phone_open" -> "打开应用"
         "phone_tap" -> "点击屏幕元素"
+        "phone_tap_xy" -> "坐标点击屏幕"
         "phone_type" -> "输入文本"
         "phone_scroll" -> "滑动屏幕"
         "phone_key" -> "按键操作"
@@ -379,6 +588,16 @@ class AgentOverlayController(
         "workspace_list" -> "列出工作区文件"
         "workspace_read" -> "读取工作区文件"
         "workspace_write" -> "写入工作区文件"
+        "phone_device_info" -> "读取手机状态"
+        "phone_clipboard_read" -> "读取剪贴板"
+        "phone_clipboard_write" -> "写入剪贴板"
+        "phone_open_url" -> "打开链接"
+        "phone_share" -> "系统分享"
+        "phone_remind" -> "设定本地提醒"
+        "memory_search" -> "检索本机记忆"
+        "memory_save" -> "保存本机记忆"
+        "web_search" -> "联网搜索"
+        "web_fetch" -> "读取网页正文"
         else -> if (toolName.startsWith("mcp__")) {
             val parts = toolName.split("__", limit = 3)
             val remoteName = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: toolName
@@ -401,7 +620,116 @@ class AgentOverlayController(
     private fun dp(value: Int): Int =
         (value * app.resources.displayMetrics.density).toInt()
 
-    private companion object {
-        const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
+    companion object {
+        private const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
+        private const val PREFS_NAME = "rurea_overlay_theme"
+        private const val KEY_THEME_MODE = "theme_mode"
+
+        // Aligned 1:1 with src/design/tokens.ts (warmPalette / lightPalette / darkPalette)
+        private val WARM_PALETTE = OverlayPalette(
+            key = "warm",
+            capsuleSurface = 0xF7FCF9F8.toInt(),
+            cardSurface = 0xFAFCF9F8.toInt(),
+            stroke = 0x33756497,
+            text = 0xFF2A2635.toInt(),
+            textSecondary = 0xFF5D566D.toInt(),
+            textTertiary = 0xFF878098.toInt(),
+            brand = 0xFF756497.toInt(),
+            onBrand = Color.WHITE,
+            brandWash = 0x22756497,
+            brandWashText = 0xFF5D4D7E.toInt(),
+            controlFill = 0xFFF1E9EE.toInt(),
+            controlText = 0xFF2A2635.toInt(),
+            dangerFill = 0x1FA64456,
+            dangerText = 0xFFA64456.toInt(),
+            accent = 0xFF5472A6.toInt(),
+            onAccent = Color.WHITE,
+            gold = 0xFFC99355.toInt(),
+            goldHalo = 0x2EC99355,
+            warning = 0xFFA6722E.toInt(),
+            warningHalo = 0x2EA6722E,
+            sakura = 0xFFC96D89.toInt(),
+            sakuraHalo = 0x2EC96D89,
+        )
+
+        private val LIGHT_PALETTE = OverlayPalette(
+            key = "light",
+            capsuleSurface = 0xF7FFFFFF.toInt(),
+            cardSurface = 0xFAFFFFFF.toInt(),
+            stroke = 0x26464258,
+            text = 0xFF24212E.toInt(),
+            textSecondary = 0xFF5B556B.toInt(),
+            textTertiary = 0xFF857F96.toInt(),
+            brand = 0xFF756497.toInt(),
+            onBrand = Color.WHITE,
+            brandWash = 0x1F756497,
+            brandWashText = 0xFF5D4D7E.toInt(),
+            controlFill = 0xFFF2EFF5.toInt(),
+            controlText = 0xFF24212E.toInt(),
+            dangerFill = 0x1CA64456,
+            dangerText = 0xFFA64456.toInt(),
+            accent = 0xFF4F6FA6.toInt(),
+            onAccent = Color.WHITE,
+            gold = 0xFFC99355.toInt(),
+            goldHalo = 0x29C99355,
+            warning = 0xFFA6722E.toInt(),
+            warningHalo = 0x29A6722E,
+            sakura = 0xFFC96D89.toInt(),
+            sakuraHalo = 0x29C96D89,
+        )
+
+        private val DARK_PALETTE = OverlayPalette(
+            key = "dark",
+            capsuleSurface = 0xF21A1820.toInt(),
+            cardSurface = 0xF71A1820.toInt(),
+            stroke = 0x33A496C4,
+            text = 0xFFECE9F1.toInt(),
+            textSecondary = 0xFFB9B3C4.toInt(),
+            textTertiary = 0xFF8B8599.toInt(),
+            brand = 0xFFA496C4.toInt(),
+            onBrand = 0xFF14121B.toInt(),
+            brandWash = 0x33A496C4,
+            brandWashText = 0xFFC3B7E0.toInt(),
+            controlFill = 0xFF2A2732.toInt(),
+            controlText = 0xFFECE9F1.toInt(),
+            dangerFill = 0x2EE898AA,
+            dangerText = 0xFFE898AA.toInt(),
+            accent = 0xFF8FAFE2.toInt(),
+            onAccent = 0xFF101420.toInt(),
+            gold = 0xFFF7D291.toInt(),
+            goldHalo = 0x33F7D291,
+            warning = 0xFFE0B06A.toInt(),
+            warningHalo = 0x33E0B06A,
+            sakura = 0xFFFFA8C0.toInt(),
+            sakuraHalo = 0x33FFA8C0,
+        )
+
+        fun saveThemeMode(context: Context, mode: String) {
+            val normalized = when (mode.trim().lowercase()) {
+                "light", "warm", "dark", "system" -> mode.trim().lowercase()
+                else -> "warm"
+            }
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_THEME_MODE, normalized)
+                .apply()
+        }
+
+        fun resolveThemeMode(context: Context): String {
+            val stored = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_THEME_MODE, "warm") ?: "warm"
+            return when (stored) {
+                "dark" -> "dark"
+                "light" -> "light"
+                "system" -> {
+                    val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                        Configuration.UI_MODE_NIGHT_YES
+                    if (night) "dark" else "light"
+                }
+                else -> "warm"
+            }
+        }
     }
 }

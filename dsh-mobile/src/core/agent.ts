@@ -1,12 +1,98 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
 export const AGENT_STREAM_EVENT = 'agentStream';
+export const AGENT_CAPABILITIES_EVENT = 'agentCapabilitiesChanged';
+
+export type AgentThinkingEffort = 'auto' | 'off' | 'low' | 'medium' | 'high';
+
+export type AgentApprovalMode = 'strict' | 'balanced';
+
+export type AgentWebSearchMode = 'auto' | 'ask' | 'off';
+
+export type AgentWebSearchProvider = 'free_auto' | 'bocha' | 'tavily' | 'brave' | 'searxng';
+
+export interface AgentWebSearchSettings {
+  mode: AgentWebSearchMode;
+  provider: AgentWebSearchProvider;
+  customBaseUrl: string;
+  allowPrivateSearxngHttp: boolean;
+  hasKey: boolean;
+}
+
+export interface AgentWebSearchTestResult {
+  ok: boolean;
+  latencyMs: number;
+  providerUsed?: string;
+  resultCount?: number;
+  preview?: string | null;
+  errorCode?: string | null;
+  message?: string | null;
+}
+
+export interface AgentTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface AgentModelProfile {
+  id: string;
+  name: string;
+  protocol: AgentProtocol;
+  baseUrl: string;
+  model: string;
+  thinkingEffort: AgentThinkingEffort;
+  contextWindow?: number;
+  explicitContextWindow?: number | null;
+  hasKey: boolean;
+  updatedAt?: number;
+}
+
+export interface AgentRunCheckpoint {
+  step: number;
+  modelName?: string | null;
+  profileId?: string | null;
+  summaryLines: string[];
+  inputTokens?: number;
+  outputTokens?: number;
+  compactionCount?: number;
+  savedAt?: number;
+}
+
+export interface AgentCompactResult {
+  ok: boolean;
+  compactedTurns: number;
+  usedModel: boolean;
+  summaryChars: number;
+  sessions: AgentSessionsState;
+}
+
+export interface AgentModelProfilesState {
+  supported: boolean;
+  activeProfileId: string;
+  thinkingEffort: AgentThinkingEffort;
+  approvalMode: AgentApprovalMode;
+  webSearchMode?: AgentWebSearchMode;
+  profiles: AgentModelProfile[];
+}
+
+export interface AgentPendingSkillLaunch {
+  slug: string | null;
+  prompt: string;
+  capturedAt: number;
+}
 
 export interface AgentStreamEvent {
   runId: string | null;
   phase: AgentPhase;
   step: number;
   streamText: string | null;
+  thinkingText?: string | null;
+  thinkingLive?: boolean;
+  thinkingMs?: number | null;
+  usage?: AgentTokenUsage | null;
+  compactionNotice?: string | null;
+  retryNotice?: string | null;
 }
 
 export type AgentPhase =
@@ -47,12 +133,15 @@ export interface AgentHandoff {
 export interface AgentRecovery {
   runId: string;
   phase: AgentPhase;
+  step?: number;
   reason: string | null;
   requiresReconciliation: boolean;
+  resumable?: boolean;
   goal: string | null;
   lastToolName: string | null;
   lastToolStatus: string | null;
   updatedAt: number;
+  checkpoint?: AgentRunCheckpoint | null;
 }
 
 export interface AgentMcpTool {
@@ -121,6 +210,17 @@ export interface AgentSnapshot {
   paused: boolean;
   backgroundLost: boolean;
   streamText: string | null;
+  thinkingText?: string | null;
+  thinkingLive?: boolean;
+  thinkingMs?: number | null;
+  usage?: AgentTokenUsage | null;
+  thinkingEffort?: AgentThinkingEffort;
+  approvalMode?: AgentApprovalMode;
+  webSearchMode?: AgentWebSearchMode;
+  compactionNotice?: string | null;
+  retryNotice?: string | null;
+  contextWindowTokens?: number | null;
+  estimatedContextTokens?: number | null;
   backgroundDisplayId: number | null;
   events: AgentRunEvent[];
   text: string | null;
@@ -136,6 +236,7 @@ export interface AgentSnapshot {
 export interface AgentQueuedTask {
   id: string;
   goal: string;
+  attachments?: AgentAttachment[];
 }
 
 export interface AgentRunEvent {
@@ -190,6 +291,11 @@ export interface AgentReminder {
   triggerAt: number;
   status: 'scheduled' | 'fired' | 'cancelled' | string;
   firedAt: number | null;
+  skillSlug?: string | null;
+  skillPrompt?: string | null;
+  repeatDaily?: boolean;
+  dailyHour?: number | null;
+  dailyMinute?: number | null;
 }
 
 export interface AgentLocalToolResult {
@@ -200,10 +306,39 @@ export interface AgentLocalToolResult {
   latencyMs: number;
 }
 
+export interface AgentAttachment {
+  id: string;
+  kind: 'image' | 'file';
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  localPath: string;
+  uri: string;
+  width?: number;
+  height?: number;
+  pageCount?: number;
+  workspacePath?: string;
+}
+
+export interface AgentPdfPage {
+  page: number;
+  width: number;
+  height: number;
+  uri: string;
+}
+
+export interface AgentPdfRenderResult {
+  ok: boolean;
+  pageCount: number;
+  renderedCount: number;
+  pages: AgentPdfPage[];
+}
+
 export interface AgentThreadMessage {
   role: 'user' | 'assistant';
   text: string;
   at: number;
+  attachments?: AgentAttachment[];
 }
 
 export interface AgentHistoryItem {
@@ -215,10 +350,12 @@ export interface AgentHistoryItem {
   resultText: string | null;
   requiresReconciliation: boolean;
   reconciledAt?: number | null;
+  resumable?: boolean;
   lastToolName: string | null;
   lastToolStatus?: string | null;
   createdAt?: number;
   updatedAt: number;
+  checkpoint?: AgentRunCheckpoint | null;
   events?: AgentRunEvent[];
 }
 
@@ -251,6 +388,10 @@ export interface AgentSessionSummary {
   title: string;
   messageCount: number;
   preview: string;
+  compactedCount?: number;
+  compactedSummaryPreview?: string | null;
+  estimatedTokens?: number;
+  preferredProfileId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -277,8 +418,17 @@ export interface PhoneCapabilities {
   supported: boolean;
   accessibilityEnabled: boolean;
   accessibilityConnected: boolean;
+  accessibilityShortcutOnly?: boolean;
+  accessibilityDiagnostic?:
+    | 'ui_automation_conflict'
+    | 'rebind_required'
+    | 'shortcut_only'
+    | string
+    | null;
   overlayAllowed: boolean;
   screenLocked: boolean;
+  notificationsEnabled?: boolean;
+  ignoringBatteryOptimizations?: boolean;
 }
 
 export interface BackgroundAutoStart {
@@ -295,6 +445,18 @@ export interface BackgroundDisplayStatus {
   frameAvailable: boolean;
   state: string;
   error: string | null;
+  backend?: 'builtin' | 'shizuku' | 'none';
+  builtinAvailable?: boolean;
+  builtinPaired?: boolean;
+  pairingPort?: number;
+  pairingHost?: string;
+  connectPort?: number;
+  connectHost?: string;
+  discovering?: boolean;
+  wifiConnected?: boolean;
+  tcpKeepaliveActive?: boolean;
+  pairingGuideActive?: boolean;
+  notificationsEnabled?: boolean;
 }
 
 export interface BackgroundShizukuOpenResult {
@@ -315,6 +477,12 @@ export interface AgentModelSettings {
   model: string;
   /** The key itself is never returned to JS; this only says one is stored. */
   hasKey: boolean;
+  activeProfileId?: string;
+  thinkingEffort?: AgentThinkingEffort;
+  approvalMode?: AgentApprovalMode;
+  webSearchMode?: AgentWebSearchMode;
+  contextWindow?: number;
+  explicitContextWindow?: number | null;
 }
 
 export interface AgentConnectionTestResult {
@@ -329,6 +497,10 @@ interface NativeAgent {
   snapshot(): Promise<string>;
   startDemo(): Promise<string>;
   startCloud(goal: string): Promise<string>;
+  startCloudWithAttachments(goal: string, attachmentsJson: string | null): Promise<string>;
+  stageAgentAttachments(itemsJson: string): Promise<string>;
+  removeStagedAgentAttachment(id: string): Promise<boolean>;
+  renderAgentPdfPages(localPath: string, maxPages: number): Promise<string>;
   decide(callId: string, digest: string, allow: boolean): Promise<string>;
   pause(): Promise<string>;
   resume(): Promise<string>;
@@ -394,6 +566,9 @@ interface NativeAgent {
   getPhoneCapabilities(): Promise<string>;
   openAccessibilitySettings(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;
+  setOverlayTheme?(mode: string): Promise<boolean>;
+  openNotificationSettings(): Promise<boolean>;
+  openBatteryOptimizationSettings(): Promise<boolean>;
   getModelSettings(): Promise<string>;
   saveModelSettings(
     protocol: AgentProtocol,
@@ -402,6 +577,53 @@ interface NativeAgent {
     apiKey: string | null,
   ): Promise<string>;
   clearModelSettings(): Promise<string>;
+  listModelProfiles(): Promise<string>;
+  saveModelProfile(
+    id: string | null,
+    name: string,
+    protocol: AgentProtocol,
+    baseUrl: string,
+    model: string,
+    apiKey: string | null,
+    clearKey: boolean,
+    thinkingEffort: AgentThinkingEffort | null,
+    activate: boolean,
+  ): Promise<string>;
+  selectModelProfile(id: string): Promise<string>;
+  setProfileContextWindow(id: string, contextWindow: number): Promise<string>;
+  deleteModelProfile(id: string): Promise<string>;
+  setThinkingEffort(effort: AgentThinkingEffort): Promise<string>;
+  setApprovalMode(mode: AgentApprovalMode): Promise<string>;
+  setWebSearchMode(mode: AgentWebSearchMode): Promise<string>;
+  getWebSearchSettings(): Promise<string>;
+  saveWebSearchSettings(
+    mode: AgentWebSearchMode,
+    provider: AgentWebSearchProvider,
+    customBaseUrl: string | null,
+    apiKey: string | null,
+    clearKey: boolean,
+    allowPrivateSearxngHttp: boolean,
+  ): Promise<string>;
+  testWebSearch(
+    provider: AgentWebSearchProvider,
+    customBaseUrl: string | null,
+    apiKey: string | null,
+    allowPrivateSearxngHttp: boolean,
+    query: string | null,
+  ): Promise<string>;
+  resumeRun(runId: string): Promise<string>;
+  compactSession(): Promise<string>;
+  setSessionProfile(sessionId: string, profileId: string | null): Promise<string>;
+  scheduleSkillRoutine(
+    skillSlug: string,
+    title: string,
+    prompt: string,
+    delaySeconds: number,
+    repeatDaily: boolean,
+    dailyHour: number,
+    dailyMinute: number,
+  ): Promise<string>;
+  consumePendingSkillLaunch(): Promise<string>;
   testModelConnection(
     protocol: AgentProtocol,
     baseUrl: string,
@@ -415,6 +637,14 @@ interface NativeAgent {
   backgroundRetry(): Promise<string>;
   backgroundArm(): Promise<string>;
   backgroundOpenShizuku(): Promise<string>;
+  backgroundStartDiscovery(): Promise<string>;
+  backgroundStopDiscovery(): Promise<string>;
+  backgroundStartPairingGuide(): Promise<string>;
+  backgroundStopPairingGuide(): Promise<string>;
+  backgroundPairWireless(pairCode: string, port: number): Promise<string>;
+  backgroundConnectBuiltin(port: number): Promise<string>;
+  openWirelessDebuggingSettings(): Promise<string>;
+  openWifiSettings(): Promise<string>;
   backgroundFrame(): Promise<string | null>;
   getBackgroundAutoStart(): Promise<string>;
   setBackgroundAutoStart(enabled: boolean): Promise<string>;
@@ -447,6 +677,19 @@ export const agentClient = {
   snapshot: async () => parse(await native().snapshot()),
   startDemo: async () => parse(await native().startDemo()),
   startCloud: async (goal: string) => parse(await native().startCloud(goal)),
+  startCloudWithAttachments: async (goal: string, attachments: readonly AgentAttachment[]) =>
+    parse(
+      await native().startCloudWithAttachments(
+        goal,
+        attachments.length > 0 ? JSON.stringify(attachments) : null,
+      ),
+    ),
+  stageAttachments: async (
+    items: Array<{ uri: string; name: string; size?: number; mime?: string; kind?: 'image' | 'file' }>,
+  ) => JSON.parse(await native().stageAgentAttachments(JSON.stringify(items))) as AgentAttachment[],
+  removeStagedAttachment: async (id: string) => native().removeStagedAgentAttachment(id),
+  renderPdfPages: async (localPath: string, maxPages = 15) =>
+    JSON.parse(await native().renderAgentPdfPages(localPath, maxPages)) as AgentPdfRenderResult,
   decide: async (callId: string, digest: string, allow: boolean) =>
     parse(await native().decide(callId, digest, allow)),
   pause: async () => parse(await native().pause()),
@@ -556,6 +799,15 @@ export const agentClient = {
     JSON.parse(await native().getPhoneCapabilities()) as PhoneCapabilities,
   openAccessibilitySettings: async () => native().openAccessibilitySettings(),
   openOverlaySettings: async () => native().openOverlaySettings(),
+  setOverlayTheme: async (mode: string) => {
+    const mod = NativeModules.OutpostAgent as Partial<NativeAgent> | undefined;
+    if (mod && typeof mod.setOverlayTheme === 'function') {
+      return mod.setOverlayTheme(mode);
+    }
+    return false;
+  },
+  openNotificationSettings: async () => native().openNotificationSettings(),
+  openBatteryOptimizationSettings: async () => native().openBatteryOptimizationSettings(),
   getModelSettings: async () => parseSettings(await native().getModelSettings()),
   saveModelSettings: async (
     protocol: AgentProtocol,
@@ -564,6 +816,112 @@ export const agentClient = {
     apiKey: string | null,
   ) => parseSettings(await native().saveModelSettings(protocol, baseUrl, model, apiKey)),
   clearModelSettings: async () => parseSettings(await native().clearModelSettings()),
+  listModelProfiles: async () =>
+    JSON.parse(await native().listModelProfiles()) as AgentModelProfilesState,
+  saveModelProfile: async (input: {
+    id?: string | null;
+    name: string;
+    protocol: AgentProtocol;
+    baseUrl: string;
+    model: string;
+    apiKey?: string | null;
+    clearKey?: boolean;
+    thinkingEffort?: AgentThinkingEffort | null;
+    activate?: boolean;
+  }) =>
+    JSON.parse(
+      await native().saveModelProfile(
+        input.id ?? null,
+        input.name,
+        input.protocol,
+        input.baseUrl,
+        input.model,
+        input.apiKey ?? null,
+        Boolean(input.clearKey),
+        input.thinkingEffort ?? 'auto',
+        input.activate ?? true,
+      ),
+    ) as AgentModelProfilesState,
+  selectModelProfile: async (id: string) =>
+    JSON.parse(await native().selectModelProfile(id)) as AgentModelProfilesState,
+  setProfileContextWindow: async (id: string, contextWindow: number | null) =>
+    JSON.parse(
+      await native().setProfileContextWindow(id, contextWindow ?? 0),
+    ) as AgentModelProfilesState,
+  deleteModelProfile: async (id: string) =>
+    JSON.parse(await native().deleteModelProfile(id)) as AgentModelProfilesState,
+  setThinkingEffort: async (effort: AgentThinkingEffort) =>
+    JSON.parse(await native().setThinkingEffort(effort)) as AgentModelProfilesState,
+  setApprovalMode: async (mode: AgentApprovalMode) =>
+    JSON.parse(await native().setApprovalMode(mode)) as AgentModelProfilesState,
+  setWebSearchMode: async (mode: AgentWebSearchMode) =>
+    JSON.parse(await native().setWebSearchMode(mode)) as AgentModelProfilesState,
+  getWebSearchSettings: async () =>
+    JSON.parse(await native().getWebSearchSettings()) as AgentWebSearchSettings,
+  saveWebSearchSettings: async (input: {
+    mode: AgentWebSearchMode;
+    provider: AgentWebSearchProvider;
+    customBaseUrl?: string | null;
+    apiKey?: string | null;
+    clearKey?: boolean;
+    allowPrivateSearxngHttp?: boolean;
+  }) =>
+    JSON.parse(
+      await native().saveWebSearchSettings(
+        input.mode,
+        input.provider,
+        input.customBaseUrl ?? null,
+        input.apiKey ?? null,
+        Boolean(input.clearKey),
+        Boolean(input.allowPrivateSearxngHttp),
+      ),
+    ) as AgentWebSearchSettings,
+  testWebSearch: async (input: {
+    provider: AgentWebSearchProvider;
+    customBaseUrl?: string | null;
+    apiKey?: string | null;
+    allowPrivateSearxngHttp?: boolean;
+    query?: string | null;
+  }) =>
+    JSON.parse(
+      await native().testWebSearch(
+        input.provider,
+        input.customBaseUrl ?? null,
+        input.apiKey ?? null,
+        Boolean(input.allowPrivateSearxngHttp),
+        input.query ?? null,
+      ),
+    ) as AgentWebSearchTestResult,
+  resumeRun: async (runId: string) => parse(await native().resumeRun(runId)),
+  compactSession: async () =>
+    JSON.parse(await native().compactSession()) as AgentCompactResult,
+  setSessionProfile: async (sessionId: string, profileId: string | null) =>
+    JSON.parse(await native().setSessionProfile(sessionId, profileId)) as AgentSessionsState,
+  scheduleSkillRoutine: async (input: {
+    skillSlug: string;
+    title: string;
+    prompt: string;
+    delaySeconds?: number | null;
+    repeatDaily?: boolean;
+    dailyHour?: number | null;
+    dailyMinute?: number | null;
+  }) =>
+    JSON.parse(
+      await native().scheduleSkillRoutine(
+        input.skillSlug,
+        input.title,
+        input.prompt,
+        input.delaySeconds ?? -1,
+        Boolean(input.repeatDaily),
+        input.dailyHour ?? -1,
+        input.dailyMinute ?? -1,
+      ),
+    ) as AgentReminder,
+  consumePendingSkillLaunch: async (): Promise<AgentPendingSkillLaunch | null> => {
+    const raw = await native().consumePendingSkillLaunch();
+    if (!raw) return null;
+    return JSON.parse(raw) as AgentPendingSkillLaunch;
+  },
   testModelConnection: async (
     protocol: AgentProtocol,
     baseUrl: string,
@@ -587,6 +945,22 @@ export const agentClient = {
     JSON.parse(await native().backgroundArm()) as BackgroundDisplayStatus,
   backgroundOpenShizuku: async () =>
     JSON.parse(await native().backgroundOpenShizuku()) as BackgroundShizukuOpenResult,
+  backgroundStartDiscovery: async () =>
+    JSON.parse(await native().backgroundStartDiscovery()) as BackgroundDisplayStatus,
+  backgroundStopDiscovery: async () =>
+    JSON.parse(await native().backgroundStopDiscovery()) as BackgroundDisplayStatus,
+  backgroundStartPairingGuide: async () =>
+    JSON.parse(await native().backgroundStartPairingGuide()) as BackgroundDisplayStatus,
+  backgroundStopPairingGuide: async () =>
+    JSON.parse(await native().backgroundStopPairingGuide()) as BackgroundDisplayStatus,
+  backgroundPairWireless: async (pairCode: string, port = -1) =>
+    JSON.parse(await native().backgroundPairWireless(pairCode, port)) as BackgroundDisplayStatus,
+  backgroundConnectBuiltin: async (port = -1) =>
+    JSON.parse(await native().backgroundConnectBuiltin(port)) as BackgroundDisplayStatus,
+  openWirelessDebuggingSettings: async () =>
+    JSON.parse(await native().openWirelessDebuggingSettings()) as { opened: boolean },
+  openWifiSettings: async () =>
+    JSON.parse(await native().openWifiSettings()) as { opened: boolean },
   backgroundFrame: async () => native().backgroundFrame(),
   getBackgroundAutoStart: async () =>
     JSON.parse(await native().getBackgroundAutoStart()) as BackgroundAutoStart,
@@ -604,6 +978,21 @@ export const agentClient = {
         listener(JSON.parse(raw) as AgentStreamEvent);
       } catch {
         // Ignore malformed event payloads; snapshot polling remains authoritative.
+      }
+    });
+    return () => subscription.remove();
+  },
+  subscribePhoneCapabilities: (listener: (capabilities: PhoneCapabilities) => void): (() => void) => {
+    if (Platform.OS !== 'android' || typeof NativeEventEmitter !== 'function') {
+      return () => undefined;
+    }
+    const emitter = new NativeEventEmitter();
+    const subscription = emitter.addListener(AGENT_CAPABILITIES_EVENT, (raw: unknown) => {
+      if (typeof raw !== 'string') return;
+      try {
+        listener(JSON.parse(raw) as PhoneCapabilities);
+      } catch {
+        // Ignore malformed payloads; explicit getPhoneCapabilities fetches remain authoritative.
       }
     });
     return () => subscription.remove();

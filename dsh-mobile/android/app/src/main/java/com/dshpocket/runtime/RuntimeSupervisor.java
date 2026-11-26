@@ -70,6 +70,7 @@ public final class RuntimeSupervisor {
   public synchronized void attach(Observer observer) { this.observer=observer; }
   public synchronized void detach(Observer observer) { if(this.observer==observer)this.observer=null; }
   public static void setAppForeground(boolean value) { appForeground=value; }
+  public static boolean isAppForeground() { return appForeground; }
   public synchronized void onStopped(Runnable callback) { stopped=callback; }
   public synchronized void clearStoppedCallback(Runnable expected) { if(stopped==expected)stopped=null; }
   private void changed() { Observer sink=observer;if(sink!=null)try{sink.changed();}catch(Exception ignored){} }

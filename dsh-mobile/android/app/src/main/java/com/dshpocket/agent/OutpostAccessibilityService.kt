@@ -3,13 +3,17 @@ package com.dshpocket.agent
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.annotation.TargetApi
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -21,6 +25,9 @@ import com.dshpocket.agent.core.ApprovalNodeBinding
 import com.dshpocket.agent.core.SensitiveWordMatch
 import com.dshpocket.agent.core.KeyOutcomeDecision
 import com.dshpocket.agent.core.TypeFallbackDecision
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 data class PhoneElement(
@@ -59,18 +66,84 @@ class OutpostAccessibilityService : AccessibilityService() {
         var instance: OutpostAccessibilityService? = null
             private set
 
-        fun isEnabled(context: android.content.Context): Boolean {
-            val manager = context.getSystemService(AccessibilityManager::class.java) ?: return false
-            return try {
-                manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                    .any { info ->
-                        val service = info.resolveInfo?.serviceInfo ?: return@any false
-                        service.packageName == context.packageName &&
-                            service.name == OutpostAccessibilityService::class.java.name
-                    }
-            } catch (_: Exception) {
-                false
+        data class AccessibilityDiagnostics(
+            val enabled: Boolean,
+            val connected: Boolean,
+            val shortcutOnly: Boolean,
+            val diagnostic: String?,
+        )
+
+        fun diagnose(context: android.content.Context): AccessibilityDiagnostics {
+            val connected = instance != null
+            val expected = ComponentName(context.packageName, OutpostAccessibilityService::class.java.name)
+            val manager = context.getSystemService(AccessibilityManager::class.java)
+            val enabledList = runCatching {
+                manager?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            }.getOrNull()
+            val inManagerList = enabledList?.any { info ->
+                val idComponent = info.id?.let { ComponentName.unflattenFromString(it) }
+                if (idComponent == expected) return@any true
+                val service = info.resolveInfo?.serviceInfo ?: return@any false
+                service.packageName == context.packageName &&
+                    (service.name == expected.className || service.name == expected.shortClassName)
+            } == true
+
+            val cr = context.contentResolver
+            val globalEnabled = runCatching {
+                Settings.Secure.getInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+            }.getOrDefault(false)
+            val rawEnabledServices = if (globalEnabled) {
+                runCatching {
+                    Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                }.getOrNull()
+            } else {
+                null
             }
+            val inSecureSettings = !rawEnabledServices.isNullOrBlank() && rawEnabledServices.split(':').any { entry ->
+                val trimmed = entry.trim()
+                trimmed.isNotEmpty() && ComponentName.unflattenFromString(trimmed) == expected
+            }
+            val anySecureServiceConfigured = !rawEnabledServices.isNullOrBlank()
+
+            val expectedFull = expected.flattenToString()
+            val expectedShort = expected.flattenToShortString()
+            val shortcutOnly = !connected && !inSecureSettings && !inManagerList &&
+                listOf("accessibility_shortcut_target_service", "accessibility_button_targets").any { key ->
+                    val raw = runCatching { Settings.Secure.getString(cr, key) }.getOrNull().orEmpty()
+                    raw.split(':').any { entry ->
+                        val trimmed = entry.trim()
+                        trimmed.isNotEmpty() && (
+                            ComponentName.unflattenFromString(trimmed) == expected ||
+                                trimmed == expectedFull ||
+                                trimmed == expectedShort
+                            )
+                    }
+                }
+
+            val uiAutomationConflict = !connected &&
+                (inSecureSettings || anySecureServiceConfigured) &&
+                enabledList != null &&
+                enabledList.isEmpty()
+
+            val enabled = connected || inManagerList || inSecureSettings
+            val diagnostic = when {
+                connected -> null
+                uiAutomationConflict -> "ui_automation_conflict"
+                enabled -> "rebind_required"
+                shortcutOnly -> "shortcut_only"
+                else -> null
+            }
+            return AccessibilityDiagnostics(
+                enabled = enabled,
+                connected = connected,
+                shortcutOnly = shortcutOnly,
+                diagnostic = diagnostic,
+            )
+        }
+
+        fun isEnabled(context: android.content.Context): Boolean {
+            if (instance != null) return true
+            return diagnose(context).enabled
         }
 
         private const val MAX_ELEMENTS = 120
@@ -119,11 +192,13 @@ class OutpostAccessibilityService : AccessibilityService() {
     @Volatile var cancelRequested: Boolean = false
 
     private val screenCounter = AtomicInteger(0)
+    private val capturedDisplaySizes = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, Int>>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         Log.i("DshPhoneA11y", "service connected")
+        PhoneBridge.notifyCapabilitiesChanged("accessibility_connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -137,6 +212,7 @@ class OutpostAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         if (instance === this) instance = null
         Log.i("DshPhoneA11y", "service destroyed")
+        PhoneBridge.notifyCapabilitiesChanged("accessibility_disconnected")
         super.onDestroy()
     }
 
@@ -224,6 +300,52 @@ class OutpostAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
             .build()
         return if (dispatchGesture(gesture, null, null)) "OK_GESTURE" else "GESTURE_FAILED"
+    }
+
+    fun resolveDisplaySize(displayId: Int): Pair<Int, Int>? {
+        val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
+        val display = dm?.getDisplay(displayId)
+        if (display != null) {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            display.getRealMetrics(metrics)
+            if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
+                return metrics.widthPixels to metrics.heightPixels
+            }
+        }
+        return capturedDisplaySizes[displayId]
+    }
+
+    fun tapCoordinates(x: Float, y: Float, displayId: Int = Display.DEFAULT_DISPLAY): String {
+        if (cancelRequested) return "CANCELLED"
+        if (displayId < 0) return "BACKGROUND_DISPLAY_LOST"
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) return "SCREEN_LOCKED"
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .setDisplayId(displayId)
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        val latch = CountDownLatch(1)
+        var status = "GESTURE_FAILED"
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    status = "OK_GESTURE"
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    status = "GESTURE_CANCELLED"
+                    latch.countDown()
+                }
+            },
+            null,
+        )
+        if (!dispatched) return "GESTURE_FAILED"
+        if (!latch.await(1_500L, TimeUnit.MILLISECONDS)) return "GESTURE_TIMEOUT"
+        return status
     }
 
     fun type(elementId: String?, text: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
@@ -678,6 +800,101 @@ class OutpostAccessibilityService : AccessibilityService() {
             SensitiveWordMatch.anySensitive(value, SENSITIVE_KEYWORDS)
         }
         return keyword?.let { "sensitive screen content" }
+    }
+
+    fun captureDisplayJpeg(
+        displayId: Int,
+        maxSidePx: Int = 1280,
+        timeoutMs: Long = 3_500L,
+    ): Result<Pair<ByteArray, Pair<Int, Int>>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return Result.failure(IllegalStateException("SCREENSHOT_UNSUPPORTED: requires Android 11+ (API 30)"))
+        }
+        return captureDisplayJpegApi30(displayId, maxSidePx, timeoutMs)
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private fun captureDisplayJpegApi30(
+        displayId: Int,
+        maxSidePx: Int,
+        timeoutMs: Long,
+    ): Result<Pair<ByteArray, Pair<Int, Int>>> {
+        val latch = CountDownLatch(1)
+        var outcome: Result<Pair<ByteArray, Pair<Int, Int>>> =
+            Result.failure(IllegalStateException("SCREENSHOT_TIMEOUT"))
+        try {
+            takeScreenshot(
+                displayId,
+                { runnable -> runnable.run() },
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var hardwareBitmap: Bitmap? = null
+                        var software: Bitmap? = null
+                        var scaled: Bitmap? = null
+                        try {
+                            hardwareBitmap = Bitmap.wrapHardwareBuffer(
+                                screenshot.hardwareBuffer,
+                                screenshot.colorSpace,
+                            )
+                            if (hardwareBitmap == null) {
+                                outcome = Result.failure(IllegalStateException("SCREENSHOT_WRAP_FAILED"))
+                                return
+                            }
+                            software = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            if (software == null) {
+                                outcome = Result.failure(IllegalStateException("SCREENSHOT_COPY_FAILED"))
+                                return
+                            }
+                            capturedDisplaySizes[displayId] = software.width to software.height
+                            val maxDim = maxOf(software.width, software.height).coerceAtLeast(1)
+                            scaled = if (maxDim > maxSidePx) {
+                                val ratio = maxSidePx.toFloat() / maxDim.toFloat()
+                                val sw = (software.width * ratio).toInt().coerceAtLeast(1)
+                                val sh = (software.height * ratio).toInt().coerceAtLeast(1)
+                                Bitmap.createScaledBitmap(software, sw, sh, true)
+                            } else {
+                                software
+                            }
+                            val out = ByteArrayOutputStream()
+                            val compressed = scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                            outcome = if (compressed) {
+                                Result.success(out.toByteArray() to (scaled.width to scaled.height))
+                            } else {
+                                Result.failure(IllegalStateException("SCREENSHOT_COMPRESS_FAILED"))
+                            }
+                        } catch (t: Throwable) {
+                            outcome = Result.failure(t)
+                        } finally {
+                            if (scaled != null && scaled !== software) scaled.recycle()
+                            software?.recycle()
+                            hardwareBitmap?.recycle()
+                            runCatching { screenshot.hardwareBuffer.close() }
+                            latch.countDown()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        val reason = when (errorCode) {
+                            ERROR_TAKE_SCREENSHOT_SECURE_WINDOW ->
+                                "SECURE_WINDOW: target app blocks screenshots"
+                            ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ->
+                                "SCREENSHOT_RATE_LIMITED: wait 1s before retrying"
+                            ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
+                                "SCREENSHOT_NO_ACCESSIBILITY_ACCESS"
+                            else -> "SCREENSHOT_FAILED(code=$errorCode)"
+                        }
+                        outcome = Result.failure(IllegalStateException(reason))
+                        latch.countDown()
+                    }
+                },
+            )
+            if (!latch.await(timeoutMs.coerceAtLeast(500L), TimeUnit.MILLISECONDS)) {
+                return Result.failure(IllegalStateException("SCREENSHOT_TIMEOUT"))
+            }
+        } catch (t: Throwable) {
+            return Result.failure(t)
+        }
+        return outcome
     }
 
 }
