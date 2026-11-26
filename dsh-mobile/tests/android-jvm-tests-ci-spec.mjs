@@ -150,6 +150,25 @@ function parseJobs(src) {
 const wf = read('.github/workflows/android.yml');
 const jobs = parseJobs(wf);
 
+check(
+  /working-directory:\s*rurea-mcp-node\s*\n\s*run:\s*npm test\s*$/m.test(jobs.test?.code ?? ''),
+  'test job runs the standalone Rurea MCP node tests',
+);
+const jvmCode = jobs['jvm-tests']?.code ?? '';
+for (const task of [':adb-pairing:testDebugUnitTest', ':app:compileDebugKotlin']) {
+  check(
+    jvmCode.split('\n').some((line) => line.includes('gradlew') && line.trim().split(/\s+/).includes(task)),
+    `jvm-tests executes ${task}`,
+  );
+}
+check(
+  /\('adb-pairing', 'testDebugUnitTest'\)/.test(jvmCode) &&
+    /counts\['tests'\] == 0 or counts\['failures'\] or counts\['errors'\]/.test(jvmCode) &&
+    /if counts\['skipped'\]:/.test(jvmCode),
+  'jvm-tests requires nonempty reports with zero failures, errors and skips',
+);
+check(jobs['build-test']?.needs.includes('jvm-tests'), 'manual Android APK builds depend on jvm-tests');
+
 console.log('');
 console.log(`── 1. 基线：核对 ${EXPECTED_TOTAL} 个 agent-core JVM 测试 ──`);
 

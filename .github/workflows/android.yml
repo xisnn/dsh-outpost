@@ -94,6 +94,10 @@ jobs:
         working-directory: dsh-outpost-butler
         run: npm test
 
+      - name: Rurea MCP node unit tests
+        working-directory: rurea-mcp-node
+        run: npm test
+
       # 起本地模拟 DSH（HTTP + WebSocket）跑真实协议行为，不需要外部服务
       - name: Integration tests (fake DSH server)
         working-directory: dsh-mobile
@@ -107,21 +111,7 @@ jobs:
         run: npm run test:node20
 
   # ══════════════════════════════════════════════════════════════
-  # JVM 单元测试：agent-core 里 38 个**早就写好**的 JUnit 测试
-  #
-  # 为什么单独一个 job，而不是塞进 test 或 build-test：
-  #   · `test` 是纯 Node job，没有 JDK / Android SDK。给它加上会改变一个
-  #     原本与 Gradle 无关的 job 的环境依赖，而 desktop / build-test /
-  #     release 全都 `needs: test` —— 一旦 SDK 假设不成立，会连带阻塞全部
-  #     下游 job。隔离在这里，失败时归因清晰、影响面可控。
-  #   · `build-test` 带 `if: github.event_name == 'workflow_dispatch'`，
-  #     只在手动触发时跑，放那里等于几乎不跑。
-  #
-  # 这个 job **没有 job 级 if:**，所以每次 workflow 运行（tag push 或
-  # 手动触发）都会执行；并且被 `release` 依赖 —— JVM 测试失败会阻止发版。
-  #
-  # 覆盖 agent-core 的全部 JVM 测试。android-jvm-tests-ci-spec.mjs 检查测试文件和数量。
-  # 只跑 agent-core 测试，不打 APK，不引用 secrets。
+  # Android JVM 测试和 App Kotlin 编译门禁。正式发布和手动测试包均依赖它。
   # ══════════════════════════════════════════════════════════════
   jvm-tests:
     needs: test
@@ -142,16 +132,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # 与 build-test / release 里那一步**逐字相同**。
-      #
-      # agent-core 本身是纯 JVM 模块（kotlin.jvm + java-library），不需要 NDK。
-      # 但 gradle.properties 没有开 configure-on-demand，所以 Gradle 会配置
-      # **所有** project，包括 Android 模块 `:app`；而 `app/build.gradle:86`
-      # 声明了 `ndkVersion rootProject.ext.ndkVersion`、`:207` 在配置期就用
-      # `android.sdkDirectory` 拼 NDK 路径。AGP 是否会在配置阶段因为找不到该
-      # NDK 版本而报错，无法在不跑 CI 的前提下确认 —— 所以这里照抄已被
-      # build-test / release 验证过的完整步骤，宁可多下载，也不在一个
-      # release 门禁 job 上冒误报的风险。
+      # Android 模块在 Gradle 配置期需要 SDK 和 NDK。
       - name: Ensure NDK and SDK packages
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
@@ -182,61 +163,51 @@ jobs:
         working-directory: dsh-mobile
         run: npm ci
 
-      - name: agent-core JVM unit tests
+      - name: Android JVM unit tests
         working-directory: dsh-mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --console=plain :agent-core:test
+          ./gradlew --no-daemon --console=plain :agent-core:test :adb-pairing:testDebugUnitTest
 
-      # 把真实条数打出来，并且「一条都没跑」时硬失败。
-      #
-      # --console=plain 不输出测试条数，而 XML 报告原先只在 failure() 时上传，
-      # 汇总 JUnit 报告，以区分全部通过和未发现测试。
-      - name: Report agent-core test counts
+      # Validate the reports so a successful Gradle invocation cannot hide an empty suite.
+      - name: Validate Android JVM test counts
         working-directory: dsh-mobile/android
         run: |
           set -euo pipefail
-          DIR=agent-core/build/test-results/test
-          if [ ! -d "$DIR" ]; then
-            echo "::error::找不到 JUnit 结果目录：$DIR"
-            exit 1
-          fi
-          attr() { printf '%s' "$2" | sed -n "s/.* $1=\"\([0-9]\{1,\}\)\".*/\1/p"; }
-          total=0; fails=0; errs=0; skips=0; files=0
-          for f in "$DIR"/TEST-*.xml; do
-            [ -e "$f" ] || continue
-            hdr=$(tr '\n' ' ' < "$f" | grep -o '<testsuite[^>]*>' | head -1)
-            if [ -z "$hdr" ]; then
-              echo "::error::无法解析 testsuite 头：$f"
-              exit 1
-            fi
-            n=$(attr tests "$hdr"); ff=$(attr failures "$hdr")
-            ee=$(attr errors "$hdr"); ss=$(attr skipped "$hdr")
-            n=${n:-0}; ff=${ff:-0}; ee=${ee:-0}; ss=${ss:-0}
-            echo "  $(basename "$f"): tests=$n failures=$ff errors=$ee skipped=$ss"
-            total=$((total + n)); fails=$((fails + ff))
-            errs=$((errs + ee)); skips=$((skips + ss)); files=$((files + 1))
-          done
-          echo "agent-core JVM 合计：files=$files tests=$total failures=$fails errors=$errs skipped=$skips"
-          if [ "$total" -eq 0 ]; then
-            echo "::error::一条测试都没执行 —— BUILD SUCCESSFUL 属于空跑，不接受"
-            exit 1
-          fi
-          if [ "$fails" -ne 0 ] || [ "$errs" -ne 0 ]; then
-            echo "::error::存在失败或错误的测试"
-            exit 1
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
 
-      # 无论成败都留下 HTML/XML 报告：成功时它是「真的跑了这么多条」的证据，
-      # 失败时它是定位依据。只在 failure() 上传会让绿色运行无法复核条数。
-      - name: Upload agent-core test report
+          for module, task in [('agent-core', 'test'), ('adb-pairing', 'testDebugUnitTest')]:
+              reports = sorted(Path(module, 'build', 'test-results', task).glob('TEST-*.xml'))
+              counts = dict.fromkeys(('tests', 'failures', 'errors', 'skipped'), 0)
+              for report in reports:
+                  suite = ElementTree.parse(report).getroot()
+                  result = {key: int(suite.attrib[key]) for key in counts}
+                  for key, count in result.items():
+                      counts[key] += count
+                  print(f'{report.name}: {result}')
+              print(f'{module}: {counts}')
+              if counts['tests'] == 0 or counts['failures'] or counts['errors']:
+                  raise SystemExit(f'::error::{module} reported no tests, test failures, or errors')
+              if counts['skipped']:
+                  raise SystemExit(f'::error::{module} unit tests must not be skipped')
+          PY
+
+      - name: Compile debug App Kotlin
+        working-directory: dsh-mobile/android
+        run: ./gradlew --no-daemon --console=plain :app:compileDebugKotlin
+
+      - name: Upload Android JVM test reports
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: agent-core-test-report
+          name: android-jvm-test-reports
           path: |
             dsh-mobile/android/agent-core/build/reports/tests/
             dsh-mobile/android/agent-core/build/test-results/
+            dsh-mobile/android/adb-pairing/build/reports/tests/
+            dsh-mobile/android/adb-pairing/build/test-results/
           if-no-files-found: ignore
 
   desktop:
@@ -274,7 +245,7 @@ jobs:
   # ══════════════════════════════════════════════════════════════
   build-test:
     if: github.event_name == 'workflow_dispatch'
-    needs: test
+    needs: [test, jvm-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -356,8 +327,6 @@ jobs:
   # ══════════════════════════════════════════════════════════════
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    # jvm-tests 也在门禁里：agent-core 的 38 个 JUnit 测试覆盖 RunRecovery 与
-    # FileRunStore —— 两者都在审计的"不得重构"清单上，它们的测试不通过就不该发版。
     needs: [test, desktop, jvm-tests]
     runs-on: ubuntu-latest
     # 只在这个 job 给写权限
