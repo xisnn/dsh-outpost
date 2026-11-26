@@ -159,7 +159,8 @@ class AgentRuntime private constructor(context: Context) {
     private val migrationReport: StorageMigrator.MigrationReport =
         StorageMigrator.migrateIfNeeded(app.filesDir.toPath())
     private val workspace = Workspace(File(app.filesDir, "agent-workspace").toPath())
-    private val attachmentStore = AgentAttachmentStore(app, File(app.filesDir, "agent-workspace"))
+    private val attachmentStore = AgentAttachmentStore(app, workspace)
+    private val attachmentLifecycle = Any()
     private val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath())
     private val memory = AgentMemoryStore(app)
     private val thread = AgentThreadStore(app)
@@ -182,6 +183,7 @@ class AgentRuntime private constructor(context: Context) {
     private var runId: String? = null
     private var currentGoal: String? = null
     private var active = false
+    private var activeAttachmentIds = emptySet<String>()
     private var currentStep = 0
     private var pending: ApprovalRequest? = null
     // P6-next candidate 3: node identity captured when the approval is rendered.
@@ -437,15 +439,21 @@ class AgentRuntime private constructor(context: Context) {
         return snapshot()
     }
 
-    fun stageAttachments(itemsJson: String): JSONArray {
+    fun stageAttachments(itemsJson: String): JSONArray = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        val items = JSONArray(itemsJson)
-        return attachmentStore.stageItems(thread.activeSessionId(), items)
+        attachmentStore.stageItems(thread.activeSessionId(), JSONArray(itemsJson))
     }
 
-    fun removeStagedAttachment(id: String): Boolean {
+    fun removeStagedAttachment(id: String): Boolean = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        return attachmentStore.removeAttachment(id)
+        lock.lock()
+        val inUse = try {
+            (active && id in activeAttachmentIds) || queue.any { task -> task.attachments.any { it.id == id } }
+        } finally {
+            lock.unlock()
+        }
+        if (inUse || thread.attachmentIdsBySession().values.any { id in it }) return@synchronized false
+        attachmentStore.removeAttachment(id)
     }
 
     fun renderPdfPages(localPath: String, maxPages: Int = 15): JSONObject =
@@ -458,23 +466,23 @@ class AgentRuntime private constructor(context: Context) {
      */
     fun startCloud(goal: String): JSONObject = startCloudWithAttachments(goal, null)
 
-    fun startCloudWithAttachments(goal: String, attachmentsJson: String?): JSONObject {
-        if (isStorageDowngradeBlocked()) return error("STORAGE_DOWNGRADE_BLOCKED")
+    fun startCloudWithAttachments(goal: String, attachmentsJson: String?): JSONObject = synchronized(attachmentLifecycle) {
+        if (isStorageDowngradeBlocked()) return@synchronized error("STORAGE_DOWNGRADE_BLOCKED")
         val attachments = if (!attachmentsJson.isNullOrBlank()) {
             AgentAttachmentMeta.listFromJsonArray(JSONArray(attachmentsJson))
         } else {
             emptyList()
         }
         if (attachments.size > AgentAttachmentStore.MAX_ATTACHMENTS_PER_MESSAGE) {
-            return error("ATTACHMENTS_LIMIT_EXCEEDED")
+            return@synchronized error("ATTACHMENTS_LIMIT_EXCEEDED")
         }
         val cleanGoal = goal.trim()
-        if (cleanGoal.isEmpty() && attachments.isEmpty()) return error("EMPTY_GOAL")
+        if (cleanGoal.isEmpty() && attachments.isEmpty()) return@synchronized error("EMPTY_GOAL")
         val goalDisplayLabel = cleanGoal.ifEmpty {
             "[附件] ${attachments.joinToString("、") { it.name }}"
         }
         val settings = AgentSettingsStore(app)
-        val config = settings.modelConfig() ?: return error("MODEL_NOT_CONFIGURED")
+        val config = settings.modelConfig() ?: return@synchronized error("MODEL_NOT_CONFIGURED")
         val activeProfileId = settings.read().optString("activeProfileId").takeIf { it.isNotBlank() }
         val windowTokens = ModelWindowCatalog.inferContextWindow(config.model, config.contextWindowTokens)
         // Read the preference and the active display outside the lock; the
@@ -484,7 +492,7 @@ class AgentRuntime private constructor(context: Context) {
         lock.lock()
         try {
             if (active) {
-                if (queue.size >= MAX_QUEUED_TASKS) return error("QUEUE_FULL")
+                if (queue.size >= MAX_QUEUED_TASKS) return@synchronized error("QUEUE_FULL")
                 queue.addLast(
                     QueuedTask(
                         UUID.randomUUID().toString(),
@@ -495,9 +503,9 @@ class AgentRuntime private constructor(context: Context) {
                         attachments = attachments,
                     ),
                 )
-                return snapshotLocked()
+                return@synchronized snapshotLocked()
             }
-            id = startRunLocked(goalDisplayLabel)
+            id = startRunLocked(goalDisplayLabel, attachments.mapTo(mutableSetOf()) { it.id })
             runProfileId = activeProfileId
             runModelName = config.model
             runContextWindowTokens = windowTokens
@@ -519,7 +527,7 @@ class AgentRuntime private constructor(context: Context) {
                 attachments = attachments,
             )
         }
-        return snapshot()
+        snapshot()
     }
 
     private fun beginRun(goal: String? = null): String? {
@@ -532,11 +540,12 @@ class AgentRuntime private constructor(context: Context) {
         }
     }
 
-    private fun startRunLocked(goal: String? = null): String {
+    private fun startRunLocked(goal: String? = null, attachmentIds: Set<String> = emptySet()): String {
         val id = UUID.randomUUID().toString()
         runId = id
         currentGoal = goal
         active = true
+        activeAttachmentIds = attachmentIds
         currentStep = 0
         // A finish recorded for a previous run must not stop the service that
         // this run is about to ask for.
@@ -1113,6 +1122,7 @@ class AgentRuntime private constructor(context: Context) {
                     runId = candidate.id
                     currentGoal = candidate.goal
                     active = true
+                    activeAttachmentIds = candidate.attachments.mapTo(mutableSetOf()) { it.id }
                     currentStep = 0
                     stopReason = "stopped-by-user"
                     liveText.setLength(0)
@@ -1327,9 +1337,9 @@ class AgentRuntime private constructor(context: Context) {
         }
     }
 
-    fun createSession(title: String? = null): JSONObject {
+    fun createSession(title: String? = null): JSONObject = synchronized(attachmentLifecycle) {
         ensureSessionMutable()
-        return thread.createSession(title)
+        thread.createSession(title)
     }
 
     private fun resetVisualTelemetryLocked() {
@@ -1349,7 +1359,7 @@ class AgentRuntime private constructor(context: Context) {
         runModelName = null
     }
 
-    fun switchSession(sessionId: String): JSONObject {
+    fun switchSession(sessionId: String): JSONObject = synchronized(attachmentLifecycle) {
         ensureSessionMutable()
         lock.lock()
         try {
@@ -1362,7 +1372,7 @@ class AgentRuntime private constructor(context: Context) {
         if (!preferred.isNullOrBlank()) {
             runCatching { AgentSettingsStore(app).selectProfile(preferred) }
         }
-        return updated
+        updated
     }
 
     fun setSessionProfile(sessionId: String?, profileId: String?): JSONObject {
@@ -1455,7 +1465,7 @@ class AgentRuntime private constructor(context: Context) {
         return thread.renameSession(sessionId, title)
     }
 
-    fun deleteSession(sessionId: String): JSONObject {
+    fun deleteSession(sessionId: String): JSONObject = synchronized(attachmentLifecycle) {
         ensureSessionMutable()
         lock.lock()
         try {
@@ -1463,24 +1473,31 @@ class AgentRuntime private constructor(context: Context) {
         } finally {
             lock.unlock()
         }
-        val res = thread.deleteSession(sessionId)
-        runCatching { attachmentStore.deleteSessionAttachments(sessionId) }
-        return res
+        val attachmentIds = thread.attachmentIdsBySession()
+        val result = thread.deleteSession(sessionId)
+        cleanSessionAttachments(sessionId, attachmentIds)
+        result
     }
 
-    fun clearThread(): JSONObject {
-        if (isStorageDowngradeBlocked()) return error("STORAGE_DOWNGRADE_BLOCKED")
+    fun clearThread(): JSONObject = synchronized(attachmentLifecycle) {
+        if (isStorageDowngradeBlocked()) return@synchronized error("STORAGE_DOWNGRADE_BLOCKED")
         lock.lock()
         try {
-            if (active || queue.isNotEmpty()) return error("RUN_ACTIVE")
+            if (active || queue.isNotEmpty()) return@synchronized error("RUN_ACTIVE")
             resetVisualTelemetryLocked()
         } finally {
             lock.unlock()
         }
         val activeSid = thread.activeSessionId()
+        val attachmentIds = thread.attachmentIdsBySession()
         thread.clear()
-        runCatching { attachmentStore.deleteSessionAttachments(activeSid) }
-        return snapshot()
+        cleanSessionAttachments(activeSid, attachmentIds)
+        snapshot()
+    }
+
+    private fun cleanSessionAttachments(sessionId: String, attachmentIds: Map<String, Set<String>>) {
+        val retained = attachmentIds.filterKeys { it != sessionId }.values.flatten().toSet()
+        runCatching { attachmentStore.deleteSessionAttachments(sessionId, attachmentIds[sessionId].orEmpty(), retained) }
     }
 
     fun getMemory(): JSONArray = memory.list()
@@ -1615,7 +1632,7 @@ class AgentRuntime private constructor(context: Context) {
             .put("updatedAt", updatedAt)
     }
 
-    fun writeWorkspaceFile(relativePath: String, content: String): JSONObject {
+    fun writeWorkspaceFile(relativePath: String, content: String): JSONObject = synchronized(workspace) {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
         val target = workspace.resolve(relativePath)
         val bytes = content.toByteArray(StandardCharsets.UTF_8)
@@ -1627,17 +1644,17 @@ class AgentRuntime private constructor(context: Context) {
         )
         val rel = workspace.root.relativize(target).toString().replace('\\', '/')
         val updatedAt = runCatching { Files.getLastModifiedTime(target).toMillis() }.getOrDefault(System.currentTimeMillis())
-        return JSONObject()
+        JSONObject()
             .put("path", rel)
             .put("size", bytes.size.toLong())
             .put("updatedAt", updatedAt)
     }
 
-    fun deleteWorkspaceFile(relativePath: String): Boolean {
+    fun deleteWorkspaceFile(relativePath: String): Boolean = synchronized(workspace) {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
         val target = workspace.resolve(relativePath)
-        if (!Files.isRegularFile(target)) return false
-        return Files.deleteIfExists(target)
+        if (!Files.isRegularFile(target)) return@synchronized false
+        Files.deleteIfExists(target)
     }
 
     fun listSkills(): JSONArray = skills.list()

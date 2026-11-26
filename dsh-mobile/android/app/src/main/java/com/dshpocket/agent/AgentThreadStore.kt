@@ -38,6 +38,7 @@ class AgentThreadStore(context: Context) {
         var compactedCount: Int = 0,
         var compactedAt: Long? = null,
         var preferredProfileId: String? = null,
+        val compactedAttachmentIds: MutableSet<String> = mutableSetOf(),
     )
 
     private data class ThreadState(
@@ -93,11 +94,20 @@ class AgentThreadStore(context: Context) {
         val state = loadState()
         val active = activeSession(state)
         active.messages.clear()
+        active.compactedAttachmentIds.clear()
         active.compactedSummary = null
         active.compactedCount = 0
         active.compactedAt = null
         active.updatedAt = System.currentTimeMillis()
         saveState(state)
+    }
+
+    @Synchronized
+    fun attachmentIdsBySession(): Map<String, Set<String>> = loadState().sessions.associate { session ->
+        session.id to buildSet {
+            addAll(session.compactedAttachmentIds)
+            for (message in session.messages) message.attachments.mapTo(this) { it.id }
+        }
     }
 
     @Synchronized
@@ -125,7 +135,9 @@ class AgentThreadStore(context: Context) {
         val kept = keepRecent.coerceAtLeast(2)
         if (target.messages.size <= kept) return 0
         val dropCount = target.messages.size - kept
-        repeat(dropCount) { target.messages.removeAt(0) }
+        repeat(dropCount) {
+            target.messages.removeAt(0).attachments.mapTo(target.compactedAttachmentIds) { it.id }
+        }
         val now = System.currentTimeMillis()
         target.compactedSummary = cleanSummary
         target.compactedCount += dropCount
@@ -385,6 +397,11 @@ class AgentThreadStore(context: Context) {
                     compactedAt = compactedAt,
                     preferredProfileId = preferredProfile,
                 )
+                obj.optJSONArray("compactedAttachmentIds")?.let { ids ->
+                    for (i in 0 until ids.length()) {
+                        ids.optString(i).takeIf { it.isNotBlank() }?.let { rec.compactedAttachmentIds += it }
+                    }
+                }
                 trimSessionMessages(rec, now)
                 sessions += rec
             }
@@ -432,6 +449,7 @@ class AgentThreadStore(context: Context) {
         val evicted = mutableListOf<Pair<String, String>>()
         while (rows.size > MAX_MESSAGES || total > MAX_CHARS) {
             val removed = rows.removeAt(0)
+            removed.attachments.mapTo(session.compactedAttachmentIds) { it.id }
             total -= removed.text.length
             val summaryText = removed.text.ifBlank {
                 if (removed.attachments.isNotEmpty()) {
@@ -480,6 +498,9 @@ class AgentThreadStore(context: Context) {
                                 .apply {
                                     session.compactedSummary?.let { put("compactedSummary", it) }
                                     if (session.compactedCount > 0) put("compactedCount", session.compactedCount)
+                                    if (session.compactedAttachmentIds.isNotEmpty()) {
+                                        put("compactedAttachmentIds", JSONArray(session.compactedAttachmentIds))
+                                    }
                                     session.compactedAt?.let { put("compactedAt", it) }
                                     session.preferredProfileId?.let { put("preferredProfileId", it) }
                                 }

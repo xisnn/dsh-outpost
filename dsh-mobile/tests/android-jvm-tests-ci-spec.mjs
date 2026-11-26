@@ -87,6 +87,7 @@ const EXPECTED = {
   'PhaseR7WebSearchTest.kt': 14,
   // R8 多模态图片与文件上传 + 工具级视觉通道 / PDF 翻页 / Vision 降级 / 步数合成与空回复自愈 / 并发批次保真 / phone_tap_xy 安全坐标兜底（26）。
   'PhaseR8AttachmentsTest.kt': 26,
+  'AttachmentStorageTest.kt': 10,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 
