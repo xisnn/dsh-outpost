@@ -10,7 +10,12 @@ import kotlin.io.path.name
 data class ToolOutput(
     val status: ToolStatus,
     val content: String,
+    val images: List<ModelImagePart> = emptyList(),
 )
+
+fun interface WorkspaceRichReader {
+    fun readIfSupported(file: Path, relativePath: String, pagesSpec: String?): ToolOutput?
+}
 
 interface AgentTool {
     val spec: ToolSpec
@@ -72,6 +77,8 @@ class ActionExecutor(
      * When omitted, non-READ tools default to requiring approval.
      */
     private val safetyPolicy: ((AgentTool, ToolCall) -> ActionSafetyPolicy.Verdict)? = null,
+    private val maxReadToolRetries: Int = 1,
+    private val retryDelayMs: Long = 0L,
 ) {
     fun evaluateSafety(tool: AgentTool, call: ToolCall): ActionSafetyPolicy.Verdict {
         if (safetyPolicy != null) return safetyPolicy.invoke(tool, call)
@@ -126,11 +133,38 @@ class ActionExecutor(
             return ToolResult(call.id, call.name, veto.status, veto.content, digest)
         }
         onExecuting?.invoke()
-        return try {
-            val output = tool.execute(call)
-            ToolResult(call.id, call.name, output.status, output.content, digest)
-        } catch (error: Exception) {
-            ToolResult(call.id, call.name, ToolStatus.ERROR, "tool error: ${error.message}", digest)
+        var attempt = 0
+        val maxAttempts = if (tool.risk == ToolRisk.READ) 1 + maxReadToolRetries.coerceAtLeast(0) else 1
+        while (true) {
+            val attemptResult = try {
+                val output = tool.execute(call)
+                ToolResult(
+                    callId = call.id,
+                    name = call.name,
+                    status = output.status,
+                    content = output.content,
+                    digest = digest,
+                    images = if (output.status == ToolStatus.OK) output.images else emptyList(),
+                )
+            } catch (error: Exception) {
+                ToolResult(call.id, call.name, ToolStatus.ERROR, "tool error: ${error.message}", digest)
+            }
+            attempt += 1
+            if (
+                attempt < maxAttempts &&
+                ToolRecoveryPolicy.isRetryableReadError(tool.risk, attemptResult.status, attemptResult.content)
+            ) {
+                if (retryDelayMs > 0L) {
+                    try {
+                        Thread.sleep(retryDelayMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return attemptResult
+                    }
+                }
+                continue
+            }
+            return attemptResult
         }
     }
 }
@@ -157,24 +191,71 @@ class Workspace(root: Path) {
     }
 }
 
-class WorkspaceReadTool(private val workspace: Workspace) : AgentTool {
+class WorkspaceReadTool(
+    private val workspace: Workspace,
+    private val richReader: WorkspaceRichReader? = null,
+) : AgentTool {
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "workspace_read",
-        description = "Read a UTF-8 text file inside the workspace.",
+        description = "Read a file inside the workspace. Supports UTF-8 text/code files, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic) returned visually, .pdf documents (rendered visually by page range), and .docx/.xlsx documents.",
         parameters = mapOf(
             "type" to "object",
-            "properties" to mapOf("path" to mapOf("type" to "string")),
+            "properties" to mapOf(
+                "path" to mapOf("type" to "string"),
+                "pages" to mapOf(
+                    "type" to "string",
+                    "description" to "Optional 1-based page or range for .pdf files, e.g. '1-3' or '4' (default '1-3', max 4 pages per call).",
+                ),
+            ),
             "required" to listOf("path"),
         ),
     )
 
     override fun execute(call: ToolCall): ToolOutput {
-        val path = workspace.resolve(stringArgument(call, "path"))
+        val relative = stringArgument(call, "path")
+        val path = workspace.resolve(relative)
         require(Files.isRegularFile(path)) { "file not found: ${call.arguments["path"]}" }
+        val pagesSpec = (call.arguments["pages"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        richReader?.readIfSupported(path, relative, pagesSpec)?.let { return it }
+        if (looksBinaryFile(path)) {
+            return ToolOutput(
+                ToolStatus.ERROR,
+                "BINARY_FILE_UNSUPPORTED: '$relative' is a binary file and cannot be decoded as UTF-8 text.",
+            )
+        }
         val size = Files.size(path)
         require(size <= MAX_TEXT_BYTES) { "file is too large" }
         return ToolOutput(ToolStatus.OK, String(Files.readAllBytes(path), StandardCharsets.UTF_8))
+    }
+
+    private fun looksBinaryFile(path: Path): Boolean {
+        val sample = ByteArray(4096)
+        val n = Files.newInputStream(path).use { it.read(sample) }
+        if (n <= 0) return false
+        if (n >= 5 &&
+            sample[0] == 0x25.toByte() &&
+            sample[1] == 0x50.toByte() &&
+            sample[2] == 0x44.toByte() &&
+            sample[3] == 0x46.toByte() &&
+            sample[4] == 0x2D.toByte()
+        ) {
+            return true // %PDF-
+        }
+        if (n >= 4) {
+            val isPng = sample[0] == 0x89.toByte() && sample[1] == 0x50.toByte() && sample[2] == 0x4E.toByte() && sample[3] == 0x47.toByte()
+            val isJpeg = sample[0] == 0xFF.toByte() && sample[1] == 0xD8.toByte() && sample[2] == 0xFF.toByte()
+            val isZip = sample[0] == 0x50.toByte() && sample[1] == 0x4B.toByte() && sample[2] == 0x03.toByte() && sample[3] == 0x04.toByte()
+            val isGif = sample[0] == 0x47.toByte() && sample[1] == 0x49.toByte() && sample[2] == 0x46.toByte() && sample[3] == 0x38.toByte()
+            val isWebp = n >= 12 &&
+                sample[0] == 0x52.toByte() && sample[1] == 0x49.toByte() && sample[2] == 0x46.toByte() && sample[3] == 0x46.toByte() &&
+                sample[8] == 0x57.toByte() && sample[9] == 0x45.toByte() && sample[10] == 0x42.toByte() && sample[11] == 0x50.toByte()
+            if (isPng || isJpeg || isZip || isGif || isWebp) return true
+        }
+        for (i in 0 until n) {
+            if (sample[i].toInt() == 0) return true
+        }
+        return false
     }
 }
 

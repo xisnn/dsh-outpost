@@ -37,7 +37,9 @@ data class ModelConfig(
     val baseUrl: String,
     val model: String,
     val apiKey: String,
-    val maxOutputTokens: Int = 2048,
+    val maxOutputTokens: Int = 4096,
+    val thinkingEffort: ThinkingEffort = ThinkingEffort.AUTO,
+    val contextWindowTokens: Int? = null,
 ) {
     companion object {
         fun defaultBaseUrl(protocol: ModelProtocol): String = when (protocol) {
@@ -54,22 +56,29 @@ data class ModelConfig(
  * There is no cross-provider fallback: one run uses exactly one configured
  * provider/model, and any protocol or transport problem is a visible failure.
  *
- * All four protocols stream text deltas incrementally via [HttpTransport.stream]
- * and [onText] while accumulating the SSE body to parse structured tool calls
+ * All four protocols stream text and thinking deltas incrementally via [HttpTransport.stream]
+ * while accumulating the SSE body to parse structured tool calls, token usage,
  * and terminal failures without changing the provider-neutral reply contract.
  */
 class CloudModelClient(
     private val config: ModelConfig,
     private val transport: HttpTransport = UrlConnectionTransport(),
 ) : StreamingModelClient {
-    override fun complete(request: ModelRequest): ModelReply = complete(request) { }
+    override fun complete(request: ModelRequest): ModelReply = complete(request, {}, {})
+
+    override fun complete(request: ModelRequest, onText: (String) -> Unit): ModelReply =
+        complete(request, onText, {})
 
     // P6-next #25: abort the in-flight HTTP call when the run is stopped.
     override fun cancelInFlight() {
         transport.cancelInFlight()
     }
 
-    override fun complete(request: ModelRequest, onText: (String) -> Unit): ModelReply {
+    override fun complete(
+        request: ModelRequest,
+        onText: (String) -> Unit,
+        onThinking: (String) -> Unit,
+    ): ModelReply {
         if (config.apiKey.isBlank()) return ModelReply.Failure("missing-key", "cloud model API key is not configured")
         if (config.model.isBlank()) return ModelReply.Failure("missing-model", "cloud model name is not configured")
         if (!config.baseUrl.startsWith("https://") && !config.baseUrl.startsWith("http://")) {
@@ -83,10 +92,10 @@ class CloudModelClient(
         }
         val reply = try {
             when (config.protocol) {
-                ModelProtocol.OPENAI_COMPAT -> openAiCompatible(request, onText)
-                ModelProtocol.OPENAI_RESPONSES -> openAiResponses(request, onText)
-                ModelProtocol.ANTHROPIC -> anthropic(request, onText)
-                ModelProtocol.GEMINI -> gemini(request, onText)
+                ModelProtocol.OPENAI_COMPAT -> openAiCompatible(request, onText, onThinking)
+                ModelProtocol.OPENAI_RESPONSES -> openAiResponses(request, onText, onThinking)
+                ModelProtocol.ANTHROPIC -> anthropic(request, onText, onThinking)
+                ModelProtocol.GEMINI -> gemini(request, onText, onThinking)
             }
         } catch (error: Exception) {
             ModelReply.Failure("model-transport", error.message?.take(500) ?: error.javaClass.simpleName)
@@ -97,11 +106,41 @@ class CloudModelClient(
     private fun redact(value: String): String =
         if (config.apiKey.isBlank()) value else value.replace(config.apiKey, "[redacted]")
 
-    private fun openAiCompatible(request: ModelRequest, onText: (String) -> Unit): ModelReply {
+    private fun effectiveMaxOutputTokens(config: ModelConfig): Int {
+        if (config.maxOutputTokens < 1024) return config.maxOutputTokens
+        val cap = maxOf(config.maxOutputTokens, 8_192)
+        val lower = config.model.lowercase()
+        val boosted = when (config.thinkingEffort) {
+            ThinkingEffort.LOW -> maxOf(config.maxOutputTokens, 4_096)
+            ThinkingEffort.MEDIUM -> maxOf(config.maxOutputTokens, 6_144)
+            ThinkingEffort.HIGH -> maxOf(config.maxOutputTokens, 8_192)
+            ThinkingEffort.AUTO -> if (
+                "reasoner" in lower ||
+                "r1" in lower ||
+                "thinking" in lower ||
+                "deepseek" in lower
+            ) {
+                maxOf(config.maxOutputTokens, 6_144)
+            } else {
+                config.maxOutputTokens
+            }
+            ThinkingEffort.OFF -> config.maxOutputTokens
+        }
+        return minOf(boosted, cap)
+    }
+
+    private fun openAiCompatible(
+        request: ModelRequest,
+        onText: (String) -> Unit,
+        onThinking: (String) -> Unit,
+    ): ModelReply {
         val body = buildJsonObject {
             put("model", config.model)
             put("stream", true)
-            put("max_tokens", config.maxOutputTokens)
+            put("max_tokens", effectiveMaxOutputTokens(config))
+            if (config.thinkingEffort in setOf(ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH)) {
+                put("reasoning_effort", config.thinkingEffort.name.lowercase())
+            }
             put("messages", openAiMessages(request.messages))
             if (request.tools.isNotEmpty()) {
                 put("tools", openAiTools(request.tools))
@@ -114,20 +153,30 @@ class CloudModelClient(
                 headers = bearerHeaders(),
                 body = body,
             ),
-        ) { event -> openAiTextDelta(event)?.let(onText) }
+        ) { event ->
+            openAiTextDelta(event)?.let(onText)
+            openAiThinkingDelta(event)?.let(onThinking)
+        }
         httpFailure(response)?.let { return it }
         return parseOpenAiResponse(response.body)
     }
 
-    private fun openAiResponses(request: ModelRequest, onText: (String) -> Unit): ModelReply {
+    private fun openAiResponses(
+        request: ModelRequest,
+        onText: (String) -> Unit,
+        onThinking: (String) -> Unit,
+    ): ModelReply {
         val system = request.messages.filterIsInstance<AgentMessage.System>()
             .joinToString("\n\n") { it.text }
             .takeIf { it.isNotBlank() }
         val body = buildJsonObject {
             put("model", config.model)
-            put("max_output_tokens", config.maxOutputTokens)
+            put("max_output_tokens", effectiveMaxOutputTokens(config))
             put("stream", true)
             if (system != null) put("instructions", system)
+            if (config.thinkingEffort in setOf(ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH)) {
+                put("reasoning", buildJsonObject { put("effort", config.thinkingEffort.name.lowercase()) })
+            }
             put("input", responsesInput(request.messages))
             if (request.tools.isNotEmpty()) put("tools", responsesTools(request.tools))
         }.toString()
@@ -137,20 +186,53 @@ class CloudModelClient(
                 headers = bearerHeaders(),
                 body = body,
             ),
-        ) { event -> responsesTextDelta(event)?.let(onText) }
+        ) { event ->
+            responsesTextDelta(event)?.let(onText)
+            responsesThinkingDelta(event)?.let(onThinking)
+        }
         httpFailure(response)?.let { return it }
         return parseResponsesResponse(response.body)
     }
 
-    private fun anthropic(request: ModelRequest, onText: (String) -> Unit): ModelReply {
+    private fun anthropic(
+        request: ModelRequest,
+        onText: (String) -> Unit,
+        onThinking: (String) -> Unit,
+    ): ModelReply {
         val system = request.messages.filterIsInstance<AgentMessage.System>()
             .joinToString("\n\n") { it.text }
             .takeIf { it.isNotBlank() }
+        val thinkingBudget = when (config.thinkingEffort) {
+            ThinkingEffort.LOW -> 1024
+            ThinkingEffort.MEDIUM -> 2048
+            ThinkingEffort.HIGH -> 4096
+            ThinkingEffort.AUTO, ThinkingEffort.OFF -> null
+        }
+        val baseMaxTokens = effectiveMaxOutputTokens(config)
+        val effectiveMaxTokens = if (thinkingBudget != null) {
+            maxOf(baseMaxTokens, thinkingBudget + 1024)
+        } else {
+            baseMaxTokens
+        }
         val body = buildJsonObject {
             put("model", config.model)
-            put("max_tokens", config.maxOutputTokens)
+            put("max_tokens", effectiveMaxTokens)
             put("stream", true)
             if (system != null) put("system", system)
+            when (config.thinkingEffort) {
+                ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH -> put(
+                    "thinking",
+                    buildJsonObject {
+                        put("type", "enabled")
+                        put("budget_tokens", thinkingBudget!!)
+                    },
+                )
+                ThinkingEffort.OFF -> put(
+                    "thinking",
+                    buildJsonObject { put("type", "disabled") },
+                )
+                ThinkingEffort.AUTO -> Unit
+            }
             put("messages", anthropicMessages(request.messages))
             if (request.tools.isNotEmpty()) put("tools", anthropicTools(request.tools))
         }.toString()
@@ -164,12 +246,19 @@ class CloudModelClient(
                 ),
                 body = body,
             ),
-        ) { event -> anthropicTextDelta(event)?.let(onText) }
+        ) { event ->
+            anthropicTextDelta(event)?.let(onText)
+            anthropicThinkingDelta(event)?.let(onThinking)
+        }
         httpFailure(response)?.let { return it }
         return parseAnthropicResponse(response.body)
     }
 
-    private fun gemini(request: ModelRequest, onText: (String) -> Unit): ModelReply {
+    private fun gemini(
+        request: ModelRequest,
+        onText: (String) -> Unit,
+        onThinking: (String) -> Unit,
+    ): ModelReply {
         val model = config.model.removePrefix("models/").trim()
         if (!model.matches(Regex("[A-Za-z0-9._-]+"))) {
             return ModelReply.Failure("invalid-model", "Gemini model name contains unsupported characters")
@@ -199,7 +288,22 @@ class CloudModelClient(
                     },
                 )
             }
-            put("generationConfig", buildJsonObject { put("maxOutputTokens", config.maxOutputTokens) })
+            put(
+                "generationConfig",
+                buildJsonObject {
+                    put("maxOutputTokens", effectiveMaxOutputTokens(config))
+                    if (config.thinkingEffort != ThinkingEffort.AUTO) {
+                        val budget = when (config.thinkingEffort) {
+                            ThinkingEffort.OFF -> 0
+                            ThinkingEffort.LOW -> 1024
+                            ThinkingEffort.MEDIUM -> 2048
+                            ThinkingEffort.HIGH -> 4096
+                            ThinkingEffort.AUTO -> 0
+                        }
+                        put("thinkingConfig", buildJsonObject { put("thinkingBudget", budget) })
+                    }
+                },
+            )
         }.toString()
         val response = transport.stream(
             HttpRequest(
@@ -210,7 +314,10 @@ class CloudModelClient(
                 ),
                 body = body,
             ),
-        ) { event -> geminiTextDelta(event)?.let(onText) }
+        ) { event ->
+            geminiTextDelta(event)?.let(onText)
+            geminiThinkingDelta(event)?.let(onThinking)
+        }
         httpFailure(response)?.let { return it }
         return parseGeminiResponse(response.body)
     }
@@ -255,58 +362,137 @@ private fun geminiEndpoint(baseUrl: String, model: String): String {
 // ---------------------------------------------------------------------------
 
 private fun openAiMessages(messages: List<AgentMessage>): JsonArray = buildJsonArray {
-    for (message in messages) {
-        when (message) {
-            is AgentMessage.System -> add(
-                buildJsonObject {
-                    put("role", "system")
-                    put("content", message.text)
-                },
-            )
+    var index = 0
+    while (index < messages.size) {
+        when (val message = messages[index]) {
+            is AgentMessage.System -> {
+                add(
+                    buildJsonObject {
+                        put("role", "system")
+                        put("content", message.text)
+                    },
+                )
+                index += 1
+            }
 
-            is AgentMessage.User -> add(
-                buildJsonObject {
-                    put("role", "user")
-                    put("content", message.text)
-                },
-            )
+            is AgentMessage.User -> {
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        if (message.images.isEmpty()) {
+                            put("content", message.text)
+                        } else {
+                            put(
+                                "content",
+                                buildJsonArray {
+                                    if (message.text.isNotEmpty()) {
+                                        add(buildJsonObject { put("type", "text"); put("text", message.text) })
+                                    }
+                                    for (img in message.images) {
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "image_url")
+                                                put(
+                                                    "image_url",
+                                                    buildJsonObject {
+                                                        put("url", "data:${img.mimeType};base64,${img.base64Data}")
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+                index += 1
+            }
 
-            is AgentMessage.Assistant -> add(
-                buildJsonObject {
-                    put("role", "assistant")
-                    if (message.text.isNullOrEmpty()) put("content", JsonNull) else put("content", message.text)
-                    if (message.calls.isNotEmpty()) {
-                        put(
-                            "tool_calls",
-                            buildJsonArray {
-                                for (call in message.calls) {
+            is AgentMessage.Assistant -> {
+                add(
+                    buildJsonObject {
+                        put("role", "assistant")
+                        if (message.text.isNullOrEmpty()) put("content", JsonNull) else put("content", message.text)
+                        if (message.calls.isNotEmpty()) {
+                            put(
+                                "tool_calls",
+                                buildJsonArray {
+                                    for (call in message.calls) {
+                                        add(
+                                            buildJsonObject {
+                                                put("id", call.id)
+                                                put("type", "function")
+                                                put(
+                                                    "function",
+                                                    buildJsonObject {
+                                                        put("name", call.name)
+                                                        put("arguments", call.arguments.toJsonElement().toString())
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+                index += 1
+            }
+
+            is AgentMessage.Tool -> {
+                val batchImages = mutableListOf<Pair<String, ModelImagePart>>()
+                while (index < messages.size && messages[index] is AgentMessage.Tool) {
+                    val tool = messages[index] as AgentMessage.Tool
+                    add(
+                        buildJsonObject {
+                            put("role", "tool")
+                            put("tool_call_id", tool.callId)
+                            put("content", tool.content)
+                        },
+                    )
+                    for (img in tool.images) {
+                        batchImages += tool.name to img
+                    }
+                    index += 1
+                }
+                if (batchImages.isNotEmpty()) {
+                    val toolNames = batchImages.map { it.first }.distinct().joinToString(", ")
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            put(
+                                "content",
+                                buildJsonArray {
                                     add(
                                         buildJsonObject {
-                                            put("id", call.id)
-                                            put("type", "function")
+                                            put("type", "text")
                                             put(
-                                                "function",
-                                                buildJsonObject {
-                                                    put("name", call.name)
-                                                    put("arguments", call.arguments.toJsonElement().toString())
-                                                },
+                                                "text",
+                                                "[Visual attachment from tool $toolNames — inspect the image(s) below:]",
                                             )
                                         },
                                     )
-                                }
-                            },
-                        )
-                    }
-                },
-            )
-
-            is AgentMessage.Tool -> add(
-                buildJsonObject {
-                    put("role", "tool")
-                    put("tool_call_id", message.callId)
-                    put("content", message.content)
-                },
-            )
+                                    for ((_, img) in batchImages) {
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "image_url")
+                                                put(
+                                                    "image_url",
+                                                    buildJsonObject {
+                                                        put("url", "data:${img.mimeType};base64,${img.base64Data}")
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -338,12 +524,30 @@ private fun openAiTextDelta(event: SseEvent): String? {
     return delta["content"].textContent()
 }
 
+private fun openAiThinkingDelta(event: SseEvent): String? {
+    val data = event.data.trim()
+    if (data == "[DONE]") return null
+    val root = parseObject(data) ?: return null
+    val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
+    val delta = choice["delta"] as? JsonObject ?: return null
+    return delta["reasoning_content"].textContent() ?: delta["reasoning"].textContent()
+}
+
 private fun responsesTextDelta(event: SseEvent): String? {
     val data = event.data.trim()
     if (data.isEmpty() || data == "[DONE]") return null
     val root = parseObject(data) ?: return null
     val type = event.event ?: root.string("type")
     if (type != "response.output_text.delta") return null
+    return root.string("delta")?.takeIf { it.isNotEmpty() }
+}
+
+private fun responsesThinkingDelta(event: SseEvent): String? {
+    val data = event.data.trim()
+    if (data.isEmpty() || data == "[DONE]") return null
+    val root = parseObject(data) ?: return null
+    val type = event.event ?: root.string("type")
+    if (type != "response.reasoning_summary_text.delta" && type != "response.reasoning_text.delta") return null
     return root.string("delta")?.takeIf { it.isNotEmpty() }
 }
 
@@ -354,6 +558,15 @@ private fun anthropicTextDelta(event: SseEvent): String? {
     val delta = root["delta"] as? JsonObject ?: return null
     if (delta.string("type") != "text_delta") return null
     return delta.string("text")
+}
+
+private fun anthropicThinkingDelta(event: SseEvent): String? {
+    val root = parseObject(event.data) ?: return null
+    val type = event.event ?: root.string("type")
+    if (type != "content_block_delta") return null
+    val delta = root["delta"] as? JsonObject ?: return null
+    if (delta.string("type") != "thinking_delta") return null
+    return delta.string("thinking")?.takeIf { it.isNotEmpty() }
 }
 
 private fun geminiTextDelta(event: SseEvent): String? {
@@ -373,10 +586,34 @@ private fun geminiTextDelta(event: SseEvent): String? {
     return builder.toString().ifEmpty { null }
 }
 
+private fun geminiThinkingDelta(event: SseEvent): String? {
+    val root = parseObject(event.data) ?: return null
+    val candidates = root["candidates"] as? JsonArray ?: return null
+    val builder = StringBuilder()
+    for (candidateElement in candidates) {
+        val candidate = candidateElement as? JsonObject ?: continue
+        val content = candidate["content"] as? JsonObject ?: continue
+        val parts = content["parts"] as? JsonArray ?: continue
+        for (partElement in parts) {
+            val part = partElement as? JsonObject ?: continue
+            if ((part["thought"] as? JsonPrimitive)?.booleanOrNull != true) continue
+            part.string("text")?.let { builder.append(it) }
+        }
+    }
+    return builder.toString().ifEmpty { null }
+}
+
 private class OpenAiToolCall {
     var id: String? = null
     var name: String? = null
     val arguments = StringBuilder()
+}
+
+private fun parseOpenAiUsage(obj: JsonObject?): TokenUsage? {
+    if (obj == null) return null
+    val input = obj.int("prompt_tokens") ?: obj.int("input_tokens") ?: 0
+    val output = obj.int("completion_tokens") ?: obj.int("output_tokens") ?: 0
+    return if (input > 0 || output > 0) TokenUsage(input, output) else null
 }
 
 private fun parseOpenAiResponse(body: String): ModelReply {
@@ -388,16 +625,23 @@ private fun parseOpenAiResponse(body: String): ModelReply {
         }
     }
     val text = StringBuilder()
+    val thinking = StringBuilder()
     val calls = linkedMapOf<Int, OpenAiToolCall>()
+    var usage: TokenUsage? = null
+    var finishReason: String? = null
     for (event in events) {
         val data = event.data.trim()
         if (data == "[DONE]") continue
         if (event.event == "error") return ModelReply.Failure("provider-error", providerMessage(data))
         val root = parseObject(data) ?: return ModelReply.Failure("protocol-error", "invalid SSE JSON from provider")
         providerError(root)?.let { return it }
+        (root["usage"] as? JsonObject)?.let { parseOpenAiUsage(it)?.let { u -> usage = u } }
         val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: continue
+        choice.string("finish_reason")?.takeIf { it.isNotBlank() }?.let { finishReason = it }
         val delta = choice["delta"] as? JsonObject
         delta?.get("content")?.textContent()?.let { text.append(it) }
+        (delta?.get("reasoning_content")?.textContent() ?: delta?.get("reasoning")?.textContent())
+            ?.let { thinking.append(it) }
         val toolCalls = delta?.get("tool_calls") as? JsonArray ?: continue
         for ((position, element) in toolCalls.withIndex()) {
             val item = element as? JsonObject ?: continue
@@ -409,14 +653,24 @@ private fun parseOpenAiResponse(body: String): ModelReply {
             function?.string("arguments")?.let { call.arguments.append(it) }
         }
     }
-    return toolCallsReply(text.toString(), calls.mapValues { it.value.toToolCallOrNull() })
+    return toolCallsReply(
+        text = text.toString(),
+        calls = calls.mapValues { it.value.toToolCallOrNull() },
+        thinking = thinking.toString().ifBlank { null },
+        usage = usage,
+        finishReason = finishReason,
+    )
 }
 
 private fun parseOpenAiMessageObject(root: JsonObject): ModelReply {
     providerError(root)?.let { return it }
-    val message = ((root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject)
-        ?.get("message") as? JsonObject ?: return ModelReply.Failure("protocol-error", "missing choices[0].message")
+    val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+    val finishReason = choice?.string("finish_reason")?.takeIf { it.isNotBlank() }
+    val message = choice?.get("message") as? JsonObject
+        ?: return ModelReply.Failure("protocol-error", "missing choices[0].message")
     val text = message["content"].textContent().orEmpty()
+    val thinking = (message["reasoning_content"].textContent() ?: message["reasoning"].textContent())?.ifBlank { null }
+    val usage = parseOpenAiUsage(root["usage"] as? JsonObject)
     val calls = linkedMapOf<Int, OpenAiToolCall>()
     val toolCalls = message["tool_calls"] as? JsonArray ?: JsonArray(emptyList())
     for ((position, element) in toolCalls.withIndex()) {
@@ -428,7 +682,13 @@ private fun parseOpenAiMessageObject(root: JsonObject): ModelReply {
         function?.string("name")?.let { call.name = it }
         function?.string("arguments")?.let { call.arguments.append(it) }
     }
-    return toolCallsReply(text, calls.mapValues { it.value.toToolCallOrNull() })
+    return toolCallsReply(
+        text = text,
+        calls = calls.mapValues { it.value.toToolCallOrNull() },
+        thinking = thinking,
+        usage = usage,
+        finishReason = finishReason,
+    )
 }
 
 private fun OpenAiToolCall.toToolCallOrNull(): ToolCall? {
@@ -437,17 +697,38 @@ private fun OpenAiToolCall.toToolCallOrNull(): ToolCall? {
     return ToolCall(id ?: syntheticCallId("call"), callName, arguments)
 }
 
-private fun toolCallsReply(text: String, calls: Map<Int, ToolCall?>): ModelReply {
+private fun toolCallsReply(
+    text: String,
+    calls: Map<Int, ToolCall?>,
+    thinking: String? = null,
+    usage: TokenUsage? = null,
+    finishReason: String? = null,
+): ModelReply {
     if (calls.values.any { it == null }) {
+        if (finishReason == "length") {
+            return ModelReply.Failure(
+                "empty-reply",
+                "model output truncated at max_tokens while streaming tool-call arguments",
+            )
+        }
         return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments")
     }
     val resolved = calls.entries.sortedBy { it.key }.mapNotNull { it.value }
     if (resolved.isEmpty()) {
-        return if (text.isNotBlank()) ModelReply.Text(text) else {
-            ModelReply.Failure("empty-reply", "model returned no text or tool calls")
+        return if (text.isNotBlank()) {
+            ModelReply.Text(text, thinking, usage)
+        } else {
+            val detail = when {
+                finishReason == "length" ->
+                    "model output truncated at max_tokens before emitting text or tool calls"
+                thinking != null ->
+                    "model emitted reasoning only without visible text or tool calls"
+                else -> "model returned no text or tool calls"
+            }
+            ModelReply.Failure("empty-reply", detail)
         }
     }
-    return ModelReply.Calls(resolved, text.ifBlank { null })
+    return ModelReply.Calls(resolved, text.ifBlank { null }, thinking, usage)
 }
 
 // ---------------------------------------------------------------------------
@@ -455,17 +736,34 @@ private fun toolCallsReply(text: String, calls: Map<Int, ToolCall?>): ModelReply
 // ---------------------------------------------------------------------------
 
 private fun responsesInput(messages: List<AgentMessage>): JsonArray = buildJsonArray {
-    for (message in messages) {
-        when (message) {
-            is AgentMessage.System -> Unit // sent as instructions
-            is AgentMessage.User -> add(
-                buildJsonObject {
-                    put("role", "user")
-                    put("content", buildJsonArray {
-                        add(buildJsonObject { put("type", "input_text"); put("text", message.text) })
-                    })
-                },
-            )
+    var index = 0
+    while (index < messages.size) {
+        when (val message = messages[index]) {
+            is AgentMessage.System -> index += 1 // sent as instructions
+            is AgentMessage.User -> {
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        put(
+                            "content",
+                            buildJsonArray {
+                                if (message.text.isNotEmpty() || message.images.isEmpty()) {
+                                    add(buildJsonObject { put("type", "input_text"); put("text", message.text) })
+                                }
+                                for (img in message.images) {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "input_image")
+                                            put("image_url", "data:${img.mimeType};base64,${img.base64Data}")
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
+                )
+                index += 1
+            }
 
             is AgentMessage.Assistant -> {
                 if (!message.text.isNullOrEmpty()) {
@@ -489,15 +787,56 @@ private fun responsesInput(messages: List<AgentMessage>): JsonArray = buildJsonA
                         },
                     )
                 }
+                index += 1
             }
 
-            is AgentMessage.Tool -> add(
-                buildJsonObject {
-                    put("type", "function_call_output")
-                    put("call_id", message.callId)
-                    put("output", message.content)
-                },
-            )
+            is AgentMessage.Tool -> {
+                val batchImages = mutableListOf<Pair<String, ModelImagePart>>()
+                while (index < messages.size && messages[index] is AgentMessage.Tool) {
+                    val tool = messages[index] as AgentMessage.Tool
+                    add(
+                        buildJsonObject {
+                            put("type", "function_call_output")
+                            put("call_id", tool.callId)
+                            put("output", tool.content)
+                        },
+                    )
+                    for (img in tool.images) {
+                        batchImages += tool.name to img
+                    }
+                    index += 1
+                }
+                if (batchImages.isNotEmpty()) {
+                    val toolNames = batchImages.map { it.first }.distinct().joinToString(", ")
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            put(
+                                "content",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "input_text")
+                                            put(
+                                                "text",
+                                                "[Visual attachment from tool $toolNames — inspect the image(s) below:]",
+                                            )
+                                        },
+                                    )
+                                    for ((_, img) in batchImages) {
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "input_image")
+                                                put("image_url", "data:${img.mimeType};base64,${img.base64Data}")
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -515,10 +854,18 @@ private fun responsesTools(tools: List<ToolSpec>): JsonArray = buildJsonArray {
     }
 }
 
+private fun parseResponsesUsage(obj: JsonObject?): TokenUsage? {
+    if (obj == null) return null
+    val input = obj.int("input_tokens") ?: obj.int("prompt_tokens") ?: 0
+    val output = obj.int("output_tokens") ?: obj.int("completion_tokens") ?: 0
+    return if (input > 0 || output > 0) TokenUsage(input, output) else null
+}
+
 private fun parseResponsesResponse(body: String): ModelReply {
     val events = parseSse(body)
     if (events.isNotEmpty()) {
         var completed: JsonObject? = null
+        val streamedThinking = StringBuilder()
         for (event in events) {
             val data = event.data.trim()
             if (data.isEmpty() || data == "[DONE]") continue
@@ -526,6 +873,7 @@ private fun parseResponsesResponse(body: String): ModelReply {
             val root = parseObject(data)
                 ?: return ModelReply.Failure("protocol-error", "invalid SSE JSON from provider")
             providerError(root)?.let { return it }
+            responsesThinkingDelta(event)?.let { streamedThinking.append(it) }
             when (event.event ?: root.string("type")) {
                 "response.completed" -> completed = root["response"] as? JsonObject ?: completed
                 "response.failed" -> {
@@ -546,14 +894,17 @@ private fun parseResponsesResponse(body: String): ModelReply {
                 "error" -> return ModelReply.Failure("provider-error", providerMessage(data))
             }
         }
-        return if (completed != null) parseResponsesObject(completed)
-        else ModelReply.Failure("empty-reply", "provider returned no completed response")
+        return if (completed != null) {
+            parseResponsesObject(completed, streamedThinking.toString().ifBlank { null })
+        } else {
+            ModelReply.Failure("empty-reply", "provider returned no completed response")
+        }
     }
     val root = parseObject(body) ?: return ModelReply.Failure("protocol-error", "invalid JSON from provider")
-    return parseResponsesObject(root)
+    return parseResponsesObject(root, null)
 }
 
-private fun parseResponsesObject(root: JsonObject): ModelReply {
+private fun parseResponsesObject(root: JsonObject, streamedThinking: String? = null): ModelReply {
     providerError(root)?.let { return it }
     val status = root.string("status")
     if (status == "failed") {
@@ -562,10 +913,22 @@ private fun parseResponsesObject(root: JsonObject): ModelReply {
     val output = root["output"] as? JsonArray
         ?: return ModelReply.Failure("protocol-error", "missing output array")
     val text = StringBuilder()
+    val objectThinking = StringBuilder()
     val calls = mutableListOf<ToolCall>()
+    val usage = parseResponsesUsage(root["usage"] as? JsonObject)
     for (element in output) {
         val item = element as? JsonObject ?: continue
         when (item.string("type")) {
+            "reasoning" -> {
+                val summary = item["summary"] as? JsonArray
+                if (summary != null) {
+                    for (partElement in summary) {
+                        val part = partElement as? JsonObject ?: continue
+                        part.string("text")?.let { objectThinking.append(it) }
+                    }
+                }
+            }
+
             "message" -> {
                 val content = item["content"] as? JsonArray ?: continue
                 for (partElement in content) {
@@ -586,8 +949,9 @@ private fun parseResponsesObject(root: JsonObject): ModelReply {
             }
         }
     }
-    if (calls.isNotEmpty()) return ModelReply.Calls(calls, text.toString().ifBlank { null })
-    return if (text.isNotBlank()) ModelReply.Text(text.toString()) else {
+    val finalThinking = objectThinking.toString().ifBlank { null } ?: streamedThinking
+    if (calls.isNotEmpty()) return ModelReply.Calls(calls, text.toString().ifBlank { null }, finalThinking, usage)
+    return if (text.isNotBlank()) ModelReply.Text(text.toString(), finalThinking, usage) else {
         ModelReply.Failure("empty-reply", "model returned no text or tool calls")
     }
 }
@@ -605,9 +969,29 @@ private fun anthropicMessages(messages: List<AgentMessage>): JsonArray = buildJs
                 add(
                     buildJsonObject {
                         put("role", "user")
-                        put("content", buildJsonArray {
-                            add(buildJsonObject { put("type", "text"); put("text", message.text) })
-                        })
+                        put(
+                            "content",
+                            buildJsonArray {
+                                for (img in message.images) {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "image")
+                                            put(
+                                                "source",
+                                                buildJsonObject {
+                                                    put("type", "base64")
+                                                    put("media_type", img.mimeType)
+                                                    put("data", img.base64Data)
+                                                },
+                                            )
+                                        },
+                                    )
+                                }
+                                if (message.text.isNotEmpty() || message.images.isEmpty()) {
+                                    add(buildJsonObject { put("type", "text"); put("text", message.text) })
+                                }
+                            },
+                        )
                     },
                 )
                 index += 1
@@ -643,7 +1027,33 @@ private fun anthropicMessages(messages: List<AgentMessage>): JsonArray = buildJs
                             buildJsonObject {
                                 put("type", "tool_result")
                                 put("tool_use_id", tool.callId)
-                                put("content", tool.content)
+                                if (tool.images.isEmpty()) {
+                                    put("content", tool.content)
+                                } else {
+                                    put(
+                                        "content",
+                                        buildJsonArray {
+                                            if (tool.content.isNotEmpty()) {
+                                                add(buildJsonObject { put("type", "text"); put("text", tool.content) })
+                                            }
+                                            for (img in tool.images) {
+                                                add(
+                                                    buildJsonObject {
+                                                        put("type", "image")
+                                                        put(
+                                                            "source",
+                                                            buildJsonObject {
+                                                                put("type", "base64")
+                                                                put("media_type", img.mimeType)
+                                                                put("data", img.base64Data)
+                                                            },
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
                             },
                         )
                         index += 1
@@ -676,7 +1086,10 @@ private class AnthropicToolCall {
 
 private fun parseAnthropicResponse(body: String): ModelReply {
     val text = StringBuilder()
+    val thinking = StringBuilder()
     val calls = linkedMapOf<Int, AnthropicToolCall>()
+    var inputTokens = 0
+    var outputTokens = 0
     var stopReason: String? = null
     var blockedReason: String? = null
     for (event in parseSse(body)) {
@@ -687,6 +1100,11 @@ private fun parseAnthropicResponse(body: String): ModelReply {
         providerError(root)?.let { return it }
         when (type) {
             "error" -> return ModelReply.Failure("provider-error", providerMessage(data))
+            "message_start" -> {
+                val msgUsage = (root["message"] as? JsonObject)?.get("usage") as? JsonObject
+                msgUsage?.int("input_tokens")?.let { inputTokens = it }
+            }
+
             "content_block_start" -> {
                 val blockIndex = root.int("index") ?: 0
                 val block = root["content_block"] as? JsonObject ?: continue
@@ -703,6 +1121,7 @@ private fun parseAnthropicResponse(body: String): ModelReply {
                 val delta = root["delta"] as? JsonObject ?: continue
                 when (delta.string("type")) {
                     "text_delta" -> delta.string("text")?.let { text.append(it) }
+                    "thinking_delta" -> delta.string("thinking")?.let { thinking.append(it) }
                     "input_json_delta" -> {
                         val call = calls.getOrPut(blockIndex) { AnthropicToolCall() }
                         delta.string("partial_json")?.let { call.arguments.append(it) }
@@ -712,9 +1131,10 @@ private fun parseAnthropicResponse(body: String): ModelReply {
 
             "message_delta" -> {
                 stopReason = (root["delta"] as? JsonObject)?.string("stop_reason") ?: stopReason
+                (root["usage"] as? JsonObject)?.int("output_tokens")?.let { outputTokens = it }
             }
 
-            "message_start", "message_stop", "content_block_stop", "ping" -> Unit
+            "message_stop", "content_block_stop", "ping" -> Unit
             else -> {
                 if (root.string("type") == "error") return ModelReply.Failure("provider-error", providerMessage(data))
                 root.string("block_reason")?.let { blockedReason = it }
@@ -736,13 +1156,19 @@ private fun parseAnthropicResponse(body: String): ModelReply {
     if (calls.isNotEmpty() && resolved.size != calls.size) {
         return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments")
     }
-    if (resolved.isNotEmpty()) return ModelReply.Calls(resolved, text.toString().ifBlank { null })
+    val usage = if (inputTokens > 0 || outputTokens > 0) TokenUsage(inputTokens, outputTokens) else null
+    val finalThinking = thinking.toString().ifBlank { null }
+    if (resolved.isNotEmpty()) return ModelReply.Calls(resolved, text.toString().ifBlank { null }, finalThinking, usage)
     if (stopReason == "tool_use") {
         return ModelReply.Failure("protocol-error", "provider stopped for tool_use without a tool call")
     }
-    return if (text.isNotBlank()) ModelReply.Text(text.toString()) else {
-        ModelReply.Failure("empty-reply", "model returned no text or tool calls")
+    if (text.isNotBlank()) return ModelReply.Text(text.toString(), finalThinking, usage)
+    val detail = when {
+        stopReason == "max_tokens" -> "model hit max_tokens output limit before emitting visible text or tool calls"
+        finalThinking != null -> "model emitted reasoning only without visible text or tool calls"
+        else -> "model returned no text or tool calls"
     }
+    return ModelReply.Failure("empty-reply", detail)
 }
 
 // ---------------------------------------------------------------------------
@@ -758,7 +1184,27 @@ private fun geminiContents(messages: List<AgentMessage>): JsonArray = buildJsonA
                 add(
                     buildJsonObject {
                         put("role", "user")
-                        put("parts", buildJsonArray { add(buildJsonObject { put("text", message.text) }) })
+                        put(
+                            "parts",
+                            buildJsonArray {
+                                for (img in message.images) {
+                                    add(
+                                        buildJsonObject {
+                                            put(
+                                                "inlineData",
+                                                buildJsonObject {
+                                                    put("mimeType", img.mimeType)
+                                                    put("data", img.base64Data)
+                                                },
+                                            )
+                                        },
+                                    )
+                                }
+                                if (message.text.isNotEmpty() || message.images.isEmpty()) {
+                                    add(buildJsonObject { put("text", message.text) })
+                                }
+                            },
+                        )
                     },
                 )
                 index += 1
@@ -807,6 +1253,19 @@ private fun geminiContents(messages: List<AgentMessage>): JsonArray = buildJsonA
                                 )
                             },
                         )
+                        for (img in tool.images) {
+                            add(
+                                buildJsonObject {
+                                    put(
+                                        "inlineData",
+                                        buildJsonObject {
+                                            put("mimeType", img.mimeType)
+                                            put("data", img.base64Data)
+                                        },
+                                    )
+                                },
+                            )
+                        }
                         index += 1
                     }
                 }
@@ -848,16 +1307,28 @@ private fun geminiSchema(value: Any?): JsonElement = when (value) {
     else -> value.toJsonElement()
 }
 
+private fun parseGeminiUsage(root: JsonObject): TokenUsage? {
+    val meta = root["usageMetadata"] as? JsonObject ?: return null
+    val input = meta.int("promptTokenCount") ?: 0
+    val candidates = meta.int("candidatesTokenCount") ?: 0
+    val thoughts = meta.int("thoughtsTokenCount") ?: 0
+    val output = candidates + thoughts
+    return if (input > 0 || output > 0) TokenUsage(input, output) else null
+}
+
 private fun parseGeminiResponse(body: String): ModelReply {
     val text = StringBuilder()
+    val thinking = StringBuilder()
     val calls = mutableListOf<ToolCall>()
     var finishReason: String? = null
     var blockReason: String? = null
+    var usage: TokenUsage? = null
     val events = parseSse(body)
     if (events.isEmpty()) {
         val root = parseObject(body) ?: return ModelReply.Failure("protocol-error", "invalid JSON from provider")
-        parseGeminiRoot(root, text, calls)?.let { return it }
+        parseGeminiRoot(root, text, thinking, calls)?.let { return it }
         blockReason = root.geminiBlockReason()
+        usage = parseGeminiUsage(root) ?: usage
     } else {
         for (event in events) {
             val data = event.data.trim()
@@ -865,13 +1336,15 @@ private fun parseGeminiResponse(body: String): ModelReply {
             if (event.event == "error") return ModelReply.Failure("provider-error", providerMessage(data))
             val root = parseObject(data) ?: return ModelReply.Failure("protocol-error", "invalid SSE JSON from provider")
             providerError(root)?.let { return it }
-            parseGeminiRoot(root, text, calls)?.let { return it }
+            parseGeminiRoot(root, text, thinking, calls)?.let { return it }
             blockReason = root.geminiBlockReason() ?: blockReason
             finishReason = root.geminiFinishReason() ?: finishReason
+            parseGeminiUsage(root)?.let { usage = it }
         }
     }
-    if (calls.isNotEmpty()) return ModelReply.Calls(calls, text.toString().ifBlank { null })
-    if (text.isNotBlank()) return ModelReply.Text(text.toString())
+    val finalThinking = thinking.toString().ifBlank { null }
+    if (calls.isNotEmpty()) return ModelReply.Calls(calls, text.toString().ifBlank { null }, finalThinking, usage)
+    if (text.isNotBlank()) return ModelReply.Text(text.toString(), finalThinking, usage)
     if (blockReason != null) {
         return ModelReply.Failure("provider-blocked", "provider stopped the response: $blockReason")
     }
@@ -884,6 +1357,7 @@ private fun parseGeminiResponse(body: String): ModelReply {
 private fun parseGeminiRoot(
     root: JsonObject,
     text: StringBuilder,
+    thinking: StringBuilder,
     calls: MutableList<ToolCall>,
 ): ModelReply? {
     val candidates = root["candidates"] as? JsonArray ?: return null
@@ -893,7 +1367,10 @@ private fun parseGeminiRoot(
         val parts = content["parts"] as? JsonArray ?: continue
         for (partElement in parts) {
             val part = partElement as? JsonObject ?: continue
-            if ((part["thought"] as? JsonPrimitive)?.booleanOrNull == true) continue
+            if ((part["thought"] as? JsonPrimitive)?.booleanOrNull == true) {
+                part.string("text")?.let { thinking.append(it) }
+                continue
+            }
             part.string("text")?.let { text.append(it) }
             val functionCall = part["functionCall"] as? JsonObject ?: continue
             val name = functionCall.string("name")

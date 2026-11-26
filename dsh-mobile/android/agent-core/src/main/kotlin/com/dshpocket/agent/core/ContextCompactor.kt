@@ -1,0 +1,383 @@
+package com.dshpocket.agent.core
+
+import kotlin.math.ceil
+
+/**
+ * Known context window catalog (Pi/Hermes pre-flight budget estimation).
+ * Uses explicit user overrides first, then infers conservative limits from model ids.
+ */
+object ModelWindowCatalog {
+    const val DEFAULT_FALLBACK_WINDOW = 32_000
+    const val MIN_WINDOW = 4_096
+    const val MAX_WINDOW = 2_000_000
+
+    fun inferContextWindow(model: String, explicitWindow: Int? = null): Int {
+        if (explicitWindow != null && explicitWindow >= MIN_WINDOW) {
+            return explicitWindow.coerceAtMost(MAX_WINDOW)
+        }
+        val lower = model.trim().lowercase()
+        return when {
+            lower.isEmpty() -> DEFAULT_FALLBACK_WINDOW
+            "gemini" in lower -> 1_000_000
+            "claude" in lower -> 200_000
+            "gpt-5" in lower || "gpt-4.1" in lower -> 400_000
+            "gpt-4o" in lower ||
+                "o1" in lower ||
+                "o3" in lower ||
+                "o4" in lower ||
+                "deepseek" in lower ||
+                "qwen" in lower ||
+                "glm-4" in lower ||
+                "kimi" in lower ||
+                "moonshot" in lower -> 128_000
+            else -> DEFAULT_FALLBACK_WINDOW
+        }
+    }
+}
+
+/**
+ * Fast, deterministic offline token heuristic tuned for mixed Chinese/English mobile prompts.
+ */
+object TokenEstimator {
+    fun estimateTextTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        var cjkChars = 0
+        for (ch in text) {
+            if (ch.code >= 0x2E80) cjkChars += 1
+        }
+        val otherChars = text.length - cjkChars
+        return maxOf(1, ceil(cjkChars * 0.72 + otherChars * 0.28).toInt())
+    }
+
+    fun estimateMessageTokens(message: AgentMessage): Int {
+        val base = 6
+        return when (message) {
+            is AgentMessage.System -> base + estimateTextTokens(message.text)
+            is AgentMessage.User -> base + estimateTextTokens(message.text) + (message.images.size * 765)
+            is AgentMessage.Assistant -> {
+                val textTokens = message.text?.let { estimateTextTokens(it) } ?: 0
+                val callTokens = message.calls.sumOf { call ->
+                    10 + estimateTextTokens(call.name) + estimateTextTokens(canonical(call.arguments))
+                }
+                base + textTokens + callTokens
+            }
+            is AgentMessage.Tool -> base + estimateTextTokens(message.name) + estimateTextTokens(message.content) + (message.images.size * 765)
+        }
+    }
+
+    fun estimateMessagesTokens(messages: List<AgentMessage>): Int =
+        messages.sumOf { estimateMessageTokens(it) }
+}
+
+data class ContextBudget(
+    val contextWindowTokens: Int = 128_000,
+    val reserveOutputTokens: Int = 4_096,
+    val pruneThresholdRatio: Double = 0.65,
+    val compactThresholdRatio: Double = 0.82,
+    val keepRecentToolResults: Int = AgentLoop.RECENT_TOOL_RESULTS,
+    val keepRecentConversationMessages: Int = 6,
+) {
+    val usableTokens: Int
+        get() = (contextWindowTokens - reserveOutputTokens).coerceAtLeast(2_048)
+
+    val softLimitTokens: Int
+        get() = (usableTokens * pruneThresholdRatio).toInt().coerceAtLeast(1_024)
+
+    val hardLimitTokens: Int
+        get() = (usableTokens * compactThresholdRatio).toInt().coerceAtLeast(softLimitTokens + 256)
+}
+
+data class CompactionReport(
+    val applied: Boolean,
+    val stage: String,
+    val tokensBefore: Int,
+    val tokensAfter: Int,
+    val droppedTurns: Int = 0,
+    val prunedToolResults: Int = 0,
+    val summaryText: String? = null,
+)
+
+/**
+ * Multi-stage request & thread context compressor inspired by Pi & Hermes:
+ * 0. Age tool outputs beyond [ContextBudget.keepRecentToolResults] while preserving callId/name pairing.
+ * 1. Proactively prune oversized recent tool outputs (head+tail slice) above soft threshold.
+ * 2. Summarize older middle conversation turns while strictly guarding Assistant(calls)+Tool groups
+ *    and verifying net token reduction before applying.
+ */
+object ContextCompactor {
+    private const val PRUNE_SINGLE_TOOL_THRESHOLD = 2_000
+    private const val PRUNE_HEAD_CHARS = 1_200
+    private const val PRUNE_TAIL_CHARS = 400
+    const val MAX_RECENT_IMAGE_TOOL_RESULTS = 2
+    const val MAX_UNSEEN_STEP_TOOL_RESULTS = 16
+    const val MAX_UNSEEN_STEP_TOOL_IMAGES = 4
+
+    fun compactForRequest(
+        messages: List<AgentMessage>,
+        budget: ContextBudget = ContextBudget(),
+    ): Pair<List<AgentMessage>, CompactionReport> {
+        val tokensBefore = TokenEstimator.estimateMessagesTokens(messages)
+        if (messages.isEmpty()) {
+            return emptyList<AgentMessage>() to CompactionReport(false, "none", 0, 0)
+        }
+
+        val lastAssistantIdx = messages.indexOfLast { it is AgentMessage.Assistant }
+
+        // Stage 0: Always preserve existing tool-result aging contract (recent N verbatim, older placeholder),
+        // while never dropping unseen tool outputs produced after the latest Assistant(calls) turn.
+        val toolIndices = messages.indices.filter { messages[it] is AgentMessage.Tool }
+        val unseenToolIndices = if (lastAssistantIdx >= 0) {
+            toolIndices.filter { it > lastAssistantIdx }.takeLast(MAX_UNSEEN_STEP_TOOL_RESULTS)
+        } else {
+            emptyList()
+        }
+        val protectedToolIndices = (
+            toolIndices.takeLast(budget.keepRecentToolResults.coerceAtLeast(0)) + unseenToolIndices
+        ).toSet()
+        val staleToolIndices = toolIndices.filterNot { it in protectedToolIndices }.toSet()
+        var current = if (staleToolIndices.isEmpty()) {
+            messages.toMutableList()
+        } else {
+            messages.mapIndexed { idx, msg ->
+                if (idx in staleToolIndices && msg is AgentMessage.Tool) {
+                    AgentMessage.Tool(
+                        msg.callId,
+                        msg.name,
+                        "[earlier ${msg.name} result omitted to fit the context window]",
+                    )
+                } else {
+                    msg
+                }
+            }.toMutableList()
+        }
+
+        var prunedTools = staleToolIndices.size
+        var stage = if (staleToolIndices.isNotEmpty()) "tool_age" else "none"
+        var applied = staleToolIndices.isNotEmpty()
+
+        // Stage 0.2: Rolling freshness window — keep recent tool images plus unseen current-step images verbatim.
+        val imageToolIndices = current.indices.filter {
+            val m = current[it]
+            m is AgentMessage.Tool && m.images.isNotEmpty()
+        }
+        val unseenImageIndices = if (lastAssistantIdx >= 0) {
+            imageToolIndices.filter { it > lastAssistantIdx }.takeLast(MAX_UNSEEN_STEP_TOOL_IMAGES)
+        } else {
+            emptyList()
+        }
+        val protectedImageIndices = (
+            imageToolIndices.takeLast(MAX_RECENT_IMAGE_TOOL_RESULTS) + unseenImageIndices
+        ).toSet()
+        val staleImageToolIndices = imageToolIndices.filterNot { it in protectedImageIndices }
+        if (staleImageToolIndices.isNotEmpty()) {
+            for (idx in staleImageToolIndices) {
+                val msg = current[idx] as AgentMessage.Tool
+                val summary = (msg.content + "\n[earlier tool image omitted after inspection; call ${msg.name} again if needed]").trim()
+                current[idx] = msg.copy(content = summary, images = emptyList())
+            }
+            applied = true
+            if (stage == "none") stage = "tool_image_age"
+        }
+
+        // Stage 0.5: Prune older user/tool image attachments before touching recent tool outputs.
+        var currentTokens = TokenEstimator.estimateMessagesTokens(current)
+        if (currentTokens > budget.softLimitTokens) {
+            val lastUserIdx = current.indexOfLast { it is AgentMessage.User }
+            var prunedImages = false
+            for (i in current.indices) {
+                if (i >= lastUserIdx) break
+                val msg = current[i]
+                if (msg is AgentMessage.User && msg.images.isNotEmpty()) {
+                    val summary = (msg.text + "\n[earlier image attachment omitted to fit context window]").trim()
+                    current[i] = AgentMessage.User(text = summary, images = emptyList())
+                    prunedImages = true
+                }
+            }
+            if (prunedImages) {
+                currentTokens = TokenEstimator.estimateMessagesTokens(current)
+            }
+            if (currentTokens > budget.softLimitTokens) {
+                val latestToolImgIdx = current.indexOfLast {
+                    val m = it
+                    m is AgentMessage.Tool && m.images.isNotEmpty()
+                }
+                for (i in current.indices) {
+                    if (i >= latestToolImgIdx) break
+                    val msg = current[i]
+                    if (msg is AgentMessage.Tool && msg.images.isNotEmpty()) {
+                        val summary = (msg.content + "\n[earlier tool image omitted to fit context window; call ${msg.name} again if needed]").trim()
+                        current[i] = msg.copy(content = summary, images = emptyList())
+                        prunedImages = true
+                    }
+                }
+            }
+            if (prunedImages) {
+                applied = true
+                stage = "image_prune"
+                currentTokens = TokenEstimator.estimateMessagesTokens(current)
+            }
+        }
+
+        // Stage 1 (Hermes proactive prune): slim down bloated recent tool outputs if approaching soft limit.
+        if (currentTokens > budget.softLimitTokens) {
+            var stage1Changed = false
+            for (i in current.indices) {
+                val msg = current[i]
+                if (msg is AgentMessage.Tool && msg.content.length > PRUNE_SINGLE_TOOL_THRESHOLD) {
+                    val dropped = msg.content.length - (PRUNE_HEAD_CHARS + PRUNE_TAIL_CHARS)
+                    val slimmed = msg.content.take(PRUNE_HEAD_CHARS) +
+                        "\n…[pruned $dropped chars to fit context window]…\n" +
+                        msg.content.takeLast(PRUNE_TAIL_CHARS)
+                    current[i] = msg.copy(content = slimmed)
+                    prunedTools += 1
+                    stage1Changed = true
+                }
+            }
+            if (stage1Changed) {
+                applied = true
+                stage = "tool_prune"
+                currentTokens = TokenEstimator.estimateMessagesTokens(current)
+            }
+        }
+
+        // Stage 2 (Pi/Hermes turn summary compaction): fold older middle turns if above hard threshold.
+        if (currentTokens > budget.hardLimitTokens) {
+            val leadingSystems = current.takeWhile { it is AgentMessage.System }
+            val minIdx = leadingSystems.size
+            if (current.size - minIdx > budget.keepRecentConversationMessages + 1) {
+                var suffixStart = (current.size - budget.keepRecentConversationMessages).coerceAtLeast(minIdx)
+                // Never orphan Tool messages from their paired Assistant(calls) message.
+                while (suffixStart > minIdx && current[suffixStart] is AgentMessage.Tool) {
+                    suffixStart -= 1
+                }
+                if (suffixStart > minIdx) {
+                    val middle = current.subList(minIdx, suffixStart)
+                    val suffix = current.subList(suffixStart, current.size)
+                    val turns = extractSummaryPairs(middle)
+                    if (turns.isNotEmpty() || middle.size >= 2) {
+                        val summary = summarizeConversationTurns(
+                            turns = turns,
+                            existingSummary = null,
+                            maxSummaryChars = 2_800,
+                        ).ifBlank { "Archived ${middle.size} earlier context entries to fit window." }
+                        val folded = buildList {
+                            addAll(leadingSystems)
+                            add(AgentMessage.User("[Compacted Context Summary — ${middle.size} earlier messages]\n$summary"))
+                            add(AgentMessage.Assistant("Understood; continuing with the compacted context."))
+                            addAll(suffix)
+                        }
+                        val tokensAfterFold = TokenEstimator.estimateMessagesTokens(folded)
+                        // No-progress guard: only apply Stage 2 when estimated tokens strictly drop.
+                        if (tokensAfterFold < currentTokens) {
+                            return folded to CompactionReport(
+                                applied = true,
+                                stage = "turn_summary",
+                                tokensBefore = tokensBefore,
+                                tokensAfter = tokensAfterFold,
+                                droppedTurns = middle.size,
+                                prunedToolResults = prunedTools,
+                                summaryText = summary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        return current.toList() to CompactionReport(
+            applied = applied,
+            stage = stage,
+            tokensBefore = tokensBefore,
+            tokensAfter = currentTokens,
+            droppedTurns = 0,
+            prunedToolResults = prunedTools,
+        )
+    }
+
+    private fun extractSummaryPairs(messages: List<AgentMessage>): List<Pair<String, String>> {
+        val pairs = mutableListOf<Pair<String, String>>()
+        for (msg in messages) {
+            when (msg) {
+                is AgentMessage.User -> pairs += "user" to msg.text
+                is AgentMessage.Assistant -> {
+                    val callNames = msg.calls.joinToString(",") { it.name }
+                    val content = listOfNotNull(
+                        msg.text?.takeIf { it.isNotBlank() },
+                        if (callNames.isNotEmpty()) "[tools: $callNames]" else null,
+                    ).joinToString(" ")
+                    if (content.isNotBlank()) pairs += "assistant" to content
+                }
+                is AgentMessage.Tool -> {
+                    val preview = msg.content.replace(Regex("\\s+"), " ").trim().take(120)
+                    pairs += "tool(${msg.name})" to preview
+                }
+                is AgentMessage.System -> Unit
+            }
+        }
+        return pairs
+    }
+
+    fun summarizeConversationTurns(
+        turns: List<Pair<String, String>>,
+        existingSummary: String? = null,
+        maxSummaryChars: Int = 3_200,
+    ): String {
+        val lines = mutableListOf<String>()
+        existingSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { prev ->
+            lines += prev.lines().take(12).joinToString("\n")
+        }
+        for ((role, rawText) in turns) {
+            val singleLine = sanitizeRunEventDetail(
+                rawText.replace(Regex("\\s+"), " ").trim(),
+                maxLen = 180,
+            )
+            if (singleLine.isEmpty()) continue
+            val tag = when {
+                role.equals("user", ignoreCase = true) -> "用户"
+                role.equals("assistant", ignoreCase = true) -> "助手"
+                else -> role
+            }
+            lines += "- [$tag] $singleLine"
+        }
+        if (lines.isEmpty()) return ""
+        val joined = lines.joinToString("\n")
+        if (joined.length <= maxSummaryChars) return joined
+        // Keep oldest baseline heading + newest trajectory items inside character cap.
+        val kept = mutableListOf<String>()
+        var len = 0
+        for (line in lines.asReversed()) {
+            val nextLen = len + line.length + 1
+            if (nextLen > maxSummaryChars - 40) break
+            kept += line
+            len = nextLen
+        }
+        kept.reverse()
+        return "[早先记录已滚动压缩]\n" + kept.joinToString("\n")
+    }
+
+    fun buildManualCompactionRequest(
+        existingSummary: String?,
+        turns: List<Pair<String, String>>,
+    ): ModelRequest {
+        val systemPrompt =
+            "你是对话上下文压缩器。请将以下历史对话与已有摘要浓缩为不超过 600 字的中文结构化备忘，保留：" +
+                "1) 用户的核心目标与约束；2) 已确认的文件路径、偏好或参数；3) 已完成结论与待继续事项。" +
+                "不要编造内容，直接输出要点列表。"
+        val body = buildString {
+            if (!existingSummary.isNullOrBlank()) {
+                append("已有历史摘要：\n").append(existingSummary.take(1_600)).append("\n\n")
+            }
+            append("待归档的历史对话：\n")
+            for ((role, text) in turns) {
+                val safe = sanitizeRunEventDetail(text.replace(Regex("\\s+"), " ").trim(), maxLen = 400)
+                if (safe.isNotEmpty()) {
+                    append("- ").append(role).append(": ").append(safe).append('\n')
+                }
+            }
+        }
+        return ModelRequest(
+            messages = listOf(AgentMessage.System(systemPrompt), AgentMessage.User(body)),
+            tools = emptyList(),
+        )
+    }
+}

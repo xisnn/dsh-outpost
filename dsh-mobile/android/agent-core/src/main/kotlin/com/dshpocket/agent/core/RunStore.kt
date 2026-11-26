@@ -39,6 +39,7 @@ interface RunStore {
 
     fun toolFinished(runId: String, callId: String, status: String)
     fun setResult(runId: String, text: String?)
+    fun saveCheckpoint(runId: String, checkpoint: RunCheckpoint) {}
     fun recordEvent(runId: String, event: RunEventRecord) {}
     fun acknowledgeReconciliation(runId: String, at: Long = System.currentTimeMillis()): Boolean = false
     fun snapshot(runId: String): RunSnapshot?
@@ -139,6 +140,19 @@ class MemoryRunStore : RunStore {
     override fun setResult(runId: String, text: String?) {
         val current = runs[runId] ?: return
         runs[runId] = current.copy(resultText = text, updatedAt = System.currentTimeMillis())
+    }
+
+    override fun saveCheckpoint(runId: String, checkpoint: RunCheckpoint) {
+        val current = runs[runId] ?: return
+        val clean = checkpoint.copy(
+            summaryLines = checkpoint.summaryLines.takeLast(FileRunStore.MAX_CHECKPOINT_LINES).mapNotNull {
+                sanitizeRunEventDetail(it, 220).takeIf { safe -> safe.isNotEmpty() }
+            },
+        )
+        runs[runId] = current.copy(
+            checkpoint = clean,
+            updatedAt = maxOf(current.updatedAt, clean.savedAt),
+        )
     }
 
     override fun recordEvent(runId: String, event: RunEventRecord) {
@@ -274,6 +288,27 @@ class FileRunStore(root: Path) : RunStore {
     }
 
     @Synchronized
+    override fun saveCheckpoint(runId: String, checkpoint: RunCheckpoint) {
+        val current = snapshot(runId) ?: return
+        if (current.reason == "run-state-unreadable" && current.phase == RunPhase.FAILED && current.requiresReconciliation) {
+            return
+        }
+        val cleanCheckpoint = checkpoint.copy(
+            modelName = checkpoint.modelName?.let { sanitizeRunEventDetail(it, 100) },
+            profileId = checkpoint.profileId?.let { sanitizeRunEventDetail(it, 60) },
+            summaryLines = checkpoint.summaryLines.takeLast(MAX_CHECKPOINT_LINES).mapNotNull { line ->
+                sanitizeRunEventDetail(line, 220).takeIf { it.isNotEmpty() }
+            },
+        )
+        write(
+            current.copy(
+                checkpoint = cleanCheckpoint,
+                updatedAt = maxOf(current.updatedAt, cleanCheckpoint.savedAt),
+            ),
+        )
+    }
+
+    @Synchronized
     override fun recordEvent(runId: String, event: RunEventRecord) {
         val current = snapshot(runId) ?: return
         if (current.reason == "run-state-unreadable" && current.phase == RunPhase.FAILED && current.requiresReconciliation) {
@@ -327,6 +362,7 @@ class FileRunStore(root: Path) : RunStore {
             val createdAt = properties.getProperty("createdAt")?.toLongOrNull() ?: updatedAt
             val reconciledAt = properties.getProperty("reconciledAt")?.toLongOrNull()
             val events = decodeEvents(properties.getProperty("eventsJson"))
+            val checkpoint = decodeCheckpoint(properties.getProperty("checkpointJson"))
             RunSnapshot(
                 id = properties.getProperty("id") ?: runId,
                 phase = phase,
@@ -344,11 +380,59 @@ class FileRunStore(root: Path) : RunStore {
                 createdAt = createdAt,
                 events = events,
                 reconciledAt = reconciledAt,
+                checkpoint = checkpoint,
             )
         } catch (error: Exception) {
             corrupt(runId)
         }
     }
+
+    private fun decodeCheckpoint(raw: String?): RunCheckpoint? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = Json.parseToJsonElement(raw).jsonObject
+            val step = obj["step"]?.jsonPrimitive?.intOrNull ?: return@runCatching null
+            val modelName = obj["modelName"]?.jsonPrimitive?.contentOrNull
+            val profileId = obj["profileId"]?.jsonPrimitive?.contentOrNull
+            val lines = obj["summaryLines"]?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                ?.takeLast(MAX_CHECKPOINT_LINES)
+                .orEmpty()
+            val inputTokens = obj["inputTokens"]?.jsonPrimitive?.intOrNull ?: 0
+            val outputTokens = obj["outputTokens"]?.jsonPrimitive?.intOrNull ?: 0
+            val compactionCount = obj["compactionCount"]?.jsonPrimitive?.intOrNull ?: 0
+            val savedAt = obj["savedAt"]?.jsonPrimitive?.longOrNull ?: 0L
+            RunCheckpoint(
+                step = step,
+                modelName = modelName,
+                profileId = profileId,
+                summaryLines = lines,
+                inputTokens = inputTokens,
+                outputTokens = outputTokens,
+                compactionCount = compactionCount,
+                savedAt = savedAt,
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeCheckpoint(checkpoint: RunCheckpoint): String = buildJsonObject {
+        put("step", JsonPrimitive(checkpoint.step))
+        checkpoint.modelName?.let { put("modelName", JsonPrimitive(sanitizeRunEventDetail(it, 100))) }
+        checkpoint.profileId?.let { put("profileId", JsonPrimitive(sanitizeRunEventDetail(it, 60))) }
+        put(
+            "summaryLines",
+            buildJsonArray {
+                for (line in checkpoint.summaryLines.takeLast(MAX_CHECKPOINT_LINES)) {
+                    val safe = sanitizeRunEventDetail(line, 220)
+                    if (safe.isNotEmpty()) add(JsonPrimitive(safe))
+                }
+            },
+        )
+        put("inputTokens", JsonPrimitive(checkpoint.inputTokens))
+        put("outputTokens", JsonPrimitive(checkpoint.outputTokens))
+        put("compactionCount", JsonPrimitive(checkpoint.compactionCount))
+        put("savedAt", JsonPrimitive(checkpoint.savedAt))
+    }.toString()
 
     private fun decodeEvents(raw: String?): List<RunEventRecord> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -428,6 +512,7 @@ class FileRunStore(root: Path) : RunStore {
             if (snapshot.events.isNotEmpty()) {
                 setProperty("eventsJson", encodeEvents(snapshot.events))
             }
+            snapshot.checkpoint?.let { setProperty("checkpointJson", encodeCheckpoint(it)) }
             snapshot.goal?.let { setProperty("goal", it) }
             snapshot.lastToolCallId?.let { setProperty("lastToolCallId", it) }
             snapshot.lastToolName?.let { setProperty("lastToolName", it) }
@@ -451,6 +536,7 @@ class FileRunStore(root: Path) : RunStore {
         /** The run history screen only ever shows the most recent 30. */
         const val MAX_RUN_FILES = 60
         const val MAX_EVENTS = 20
+        const val MAX_CHECKPOINT_LINES = 16
         val TERMINAL_PHASES = setOf(RunPhase.COMPLETED, RunPhase.FAILED, RunPhase.INTERRUPTED)
     }
 }

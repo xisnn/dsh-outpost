@@ -3,17 +3,10 @@
  *
  * ## 守什么
  *
- * `dsh-mobile/android/agent-core/src/test/` 下有 **62 个 JUnit 测试**：
- * 基线 38 个（AgentLoopTest 14 / CloudModelClientTest 13 / FileRunStoreTest 7 /
- * RunRecoveryTest 4），覆盖 Agent 循环、云端模型客户端、run 存储与运行恢复；
- * P4-0.1 P0-3 新增 15 个（ScreenGuardTest 10 / PhoneOpenPolicyTest 5），覆盖
- * 屏幕生成绑定与 phone_open 预发射拒绝；P4-0.2 增 4 个 ScreenGuard 安全方向
- * 负向测试；补充修复再增 5 个 staleDecision fail-closed 测试（ScreenGuardTest 14 -> 19）。
- * 它们**从未被任何 CI 步骤调用过** —— `android.yml` 里只出现
- * `:app:assembleDebug` 与 `:app:assembleRelease`，两者都不执行 `test`。
+ * 本门禁覆盖 agent-core JVM 测试。ADB 配对模块有独立的 Android 单测任务。
  *
  * 本 spec 守两件事：
- *   1. **测试本身还在、还是 62 个**（防止被删或被静默缩减）
+ *   1. **逐类核对 agent-core 测试文件与数量**（防止被删或被静默缩减）
  *   2. **CI 真的会执行它们**，且执行它们的 job：
  *        · 不带 `workflow_dispatch` 之类的 job 级 `if:`（否则几乎不会跑 ——
  *          现有的 `build-test` job 正是这样，只在手动触发时执行）
@@ -55,7 +48,7 @@ const read = (p) => readFileSync(path.join(repo, p), 'utf8');
 const androidDir = path.join(repo, 'dsh-mobile', 'android');
 const testRoot = path.join(androidDir, 'agent-core', 'src', 'test', 'kotlin', 'com', 'dshpocket', 'agent', 'core');
 
-/** 已知的十五个测试类与它们应有的 @Test 数量（gradlew 实跑核实过 158/0） */
+/** agent-core 各测试类及其预期 @Test 数量。 */
 const EXPECTED = {
   // C2 安全门：ActionSafetyPolicy 12 条（支付硬禁/三层动作策略/ActionExecutor 闭环）；
   // AgentLoopTest +2（在途取消写 INTERRUPTED / hard-deny 不问批）；
@@ -86,6 +79,14 @@ const EXPECTED = {
   'McpClientTest.kt': 14,
   // R3 手机独立助理策略校验（URL/提醒/技能Slug/安全门扩展）（10）。
   'LocalAssistantPolicyTest.kt': 10,
+  // R4 多模型 ThinkingEffort / Stream Thinking + TokenUsage / 均衡安全门 / 每日技能调度（14）。
+  'PhaseR4ModelAndPolicyTest.kt': 14,
+  // R5 Pi/Hermes 工程加固：分层上下文压缩 / 工具错误恢复与熔断 / 断点检查点与安全续跑（18）。
+  'PhaseR5HarnessHardeningTest.kt': 18,
+  // R7 联网搜索与网页精读：SSRF/Redirect/FreeAuto/Bocha/Tavily/Brave/SearXNG/HTML提取/Loop集成（14）。
+  'PhaseR7WebSearchTest.kt': 14,
+  // R8 多模态图片与文件上传 + 工具级视觉通道 / PDF 翻页 / Vision 降级 / 步数合成与空回复自愈 / 并发批次保真 / phone_tap_xy 安全坐标兜底（26）。
+  'PhaseR8AttachmentsTest.kt': 26,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 
@@ -149,7 +150,7 @@ const wf = read('.github/workflows/android.yml');
 const jobs = parseJobs(wf);
 
 console.log('');
-console.log('── 1. 基线：62 个 JVM 测试确实存在且可运行 ──');
+console.log(`── 1. 基线：核对 ${EXPECTED_TOTAL} 个 agent-core JVM 测试 ──`);
 
 check(
   /include\s+':agent-core'/.test(read('dsh-mobile/android/settings.gradle')),
@@ -204,7 +205,7 @@ check(
   runnerJobs.length === 1,
   'android.yml 里恰好有一个 job 通过 gradlew 执行 :agent-core:test',
   runnerJobs.length === 0
-    ? `没有任何 job 执行它 —— 62 个测试永远不会运行。现有 job：${Object.keys(jobs).join(', ')}`
+    ? `没有任何 job 执行它 —— ${EXPECTED_TOTAL} 个测试不会运行。现有 job：${Object.keys(jobs).join(', ')}`
     : `有 ${runnerJobs.length} 个：${runnerJobs.map((j) => j.name).join(', ')}`,
 );
 

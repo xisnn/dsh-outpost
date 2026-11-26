@@ -15,6 +15,17 @@ object ActionSafetyPolicy {
         AUTONOMOUS,
     }
 
+    enum class ApprovalMode {
+        STRICT,
+        BALANCED,
+        ;
+
+        companion object {
+            fun fromWire(value: String?): ApprovalMode =
+                if (value?.trim().equals("balanced", ignoreCase = true)) BALANCED else STRICT
+        }
+    }
+
     data class Verdict(
         val tier: Tier,
         val code: String,
@@ -31,6 +42,7 @@ object ActionSafetyPolicy {
         val targetDescription: String? = null,
         val screenSensitiveReason: String? = null,
         val sensitivePackage: Boolean = false,
+        val approvalMode: ApprovalMode = ApprovalMode.STRICT,
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -71,6 +83,7 @@ object ActionSafetyPolicy {
     )
 
     private val NAV_KEYS = setOf("back", "home", "recents")
+    private val BALANCED_LOCAL_TOOLS = setOf("workspace_write", "phone_clipboard_write", "phone_remind", "memory_save")
 
     fun isPaymentPackage(packageName: String?): Boolean {
         val pkg = packageName?.trim()?.takeIf { it.isNotEmpty() } ?: return false
@@ -96,7 +109,7 @@ object ActionSafetyPolicy {
             if (isPaymentPackage(ctx.targetPackage) || isPaymentPackage(ctx.screenPackage)) {
                 return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app is hard-denied")
             }
-            if (ctx.toolName == "phone_tap" || ctx.toolName == "phone_type") {
+            if (ctx.toolName == "phone_tap" || ctx.toolName == "phone_tap_xy" || ctx.toolName == "phone_type") {
                 val combined = listOfNotNull(ctx.targetText, ctx.targetDescription).joinToString(" ")
                 if (isPaymentText(combined) || isPaymentText(ctx.screenSensitiveReason)) {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment action is hard-denied")
@@ -121,6 +134,14 @@ object ActionSafetyPolicy {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
         }
 
+        if (ctx.approvalMode == ApprovalMode.BALANCED && ctx.toolName in BALANCED_LOCAL_TOOLS) {
+            return Verdict(
+                Tier.AUTONOMOUS,
+                "BALANCED_LOCAL_AUTONOMOUS",
+                "reversible local action allowed in balanced mode",
+            )
+        }
+
         return when (ctx.toolName) {
             "phone_scroll" -> Verdict(Tier.AUTONOMOUS, "BROWSE_AUTONOMOUS", "browsing scroll is autonomous")
             "phone_key" -> {
@@ -139,13 +160,19 @@ object ActionSafetyPolicy {
                     Verdict(Tier.REQUIRE_APPROVAL, "SENSITIVE_OR_INVALID_OPEN", "sensitive or invalid package requires approval")
                 }
             }
-            "phone_tap" -> {
+            "phone_tap", "phone_tap_xy" -> {
                 val combined = listOfNotNull(ctx.targetText, ctx.targetDescription).joinToString(" ").trim()
                 if (isOutwardText(combined)) {
                     Verdict(
                         Tier.REQUIRE_APPROVAL,
                         "OUTWARD_ACTION_APPROVAL",
                         "outward-sending or destructive action requires user approval",
+                    )
+                } else if (ctx.toolName == "phone_tap_xy") {
+                    Verdict(
+                        Tier.REQUIRE_APPROVAL,
+                        "TAP_XY_APPROVAL",
+                        "coordinate tap on visual/canvas screen requires user approval",
                     )
                 } else {
                     Verdict(Tier.REQUIRE_APPROVAL, "TAP_APPROVAL", "tap action requires user approval")
@@ -160,5 +187,70 @@ object ActionSafetyPolicy {
             "memory_save" -> Verdict(Tier.REQUIRE_APPROVAL, "MEMORY_WRITE_APPROVAL", "saving phone memory requires user approval")
             else -> Verdict(Tier.REQUIRE_APPROVAL, "DEFAULT_APPROVAL", "tool ${ctx.toolName} requires approval")
         }
+    }
+}
+
+/**
+ * Pure JVM coordinate validator and screenshot-to-display scaler for `phone_tap_xy`.
+ */
+object PhoneCoordinatePolicy {
+    data class ResolvedPoint(
+        val displayX: Float,
+        val displayY: Float,
+        val refWidth: Int,
+        val refHeight: Int,
+        val displayWidth: Int,
+        val displayHeight: Int,
+    )
+
+    fun resolveDisplayPoint(
+        rawX: Number?,
+        rawY: Number?,
+        explicitWidth: Number? = null,
+        explicitHeight: Number? = null,
+        screenshotWidth: Int = 0,
+        screenshotHeight: Int = 0,
+        displayWidth: Int,
+        displayHeight: Int,
+    ): Result<ResolvedPoint> {
+        if (displayWidth <= 0 || displayHeight <= 0) {
+            return Result.failure(IllegalArgumentException("DISPLAY_SIZE_UNAVAILABLE"))
+        }
+        val x = rawX?.toDouble()
+        val y = rawY?.toDouble()
+        if (x == null || y == null || !x.isFinite() || !y.isFinite()) {
+            return Result.failure(IllegalArgumentException("INVALID_COORDINATES: x and y must be finite numbers"))
+        }
+        val expW = explicitWidth?.toInt() ?: 0
+        val expH = explicitHeight?.toInt() ?: 0
+        val (refW, refH) = when {
+            expW > 0 && expH > 0 -> expW to expH
+            screenshotWidth > 0 && screenshotHeight > 0 &&
+                x >= 0.0 && y >= 0.0 &&
+                x <= screenshotWidth.toDouble() && y <= screenshotHeight.toDouble() ->
+                screenshotWidth to screenshotHeight
+            else -> displayWidth to displayHeight
+        }
+        if (x < 0.0 || y < 0.0 || x > refW.toDouble() || y > refH.toDouble()) {
+            return Result.failure(
+                IllegalArgumentException("OUT_OF_BOUNDS_COORDINATES: ($x, $y) outside ${refW}x${refH}"),
+            )
+        }
+        val mappedX = ((x / refW.toDouble()) * displayWidth.toDouble())
+            .toFloat()
+            .coerceIn(1f, (displayWidth - 1).coerceAtLeast(1).toFloat())
+        val mappedY = ((y / refH.toDouble()) * displayHeight.toDouble())
+            .toFloat()
+            .coerceIn(1f, (displayHeight - 1).coerceAtLeast(1).toFloat())
+        return Result.success(
+            ResolvedPoint(
+                displayX = mappedX,
+                displayY = mappedY,
+                refWidth = refW,
+                refHeight = refH,
+                displayWidth = displayWidth,
+                displayHeight = displayHeight,
+            ),
+        )
     }
 }

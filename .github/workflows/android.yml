@@ -120,12 +120,8 @@ jobs:
   # 这个 job **没有 job 级 if:**，所以每次 workflow 运行（tag push 或
   # 手动触发）都会执行；并且被 `release` 依赖 —— JVM 测试失败会阻止发版。
   #
-  # 覆盖内容：AgentLoopTest 14 / CloudModelClientTest 13 /
-  # FileRunStoreTest 7 / RunRecoveryTest 4 = 38。守护的是 Agent 循环、
-  # 云端模型客户端、run 存储与运行恢复 —— 其中 RunRecovery 与 FileRunStore
-  # 属审计报告的"不得重构"清单，它们的测试此前却从不运行。
-  #
-  # 只跑 `:agent-core:test`，不打任何 APK，不引用任何 secrets。
+  # 覆盖 agent-core 的全部 JVM 测试。android-jvm-tests-ci-spec.mjs 检查测试文件和数量。
+  # 只跑 agent-core 测试，不打 APK，不引用 secrets。
   # ══════════════════════════════════════════════════════════════
   jvm-tests:
     needs: test
@@ -186,7 +182,7 @@ jobs:
         working-directory: dsh-mobile
         run: npm ci
 
-      - name: agent-core JVM unit tests (158 tests)
+      - name: agent-core JVM unit tests
         working-directory: dsh-mobile/android
         run: |
           chmod +x gradlew
@@ -195,8 +191,7 @@ jobs:
       # 把真实条数打出来，并且「一条都没跑」时硬失败。
       #
       # --console=plain 不输出测试条数，而 XML 报告原先只在 failure() 时上传，
-      # 于是 "BUILD SUCCESSFUL" 既可能是 38 条全过、也可能是压根没发现测试 ——
-      # 这两种情况在日志里长得一模一样，无法据此声称「38 项已在 CI 执行」。
+      # 汇总 JUnit 报告，以区分全部通过和未发现测试。
       - name: Report agent-core test counts
         working-directory: dsh-mobile/android
         run: |
