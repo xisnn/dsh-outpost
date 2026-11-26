@@ -76,6 +76,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * P6-0 process-wide owner for the self-hosted agent. The service holds the
@@ -242,6 +243,7 @@ class AgentRuntime private constructor(context: Context) {
         val compactionNotice: String?,
         val retryNotice: String?,
         val immediate: Boolean,
+        val threadChanged: Boolean = false,
     )
 
     fun setStreamListener(listener: ((StreamUpdate) -> Unit)?) {
@@ -291,6 +293,11 @@ class AgentRuntime private constructor(context: Context) {
 
     private fun emitStream(update: StreamUpdate?) {
         if (update != null) streamListener?.invoke(update)
+    }
+
+    private fun emitThreadChanged() {
+        val update = lock.withLock { buildStreamUpdateLocked(immediate = true) }
+        emitStream(update.copy(threadChanged = true))
     }
 
     private fun isRunStopped(): Boolean {
@@ -618,7 +625,10 @@ class AgentRuntime private constructor(context: Context) {
         } finally {
             lock.unlock()
         }
-        if (recordThread) thread.appendToSession(targetSessionId, "user", cleanGoal, attachments)
+        if (recordThread) {
+            thread.appendToSession(targetSessionId, "user", cleanGoal, attachments)
+            emitThreadChanged()
+        }
         var result: com.dshpocket.agent.core.RunResult? = null
         var interruptedByStop = false
         var interruptedPartial: String? = null
@@ -1091,6 +1101,7 @@ class AgentRuntime private constructor(context: Context) {
                             ?: "任务失败：${lastError ?: "未知错误"}$trail"
                     }
                 thread.appendToSession(targetSessionId, "assistant", answer)
+                emitThreadChanged()
             }
             var next: QueuedTask? = null
             lock.lock()

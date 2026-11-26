@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  AppState,
   ScrollView,
   StyleSheet,
   Text,
@@ -35,6 +36,7 @@ import {
   type PhoneCapabilities,
 } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
+import { nextReminderTickMs } from '../core/agentScreenRefresh';
 import {
   requestOrOpenNotificationPermission,
   subscribeLivePhoneCapabilities,
@@ -80,6 +82,8 @@ export function AgentWorkspaceScreen({
   const styles = useMemo(() => makeStyles(tv), [tv]);
 
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
+  const [foreground, setForeground] = useState(() => AppState.currentState === 'active');
+  const remindersVisible = active && foreground && tab === 'reminders';
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -187,9 +191,18 @@ export function AgentWorkspaceScreen({
     if (!active) return;
     if (tab === 'files') void loadFiles(cwd);
     else if (tab === 'skills') void loadSkills();
-    else if (tab === 'reminders') void loadReminders();
     else if (tab === 'tools') void loadHealthState();
-  }, [active, tab, cwd, loadFiles, loadSkills, loadReminders, loadHealthState]);
+  }, [active, tab, cwd, loadFiles, loadSkills, loadHealthState]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
+    setForeground(AppState.currentState === 'active');
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (remindersVisible) void loadReminders();
+  }, [remindersVisible, loadReminders]);
 
   useEffect(() => {
     if (!active || tab !== 'tools') return;
@@ -202,10 +215,23 @@ export function AgentWorkspaceScreen({
   }, [active, tab, loadHealthState]);
 
   useEffect(() => {
-    if (!active || tab !== 'reminders') return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active, tab]);
+    if (!remindersVisible) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = (previousNow?: number) => {
+      if (AppState.currentState !== 'active') return;
+      const now = Date.now();
+      setNowMs(now);
+      if (previousNow !== undefined && reminders.some((item) =>
+        item.status === 'scheduled' && item.triggerAt > previousNow && item.triggerAt <= now,
+      )) {
+        void loadReminders();
+      }
+      const delay = nextReminderTickMs(reminders, now);
+      if (delay !== null) timer = setTimeout(() => tick(now), delay);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [remindersVisible, reminders, loadReminders]);
 
   const openFile = useCallback(async (item: AgentWorkspaceFile) => {
     if (item.isDirectory) {

@@ -48,6 +48,135 @@ function makeSnapshot(overrides = {}) {
   };
 }
 
+const {
+  agentScreenPollIntervals,
+  nextReminderTickMs,
+  reconcileAgentThread,
+  sameBackgroundStatus,
+  startAgentScreenPoll,
+} = loadSource('core/agentScreenRefresh.ts');
+
+test('foreground polling chooses slower idle cadences and never overlaps its reads', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const idle = agentScreenPollIntervals('idle', false, null, false);
+  const active = agentScreenPollIntervals('running', false, null, false);
+  assert.ok(idle.snapshotMs >= 5 * active.snapshotMs);
+  assert.ok(idle.backgroundMs >= 5 * active.backgroundMs);
+  assert.equal(agentScreenPollIntervals('completed', true, null, false).backgroundMs, active.backgroundMs);
+  for (const state of ['binding', 'retrying']) {
+    assert.equal(agentScreenPollIntervals('idle', false, { state }, false).backgroundMs, active.backgroundMs);
+  }
+  assert.equal(agentScreenPollIntervals('idle', false, null, true).backgroundMs, active.backgroundMs);
+
+  let foreground = true;
+  let reads = 0;
+  let finishRead;
+  const stop = startAgentScreenPoll(() => new Promise((resolve) => {
+    reads += 1;
+    finishRead = resolve;
+  }), active.snapshotMs, () => foreground);
+  t.mock.timers.tick(active.snapshotMs);
+  t.mock.timers.tick(active.snapshotMs * 3);
+  assert.equal(reads, 1);
+  finishRead();
+  await new Promise(setImmediate);
+  t.mock.timers.tick(active.snapshotMs);
+  assert.equal(reads, 2);
+  foreground = false;
+  finishRead();
+  await new Promise(setImmediate);
+  t.mock.timers.tick(idle.snapshotMs);
+  assert.equal(reads, 2);
+  stop();
+
+  foreground = true;
+  const stopOnLeave = startAgentScreenPoll(async () => { reads += 1; }, idle.snapshotMs, () => foreground);
+  stopOnLeave();
+  t.mock.timers.tick(idle.snapshotMs);
+  assert.equal(reads, 2);
+
+  const stopOnBackground = startAgentScreenPoll(async () => { reads += 1; }, idle.snapshotMs, () => foreground);
+  foreground = false;
+  t.mock.timers.tick(idle.snapshotMs);
+  assert.equal(reads, 2);
+  stopOnBackground();
+});
+
+test('thread refresh retains identical rows and detects same-length edits and attachment changes', () => {
+  const attachment = { id: 'att-1', uri: 'file:///a', workspacePath: 'uploads/a' };
+  const previous = [
+    { role: 'user', text: 'question', at: 1, attachments: [attachment] },
+    { role: 'assistant', text: 'answer', at: 2 },
+  ];
+  const cloneThreadFixture = (messages) => JSON.parse(JSON.stringify(messages));
+  const next = cloneThreadFixture(previous);
+  next[1].attachments = [];
+  assert.equal(reconcileAgentThread(previous, next), previous);
+
+  next[0].attachments[0].workspacePath = 'uploads/b';
+  const changed = reconcileAgentThread(previous, next);
+  assert.notEqual(changed, previous);
+  assert.equal(changed[0], next[0]);
+  assert.equal(changed[1], previous[1]);
+
+  const appended = reconcileAgentThread(changed, [...cloneThreadFixture(next), { role: 'user', text: 'next', at: 3 }]);
+  assert.equal(appended.length, 3);
+  assert.equal(appended[0], next[0]);
+  assert.equal(appended[1], previous[1]);
+  const edited = reconcileAgentThread(changed, [next[0], { ...next[1], text: 'edited' }]);
+  assert.equal(edited[1].text, 'edited');
+  assert.deepEqual(Array.from(reconcileAgentThread(changed, [])), []);
+
+  assert.equal(sameBackgroundStatus(null, { state: 'idle' }), false);
+  const status = { state: 'running', connected: true, frameAvailable: false, displayId: 2 };
+  assert.equal(sameBackgroundStatus(status, { ...status }), true);
+  assert.equal(sameBackgroundStatus(status, { ...status, frameAvailable: true }), false);
+  assert.equal(sameBackgroundStatus(status, { ...status, discovering: false }), false);
+});
+
+test('reminder clock only wakes at the next displayed countdown change', () => {
+  const now = 100_000;
+  const reminder = (remaining, status = 'scheduled') => ({ triggerAt: now + remaining, status });
+  assert.equal(nextReminderTickMs([], now), null);
+  assert.equal(nextReminderTickMs([reminder(0), reminder(500, 'fired'), reminder(900, 'cancelled')], now), null);
+  assert.equal(nextReminderTickMs([reminder(7_200_000)], now), 1_000);
+  assert.equal(nextReminderTickMs([reminder(7_199_000)], now), 60_000);
+  assert.equal(nextReminderTickMs([reminder(3_600_100)], now), 1_100);
+  assert.equal(nextReminderTickMs([reminder(3_600_100), reminder(2_025)], now), 25);
+  assert.equal(nextReminderTickMs([reminder(250)], now), 250);
+});
+
+test('chat refresh follows native thread commits and live state is scoped outside memoized history', () => {
+  const source = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const screen = source.slice(0, source.indexOf('function LiveReply('));
+  const liveReply = source.slice(source.indexOf('function LiveReply('), source.indexOf('function ButlerApprovalCard('));
+  const approval = source.slice(source.indexOf('function ButlerApprovalCard('), source.indexOf('type HistoryRowProps'));
+  const assistant = source.slice(source.indexOf('const AssistantBubble ='), source.indexOf('function makeStyles('));
+  assert.match(screen, /if \(!visible\) return;[\s\S]*subscribeStream/);
+  assert.match(screen, /if \(event\.threadChanged\) \{\s*void refreshThread\(\)/);
+  assert.match(screen, /if \(visible\) return startAgentScreenPoll\(refreshBackground,/);
+  assert.doesNotMatch(screen, /setInterval|setRevealedLen|setApprovalNow/);
+  assert.match(screen, /onSaveToMemory=\{downgradeBlocked \? undefined : openSaveToMemory\}/);
+  assert.match(screen, /onContentSizeChange=[\s\S]{0,145}nearBottomRef\.current[\s\S]{0,40}scrollToEnd/);
+  for (const component of ['ThreadHistory', 'UserBubble', 'AssistantBubble']) {
+    assert.ok(source.includes(`const ${component} = React.memo(function ${component}(`));
+  }
+  assert.match(assistant, /<Image source=\{RUREA_AVATAR_STATIC\}/);
+  assert.doesNotMatch(assistant, /<RureaLiveAvatar/);
+  assert.match(liveReply, /setRevealedLen[\s\S]*onAdvance\(\)/);
+  assert.match(approval, /setApprovalNow[\s\S]*approvalRemainingMs\(pending, now\)/);
+
+  const runtime = fs.readFileSync(new URL('../android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt', import.meta.url), 'utf8');
+  for (const role of ['user', 'assistant']) {
+    assert.match(runtime, new RegExp(`thread\\.appendToSession\\(targetSessionId, "${role}"[^\\n]*\\)\\s*emitThreadChanged\\(\\)`));
+  }
+  const module = fs.readFileSync(new URL('../android/app/src/main/java/com/dshpocket/agent/AgentModule.kt', import.meta.url), 'utf8');
+  assert.match(module, /if \(update\.threadChanged\) put\("threadChanged", true\)/);
+  const workspace = fs.readFileSync(new URL('../src/screens/AgentWorkspaceScreen.tsx', import.meta.url), 'utf8');
+  assert.match(workspace, /remindersVisible = active && foreground && tab === 'reminders'/);
+  assert.match(workspace, /if \(!remindersVisible\) return;[\s\S]*nextReminderTickMs\(reminders, now\)/);
+});
+
 test('snapshotPollIntervalMs speeds up during active/stopping phases and relaxes when idle', () => {
   assert.equal(snapshotPollIntervalMs('queued'), STREAM_POLL_ACTIVE_MS);
   assert.equal(snapshotPollIntervalMs('preparing'), STREAM_POLL_ACTIVE_MS);

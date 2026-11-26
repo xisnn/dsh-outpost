@@ -1547,6 +1547,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             .put("usage", update.usage ?: JSONObject.NULL)
             .put("compactionNotice", update.compactionNotice ?: JSONObject.NULL)
             .put("retryNotice", update.retryNotice ?: JSONObject.NULL)
+            .apply { if (update.threadChanged) put("threadChanged", true) }
             .toString()
         runCatching {
             react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
