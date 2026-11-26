@@ -50,6 +50,7 @@ import {
   agentClient,
   APPROVAL_BACKGROUND_LOST_TEXT,
   isApprovalAllowBlocked,
+  type AgentApproval,
   type AgentAttachment,
   type AgentMemoryKind,
   type AgentModelProfilesState,
@@ -77,6 +78,7 @@ import {
   truncateSessionTitle,
 } from '../core/agentPersistence';
 import {
+  approvalRemainingMs,
   formatApprovalCountdown,
   isApprovalAllowDisabled,
   isApprovalExpired,
@@ -113,9 +115,15 @@ import {
   isTerminalAgentPhase,
   resolveStreamingBubble,
   safeSlice,
-  snapshotPollIntervalMs,
+  type StreamingBubbleState,
   TYPEWRITER_TICK_MS,
 } from '../core/agentStream';
+import {
+  agentScreenPollIntervals,
+  reconcileAgentThread,
+  sameBackgroundStatus,
+  startAgentScreenPoll,
+} from '../core/agentScreenRefresh';
 import { distanceFromBottom, NEAR_BOTTOM_PX } from '../core/scrollFollow';
 import {
   acknowledgeSharedMessage,
@@ -126,6 +134,8 @@ import {
 const CONSENT_KEY = 'agent_consent_v1';
 const MAX_DRAFT = 4000;
 const MAX_STAGED_ATTACHMENTS = 6;
+const RUREA_AVATAR_STATIC = require('../rurea/assets/rurea-avatar.jpg');
+const isAppForeground = () => AppState.currentState === 'active';
 
 const QUICK_THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
   { value: 'warm', label: '暖白' },
@@ -148,6 +158,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const screenAspectRatio =
     windowDims.width > 0 ? windowDims.height / windowDims.width : undefined;
   const styles = useMemo(() => makeStyles(tv), [tv]);
+  const [foreground, setForeground] = useState(isAppForeground);
+  const visible = active && foreground;
   const [snapshot, setSnapshot] = useState<AgentSnapshot | null>(null);
   const [settings, setSettings] = useState<AgentModelSettings | null>(null);
   const [profilesState, setProfilesState] = useState<AgentModelProfilesState | null>(null);
@@ -190,15 +202,14 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
   const [pipMode, setPipMode] = useState<AgentPipSizeMode>('compact');
   const prevBgConnectedRef = useRef(false);
-  const [revealedLen, setRevealedLen] = useState(0);
-  const [approvalNow, setApprovalNow] = useState(() => Date.now());
+  const threadReadId = useRef(0);
+  const backgroundReadId = useRef(0);
   const [showJumpFab, setShowJumpFab] = useState(false);
   const [hasNewBelow, setHasNewBelow] = useState(false);
   const [composerHeight, setComposerHeight] = useState(112);
   const scroll = useRef<ScrollView>(null);
   const nearBottomRef = useRef(true);
   const phaseRef = useRef<AgentSnapshot['phase']>('idle');
-  const streamScopeRef = useRef('');
   const autoStartRef = useRef(false);
   const errorSource = useRef<'read' | 'action' | null>(null);
   const deciding = useRef(false);
@@ -288,8 +299,12 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, []);
 
   const refreshThread = useCallback(async () => {
+    const readId = ++threadReadId.current;
     try {
-      setThread(await agentClient.thread());
+      const next = await agentClient.thread();
+      if (readId === threadReadId.current) {
+        setThread((previous) => reconcileAgentThread(previous, next));
+      }
     } catch {
       // The live status remains usable even if the thread read fails.
     }
@@ -311,13 +326,19 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     }
   }, []);
 
+  const updateBackground = useCallback((next: BackgroundDisplayStatus) => {
+    setBackground((previous) => sameBackgroundStatus(previous, next) ? previous : next);
+  }, []);
+
   const refreshBackground = useCallback(async () => {
+    const readId = ++backgroundReadId.current;
     try {
-      setBackground(await agentClient.backgroundStatus());
+      const next = await agentClient.backgroundStatus();
+      if (readId === backgroundReadId.current) updateBackground(next);
     } catch {
       // The experiment screen reports the detailed Shizuku/display error.
     }
-  }, []);
+  }, [updateBackground]);
 
   const refreshSkills = useCallback(async () => {
     try {
@@ -349,22 +370,22 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, [snapshot?.phase]);
 
   useEffect(() => {
-    if (!active) return;
+    const sub = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
+    setForeground(isAppForeground());
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      timer = setTimeout(() => {
-        if (stopped) return;
-        void refresh().finally(() => { if (!stopped) schedule(); });
-      }, snapshotPollIntervalMs(phaseRef.current));
-    };
     const unsubscribeStream = agentClient.subscribeStream((event) => {
-      if (stopped) return;
+      if (stopped || !isAppForeground()) return;
       setSnapshot((prev) => applyStreamEvent(prev, event));
-      if (isTerminalAgentPhase(event.phase)) {
-        void refresh();
+      if (event.threadChanged) {
         void refreshThread();
         void refreshSessions();
+      } else if (isTerminalAgentPhase(event.phase)) {
+        void refresh();
       }
     });
     const unsubscribeCapabilities = subscribeLivePhoneCapabilities({
@@ -372,18 +393,28 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         if (!stopped) setPhone(cap);
       },
     });
-    const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (!stopped && nextState === 'active') {
-        void refresh();
-        void refreshSettings();
-        void refreshBackground();
-        void refreshSessions();
-        void checkPendingSkillLaunch();
-        void absorbShareInbox();
-      }
-    });
+    void refresh();
+    void refreshSettings();
+    void refreshThread();
+    void refreshSessions();
+    void refreshStorage();
+    void refreshBackground();
+    void refreshSkills();
+    void checkPendingSkillLaunch();
+    void ensureAutoStart();
+    return () => {
+      stopped = true;
+      unsubscribeCapabilities();
+      unsubscribeStream();
+      autoStartRef.current = false;
+    };
+  }, [visible, checkPendingSkillLaunch, refresh, refreshSettings, refreshThread, refreshSessions, refreshStorage, refreshBackground, refreshSkills, ensureAutoStart]);
+
+  useEffect(() => {
+    if (!active) return;
+    let stopped = false;
     const absorbShareInbox = async () => {
-      if (stopped || shareIntakeBusy.current) return;
+      if (stopped || !isAppForeground() || shareIntakeBusy.current) return;
       shareIntakeBusy.current = true;
       try {
         const pendingShares = await listSharedMessages();
@@ -426,45 +457,30 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     const unsubscribeShare = subscribeSharedMessages(() => {
       void absorbShareInbox();
     });
-    void refresh();
-    void refreshSettings();
-    void refreshThread();
-    void refreshSessions();
-    void refreshStorage();
-    void refreshBackground();
-    void refreshSkills();
-    void checkPendingSkillLaunch();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void absorbShareInbox();
+    });
     void absorbShareInbox();
     const pendingSkill = consumePendingSkillDraft();
     if (pendingSkill) {
       setDraft(pendingSkill);
       setSlashTrayOpen(false);
     }
-    void ensureAutoStart();
-    schedule();
-    const threadTimer = setInterval(() => { if (!stopped) void refreshThread(); }, 1200);
-    const backgroundTimer = setInterval(() => { if (!stopped) void refreshBackground(); }, 1500);
     return () => {
       stopped = true;
-      unsubscribeCapabilities();
-      unsubscribeStream();
       unsubscribeShare();
-      appStateSub.remove();
-      if (timer !== undefined) clearTimeout(timer);
-      clearInterval(threadTimer);
-      clearInterval(backgroundTimer);
-      autoStartRef.current = false;
+      sub.remove();
     };
-  }, [active, checkPendingSkillLaunch, refresh, refreshSettings, refreshThread, refreshSessions, refreshStorage, refreshBackground, refreshSkills, ensureAutoStart]);
+  }, [active]);
 
   useEffect(() => {
-    if (!active) return;
-    const phase = snapshot?.phase ?? 'idle';
-    if (phase === 'completed' || phase === 'failed' || phase === 'interrupted') {
+    if (!visible) return;
+    if (isTerminalAgentPhase(snapshot?.phase ?? 'idle')) {
       void refreshThread();
       void refreshSessions();
+      void refreshBackground();
     }
-  }, [active, snapshot?.phase, refreshThread, refreshSessions]);
+  }, [visible, snapshot?.runId, snapshot?.phase, refreshThread, refreshSessions, refreshBackground]);
 
   const agreeConsent = useCallback(() => {
     setConsent(true);
@@ -598,9 +614,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     })();
   }, [busy, clearError, refreshThread, reportError]);
 
-  const decide = useCallback(async (allow: boolean) => {
-    const pending = snapshot?.pendingApproval;
-    if (!pending || deciding.current) return;
+  const decide = useCallback(async (pending: AgentApproval, allow: boolean) => {
+    if (deciding.current || (allow && isApprovalAllowDisabled(pending, Date.now()))) return;
     deciding.current = true;
     setBusy(true);
     clearError();
@@ -612,7 +627,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       deciding.current = false;
       setBusy(false);
     }
-  }, [clearError, reportError, snapshot]);
+  }, [clearError, reportError]);
 
   const resumeHandoff = useCallback(async () => {
     setBusy(true);
@@ -814,13 +829,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     clearError();
     setDismissedBgState(null);
     try {
-      setBackground(await agentClient.backgroundRetry());
+      const next = await agentClient.backgroundRetry();
+      ++backgroundReadId.current;
+      updateBackground(next);
     } catch (failure) {
       reportError('action', failure);
     } finally {
       setBackgroundBusy(false);
     }
-  }, [clearError, reportError]);
+  }, [clearError, reportError, updateBackground]);
 
   const openShizuku = useCallback(async () => {
     setBackgroundBusy(true);
@@ -860,14 +877,16 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     setBackgroundBusy(true);
     clearError();
     try {
-      setBackground(await agentClient.backgroundStop());
+      const next = await agentClient.backgroundStop();
+      ++backgroundReadId.current;
+      updateBackground(next);
       setBackgroundFrame(null);
     } catch (failure) {
       reportError('action', failure);
     } finally {
       setBackgroundBusy(false);
     }
-  }, [clearError, reportError]);
+  }, [clearError, reportError, updateBackground]);
 
   const phase = snapshot?.phase ?? 'idle';
   const running = isActiveAgentPhase(phase);
@@ -881,17 +900,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   );
   const sessionControlsLocked = running || busy || sessionBusy || downgradeBlocked;
   const pending = snapshot?.pendingApproval ?? null;
-  const allowBlocked = isApprovalAllowBlocked(pending);
-  const approvalExpired = isApprovalExpired(pending, approvalNow);
-  const allowDisabled = isApprovalAllowDisabled(pending, approvalNow);
-  const approvalCountdown = formatApprovalCountdown(pending, approvalNow);
-
+  const { snapshotMs, backgroundMs } = agentScreenPollIntervals(
+    phase, Boolean(snapshot?.queue?.length) || busy, background, backgroundBusy,
+  );
   useEffect(() => {
-    if (!active || !pending?.expiresAt) return;
-    setApprovalNow(Date.now());
-    const timer = setInterval(() => setApprovalNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active, pending?.callId, pending?.digest, pending?.expiresAt]);
+    if (visible) return startAgentScreenPoll(refresh, snapshotMs, isAppForeground);
+  }, [visible, refresh, snapshotMs]);
+  useEffect(() => {
+    if (visible) return startAgentScreenPoll(refreshBackground, backgroundMs, isAppForeground);
+  }, [visible, refreshBackground, backgroundMs]);
 
   const switchQuickProfile = useCallback(
     async (profileId: string) => {
@@ -966,16 +983,16 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   });
 
   useEffect(() => {
-    if (!active || pipFramePollMs === null) {
+    if (!visible || pipFramePollMs === null) {
       return;
     }
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      if (stopped) return;
+      if (stopped || !isAppForeground()) return;
       try {
         const next = await agentClient.backgroundFrame();
-        if (!stopped && next) setBackgroundFrame(next);
+        if (!stopped && isAppForeground() && next) setBackgroundFrame(next);
       } catch {
         // Status polling will surface a disconnected display.
       }
@@ -986,7 +1003,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [active, pipFramePollMs]);
+  }, [visible, pipFramePollMs]);
   const showTimelineA11yNotice = useMemo(
     () => !running && hasAccessibilityToolError(events),
     [events, running],
@@ -1085,40 +1102,10 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     [snapshot, thread, backgroundPermissionMissing],
   );
   const streamScope = `${snapshot?.runId ?? ''}:${snapshot?.step ?? 0}`;
-  const instantReveal =
-    reduceMotion || streamingBubble.mode === 'settling' || streamingBubble.mode === 'stopping';
-
-  useEffect(() => {
-    const targetLen = streamingBubble.targetText.length;
-    if (!streamingBubble.visible || targetLen === 0) {
-      streamScopeRef.current = streamScope;
-      setRevealedLen(0);
-      return;
-    }
-    if (instantReveal) {
-      streamScopeRef.current = streamScope;
-      setRevealedLen(targetLen);
-      return;
-    }
-    if (streamScopeRef.current !== streamScope) {
-      streamScopeRef.current = streamScope;
-      setRevealedLen(advanceRevealedLength(0, targetLen, false));
-      return;
-    }
-    if (revealedLen > targetLen) {
-      setRevealedLen(targetLen);
-      return;
-    }
-    if (revealedLen >= targetLen) return;
-    const timer = setTimeout(() => {
-      setRevealedLen((current) => advanceRevealedLength(current, targetLen, false));
-    }, TYPEWRITER_TICK_MS);
-    return () => clearTimeout(timer);
-  }, [instantReveal, revealedLen, streamScope, streamingBubble.targetText.length, streamingBubble.visible]);
-
-  const visibleStreamText = instantReveal
-    ? streamingBubble.targetText
-    : safeSlice(streamingBubble.targetText, revealedLen);
+  const handleStreamAdvance = useCallback(() => {
+    if (!nearBottomRef.current) setHasNewBelow(true);
+    // ScrollView follows new lines in onContentSizeChange when already near the bottom.
+  }, []);
 
   useEffect(() => {
     if (background?.connected) setDismissedBgState(null);
@@ -1182,16 +1169,16 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, [background, nav, openShizuku, retryBackground]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!visible) return;
     if (nearBottomRef.current) {
       const timer = setTimeout(() => {
-        if (nearBottomRef.current) scroll.current?.scrollToEnd({ animated: true });
+        if (isAppForeground() && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: true });
       }, 60);
       return () => clearTimeout(timer);
     }
     setHasNewBelow(true);
     return undefined;
-  }, [active, thread.length, running, pending, handoff, queue.length, runFailurePlan, actionErrorPlan, visibleStreamText.length]);
+  }, [visible, thread, running, pending?.callId, pending?.digest, handoff?.reason, queue.length, runFailurePlan, actionErrorPlan]);
 
   const jumpToBottom = useCallback(() => {
     nearBottomRef.current = true;
@@ -1282,7 +1269,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             if (dist < 96) setHasNewBelow(false);
           }}
           onContentSizeChange={() => {
-            if (nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
+            if (visible && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
           }}
         >
           {storageNotice ? (
@@ -1381,36 +1368,11 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             />
           ) : null}
 
-          {thread.map((message, index) => (
-            message.role === 'user' ? (
-              <View key={`${message.at}-${index}`} style={styles.userRow}>
-                <AgentMessageAttachments attachments={message.attachments ?? []} />
-                {message.text.trim().length > 0 ? (
-                  <View style={styles.userBubble}>
-                    <Text style={styles.userText} selectable>{message.text}</Text>
-                  </View>
-                ) : null}
-                {!downgradeBlocked ? (
-                  <Pressable
-                    onPress={() => openSaveToMemory(message)}
-                    accessibilityRole="button"
-                    accessibilityLabel="将我的消息存为记忆"
-                    hitSlop={6}
-                    style={styles.bubbleSaveBtn}
-                  >
-                    <Text style={styles.bubbleSaveText}>存为记忆</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : (
-              <AssistantBubble
-                key={`${message.at}-${index}`}
-                text={message.text}
-                styles={styles}
-                onSaveToMemory={downgradeBlocked ? undefined : () => openSaveToMemory(message)}
-              />
-            )
-          ))}
+          <ThreadHistory
+            thread={thread}
+            styles={styles}
+            onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
+          />
 
           {memoryToast ? (
             <View style={styles.systemCard}>
@@ -1563,19 +1525,14 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           ) : null}
 
           {pending ? (
-            <AgentApprovalCard
-              approval={pending}
+            <ButlerApprovalCard
+              key={`${pending.callId}:${pending.digest}:${pending.expiresAt}`}
+              pending={pending}
+              active={visible}
               busy={busy}
               backgroundBusy={backgroundBusy}
-              allowDisabled={allowDisabled}
-              approvalExpired={approvalExpired}
-              allowBlocked={allowBlocked}
-              countdownText={approvalCountdown}
-              expiredWarningText="审批已超时失效，本次操作不会执行。"
-              backgroundBlockedText={`${APPROVAL_BACKGROUND_LOST_TEXT}先重试后台屏，或拒绝这次操作。`}
-              onAllow={() => void decide(true)}
-              onReject={() => void decide(false)}
-              onRetryBackground={allowBlocked ? () => void retryBackground() : undefined}
+              onDecide={decide}
+              onRetryBackground={retryBackground}
             />
           ) : null}
 
@@ -1618,19 +1575,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           />
 
           {streamingBubble.visible && streamingBubble.mode !== 'hidden' ? (
-            <AgentStreamingBubble
-              mode={streamingBubble.mode}
-              statusLabel={
-                latestEventSummary && streamingBubble.mode === 'working'
-                  ? `${streamingBubble.statusLabel} · ${latestEventSummary}`
-                  : streamingBubble.statusLabel
-              }
-              text={visibleStreamText}
-              showCursor={streamingBubble.showCursor}
-              canStop={streamingBubble.canStop}
+            <LiveReply
+              key={streamScope}
+              bubble={streamingBubble}
+              latestEventSummary={latestEventSummary}
+              active={visible}
               stopDisabled={busy || phase === 'stopping'}
               reduceMotion={reduceMotion}
-              onStop={() => void stop()}
+              onStop={stop}
+              onAdvance={handleStreamAdvance}
             />
           ) : null}
 
@@ -2228,15 +2181,169 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   );
 }
 
-function AssistantBubble({
-  text,
+function LiveReply({
+  bubble,
+  latestEventSummary,
+  active,
+  stopDisabled,
+  reduceMotion,
+  onStop,
+  onAdvance,
+}: {
+  bubble: StreamingBubbleState;
+  latestEventSummary: string | null;
+  active: boolean;
+  stopDisabled: boolean;
+  reduceMotion: boolean;
+  onStop: () => void;
+  onAdvance: () => void;
+}) {
+  const targetLen = bubble.targetText.length;
+  const instantReveal = reduceMotion || bubble.mode === 'settling' || bubble.mode === 'stopping';
+  const [revealedLen, setRevealedLen] = useState(() => advanceRevealedLength(0, targetLen, instantReveal));
+  const text = instantReveal ? bubble.targetText : safeSlice(bubble.targetText, revealedLen);
+
+  useEffect(() => {
+    if (instantReveal || revealedLen > targetLen) {
+      setRevealedLen(targetLen);
+      return;
+    }
+    if (!active || revealedLen === targetLen) return;
+    const timer = setTimeout(() => {
+      if (isAppForeground()) {
+        setRevealedLen((current) => advanceRevealedLength(current, targetLen, false));
+      }
+    }, TYPEWRITER_TICK_MS);
+    return () => clearTimeout(timer);
+  }, [active, instantReveal, revealedLen, targetLen]);
+
+  useEffect(() => {
+    if (active && text.length > 0) onAdvance();
+  }, [active, onAdvance, text.length]);
+
+  if (bubble.mode === 'hidden') return null;
+  return (
+    <AgentStreamingBubble
+      mode={bubble.mode}
+      statusLabel={latestEventSummary && bubble.mode === 'working'
+        ? `${bubble.statusLabel} · ${latestEventSummary}`
+        : bubble.statusLabel}
+      text={text}
+      showCursor={bubble.showCursor}
+      canStop={bubble.canStop}
+      stopDisabled={stopDisabled}
+      reduceMotion={reduceMotion || !active}
+      onStop={onStop}
+    />
+  );
+}
+
+function ButlerApprovalCard({
+  pending,
+  active,
+  busy,
+  backgroundBusy,
+  onDecide,
+  onRetryBackground,
+}: {
+  pending: AgentApproval;
+  active: boolean;
+  busy: boolean;
+  backgroundBusy: boolean;
+  onDecide: (approval: AgentApproval, allow: boolean) => Promise<void>;
+  onRetryBackground: () => Promise<void>;
+}) {
+  const [approvalNow, setApprovalNow] = useState(() => Date.now());
+  const allowBlocked = isApprovalAllowBlocked(pending);
+
+  useEffect(() => {
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      if (!isAppForeground()) return;
+      const now = Date.now();
+      setApprovalNow(now);
+      const remaining = approvalRemainingMs(pending, now);
+      if (remaining) timer = setTimeout(tick, ((remaining - 1) % 1000) + 1);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [active, pending.expiresAt]);
+
+  return (
+    <AgentApprovalCard
+      approval={pending}
+      busy={busy}
+      backgroundBusy={backgroundBusy}
+      allowDisabled={isApprovalAllowDisabled(pending, approvalNow)}
+      approvalExpired={isApprovalExpired(pending, approvalNow)}
+      allowBlocked={allowBlocked}
+      countdownText={formatApprovalCountdown(pending, approvalNow)}
+      expiredWarningText="审批已超时失效，本次操作不会执行。"
+      backgroundBlockedText={`${APPROVAL_BACKGROUND_LOST_TEXT}先重试后台屏，或拒绝这次操作。`}
+      onAllow={() => void onDecide(pending, true)}
+      onReject={() => void onDecide(pending, false)}
+      onRetryBackground={allowBlocked ? () => void onRetryBackground() : undefined}
+    />
+  );
+}
+
+type HistoryRowProps = {
+  message: AgentThreadMessage;
+  styles: ReturnType<typeof makeStyles>;
+  onSaveToMemory?: (message: AgentThreadMessage) => void;
+};
+
+const ThreadHistory = React.memo(function ThreadHistory({
+  thread,
   styles,
   onSaveToMemory,
-}: {
-  text: string;
-  styles: ReturnType<typeof makeStyles>;
-  onSaveToMemory?: () => void;
-}) {
+}: Omit<HistoryRowProps, 'message'> & { thread: AgentThreadMessage[] }) {
+  return (
+    <>
+      {thread.map((message, index) => {
+        const Bubble = message.role === 'user' ? UserBubble : AssistantBubble;
+        return (
+          <Bubble
+            key={`${message.at}-${index}`}
+            message={message}
+            styles={styles}
+            onSaveToMemory={onSaveToMemory}
+          />
+        );
+      })}
+    </>
+  );
+});
+
+const UserBubble = React.memo(function UserBubble({ message, styles, onSaveToMemory }: HistoryRowProps) {
+  const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
+  return (
+    <View style={styles.userRow}>
+      {message.attachments?.length ? <AgentMessageAttachments attachments={message.attachments} /> : null}
+      {message.text.trim().length > 0 ? (
+        <View style={styles.userBubble}>
+          <Text style={styles.userText} selectable>{message.text}</Text>
+        </View>
+      ) : null}
+      {onSaveToMemory ? (
+        <Pressable
+          onPress={handleSave}
+          accessibilityRole="button"
+          accessibilityLabel="将我的消息存为记忆"
+          hitSlop={6}
+          style={styles.bubbleSaveBtn}
+        >
+          <Text style={styles.bubbleSaveText}>存为记忆</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+});
+
+const AssistantBubble = React.memo(function AssistantBubble({ message, styles, onSaveToMemory }: HistoryRowProps) {
+  const { text } = message;
+  const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -2258,7 +2365,7 @@ function AssistantBubble({
     <View style={styles.assistantRow}>
       <View style={styles.assistantEditorial}>
         <View style={styles.assistantHeader}>
-          <RureaLiveAvatar variant="compact" size={18} />
+          <Image source={RUREA_AVATAR_STATIC} style={styles.historyAvatar} resizeMode="cover" />
           <Text style={styles.assistantLabel}>Rurea</Text>
         </View>
         <MarkdownView text={text} inset={false} />
@@ -2276,7 +2383,7 @@ function AssistantBubble({
           </Pressable>
           {onSaveToMemory ? (
             <Pressable
-              onPress={onSaveToMemory}
+              onPress={handleSave}
               accessibilityRole="button"
               accessibilityLabel="将管家回复存为记忆"
               hitSlop={6}
@@ -2289,7 +2396,7 @@ function AssistantBubble({
       </View>
     </View>
   );
-}
+});
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
@@ -2387,6 +2494,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     assistantRow: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.lg, alignItems: 'flex-start' },
     assistantEditorial: { width: '100%', paddingHorizontal: tv.layout.assistantInset },
     assistantHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
+    historyAvatar: { width: 18, height: 18, borderRadius: 9, backgroundColor: C.brandWash },
     assistantLabel: {
       color: C.textSecondary,
       fontFamily: SERIF_FONT,

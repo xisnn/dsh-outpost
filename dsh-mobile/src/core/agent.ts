@@ -86,6 +86,7 @@ export interface AgentStreamEvent {
   runId: string | null;
   phase: AgentPhase;
   step: number;
+  threadChanged?: boolean;
   streamText: string | null;
   thinkingText?: string | null;
   thinkingLive?: boolean;
