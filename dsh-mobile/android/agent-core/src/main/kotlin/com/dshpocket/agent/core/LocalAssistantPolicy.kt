@@ -1,6 +1,8 @@
 package com.dshpocket.agent.core
 
 import java.net.URI
+import java.util.Calendar
+import java.util.TimeZone
 
 /**
  * Pure JVM safety and validation helpers for standalone mobile assistant tools
@@ -121,5 +123,30 @@ object SkillSlugPolicy {
             "skill slug must start with [a-z0-9] and contain only [a-z0-9_-]"
         }
         return clean
+    }
+}
+
+object SkillRoutineSchedulePolicy {
+    private const val MIN_FUTURE_BUFFER_MS = 5_000L
+
+    fun computeNextDailyTriggerMs(
+        hour: Int,
+        minute: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long {
+        require(hour in 0..23) { "daily hour must be 0-23" }
+        require(minute in 0..59) { "daily minute must be 0-59" }
+        val cal = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            if (timeInMillis <= nowMs + MIN_FUTURE_BUFFER_MS) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        return cal.timeInMillis
     }
 }
