@@ -14,6 +14,8 @@ import type {
   AgentModelSettings,
   AgentProtocol,
   AgentRunEvent,
+  AgentWebSearchMode,
+  AgentWebSearchProvider,
 } from './agent';
 
 export type ModelProviderPresetId =
@@ -180,9 +182,11 @@ export interface AgentToolVisualMeta {
 
 export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   phone_screen: { title: '读取当前屏幕', icon: '◎', category: 'phone' },
+  phone_screenshot: { title: '截取当前屏幕', icon: '▣', category: 'phone' },
   phone_apps: { title: '查看已安装应用', icon: '⊞', category: 'phone' },
   phone_open: { title: '打开应用', icon: '↗', category: 'phone' },
   phone_tap: { title: '点击屏幕元素', icon: '◉', category: 'phone' },
+  phone_tap_xy: { title: '坐标点击屏幕', icon: '⊕', category: 'phone' },
   phone_type: { title: '输入文本', icon: '✎', category: 'phone' },
   phone_scroll: { title: '滑动屏幕', icon: '↕', category: 'phone' },
   phone_key: { title: '按键操作', icon: '⌨', category: 'phone' },
@@ -198,6 +202,8 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   workspace_write: { title: '写入工作区文件', icon: '✎', category: 'workspace' },
   memory_search: { title: '检索本机记忆', icon: '⌕', category: 'workspace' },
   memory_save: { title: '写入本机记忆', icon: '✦', category: 'workspace' },
+  web_search: { title: '联网搜索', icon: '🌐', category: 'other' },
+  web_fetch: { title: '读取网页正文', icon: '◪', category: 'other' },
 };
 
 export function describeAgentTool(toolName: string | null | undefined): AgentToolVisualMeta {
@@ -228,10 +234,15 @@ const ARG_LABEL_MAP: Record<string, string> = {
   app: '目标应用',
   nodeId: '目标元素',
   element: '目标元素',
+  x: '横坐标 X',
+  y: '纵坐标 Y',
+  width: '参考宽度',
+  height: '参考高度',
   text: '输入内容',
   direction: '滚动方向',
   key: '按键',
   path: '文件路径',
+  pages: '页码范围',
   file: '文件路径',
   content: '写入内容',
   reason: '说明',
@@ -248,6 +259,9 @@ const ARG_LABEL_MAP: Record<string, string> = {
   value: '记忆内容',
   kind: '分类',
   pinned: '置顶',
+  freshness: '时效范围',
+  count: '结果条数',
+  maxChars: '最大字数',
 };
 
 const RISK_META: Record<
@@ -277,10 +291,16 @@ export function summarizeApprovalAction(
   const riskInfo = RISK_META[approval.risk] ?? RISK_META.phone;
 
   let headline = meta.title;
+  const xyTarget =
+    approval.toolName === 'phone_tap_xy' && args.x !== undefined && args.y !== undefined
+      ? `(${args.x}, ${args.y})${args.reason ? ` · ${formatArgValue(args.reason, 20)}` : ''}`
+      : '';
   const target =
+    xyTarget ||
     formatArgValue(args.package ?? args.packageName ?? args.app, 36) ||
     formatArgValue(args.path ?? args.file, 36) ||
     formatArgValue(args.url, 36) ||
+    formatArgValue(args.query, 36) ||
     formatArgValue(args.title ?? args.key, 32) ||
     formatArgValue(args.nodeId ?? args.element, 24) ||
     formatArgValue(args.text, 28) ||
@@ -293,7 +313,12 @@ export function summarizeApprovalAction(
     .filter(([, value]) => value !== undefined && value !== null && String(value).length > 0)
     .slice(0, 2)
     .map(([key, value]) => ({
-      label: key === 'key' && approval.toolName === 'memory_save' ? '记忆键' : ARG_LABEL_MAP[key] ?? key,
+      label:
+        key === 'key' && approval.toolName === 'memory_save'
+          ? '记忆键'
+          : key === 'query' && approval.toolName === 'web_search'
+            ? '搜索词'
+            : ARG_LABEL_MAP[key] ?? key,
       value: formatArgValue(value, 64),
     }));
 
@@ -531,5 +556,87 @@ export const RUREA_STARTER_PROMPTS: readonly RureaStarterPrompt[] = [
     title: '写一份待办摘要',
     subtitle: '整理想法到工作区文件',
     goal: '请在工作区新建或更新 todo-summary.md，帮我整理今天的三件重点事项模板。',
+  },
+];
+
+export interface WebSearchModeOption {
+  value: AgentWebSearchMode;
+  label: string;
+  hint: string;
+}
+
+export const WEB_SEARCH_MODE_OPTIONS: readonly WebSearchModeOption[] = [
+  {
+    value: 'auto',
+    label: '按需自动',
+    hint: '默认交给模型按问题时效性自主决定是否联网搜索，无需任何手动开关',
+  },
+  {
+    value: 'ask',
+    label: '每次询问',
+    hint: '模型准备联网搜索或抓取网页前先弹出审批确认卡',
+  },
+  {
+    value: 'off',
+    label: '关闭',
+    hint: '完全卸载联网工具，仅使用大模型先验知识、工作区与本机能力',
+  },
+];
+
+export interface WebSearchProviderPreset {
+  id: AgentWebSearchProvider;
+  name: string;
+  badge: string;
+  defaultBaseUrl: string;
+  requiresKey: boolean;
+  keyPlaceholder: string;
+  description: string;
+}
+
+export const WEB_SEARCH_PROVIDER_PRESETS: readonly WebSearchProviderPreset[] = [
+  {
+    id: 'free_auto',
+    name: '免 Key 自动',
+    badge: '默认零配置',
+    defaultBaseUrl: '',
+    requiresKey: false,
+    keyPlaceholder: '无需 API Key',
+    description: '优先使用轻量公共搜索源并自动回退；若遇频控可随时切换下方付费 API 引擎',
+  },
+  {
+    id: 'bocha',
+    name: '博查 Bocha',
+    badge: '国内直连',
+    defaultBaseUrl: 'https://api.bochaai.com/v1/web-search',
+    requiresKey: true,
+    keyPlaceholder: 'sk-...',
+    description: '中文网页与实时资讯友好，国内网络直连稳定（需博查 Web Search API Key）',
+  },
+  {
+    id: 'tavily',
+    name: 'Tavily',
+    badge: 'AI 搜索',
+    defaultBaseUrl: 'https://api.tavily.com/search',
+    requiresKey: true,
+    keyPlaceholder: 'tvly-...',
+    description: '面向 Agent 的结构化摘要检索（需 Tavily API Key）',
+  },
+  {
+    id: 'brave',
+    name: 'Brave',
+    badge: '独立索引',
+    defaultBaseUrl: 'https://api.search.brave.com/res/v1/web/search',
+    requiresKey: true,
+    keyPlaceholder: 'BSA...',
+    description: 'Brave Search 官方 JSON 索引（需 X-Subscription-Token）',
+  },
+  {
+    id: 'searxng',
+    name: 'SearXNG',
+    badge: '自建聚合',
+    defaultBaseUrl: '',
+    requiresKey: false,
+    keyPlaceholder: '可选 Bearer Token',
+    description: '连接自己部署在公网 HTTPS 或局域网/Tailscale 上的 SearXNG 实例',
   },
 ];

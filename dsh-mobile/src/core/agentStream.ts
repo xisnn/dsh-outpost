@@ -111,6 +111,12 @@ export function applyStreamEvent(
       phase: event.phase,
       step: event.step,
       streamText: event.streamText,
+      thinkingText: event.thinkingText ?? null,
+      thinkingLive: event.thinkingLive ?? false,
+      thinkingMs: event.thinkingMs ?? null,
+      usage: event.usage ?? null,
+      compactionNotice: event.compactionNotice ?? null,
+      retryNotice: event.retryNotice ?? null,
     };
   }
   if (sameRun && isTerminalAgentPhase(prev.phase) && !isTerminalAgentPhase(event.phase)) {
@@ -126,6 +132,12 @@ export function applyStreamEvent(
     phase: nextPhase,
     step: sameRun ? Math.max(prev.step, event.step) : event.step,
     streamText: event.streamText,
+    ...(event.thinkingText !== undefined ? { thinkingText: event.thinkingText } : {}),
+    ...(event.thinkingLive !== undefined ? { thinkingLive: event.thinkingLive } : {}),
+    ...(event.thinkingMs !== undefined ? { thinkingMs: event.thinkingMs } : {}),
+    ...(event.usage !== undefined ? { usage: event.usage } : {}),
+    ...(event.compactionNotice !== undefined ? { compactionNotice: event.compactionNotice } : {}),
+    ...(event.retryNotice !== undefined ? { retryNotice: event.retryNotice } : {}),
   };
 }
 

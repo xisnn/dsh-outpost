@@ -17,17 +17,23 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AgentApprovalCard } from '../components/AgentApprovalCard';
+import { AgentAttachmentSheet, type PickedAgentAttachmentItem } from '../components/AgentAttachmentSheet';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
+import { AgentFloatingPip } from '../components/AgentFloatingPip';
+import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
+import { AgentModelEffortSheet } from '../components/AgentModelEffortSheet';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { AgentScreenOffNotice } from '../components/AgentScreenOffNotice';
 import { AgentSlashSkillsTray } from '../components/AgentSlashSkillsTray';
 import { AgentStreamingBubble } from '../components/AgentStreamingBubble';
+import { AgentThinkingAccordion } from '../components/AgentThinkingAccordion';
 import { AgentWelcomeCanvas } from '../components/AgentWelcomeCanvas';
 import { copyTextToClipboard } from '../components/clipboard';
 import { ChatComposer } from '../components/ChatComposer';
@@ -44,17 +50,24 @@ import {
   agentClient,
   APPROVAL_BACKGROUND_LOST_TEXT,
   isApprovalAllowBlocked,
+  type AgentAttachment,
   type AgentMemoryKind,
+  type AgentModelProfilesState,
   type AgentModelSettings,
   type AgentSessionsState,
   type AgentSessionSummary,
   type AgentSkill,
   type AgentStorageStatus,
+  type AgentThinkingEffort,
+  type AgentWebSearchMode,
   type BackgroundDisplayStatus,
   type AgentSnapshot,
   type AgentThreadMessage,
   type PhoneCapabilities,
 } from '../core/agent';
+import { formatTokenUsage, THINKING_EFFORT_OPTIONS } from '../core/agentR4';
+import { subscribeLivePhoneCapabilities } from '../core/agentCapabilities';
+import { formatCheckpointSummary, shouldOfferFailoverResume } from '../core/agentR5';
 import {
   buildMemoryDraftFromMessage,
   formatShortTime,
@@ -81,6 +94,14 @@ import {
 } from '../core/agentRecovery';
 import { formatModelBadge } from '../core/agentUi';
 import {
+  framePollIntervalForPip,
+  resolveAgentPipViewModel,
+  type AgentPipSizeMode,
+} from '../core/agentPip';
+import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
+
+const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
+import {
   applySkillToDraft,
   consumePendingSkillDraft,
   parseSlashSkillQuery,
@@ -96,9 +117,15 @@ import {
   TYPEWRITER_TICK_MS,
 } from '../core/agentStream';
 import { distanceFromBottom, NEAR_BOTTOM_PX } from '../core/scrollFollow';
+import {
+  acknowledgeSharedMessage,
+  listSharedMessages,
+  subscribeSharedMessages,
+} from '../core/shareIntake';
 
 const CONSENT_KEY = 'agent_consent_v1';
 const MAX_DRAFT = 4000;
+const MAX_STAGED_ATTACHMENTS = 6;
 
 const QUICK_THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
   { value: 'warm', label: '暖白' },
@@ -117,9 +144,18 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
+  const windowDims = useWindowDimensions();
+  const screenAspectRatio =
+    windowDims.width > 0 ? windowDims.height / windowDims.width : undefined;
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [snapshot, setSnapshot] = useState<AgentSnapshot | null>(null);
   const [settings, setSettings] = useState<AgentModelSettings | null>(null);
+  const [profilesState, setProfilesState] = useState<AgentModelProfilesState | null>(null);
+  const [modelSheetOpen, setModelSheetOpen] = useState(false);
+  const [modelSheetBusy, setModelSheetBusy] = useState(false);
+  const [modelSheetError, setModelSheetError] = useState<string | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const [failoverRunId, setFailoverRunId] = useState<string | null>(null);
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [thread, setThread] = useState<AgentThreadMessage[]>([]);
   const [sessionsState, setSessionsState] = useState<AgentSessionsState | null>(null);
@@ -140,6 +176,9 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [skills, setSkills] = useState<AgentSkill[]>([]);
   const [slashTrayOpen, setSlashTrayOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [stagedAttachments, setStagedAttachments] = useState<AgentAttachment[]>([]);
+  const [stagingBusy, setStagingBusy] = useState(false);
+  const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [consent, setConsent] = useState<boolean | null>(null);
   const [actionError, setActionError] = useState<ButlerActionError | null>(null);
@@ -149,6 +188,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [backgroundFrame, setBackgroundFrame] = useState<string | null>(null);
   const [backgroundBusy, setBackgroundBusy] = useState(false);
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
+  const [pipMode, setPipMode] = useState<AgentPipSizeMode>('compact');
+  const prevBgConnectedRef = useRef(false);
   const [revealedLen, setRevealedLen] = useState(0);
   const [approvalNow, setApprovalNow] = useState(() => Date.now());
   const [showJumpFab, setShowJumpFab] = useState(false);
@@ -161,6 +202,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const autoStartRef = useRef(false);
   const errorSource = useRef<'read' | 'action' | null>(null);
   const deciding = useRef(false);
+  const shareIntakeBusy = useRef(false);
 
   const reportError = useCallback((source: 'read' | 'action', failure: unknown) => {
     const parsed = extractAgentError(failure);
@@ -186,11 +228,56 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
 
   const refreshSettings = useCallback(async () => {
     try {
-      setSettings(await agentClient.getModelSettings());
+      const [cfg, prof] = await Promise.all([
+        agentClient.getModelSettings(),
+        agentClient.listModelProfiles().catch(() => null),
+      ]);
+      setSettings(cfg);
+      if (prof) setProfilesState(prof);
     } catch (failure) {
       reportError('read', failure);
     }
   }, [reportError]);
+
+  const checkPendingSkillLaunch = useCallback(async () => {
+    try {
+      const launch = await agentClient.consumePendingSkillLaunch();
+      if (launch?.prompt) {
+        setDraft(launch.prompt);
+        setSlashTrayOpen(false);
+      }
+    } catch {
+      // Optional deep-link launch payload when notification opens the app.
+    }
+  }, []);
+
+  const selectQuickEffort = useCallback(async (effort: AgentThinkingEffort) => {
+    setModelSheetBusy(true);
+    setModelSheetError(null);
+    try {
+      const next = await agentClient.setThinkingEffort(effort);
+      setProfilesState(next);
+      setSettings((prev) => (prev ? { ...prev, thinkingEffort: effort } : prev));
+    } catch (failure) {
+      setModelSheetError(String((failure as Error)?.message ?? failure));
+    } finally {
+      setModelSheetBusy(false);
+    }
+  }, []);
+
+  const selectQuickWebSearchMode = useCallback(async (mode: AgentWebSearchMode) => {
+    setModelSheetBusy(true);
+    setModelSheetError(null);
+    try {
+      const next = await agentClient.setWebSearchMode(mode);
+      setProfilesState(next);
+      setSettings((prev) => (prev ? { ...prev, webSearchMode: mode } : prev));
+    } catch (failure) {
+      setModelSheetError(String((failure as Error)?.message ?? failure));
+    } finally {
+      setModelSheetBusy(false);
+    }
+  }, []);
 
   const refreshPhone = useCallback(async () => {
     try {
@@ -246,10 +333,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     try {
       const setting = await agentClient.getBackgroundAutoStart();
       setAutoStartEnabled(setting.enabled);
-      if (!setting.enabled) return;
-      setBackground(await agentClient.backgroundArm());
     } catch {
-      // Auto-start is best effort; the user can retry from the experiment page.
+      // On-demand preference read is best effort; virtual display wakes lazily when needed.
     }
   }, []);
 
@@ -282,23 +367,74 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         void refreshSessions();
       }
     });
+    const unsubscribeCapabilities = subscribeLivePhoneCapabilities({
+      onUpdate: (cap) => {
+        if (!stopped) setPhone(cap);
+      },
+    });
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (!stopped && nextState === 'active') {
         void refresh();
         void refreshSettings();
-        void refreshPhone();
         void refreshBackground();
         void refreshSessions();
+        void checkPendingSkillLaunch();
+        void absorbShareInbox();
       }
+    });
+    const absorbShareInbox = async () => {
+      if (stopped || shareIntakeBusy.current) return;
+      shareIntakeBusy.current = true;
+      try {
+        const pendingShares = await listSharedMessages();
+        for (const msg of pendingShares) {
+          if (stopped) break;
+          if (msg.text && msg.text.trim()) {
+            setDraft((prev) => (prev ? `${prev}\n${msg.text.trim()}` : msg.text.trim()).slice(0, MAX_DRAFT));
+          }
+          const shareFiles = [...msg.files, ...(msg.textFile ? [msg.textFile] : [])].slice(
+            0,
+            MAX_STAGED_ATTACHMENTS,
+          );
+          if (shareFiles.length > 0) {
+            setStagingBusy(true);
+            try {
+              const staged = await agentClient.stageAttachments(
+                shareFiles.map((f) => ({
+                  uri: f.uri,
+                  name: f.name,
+                  size: f.size,
+                  mime: f.mime,
+                  kind: f.kind,
+                })),
+              );
+              if (!stopped && staged.length > 0) {
+                setStagedAttachments((prev) => [...prev, ...staged].slice(0, MAX_STAGED_ATTACHMENTS));
+              }
+            } finally {
+              if (!stopped) setStagingBusy(false);
+            }
+          }
+          await acknowledgeSharedMessage(msg.id).catch(() => undefined);
+        }
+      } catch {
+        // Optional Android system Share intake.
+      } finally {
+        shareIntakeBusy.current = false;
+      }
+    };
+    const unsubscribeShare = subscribeSharedMessages(() => {
+      void absorbShareInbox();
     });
     void refresh();
     void refreshSettings();
-    void refreshPhone();
     void refreshThread();
     void refreshSessions();
     void refreshStorage();
     void refreshBackground();
     void refreshSkills();
+    void checkPendingSkillLaunch();
+    void absorbShareInbox();
     const pendingSkill = consumePendingSkillDraft();
     if (pendingSkill) {
       setDraft(pendingSkill);
@@ -310,14 +446,16 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     const backgroundTimer = setInterval(() => { if (!stopped) void refreshBackground(); }, 1500);
     return () => {
       stopped = true;
+      unsubscribeCapabilities();
       unsubscribeStream();
+      unsubscribeShare();
       appStateSub.remove();
       if (timer !== undefined) clearTimeout(timer);
       clearInterval(threadTimer);
       clearInterval(backgroundTimer);
       autoStartRef.current = false;
     };
-  }, [active, refresh, refreshSettings, refreshPhone, refreshThread, refreshSessions, refreshStorage, refreshBackground, refreshSkills, ensureAutoStart]);
+  }, [active, checkPendingSkillLaunch, refresh, refreshSettings, refreshThread, refreshSessions, refreshStorage, refreshBackground, refreshSkills, ensureAutoStart]);
 
   useEffect(() => {
     if (!active) return;
@@ -348,46 +486,101 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     setSlashTrayOpen(false);
   }, []);
 
-  const submitGoal = useCallback((rawGoal: string, clearMatchingDraft: boolean) => {
-    const text = rawGoal.trim();
-    if (!text || busy) return;
-    if (storageStatus?.downgradeBlocked) {
-      reportError('action', new Error('STORAGE_DOWNGRADE_BLOCKED'));
-      return;
-    }
-    if (!consent) {
-      reportError('action', new Error('请先阅读并同意数据发送说明'));
-      return;
-    }
-    if (!settings?.hasKey || !settings.model) {
-      nav.push('AgentSettings');
-      return;
-    }
-    nearBottomRef.current = true;
-    setHasNewBelow(false);
-    setShowJumpFab(false);
-    setBusy(true);
-    clearError();
-    void (async () => {
+  const stagePickedItems = useCallback(
+    async (items: PickedAgentAttachmentItem[]) => {
+      if (items.length === 0) return;
+      const room = MAX_STAGED_ATTACHMENTS - stagedAttachments.length;
+      if (room <= 0) {
+        reportError('action', new Error(`单条消息最多添加 ${MAX_STAGED_ATTACHMENTS} 个附件`));
+        return;
+      }
+      const batch = items.slice(0, room);
+      if (items.length > room) {
+        reportError('action', new Error(`已截取前 ${room} 个附件（单次上限 ${MAX_STAGED_ATTACHMENTS} 个）`));
+      } else {
+        clearError();
+      }
+      setStagingBusy(true);
       try {
-        setSnapshot(await agentClient.startCloud(text));
-        if (clearMatchingDraft) {
-          setDraft((current) => (current === text ? '' : current));
-        }
-        await refreshThread();
-        await refreshSessions();
+        const staged = await agentClient.stageAttachments(batch);
+        setStagedAttachments((prev) => [...prev, ...staged].slice(0, MAX_STAGED_ATTACHMENTS));
       } catch (failure) {
         reportError('action', failure);
       } finally {
-        setBusy(false);
+        setStagingBusy(false);
       }
-    })();
-  }, [busy, clearError, consent, nav, refreshSessions, refreshThread, reportError, settings?.hasKey, settings?.model, storageStatus?.downgradeBlocked]);
+    },
+    [clearError, reportError, stagedAttachments.length],
+  );
+
+  const handleRemoveAttachment = useCallback((id: string) => {
+    setStagedAttachments((prev) => prev.filter((item) => item.id !== id));
+    void agentClient.removeStagedAttachment(id).catch(() => undefined);
+  }, []);
+
+  const submitGoal = useCallback(
+    (rawGoal: string, clearMatchingDraft: boolean, attachmentsToSend: readonly AgentAttachment[] = []) => {
+      const text = rawGoal.trim();
+      if ((!text && attachmentsToSend.length === 0) || busy || stagingBusy) return;
+      if (storageStatus?.downgradeBlocked) {
+        reportError('action', new Error('STORAGE_DOWNGRADE_BLOCKED'));
+        return;
+      }
+      if (!consent) {
+        reportError('action', new Error('请先阅读并同意数据发送说明'));
+        return;
+      }
+      if (!settings?.hasKey || !settings.model) {
+        nav.push('AgentSettings');
+        return;
+      }
+      nearBottomRef.current = true;
+      setHasNewBelow(false);
+      setShowJumpFab(false);
+      setBusy(true);
+      clearError();
+      void (async () => {
+        try {
+          const nextSnapshot =
+            attachmentsToSend.length > 0
+              ? await agentClient.startCloudWithAttachments(text, attachmentsToSend)
+              : await agentClient.startCloud(text);
+          setSnapshot(nextSnapshot);
+          if (clearMatchingDraft) {
+            setDraft((current) => (current.trim() === text ? '' : current));
+            if (attachmentsToSend.length > 0) {
+              const sentIds = new Set(attachmentsToSend.map((a) => a.id));
+              setStagedAttachments((prev) => prev.filter((a) => !sentIds.has(a.id)));
+            }
+          }
+          await refreshThread();
+          await refreshSessions();
+        } catch (failure) {
+          reportError('action', failure);
+        } finally {
+          setBusy(false);
+        }
+      })();
+    },
+    [
+      busy,
+      clearError,
+      consent,
+      nav,
+      refreshSessions,
+      refreshThread,
+      reportError,
+      settings?.hasKey,
+      settings?.model,
+      stagingBusy,
+      storageStatus?.downgradeBlocked,
+    ],
+  );
 
   const send = useCallback(() => {
     setSlashTrayOpen(false);
-    submitGoal(draft, true);
-  }, [draft, submitGoal]);
+    submitGoal(draft, true, stagedAttachments);
+  }, [draft, stagedAttachments, submitGoal]);
 
   const stop = useCallback(() => {
     if (busy || phaseRef.current === 'stopping') return;
@@ -446,6 +639,22 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     }
   }, [clearError, reportError]);
 
+  const resumeFromCheckpoint = useCallback(
+    async (runId: string) => {
+      setBusy(true);
+      clearError();
+      try {
+        setSnapshot(await agentClient.resumeRun(runId));
+        await Promise.all([refreshThread(), refreshSessions()]);
+      } catch (failure) {
+        reportError('action', failure);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [clearError, refreshSessions, refreshThread, reportError],
+  );
+
   const clearThread = useCallback(() => {
     setMenuOpen(false);
     Alert.alert('清空当前对话？', '当前会话消息与后续模型上下文会清空，任务历史与其它会话会保留。', [
@@ -477,13 +686,13 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       setSessionsState(await agentClient.createSession());
       setSessionsOpen(false);
       setRenamingSessionId(null);
-      await refreshThread();
+      await Promise.all([refreshThread(), refreshPhone()]);
     } catch (failure) {
       reportError('action', failure);
     } finally {
       setSessionBusy(false);
     }
-  }, [clearError, refreshThread, reportError, sessionBusy]);
+  }, [clearError, refreshPhone, refreshThread, reportError, sessionBusy]);
 
   const selectSession = useCallback(async (sessionId: string) => {
     if (sessionBusy) return;
@@ -493,13 +702,13 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       setSessionsState(await agentClient.switchSession(sessionId));
       setSessionsOpen(false);
       setRenamingSessionId(null);
-      await refreshThread();
+      await Promise.all([refreshThread(), refreshSettings(), refresh()]);
     } catch (failure) {
       reportError('action', failure);
     } finally {
       setSessionBusy(false);
     }
-  }, [clearError, refreshThread, reportError, sessionBusy]);
+  }, [clearError, refresh, refreshSettings, refreshThread, reportError, sessionBusy]);
 
   const commitRenameSession = useCallback(async () => {
     if (!renamingSessionId || sessionBusy) return;
@@ -548,7 +757,17 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
 
   const openSaveToMemory = useCallback((message: AgentThreadMessage) => {
     setMemoryToast(null);
-    setMemoryDraft({ ...buildMemoryDraftFromMessage(message), pinned: false });
+    const normalizedText =
+      message.text.trim() ||
+      (message.attachments?.length
+        ? `附件：${message.attachments
+            .map((a) => `${a.name}${a.workspacePath ? ` (${a.workspacePath})` : ''}`)
+            .join('、')}`
+        : '');
+    setMemoryDraft({
+      ...buildMemoryDraftFromMessage({ ...message, text: normalizedText }),
+      pinned: false,
+    });
   }, []);
 
   const submitMemoryDraft = useCallback(async () => {
@@ -580,28 +799,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, [clearError, memoryDraft, memorySaving, reportError]);
 
   useEffect(() => {
-    if (!active || !background?.connected) {
-      setBackgroundFrame(null);
-      return;
+    const nowConnected = Boolean(background?.connected && (background?.displayId ?? -1) > 0);
+    if (nowConnected && !prevBgConnectedRef.current) {
+      setPipMode('compact');
     }
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async () => {
-      if (stopped) return;
-      try {
-        const next = await agentClient.backgroundFrame();
-        if (!stopped && next) setBackgroundFrame(next);
-      } catch {
-        // Status polling will surface a disconnected display.
-      }
-      if (!stopped) timer = setTimeout(tick, 1000);
-    };
-    void tick();
-    return () => {
-      stopped = true;
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [active, background?.connected]);
+    prevBgConnectedRef.current = nowConnected;
+    if (!active || !nowConnected) {
+      setBackgroundFrame(null);
+    }
+  }, [active, background?.connected, background?.displayId]);
 
   const retryBackground = useCallback(async () => {
     setBackgroundBusy(true);
@@ -687,6 +893,48 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     return () => clearInterval(timer);
   }, [active, pending?.callId, pending?.digest, pending?.expiresAt]);
 
+  const switchQuickProfile = useCallback(
+    async (profileId: string) => {
+      setModelSheetBusy(true);
+      setModelSheetError(null);
+      try {
+        const next = await agentClient.selectModelProfile(profileId);
+        setProfilesState(next);
+        setSettings(await agentClient.getModelSettings());
+        await refreshSessions();
+        if (failoverRunId) {
+          const targetRunId = failoverRunId;
+          setFailoverRunId(null);
+          setModelSheetOpen(false);
+          setSnapshot(await agentClient.resumeRun(targetRunId));
+          await Promise.all([refreshThread(), refreshSessions()]);
+        }
+      } catch (failure) {
+        setModelSheetError(String((failure as Error)?.message ?? failure));
+      } finally {
+        setModelSheetBusy(false);
+      }
+    },
+    [failoverRunId, refreshSessions, refreshThread],
+  );
+
+  const compactActiveSession = useCallback(async () => {
+    if (compacting || running || sessionBusy || downgradeBlocked) return;
+    setCompacting(true);
+    setModelSheetError(null);
+    clearError();
+    try {
+      const res = await agentClient.compactSession();
+      setSessionsState(res.sessions);
+      await Promise.all([refreshThread(), refresh()]);
+    } catch (failure) {
+      setModelSheetError(String((failure as Error)?.message ?? failure));
+      reportError('action', failure);
+    } finally {
+      setCompacting(false);
+    }
+  }, [clearError, compacting, downgradeBlocked, refresh, refreshThread, reportError, running, sessionBusy]);
+
   const handoff = snapshot?.pendingHandoff ?? null;
   const recovery = snapshot?.recovery ?? null;
   const queue = snapshot?.queue ?? [];
@@ -697,6 +945,48 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     () => (events.length > 0 ? formatTimelineEvent(events[events.length - 1]).label : null),
     [events],
   );
+  const pipModel = useMemo(
+    () =>
+      resolveAgentPipViewModel({
+        background,
+        mode: pipMode,
+        running,
+        runBackgroundDisplayId: snapshot?.backgroundDisplayId ?? null,
+        latestEventLabel: latestEventSummary,
+        events,
+        screenAspectRatio,
+      }),
+    [background, events, latestEventSummary, pipMode, running, screenAspectRatio, snapshot?.backgroundDisplayId],
+  );
+  const pipFramePollMs = framePollIntervalForPip({
+    visible: pipModel.visible,
+    connected: pipModel.connected,
+    mode: pipModel.mode,
+    isAgentOperating: pipModel.isAgentOperating,
+  });
+
+  useEffect(() => {
+    if (!active || pipFramePollMs === null) {
+      return;
+    }
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        const next = await agentClient.backgroundFrame();
+        if (!stopped && next) setBackgroundFrame(next);
+      } catch {
+        // Status polling will surface a disconnected display.
+      }
+      if (!stopped) timer = setTimeout(tick, pipFramePollMs);
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [active, pipFramePollMs]);
   const showTimelineA11yNotice = useMemo(
     () => !running && hasAccessibilityToolError(events),
     [events, running],
@@ -836,48 +1126,60 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
 
   const bgFailureNeedsAttention = Boolean(
     background &&
-      (autoStartEnabled
-        ? !background.shizukuRunning ||
-          !background.permissionGranted ||
-          (!background.connected && isBackgroundFailureState(background.state))
-        : !background.connected &&
-          isBackgroundFailureState(background.state) &&
-          background.state !== dismissedBgState),
+      !background.connected &&
+      isBackgroundFailureState(background.state) &&
+      background.state !== dismissedBgState,
   );
   const backgroundNeedsAttention = Boolean(!snapshot?.backgroundLost && bgFailureNeedsAttention);
   const backgroundIssueTitle = !background
     ? ''
-    : !background.shizukuRunning
-      ? (background.installed ? 'Shizuku 未运行' : '未安装 Shizuku')
-      : !background.permissionGranted
-        ? (background.state === 'permission_revoked' ? 'Shizuku 权限已撤销' : '需要 Shizuku 授权')
-        : '后台屏不可用';
+    : background.state === 'wireless_setup_required'
+      ? '副屏需要首次配对授权'
+      : background.state === 'wireless_connect_required'
+        ? '副屏调试端口未开启'
+        : !background.shizukuRunning && !background.builtinPaired && !background.builtinAvailable
+          ? (background.installed ? 'Shizuku 未运行' : '副屏尚未配置')
+          : !background.permissionGranted && background.shizukuRunning
+            ? (background.state === 'permission_revoked' ? 'Shizuku 权限已撤销' : '需要 Shizuku 授权')
+            : '后台屏不可用';
   const backgroundIssueHint = !background
     ? ''
-    : !background.shizukuRunning
-      ? (background.installed
-          ? '启动 Shizuku 后回来重试，权限仍在时会自动恢复。'
-          : '还没有安装 Shizuku。安装并启动后再回来授权。')
-      : !background.permissionGranted
-        ? (background.state === 'permission_denied'
-            ? '上一次授权被拒绝。重新授权后会自动创建后台屏。'
-            : 'Shizuku 授权已被撤销。重新授权后会自动恢复，任务不会切回主屏。')
-        : (background.error ?? background.state);
+    : background.state === 'wireless_setup_required'
+      ? '请在后台屏设置完成一次免 Shizuku 配对授权，之后 Agent 干活时即可自动唤醒副屏。'
+      : background.state === 'wireless_connect_required'
+        ? '请开启系统无线调试或本机调试端口后重试。'
+        : !background.shizukuRunning && !background.builtinPaired && !background.builtinAvailable
+          ? (background.installed
+              ? '启动 Shizuku 或在后台屏设置开启免 Shizuku 通道。'
+              : '可在后台屏设置启用内置免 Shizuku 通道。')
+          : !background.permissionGranted && background.shizukuRunning
+            ? (background.state === 'permission_denied'
+                ? '上一次授权被拒绝。重新授权后会自动创建后台屏。'
+                : 'Shizuku 授权已被撤销。重新授权后会自动恢复，任务不会切回主屏。')
+            : (background.error ?? background.state);
   const backgroundIssueAction = !background
     ? '重试'
-    : !background.shizukuRunning
-      ? '打开 Shizuku'
-      : !background.permissionGranted
-        ? '重新授权'
-        : '重试';
+    : background.state === 'wireless_setup_required'
+      ? '去设置'
+      : !background.shizukuRunning && !background.builtinPaired && !background.builtinAvailable
+        ? (background.installed ? '打开 Shizuku' : '去设置')
+        : !background.permissionGranted && background.shizukuRunning
+          ? '重新授权'
+          : '重试';
 
   const handleBackgroundIssue = useCallback(() => {
-    if (background && !background.shizukuRunning) {
+    if (!background) return;
+    if (
+      background.state === 'wireless_setup_required' ||
+      (!background.shizukuRunning && !background.installed && !background.builtinPaired && !background.builtinAvailable)
+    ) {
+      nav.push('BackgroundDisplay');
+    } else if (!background.shizukuRunning && background.installed && !background.builtinPaired && !background.builtinAvailable) {
       void openShizuku();
     } else {
       void retryBackground();
     }
-  }, [background, openShizuku, retryBackground]);
+  }, [background, nav, openShizuku, retryBackground]);
 
   useEffect(() => {
     if (!active) return;
@@ -911,7 +1213,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      {/* 1. CDS 精简顶栏：左侧会话胶囊，右侧新建 + 更多 */}
+      {/* 1. Rurea 精简顶栏：左侧头像会话胶囊，右侧新建 + 更多 */}
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
         <Pressable
           onPress={() => setSessionsOpen(true)}
@@ -919,7 +1221,19 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           accessibilityLabel="切换对话"
           style={styles.sessionPill}
         >
-          <Text style={styles.sessionPillIcon}>☰</Text>
+          <RureaLiveAvatar
+            variant="compact"
+            size={26}
+            active={running}
+            unconfigured={!configured}
+            statusDotColor={
+              running
+                ? tv.colors.gold
+                : configured
+                  ? tv.colors.success
+                  : tv.colors.warning
+            }
+          />
           <Text style={styles.sessionPillTitle} numberOfLines={1}>
             {truncateSessionTitle(activeSession?.title ?? '默认对话', 14)}
           </Text>
@@ -982,12 +1296,30 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             <View style={[styles.systemCard, styles.attentionCard]}>
               <Text style={styles.systemTitle}>上次任务中断</Text>
               <Text style={styles.systemText}>{formatCrashRecoveryReason(recovery)}</Text>
+              {recovery.checkpoint && formatCheckpointSummary(recovery.checkpoint) ? (
+                <Text style={styles.systemHint}>
+                  {formatCheckpointSummary(recovery.checkpoint)}
+                </Text>
+              ) : null}
               <Text style={styles.systemHint}>
                 旧审批已失效，不会自动复活或重放。{recovery.requiresReconciliation
                   ? ' 崩溃时可能正在执行有副作用的工具，结果未知。'
                   : ' 这次没有未知副作用记录。'}
               </Text>
               <View style={styles.actions}>
+                {recovery.resumable && !recovery.requiresReconciliation ? (
+                  <Pressable
+                    onPress={() => void resumeFromCheckpoint(recovery.runId)}
+                    disabled={busy || running}
+                    accessibilityRole="button"
+                    accessibilityLabel="从断点续跑上次任务"
+                    style={[styles.brandBtn, busy || running ? styles.muted : null]}
+                  >
+                    <Text style={styles.brandBtnText}>
+                      从第 {recovery.step ?? recovery.checkpoint?.step ?? 1} 步断点续跑
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {recovery.goal ? (
                   <Pressable
                     onPress={() => {
@@ -1052,9 +1384,12 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           {thread.map((message, index) => (
             message.role === 'user' ? (
               <View key={`${message.at}-${index}`} style={styles.userRow}>
-                <View style={styles.userBubble}>
-                  <Text style={styles.userText} selectable>{message.text}</Text>
-                </View>
+                <AgentMessageAttachments attachments={message.attachments ?? []} />
+                {message.text.trim().length > 0 ? (
+                  <View style={styles.userBubble}>
+                    <Text style={styles.userText} selectable>{message.text}</Text>
+                  </View>
+                ) : null}
                 {!downgradeBlocked ? (
                   <Pressable
                     onPress={() => openSaveToMemory(message)}
@@ -1260,6 +1595,28 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             </View>
           ) : null}
 
+          {snapshot?.compactionNotice ? (
+            <View style={styles.usagePillWrap}>
+              <View style={styles.runtimeNoticePill}>
+                <Text style={styles.runtimeNoticeText}>{snapshot.compactionNotice}</Text>
+              </View>
+            </View>
+          ) : null}
+
+          {snapshot?.retryNotice ? (
+            <View style={styles.usagePillWrap}>
+              <View style={styles.runtimeNoticePill}>
+                <Text style={styles.runtimeNoticeText}>{snapshot.retryNotice}</Text>
+              </View>
+            </View>
+          ) : null}
+
+          <AgentThinkingAccordion
+            thinkingText={snapshot?.thinkingText}
+            live={Boolean(snapshot?.thinkingLive)}
+            durationMs={snapshot?.thinkingMs}
+          />
+
           {streamingBubble.visible && streamingBubble.mode !== 'hidden' ? (
             <AgentStreamingBubble
               mode={streamingBubble.mode}
@@ -1283,12 +1640,47 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             onOpenAccessibility={showTimelineA11yNotice || events.length > 0 ? () => void openAccessibility() : undefined}
           />
 
+          {!running && formatTokenUsage(snapshot?.usage) ? (
+            <View style={styles.usagePillWrap}>
+              <View style={styles.usagePill}>
+                <Text style={styles.usagePillText}>
+                  本轮消耗 {formatTokenUsage(snapshot?.usage)}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
           {runFailurePlan ? (
-            <AgentRecoveryCard
-              plan={runFailurePlan}
-              busy={busy || backgroundBusy}
-              onAction={(actionId) => void handleRecoveryAction(actionId, snapshot?.goal ?? null, 'run')}
-            />
+            <>
+              <AgentRecoveryCard
+                plan={runFailurePlan}
+                busy={busy || backgroundBusy}
+                onAction={(actionId) => void handleRecoveryAction(actionId, snapshot?.goal ?? null, 'run')}
+              />
+              {snapshot?.runId &&
+              shouldOfferFailoverResume({
+                phase,
+                error: snapshot.error ?? null,
+                resumable: Boolean(
+                  (events.length > 0 || snapshot.step > 0) &&
+                    (!recovery || recovery.runId !== snapshot.runId || !recovery.requiresReconciliation),
+                ),
+                profileCount: profilesState?.profiles.length ?? 0,
+              }) ? (
+                <Pressable
+                  onPress={() => {
+                    setFailoverRunId(snapshot.runId);
+                    setModelSheetOpen(true);
+                  }}
+                  disabled={busy || running}
+                  accessibilityRole="button"
+                  accessibilityLabel="切换备用模型续跑"
+                  style={[styles.failoverBtn, busy || running ? styles.muted : null]}
+                >
+                  <Text style={styles.failoverBtnText}>切换备用模型并从断点续跑</Text>
+                </Pressable>
+              ) : null}
+            </>
           ) : null}
 
           {actionErrorPlan ? (
@@ -1314,6 +1706,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           ) : null}
         </ScrollView>
 
+        <AgentFloatingPip
+          model={pipModel}
+          frame={backgroundFrame}
+          busy={backgroundBusy}
+          onChangeMode={setPipMode}
+          onOpenSettings={() => nav.push('BackgroundDisplay')}
+          onStop={() => void stopBackground()}
+        />
+
         <JumpToBottomFab
           visible={showJumpFab}
           hasNewContent={hasNewBelow}
@@ -1322,7 +1723,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         />
       </View>
 
-      {/* 3. 底部后台屏通知 / 预览 + 输入终端 */}
+      {/* 3. 底部后台屏异常恢复提示 + 输入终端 */}
       <View
         onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
         style={{ paddingBottom: Math.max(insets.bottom, 4) }}
@@ -1368,47 +1769,6 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           </View>
         ) : null}
 
-        {background?.connected ? (
-          <View style={styles.bgPipWrap}>
-            <Pressable
-              onPress={() => nav.push('BackgroundDisplay')}
-              accessibilityRole="button"
-              accessibilityLabel="查看后台屏"
-              style={styles.bgPip}
-            >
-              {backgroundFrame ? (
-                <Image
-                  source={{ uri: `data:image/png;base64,${backgroundFrame}` }}
-                  style={styles.bgPipThumb}
-                  resizeMode="contain"
-                  accessibilityLabel="后台屏预览"
-                />
-              ) : (
-                <View style={[styles.bgPipThumb, styles.bgPipThumbEmpty]}>
-                  <ActivityIndicator size="small" color={tv.colors.brand} />
-                </View>
-              )}
-              <View style={styles.bgPipText}>
-                <Text style={styles.bgPipTitle}>后台虚拟屏 · #{background.displayId}</Text>
-                <Text style={styles.bgPipHint} numberOfLines={1}>
-                  {snapshot?.backgroundDisplayId === background.displayId
-                    ? '当前任务正在使用副屏操作'
-                    : '副屏已就绪；点开实时查看画面'}
-                </Text>
-              </View>
-            </Pressable>
-            <Pressable
-              onPress={() => void stopBackground()}
-              disabled={backgroundBusy}
-              accessibilityRole="button"
-              accessibilityLabel="停止后台屏"
-              style={[styles.bgPipStop, backgroundBusy ? styles.muted : null]}
-            >
-              <Text style={styles.bgPipStopText}>{backgroundBusy ? '…' : '停止'}</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
         <AgentSlashSkillsTray
           visible={showSlashTray}
           query={slashQuery}
@@ -1423,13 +1783,19 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
 
         <ChatComposer
           value={draft}
-          attachments={[]}
+          attachments={stagedAttachments.map((att) => ({
+            id: att.id,
+            kind: att.kind,
+            uri: att.uri,
+            name: att.name,
+            size: att.sizeBytes,
+          }))}
           sending={busy}
-          uploading={false}
+          uploading={stagingBusy}
           running={running}
           maxLength={MAX_DRAFT}
           queueOnly
-          attachmentsEnabled={false}
+          attachmentsEnabled
           brandSend
           enabled={consent === true}
           placeholder={
@@ -1448,9 +1814,12 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
               contentContainerStyle={styles.composerFooterLeft}
             >
               <Pressable
-                onPress={() => nav.push('AgentSettings')}
+                onPress={() => {
+                  setModelSheetError(null);
+                  setModelSheetOpen(true);
+                }}
                 accessibilityRole="button"
-                accessibilityLabel={`当前模型 ${modelBadge.text}，点击进入设置`}
+                accessibilityLabel={`当前模型 ${modelBadge.text}，点击切换方案或推理强度`}
                 style={styles.composerModelPill}
               >
                 <View
@@ -1460,7 +1829,11 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
                   ]}
                 />
                 <Text style={styles.composerModelText} numberOfLines={1}>
-                  {modelBadge.text}
+                  {profilesState?.profiles.find((p) => p.id === profilesState.activeProfileId)?.name ||
+                    modelBadge.text}
+                  {profilesState?.thinkingEffort && profilesState.thinkingEffort !== 'auto'
+                    ? ` · ${THINKING_EFFORT_OPTIONS.find((o) => o.value === profilesState.thinkingEffort)?.label ?? profilesState.thinkingEffort}`
+                    : ''}
                 </Text>
               </Pressable>
               <Pressable
@@ -1469,7 +1842,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
                 accessibilityLabel={showSlashTray ? '收起快捷技能' : '打开快捷技能'}
                 style={[
                   styles.composerCapPill,
-                  showSlashTray ? { backgroundColor: tv.colors.brandWash } : null,
+                  showSlashTray ? styles.composerCapPillActive : null,
                 ]}
               >
                 <Text
@@ -1504,7 +1877,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
                   styles.composerCapPill,
                   { flexDirection: 'row', alignItems: 'center', gap: 5 },
                   (snapshot?.remoteMcp?.activeToolCount ?? 0) > 0
-                    ? { backgroundColor: tv.colors.brandWash }
+                    ? styles.composerCapPillActive
                     : null,
                 ]}
               >
@@ -1537,8 +1910,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             </ScrollView>
           }
           onChangeText={handleDraftChange}
-          onAddAttachment={() => undefined}
-          onRemoveAttachment={() => undefined}
+          onAddAttachment={() => setAttachSheetOpen(true)}
+          onRemoveAttachment={handleRemoveAttachment}
           onSend={() => send()}
           onStop={() => void stop()}
         />
@@ -1622,6 +1995,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
                           </Text>
                           <Text style={styles.sessionMeta} numberOfLines={1}>
                             {session.messageCount} 条 · {formatShortTime(session.updatedAt) || '新建'}
+                            {session.compactedCount ? ` · 已压缩 ${session.compactedCount} 条` : ''}
                             {session.preview ? ` · ${session.preview}` : ''}
                           </Text>
                         </Pressable>
@@ -1673,7 +2047,13 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           />
           <View style={styles.sheetCard}>
             <View style={styles.sheetHandle} />
-            <Text style={[styles.sheetTitle, styles.menuHeading]}>Rurea 工作台</Text>
+            <View style={styles.menuBrandHeader}>
+              <RureaLiveAvatar variant="compact" size={28} active={running} />
+              <View style={styles.menuBrandTextWrap}>
+                <Text style={styles.sheetTitle}>Rurea 工作台</Text>
+                <Text style={styles.sheetSub}>萤火剑意 · 随身执行与本机管家</Text>
+              </View>
+            </View>
 
             <Pressable
               onPress={() => {
@@ -1814,6 +2194,36 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           </View>
         </View>
       </Modal>
+
+      <AgentModelEffortSheet
+        visible={modelSheetOpen}
+        profilesState={profilesState}
+        busy={modelSheetBusy}
+        compacting={compacting}
+        error={modelSheetError}
+        estimatedTokens={activeSession?.estimatedTokens ?? snapshot?.estimatedContextTokens ?? null}
+        resumeHint={failoverRunId ? '切换备用模型并从最近断点续跑' : null}
+        onSelectProfile={(id) => void switchQuickProfile(id)}
+        onSelectEffort={(effort) => void selectQuickEffort(effort)}
+        onSelectWebSearchMode={(mode) => void selectQuickWebSearchMode(mode)}
+        onCompactSession={() => void compactActiveSession()}
+        onOpenSettings={() => {
+          setFailoverRunId(null);
+          setModelSheetOpen(false);
+          nav.push('AgentSettings');
+        }}
+        onClose={() => {
+          setFailoverRunId(null);
+          setModelSheetOpen(false);
+        }}
+      />
+
+      <AgentAttachmentSheet
+        visible={attachSheetOpen}
+        onClose={() => setAttachSheetOpen(false)}
+        onPicked={(items) => void stagePickedItems(items)}
+        onError={(msg) => reportError('action', new Error(msg))}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -1848,7 +2258,7 @@ function AssistantBubble({
     <View style={styles.assistantRow}>
       <View style={styles.assistantEditorial}>
         <View style={styles.assistantHeader}>
-          <View style={styles.assistantBrandDot} />
+          <RureaLiveAvatar variant="compact" size={18} />
           <Text style={styles.assistantLabel}>Rurea</Text>
         </View>
         <MarkdownView text={text} inset={false} />
@@ -1900,13 +2310,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flexShrink: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 7,
       minHeight: 36,
-      paddingHorizontal: 11,
+      paddingLeft: 5,
+      paddingRight: 11,
       borderRadius: tv.radius.pill,
-      backgroundColor: C.bgCard,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
-    sessionPillIcon: { color: C.textTertiary, fontSize: 12 },
     sessionPillTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', maxWidth: 190 },
     sessionPillMeta: { color: C.textTertiary, fontSize: 11 },
     topBarRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -1914,7 +2326,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       width: 36,
       height: 36,
       borderRadius: 18,
-      backgroundColor: C.fillControl,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1973,8 +2387,13 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     assistantRow: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.lg, alignItems: 'flex-start' },
     assistantEditorial: { width: '100%', paddingHorizontal: tv.layout.assistantInset },
     assistantHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
-    assistantBrandDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.brand },
-    assistantLabel: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '600' },
+    assistantLabel: {
+      color: C.textSecondary,
+      fontFamily: SERIF_FONT,
+      fontSize: tv.type.xs,
+      fontWeight: '600',
+      letterSpacing: 0.4,
+    },
     assistantActions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, marginLeft: -8 },
     systemCard: {
       marginHorizontal: tv.layout.screenPadding,
@@ -2097,7 +2516,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       maxWidth: 185,
       paddingHorizontal: 10,
       borderRadius: tv.radius.pill,
-      backgroundColor: C.fillControl,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
     dotSmall: { width: 6, height: 6, borderRadius: 3 },
     composerModelText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500', flexShrink: 1 },
@@ -2105,8 +2526,14 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       minHeight: 30,
       paddingHorizontal: 9,
       borderRadius: tv.radius.pill,
-      backgroundColor: C.bgCard,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
       justifyContent: 'center',
+    },
+    composerCapPillActive: {
+      backgroundColor: C.brandWash,
+      borderColor: C.accentDim,
     },
     composerCapText: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, fontWeight: '500' },
     sheetBackdrop: {
@@ -2141,7 +2568,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingTop: tv.space.md,
       paddingBottom: tv.space.sm,
     },
-    sheetTitle: { color: C.text, fontSize: tv.type.base, fontWeight: '700' },
+    sheetTitle: { color: C.text, fontFamily: SERIF_FONT, fontSize: tv.type.base, fontWeight: '700', letterSpacing: 0.3 },
     sheetSub: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, marginTop: 2 },
     newSessionPill: {
       minHeight: 34,
@@ -2180,7 +2607,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: 8,
       paddingVertical: 6,
     },
-    menuHeading: { paddingHorizontal: tv.space.lg, paddingTop: tv.space.md, paddingBottom: tv.space.xs },
+    menuBrandHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: tv.space.lg,
+      paddingTop: tv.space.md,
+      paddingBottom: tv.space.sm,
+    },
+    menuBrandTextWrap: { flex: 1 },
     menuRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2212,6 +2647,51 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     menuThemeTitle: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '600' },
     menuDangerRow: { justifyContent: 'center' },
     menuDangerText: { color: C.danger, fontSize: tv.type.sm, fontWeight: '600' },
+    usagePillWrap: {
+      flexDirection: 'row',
+      justifyContent: 'flex-start',
+      marginBottom: tv.space.xs,
+    },
+    usagePill: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    usagePillText: {
+      color: C.textTertiary,
+      fontSize: tv.type.micro,
+      fontFamily: 'monospace',
+    },
+    runtimeNoticePill: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    runtimeNoticeText: {
+      color: C.textSecondary,
+      fontSize: tv.type.micro,
+    },
+    failoverBtn: {
+      alignSelf: 'flex-start',
+      marginLeft: tv.layout.screenPadding,
+      marginTop: 6,
+      marginBottom: tv.space.xs,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: tv.radius.sm,
+      backgroundColor: C.brandWash,
+    },
+    failoverBtnText: {
+      color: C.brand,
+      fontSize: tv.type.xs,
+      fontWeight: '600',
+    },
     muted: { opacity: 0.5 },
   });
 }

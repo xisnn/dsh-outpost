@@ -1,0 +1,624 @@
+/**
+ * 聊天界面右上角无边框悬浮副屏小窗（PiP）与主题对齐侧边隐藏栏：
+ * - 零外框/零黑边：直接以圆角柔光浮影呈现副屏实时画面，并随副屏实际像素比例贴合；
+ * - 极简主题毛玻璃微控件（暖白宣纸瓷感 / 纯白素面 / 暮夜墨紫自适应）；
+ * - 隐藏态化为与 Rurea 顶栏视觉一致的贴边书签胶囊（紫藤左折角 + 光晕状态点 + 萤火微金活跃徽标）。
+ * - 平时纯聊天完全隐藏；仅当 Agent 按需唤醒副屏或副屏处于活动连接时浮出。
+ */
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+
+import { MotionPressable as Pressable } from './MotionPressable';
+import { useTheme } from '../design/theme';
+import {
+  clampPipAspectRatio,
+  nextPipModeOnToggleZoom,
+  type AgentPipSizeMode,
+  type AgentPipViewModel,
+} from '../core/agentPip';
+
+export interface AgentFloatingPipProps {
+  model: AgentPipViewModel;
+  frame: string | null;
+  busy?: boolean;
+  onChangeMode: (nextMode: AgentPipSizeMode) => void;
+  onOpenSettings: () => void;
+  onStop: () => void;
+}
+
+function CloseGlyph({
+  size,
+  color,
+  stroke = 1.6,
+}: {
+  size: number;
+  color: string;
+  stroke?: number;
+}) {
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          position: 'absolute',
+          width: size,
+          height: stroke,
+          borderRadius: stroke / 2,
+          backgroundColor: color,
+          transform: [{ rotate: '45deg' }],
+        }}
+      />
+      <View
+        style={{
+          position: 'absolute',
+          width: size,
+          height: stroke,
+          borderRadius: stroke / 2,
+          backgroundColor: color,
+          transform: [{ rotate: '-45deg' }],
+        }}
+      />
+    </View>
+  );
+}
+
+function ZoomGlyph({
+  expanded,
+  size,
+  color,
+}: {
+  expanded: boolean;
+  size: number;
+  color: string;
+}) {
+  const stroke = 1.6;
+  if (expanded) {
+    // 缩小：向内聚拢的对角折角（四角留出清晰间距，避免中心粘连成十字）
+    const arm = 4.5;
+    return (
+      <View style={{ width: size, height: size }}>
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            width: arm,
+            height: arm,
+            borderBottomWidth: stroke,
+            borderLeftWidth: stroke,
+            borderColor: color,
+            borderBottomLeftRadius: 1,
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            width: arm,
+            height: arm,
+            borderTopWidth: stroke,
+            borderRightWidth: stroke,
+            borderColor: color,
+            borderTopRightRadius: 1,
+          }}
+        />
+      </View>
+    );
+  }
+  const arm = Math.max(3.5, Math.round(size * 0.42));
+  // 放大：向外展开的对角折角
+  return (
+    <View style={{ width: size, height: size }}>
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          width: arm,
+          height: arm,
+          borderTopWidth: stroke,
+          borderRightWidth: stroke,
+          borderColor: color,
+          borderTopRightRadius: 1,
+        }}
+      />
+      <View
+        style={{
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          width: arm,
+          height: arm,
+          borderBottomWidth: stroke,
+          borderLeftWidth: stroke,
+          borderColor: color,
+          borderBottomLeftRadius: 1,
+        }}
+      />
+    </View>
+  );
+}
+
+function HideGlyph({ width, color }: { width: number; color: string }) {
+  return (
+    <View
+      style={{
+        width,
+        height: 1.8,
+        borderRadius: 0.9,
+        backgroundColor: color,
+      }}
+    />
+  );
+}
+
+function ChevronLeftGlyph({ size, color }: { size: number; color: string }) {
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        marginLeft: 2,
+        borderTopWidth: 1.7,
+        borderLeftWidth: 1.7,
+        borderColor: color,
+        transform: [{ rotate: '-45deg' }],
+      }}
+    />
+  );
+}
+
+export function AgentFloatingPip({
+  model,
+  frame,
+  busy = false,
+  onChangeMode,
+  onOpenSettings,
+  onStop,
+}: AgentFloatingPipProps) {
+  const tv = useTheme();
+  const styles = useMemo(() => makeStyles(tv), [tv]);
+  const [frameAspect, setFrameAspect] = useState<number | null>(null);
+
+  if (!model.visible) {
+    return null;
+  }
+
+  const dotColor = model.connecting
+    ? tv.colors.warning
+    : model.isAgentOperating
+      ? tv.colors.gold
+      : tv.colors.success;
+
+  const dotHaloColor = model.connecting
+    ? tv.colors.warningWash
+    : model.isAgentOperating
+      ? tv.colors.goldWash
+      : tv.colors.successWash;
+
+  const glyphColor = tv.colors.text;
+
+  // 1. 隐藏态：与 Rurea 主题同源的右侧贴边书签胶囊（宣纸瓷白 / 暮夜墨紫自适应）
+  if (model.mode === 'hidden') {
+    return (
+      <View style={styles.floatingAnchorHidden} pointerEvents="box-none">
+        <Pressable
+          onPress={() => onChangeMode('compact')}
+          accessibilityRole="button"
+          accessibilityLabel="展开副屏悬浮窗"
+          style={[
+            styles.hiddenEdgeTab,
+            model.isAgentOperating ? styles.hiddenEdgeTabOperating : null,
+          ]}
+        >
+          <ChevronLeftGlyph size={6.5} color={tv.colors.brand} />
+          <View style={[styles.statusHalo, { backgroundColor: dotHaloColor }]}>
+            <View style={[styles.statusDot, { backgroundColor: dotColor }]} />
+          </View>
+          <Text style={styles.hiddenTabTitle} numberOfLines={1}>
+            {model.connected ? '副屏' : '启动中'}
+          </Text>
+          {model.isAgentOperating ? (
+            <View style={styles.hiddenTabLivePill}>
+              <Text style={styles.hiddenTabLive}>工作中</Text>
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
+    );
+  }
+
+  const isExpanded = model.mode === 'expanded';
+  const cornerRadius = isExpanded ? 22 : 18;
+  const inset = isExpanded ? 10 : 7;
+  const { viewportWidth, viewportHeight } = model.dimensions;
+  const liveHeight = frameAspect
+    ? Math.round(viewportWidth * frameAspect)
+    : viewportHeight;
+
+  return (
+    <View style={styles.floatingAnchor} pointerEvents="box-none">
+      {/* 外层纯粹负责圆角柔和浮影（零padding、零外框线） */}
+      <View
+        style={[
+          styles.pipShadowWrap,
+          {
+            width: viewportWidth,
+            height: liveHeight,
+            borderRadius: cornerRadius,
+          },
+        ]}
+      >
+        {/* 内层无边框圆角裁切视口：画面全铺 edge-to-edge */}
+        <View
+          style={[
+            styles.pipClipSurface,
+            { borderRadius: cornerRadius },
+          ]}
+        >
+          <Pressable
+            onPress={() => onChangeMode(nextPipModeOnToggleZoom(model.mode))}
+            accessibilityRole="button"
+            accessibilityLabel={isExpanded ? '点击缩小副屏画面' : '点击放大副屏画面'}
+            style={styles.viewportFill}
+          >
+            {frame ? (
+              <Image
+                source={{ uri: `data:image/png;base64,${frame}` }}
+                style={[styles.viewportImage, { borderRadius: cornerRadius }]}
+                resizeMode="cover"
+                accessibilityLabel="后台副屏实时预览"
+                onLoad={(event) => {
+                  const src = event?.nativeEvent?.source;
+                  if (src && src.width > 0 && src.height > 0) {
+                    const nextRatio = Math.round(clampPipAspectRatio(src.height / src.width) * 100) / 100;
+                    setFrameAspect((prev) => (prev === nextRatio ? prev : nextRatio));
+                  }
+                }}
+              />
+            ) : (
+              <View style={styles.viewportEmpty}>
+                <ActivityIndicator size="small" color={tv.colors.brand} />
+                <Text style={styles.viewportEmptyText}>
+                  {model.connecting ? '正在唤醒副屏…' : '同步画面中…'}
+                </Text>
+              </View>
+            )}
+          </Pressable>
+
+          {/* 放大态顶部居中的紫藤微调握持条 */}
+          {isExpanded ? <View style={styles.topGrabber} pointerEvents="none" /> : null}
+
+          {/* 左上角主题自适应半透明关闭小圆钮 */}
+          <Pressable
+            onPress={onStop}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="关闭并释放副屏"
+            hitSlop={6}
+            style={[
+              styles.cornerCloseBtn,
+              {
+                top: inset,
+                left: inset,
+                width: isExpanded ? 28 : 22,
+                height: isExpanded ? 28 : 22,
+              },
+              busy ? styles.muted : null,
+            ]}
+          >
+            <CloseGlyph
+              size={isExpanded ? 10 : 8}
+              color={glyphColor}
+              stroke={isExpanded ? 1.7 : 1.5}
+            />
+          </Pressable>
+
+          {/* 右上角主题自适应毛玻璃微胶囊：放大/缩小 + 收起隐藏 */}
+          <View
+            style={[
+              styles.cornerGlassCapsule,
+              {
+                top: inset,
+                right: inset,
+                paddingHorizontal: isExpanded ? 4 : 3,
+                paddingVertical: isExpanded ? 3 : 2,
+                gap: isExpanded ? 4 : 2,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => onChangeMode(nextPipModeOnToggleZoom(model.mode))}
+              accessibilityRole="button"
+              accessibilityLabel={isExpanded ? '缩小副屏小窗' : '放大副屏小窗'}
+              hitSlop={6}
+              style={[
+                styles.capsuleIconBtn,
+                {
+                  width: isExpanded ? 24 : 20,
+                  height: isExpanded ? 22 : 18,
+                },
+              ]}
+            >
+              <ZoomGlyph
+                expanded={isExpanded}
+                size={isExpanded ? 13 : 10}
+                color={glyphColor}
+              />
+            </Pressable>
+            <View style={styles.capsuleDivider} />
+            <Pressable
+              onPress={() => onChangeMode('hidden')}
+              accessibilityRole="button"
+              accessibilityLabel="隐藏副屏小窗"
+              hitSlop={6}
+              style={[
+                styles.capsuleIconBtn,
+                {
+                  width: isExpanded ? 24 : 20,
+                  height: isExpanded ? 22 : 18,
+                },
+              ]}
+            >
+              <HideGlyph width={isExpanded ? 10 : 8} color={glyphColor} />
+            </Pressable>
+          </View>
+
+          {/* 左下角：仅 Agent 操作副屏时显示半透明状态微胶囊，平时 100% 干净无字 */}
+          {model.isAgentOperating ? (
+            <View
+              pointerEvents="none"
+              style={[styles.liveBadge, { bottom: inset, left: inset }]}
+            >
+              <View style={[styles.liveBadgeDot, { backgroundColor: dotColor }]} />
+              <Text style={styles.liveBadgeText} numberOfLines={1}>
+                Agent 操作中
+              </Text>
+            </View>
+          ) : null}
+
+          {/* 右下角：仅放大态显示轻巧主题设置胶囊，保持小窗纯净无文字 */}
+          {isExpanded ? (
+            <Pressable
+              onPress={onOpenSettings}
+              accessibilityRole="button"
+              accessibilityLabel="进入副屏详细设置"
+              hitSlop={6}
+              style={styles.expandedSettingsPill}
+            >
+              <View style={[styles.settingsDot, { backgroundColor: dotColor }]} />
+              <Text style={styles.expandedSettingsText} numberOfLines={1}>
+                {model.title} · 设置
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function makeStyles(tv: ReturnType<typeof useTheme>) {
+  const C = tv.colors;
+  const isDark = Boolean(tv.isDark || C.bg === '#111014');
+  const isWarm = tv.resolvedMode === 'warm' || C.bg === '#FAF6F5';
+  const glassBg = isDark
+    ? 'rgba(26, 24, 32, 0.82)'
+    : isWarm
+      ? 'rgba(252, 249, 248, 0.86)'
+      : 'rgba(255, 255, 255, 0.86)';
+  const glassActiveBg = isDark
+    ? 'rgba(26, 24, 32, 0.88)'
+    : isWarm
+      ? 'rgba(252, 249, 248, 0.92)'
+      : 'rgba(255, 255, 255, 0.92)';
+  const shadowColor = isDark ? '#000000' : '#2E243B';
+
+  return StyleSheet.create({
+    floatingAnchor: {
+      position: 'absolute',
+      top: 10,
+      right: 12,
+      zIndex: 28,
+      alignItems: 'flex-end',
+    },
+    floatingAnchorHidden: {
+      position: 'absolute',
+      top: 14,
+      right: 0,
+      zIndex: 28,
+      alignItems: 'flex-end',
+    },
+    hiddenEdgeTab: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 36,
+      paddingLeft: 11,
+      paddingRight: 12,
+      paddingVertical: 6,
+      borderTopLeftRadius: tv.radius.pill,
+      borderBottomLeftRadius: tv.radius.pill,
+      borderTopRightRadius: 0,
+      borderBottomRightRadius: 0,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderLeftWidth: StyleSheet.hairlineWidth,
+      borderRightWidth: 0,
+      borderColor: C.bubbleUserBorder,
+      backgroundColor: C.surfaceElevated,
+      elevation: 8,
+      shadowColor,
+      shadowOpacity: isDark ? 0.34 : 0.12,
+      shadowRadius: 12,
+      shadowOffset: { width: -2, height: 4 },
+    },
+    hiddenEdgeTabOperating: {
+      borderColor: C.gold,
+      backgroundColor: C.bgRaised,
+    },
+    statusHalo: {
+      width: 14,
+      height: 14,
+      borderRadius: 7,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    statusDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    hiddenTabTitle: {
+      color: C.text,
+      fontSize: tv.type.xs,
+      fontWeight: '600',
+    },
+    hiddenTabLivePill: {
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.goldWash,
+    },
+    hiddenTabLive: {
+      color: C.gold,
+      fontSize: tv.type.micro - 0.5,
+      fontWeight: '700',
+    },
+    hiddenEdgeAccentBar: {
+      width: 2.5,
+      height: 13,
+      borderRadius: 1.25,
+      marginLeft: 1,
+      opacity: 0.72,
+    },
+    pipShadowWrap: {
+      padding: 0,
+      borderWidth: 0,
+      backgroundColor: C.surfaceElevated,
+      elevation: 16,
+      shadowColor,
+      shadowOpacity: isDark ? 0.42 : 0.18,
+      shadowRadius: 18,
+      shadowOffset: { width: 0, height: 8 },
+    },
+    pipClipSurface: {
+      flex: 1,
+      overflow: 'hidden',
+      backgroundColor: C.bgCard,
+      borderWidth: 0,
+    },
+    viewportFill: {
+      flex: 1,
+    },
+    viewportImage: {
+      width: '100%',
+      height: '100%',
+    },
+    viewportEmpty: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 10,
+      gap: 6,
+      backgroundColor: C.bgCard,
+    },
+    viewportEmptyText: {
+      color: C.textSecondary,
+      fontSize: 10,
+      textAlign: 'center',
+    },
+    topGrabber: {
+      position: 'absolute',
+      top: 6,
+      alignSelf: 'center',
+      width: 28,
+      height: 3,
+      borderRadius: 1.5,
+      backgroundColor: C.accentDim,
+    },
+    cornerCloseBtn: {
+      position: 'absolute',
+      borderRadius: tv.radius.pill,
+      backgroundColor: glassBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.bubbleUserBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cornerGlassCapsule: {
+      position: 'absolute',
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: tv.radius.pill,
+      backgroundColor: glassBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.bubbleUserBorder,
+    },
+    capsuleIconBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: tv.radius.pill,
+    },
+    capsuleDivider: {
+      width: StyleSheet.hairlineWidth,
+      height: 10,
+      backgroundColor: C.borderStrong,
+    },
+    liveBadge: {
+      position: 'absolute',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3.5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: glassActiveBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.bubbleUserBorder,
+    },
+    liveBadgeDot: {
+      width: 5.5,
+      height: 5.5,
+      borderRadius: 2.75,
+    },
+    liveBadgeText: {
+      color: C.text,
+      fontSize: 9.5,
+      fontWeight: '600',
+    },
+    expandedSettingsPill: {
+      position: 'absolute',
+      bottom: 10,
+      right: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 4.5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: glassActiveBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.bubbleUserBorder,
+    },
+    settingsDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    expandedSettingsText: {
+      color: C.text,
+      fontSize: 10.5,
+      fontWeight: '600',
+    },
+    muted: {
+      opacity: 0.45,
+    },
+  });
+}

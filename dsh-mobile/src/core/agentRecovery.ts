@@ -70,10 +70,13 @@ const READ_ONLY_TOOLS = new Set([
   'workspace_read',
   'workspace_list',
   'phone_screen',
+  'phone_screenshot',
   'phone_apps',
   'phone_device_info',
   'phone_clipboard_read',
   'memory_search',
+  'web_search',
+  'web_fetch',
   'phone_handoff',
 ]);
 
@@ -99,6 +102,8 @@ const STOPPABLE_BACKGROUND_STATES = new Set([
   'permission_required',
   'permission_revoked',
   'permission_denied',
+  'wireless_setup_required',
+  'wireless_connect_required',
 ]);
 
 const FAILURE_BACKGROUND_STATES = new Set([
@@ -111,6 +116,8 @@ const FAILURE_BACKGROUND_STATES = new Set([
   'permission_required',
   'shizuku_stopped',
   'shizuku_not_running',
+  'wireless_setup_required',
+  'wireless_connect_required',
 ]);
 
 export function extractAgentError(failure: unknown): { code: string | null; message: string } {
@@ -324,7 +331,24 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
     let hint = '后台虚拟屏已断开或尚未就绪，任务不会悄悄切到主屏操作；可重试连接或打开后台屏设置查看原因。';
     const actions: AgentRecoveryAction[] = [];
 
-    if (bg && !bg.installed) {
+    if (bg && bg.state === 'wireless_setup_required') {
+      title = '需要完成内置无线调试配对';
+      hint =
+        bg.wifiConnected === false && !bg.tcpKeepaliveActive
+          ? '首次免电脑激活需先连接 Wi-Fi，在「后台屏设置」通过通知栏直接输入一次 6 位配对码；激活后切回 5G 流量也能继续使用。'
+          : '当前未安装 Shizuku，内置后台通道只需在「后台屏设置」通过通知栏输入一次系统无线调试 6 位配对码即可免电脑使用。';
+      actions.push({ id: 'open_background', label: '后台屏设置', emphasis: 'primary' });
+    } else if (bg && bg.state === 'wireless_connect_required') {
+      title = '需要开启无线调试开关';
+      hint =
+        bg.wifiConnected === false && !bg.tcpKeepaliveActive
+          ? '当前处于移动数据且本机 5555 保活尚未激活（如刚重启手机）；请临时连一次 Wi-Fi 开启「无线调试」激活保活，之后切回 5G 也能继续用。'
+          : '已完成内置配对，但当前未检测到无线调试端口；请在系统开发者选项中开启「无线调试」后重试后台屏。';
+      actions.push(
+        { id: 'retry_background', label: '重试后台屏', emphasis: 'primary' },
+        { id: 'open_background', label: '后台屏设置', emphasis: 'secondary' },
+      );
+    } else if (bg && !bg.installed) {
       title = '未安装 Shizuku';
       hint = '已开启后台虚拟屏模式，但手机尚未安装 Shizuku。请先安装 Shizuku，或在后台屏设置中调整。';
       actions.push({ id: 'open_background', label: '后台屏设置', emphasis: 'primary' });
@@ -388,7 +412,7 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
       category: 'accessibility',
       tone: 'danger',
       title: '无障碍服务未连接',
-      hint: '系统无障碍服务未开启或已被系统回收；请前往无障碍设置重新开启本应用服务后重试。',
+      hint: '系统无障碍服务未开启、覆盖更新后假开启或被调试工具（UiAutomation）占用；请前往无障碍设置开启（若开关已开，关闭再重新开启一次即可恢复）。',
       sideEffectWarning: goalPlan.sideEffectWarning,
       actions: [
         { id: 'open_accessibility', label: '打开无障碍设置', emphasis: 'primary' },
@@ -571,6 +595,22 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
       actions: [
         ...goalPlan.actions,
         { id: 'open_settings', label: '检查服务地址', emphasis: 'secondary' },
+      ],
+    });
+  }
+
+  // 10.5 Multimodal / vision unsupported by text-only model
+  if (/image_url|input_image|does not support image|vision.*not supported|multimodal.*not supported|unknown variant.*image_url/i.test(combined)) {
+    const goalPlan = buildGoalActions(goal, hasSideEffects, false);
+    return finalize({
+      category: 'model_config',
+      tone: 'warning',
+      title: '当前模型不支持图片视觉识别',
+      hint: '当前所选模型（如纯文本模型）暂不支持直接看图；请切换到支持视觉的模型方案（如 GPT-4o / Claude / Gemini / Qwen-VL）后重试，或改传文档与文字。',
+      sideEffectWarning: goalPlan.sideEffectWarning,
+      actions: [
+        { id: 'open_settings', label: '切换视觉模型', emphasis: 'primary' },
+        ...goalPlan.actions,
       ],
     });
   }

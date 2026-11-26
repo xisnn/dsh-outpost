@@ -8,7 +8,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
-  AppState,
   Platform,
   ScrollView,
   StyleSheet,
@@ -17,6 +16,7 @@ import {
   View,
 } from 'react-native';
 
+import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
@@ -29,16 +29,35 @@ import {
   agentClient,
   PROTOCOL_DEFAULT_BASE,
   PROTOCOL_LABELS,
+  type AgentApprovalMode,
   type AgentConnectionTestResult,
+  type AgentModelProfile,
+  type AgentModelProfilesState,
   type AgentModelSettings,
   type AgentProtocol,
+  type AgentThinkingEffort,
+  type AgentWebSearchMode,
+  type AgentWebSearchProvider,
+  type AgentWebSearchTestResult,
   type PhoneCapabilities,
 } from '../core/agent';
+import {
+  requestOrOpenNotificationPermission,
+  subscribeLivePhoneCapabilities,
+} from '../core/agentCapabilities';
+import {
+  APPROVAL_MODE_OPTIONS,
+  THINKING_EFFORT_OPTIONS,
+  type HealthItemAction,
+} from '../core/agentR4';
 import { classifyAgentFailure } from '../core/agentRecovery';
 import {
   detectProviderPreset,
   MODEL_PROVIDER_PRESETS,
+  WEB_SEARCH_MODE_OPTIONS,
+  WEB_SEARCH_PROVIDER_PRESETS,
   type ModelProviderPreset,
+  type WebSearchProviderPreset,
 } from '../core/agentUi';
 
 const PROTOCOLS: AgentProtocol[] = [
@@ -79,6 +98,11 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const tv = useTheme();
   const nav = useNav();
   const styles = useMemo(() => makeStyles(tv), [tv]);
+  const [profilesState, setProfilesState] = useState<AgentModelProfilesState | null>(null);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>('default');
+  const [profileName, setProfileName] = useState('默认方案');
+  const [thinkingEffort, setThinkingEffort] = useState<AgentThinkingEffort>('auto');
+  const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>('strict');
   const [protocol, setProtocol] = useState<AgentProtocol>('OPENAI_COMPAT');
   const [baseUrl, setBaseUrl] = useState(PROTOCOL_DEFAULT_BASE.OPENAI_COMPAT);
   const [model, setModel] = useState('');
@@ -93,18 +117,77 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
+  // 联网搜索设置（独立 Keystore 凭据）
+  const [webMode, setWebMode] = useState<AgentWebSearchMode>('auto');
+  const [webProvider, setWebProvider] = useState<AgentWebSearchProvider>('free_auto');
+  const [webCustomUrl, setWebCustomUrl] = useState('');
+  const [webApiKey, setWebApiKey] = useState('');
+  const [webShowKey, setWebShowKey] = useState(false);
+  const [webHasKey, setWebHasKey] = useState(false);
+  const [webAllowLanHttp, setWebAllowLanHttp] = useState(false);
+  const [webBusy, setWebBusy] = useState(false);
+  const [webProbing, setWebProbing] = useState(false);
+  const [webSaved, setWebSaved] = useState(false);
+  const [webError, setWebError] = useState<string | null>(null);
+  const [webProbeResult, setWebProbeResult] = useState<AgentWebSearchTestResult | null>(null);
+
+  const applyProfileToForm = useCallback((profile: AgentModelProfile) => {
+    setEditingProfileId(profile.id);
+    setProfileName(profile.name);
+    setProtocol(profile.protocol);
+    setBaseUrl(profile.baseUrl || PROTOCOL_DEFAULT_BASE[profile.protocol]);
+    setModel(profile.model);
+    setHasKey(profile.hasKey);
+    setThinkingEffort(profile.thinkingEffort ?? 'auto');
+    setApiKey('');
+    setShowDraftKey(false);
+    setProbeResult(null);
+    setError(null);
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const settings = await agentClient.getModelSettings();
+      const [settings, profiles, searchCfg] = await Promise.all([
+        agentClient.getModelSettings(),
+        agentClient.listModelProfiles().catch(() => null),
+        agentClient.getWebSearchSettings().catch(() => null),
+      ]);
+      if (searchCfg) {
+        setWebMode(searchCfg.mode);
+        setWebProvider(searchCfg.provider);
+        setWebCustomUrl(searchCfg.customBaseUrl ?? '');
+        setWebAllowLanHttp(Boolean(searchCfg.allowPrivateSearxngHttp));
+        setWebHasKey(Boolean(searchCfg.hasKey));
+        setWebApiKey('');
+        setWebShowKey(false);
+        setWebSaved(false);
+        setWebError(null);
+        setWebProbeResult(null);
+      }
+      if (profiles) {
+        setProfilesState(profiles);
+        setApprovalMode(profiles.approvalMode);
+        const active =
+          profiles.profiles.find((item) => item.id === profiles.activeProfileId) ??
+          profiles.profiles[0] ??
+          null;
+        if (active) {
+          applyProfileToForm(active);
+          setThinkingEffort(profiles.thinkingEffort ?? active.thinkingEffort ?? 'auto');
+          return;
+        }
+      }
       setProtocol(settings.protocol);
       setBaseUrl(settings.baseUrl || PROTOCOL_DEFAULT_BASE[settings.protocol]);
       setModel(settings.model);
       setHasKey(settings.hasKey);
+      if (settings.thinkingEffort) setThinkingEffort(settings.thinkingEffort);
+      if (settings.approvalMode) setApprovalMode(settings.approvalMode);
       setError(null);
     } catch (failure) {
       setError(String((failure as Error)?.message ?? failure));
     }
-  }, []);
+  }, [applyProfileToForm]);
 
   const loadPhone = useCallback(async () => {
     try {
@@ -117,12 +200,14 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
 
   useEffect(() => {
     void load();
-    void loadPhone();
-    const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active') void loadPhone();
+    return subscribeLivePhoneCapabilities({
+      onUpdate: (cap) => {
+        setPhone(cap);
+        setPhoneError(null);
+      },
+      onError: (failure) => setPhoneError(String((failure as Error)?.message ?? failure)),
     });
-    return () => sub.remove();
-  }, [load, loadPhone]);
+  }, [load]);
 
   const activePresetId = useMemo(
     () => detectProviderPreset(protocol, baseUrl),
@@ -151,8 +236,11 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
       if (!model.trim() || oldPresetModelMatch) {
         setModel(preset.defaultModel);
       }
+      if (!profileName.trim() || profileName === '默认方案' || profileName === '新建方案') {
+        setProfileName(preset.name);
+      }
     },
-    [model],
+    [model, profileName],
   );
 
   const chooseProtocol = useCallback(
@@ -167,6 +255,217 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
     [baseUrl, protocol],
   );
 
+  const startNewProfile = useCallback(() => {
+    setEditingProfileId(null);
+    setProfileName('新建方案');
+    setProtocol('OPENAI_COMPAT');
+    setBaseUrl(PROTOCOL_DEFAULT_BASE.OPENAI_COMPAT);
+    setModel('');
+    setApiKey('');
+    setShowDraftKey(false);
+    setHasKey(false);
+    setThinkingEffort('auto');
+    setSaved(false);
+    setProbeResult(null);
+    setError(null);
+  }, []);
+
+  const switchProfile = useCallback(
+    async (profileId: string) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const next = await agentClient.selectModelProfile(profileId);
+        setProfilesState(next);
+        setApprovalMode(next.approvalMode);
+        const active =
+          next.profiles.find((item) => item.id === next.activeProfileId) ??
+          next.profiles.find((item) => item.id === profileId);
+        if (active) {
+          applyProfileToForm(active);
+          setThinkingEffort(next.thinkingEffort ?? active.thinkingEffort ?? 'auto');
+        }
+      } catch (failure) {
+        setError(String((failure as Error)?.message ?? failure));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyProfileToForm],
+  );
+
+  const confirmDeleteProfile = useCallback(
+    (profile: AgentModelProfile) => {
+      Alert.alert(
+        '删除模型方案',
+        `确定删除「${profile.name}」并清除其加密凭据？`,
+        [
+          { text: '取消', style: 'cancel' },
+          {
+            text: '删除',
+            style: 'destructive',
+            onPress: () => {
+              void (async () => {
+                setBusy(true);
+                try {
+                  const next = await agentClient.deleteModelProfile(profile.id);
+                  setProfilesState(next);
+                  const active =
+                    next.profiles.find((item) => item.id === next.activeProfileId) ??
+                    next.profiles[0];
+                  if (active) {
+                    applyProfileToForm(active);
+                  } else {
+                    startNewProfile();
+                  }
+                } catch (failure) {
+                  setError(String((failure as Error)?.message ?? failure));
+                } finally {
+                  setBusy(false);
+                }
+              })();
+            },
+          },
+        ],
+      );
+    },
+    [applyProfileToForm, startNewProfile],
+  );
+
+  const chooseThinkingEffort = useCallback(
+    async (nextEffort: AgentThinkingEffort) => {
+      setThinkingEffort(nextEffort);
+      setSaved(false);
+      if (editingProfileId && editingProfileId === profilesState?.activeProfileId) {
+        try {
+          const next = await agentClient.setThinkingEffort(nextEffort);
+          setProfilesState(next);
+        } catch {
+          // Will also persist on explicit save.
+        }
+      }
+    },
+    [editingProfileId, profilesState?.activeProfileId],
+  );
+
+  const chooseApprovalMode = useCallback(async (nextMode: AgentApprovalMode) => {
+    setApprovalMode(nextMode);
+    setError(null);
+    try {
+      const next = await agentClient.setApprovalMode(nextMode);
+      setProfilesState(next);
+      setApprovalMode(next.approvalMode);
+    } catch (failure) {
+      setError(String((failure as Error)?.message ?? failure));
+    }
+  }, []);
+
+  const activeWebPreset = useMemo(
+    () =>
+      WEB_SEARCH_PROVIDER_PRESETS.find((item) => item.id === webProvider) ??
+      WEB_SEARCH_PROVIDER_PRESETS[0],
+    [webProvider],
+  );
+
+  const selectWebProvider = useCallback((preset: WebSearchProviderPreset) => {
+    setWebProvider(preset.id);
+    setWebSaved(false);
+    setWebError(null);
+    setWebProbeResult(null);
+    if (preset.id === 'free_auto') {
+      setWebCustomUrl('');
+      setWebAllowLanHttp(false);
+    } else if (preset.id !== 'searxng') {
+      setWebAllowLanHttp(false);
+      setWebCustomUrl((curr) => {
+        const clean = curr.trim();
+        const isKnownDefault = WEB_SEARCH_PROVIDER_PRESETS.some(
+          (item) => item.defaultBaseUrl && item.defaultBaseUrl === clean,
+        );
+        return !clean || isKnownDefault ? preset.defaultBaseUrl : curr;
+      });
+    }
+  }, []);
+
+  const chooseWebSearchMode = useCallback(async (nextMode: AgentWebSearchMode) => {
+    setWebMode(nextMode);
+    setWebSaved(false);
+    setWebError(null);
+    try {
+      const next = await agentClient.setWebSearchMode(nextMode);
+      setProfilesState(next);
+    } catch (failure) {
+      setWebError(String((failure as Error)?.message ?? failure));
+    }
+  }, []);
+
+  const saveWebSearch = useCallback(
+    async (clearKey = false) => {
+      const trimmedUrl = webCustomUrl.trim();
+      if (webProvider === 'searxng' && !trimmedUrl) {
+        setWebError('请填写 SearXNG 实例地址');
+        return;
+      }
+      if (!clearKey && activeWebPreset.requiresKey && !webHasKey && !webApiKey.trim()) {
+        setWebError(`请填写 ${activeWebPreset.name} API Key`);
+        return;
+      }
+      setWebBusy(true);
+      setWebError(null);
+      setWebSaved(false);
+      try {
+        const res = await agentClient.saveWebSearchSettings({
+          mode: webMode,
+          provider: webProvider,
+          customBaseUrl: trimmedUrl || null,
+          apiKey: clearKey ? null : webApiKey.trim() || null,
+          clearKey,
+          allowPrivateSearxngHttp: webAllowLanHttp,
+        });
+        setWebMode(res.mode);
+        setWebProvider(res.provider);
+        setWebCustomUrl(res.customBaseUrl ?? '');
+        setWebAllowLanHttp(Boolean(res.allowPrivateSearxngHttp));
+        setWebHasKey(Boolean(res.hasKey));
+        setWebApiKey('');
+        setWebShowKey(false);
+        setWebSaved(!clearKey);
+        const prof = await agentClient.listModelProfiles().catch(() => null);
+        if (prof) setProfilesState(prof);
+      } catch (failure) {
+        setWebError(String((failure as Error)?.message ?? failure));
+      } finally {
+        setWebBusy(false);
+      }
+    },
+    [activeWebPreset.name, activeWebPreset.requiresKey, webAllowLanHttp, webApiKey, webCustomUrl, webHasKey, webMode, webProvider],
+  );
+
+  const probeWebSearch = useCallback(async () => {
+    setWebProbing(true);
+    setWebError(null);
+    setWebProbeResult(null);
+    try {
+      const res = await agentClient.testWebSearch({
+        provider: webProvider,
+        customBaseUrl: webCustomUrl.trim() || null,
+        apiKey: webApiKey.trim() || null,
+        allowPrivateSearxngHttp: webAllowLanHttp,
+        query: 'Kotlin Android release',
+      });
+      setWebProbeResult(res);
+    } catch (failure) {
+      setWebProbeResult({
+        ok: false,
+        latencyMs: 0,
+        errorCode: 'probe-error',
+        message: String((failure as Error)?.message ?? failure),
+      });
+    } finally {
+      setWebProbing(false);
+    }
+  }, [webAllowLanHttp, webApiKey, webCustomUrl, webProvider]);
+
   const openAccessibility = useCallback(() => {
     void agentClient.openAccessibilitySettings().catch((failure) => {
       setPhoneError(String((failure as Error)?.message ?? failure));
@@ -179,9 +478,38 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
     });
   }, []);
 
+  const handleHealthAction = useCallback(
+    (action: HealthItemAction) => {
+      switch (action) {
+        case 'openAccessibility':
+          openAccessibility();
+          break;
+        case 'openOverlay':
+          openOverlay();
+          break;
+        case 'openNotifications':
+          void requestOrOpenNotificationPermission(Boolean(phone?.notificationsEnabled))
+            .then(() => loadPhone())
+            .catch((failure) => {
+              setPhoneError(String((failure as Error)?.message ?? failure));
+            });
+          break;
+        case 'openBattery':
+          void agentClient.openBatteryOptimizationSettings().catch((failure) => {
+            setPhoneError(String((failure as Error)?.message ?? failure));
+          });
+          break;
+        default:
+          break;
+      }
+    },
+    [loadPhone, openAccessibility, openOverlay, phone?.notificationsEnabled],
+  );
+
   const save = useCallback(async () => {
     const url = baseUrl.trim();
     const name = model.trim();
+    const displayName = profileName.trim() || name || '自定义方案';
     if (!cloudBaseUrlAllowed(url)) {
       setError('Base URL 必须使用 HTTPS；只有 localhost / 127.0.0.1 可用 HTTP 做本地测试');
       return;
@@ -198,16 +526,30 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
     setError(null);
     setSaved(false);
     try {
-      const settings: AgentModelSettings = await agentClient.saveModelSettings(
+      const nextState = await agentClient.saveModelProfile({
+        id: editingProfileId,
+        name: displayName,
         protocol,
-        url,
-        name,
-        apiKey.trim() || null,
-      );
-      setHasKey(settings.hasKey);
+        baseUrl: url,
+        model: name,
+        apiKey: apiKey.trim() || null,
+        thinkingEffort,
+        activate: true,
+      });
+      setProfilesState(nextState);
+      const active =
+        nextState.profiles.find((item) => item.id === nextState.activeProfileId) ??
+        nextState.profiles[0] ??
+        null;
+      const savedHasKey = active?.hasKey ?? false;
+      if (active) {
+        setEditingProfileId(active.id);
+        setProfileName(active.name);
+      }
+      setHasKey(savedHasKey);
       setApiKey('');
       setShowDraftKey(false);
-      if (hasKey && !apiKey.trim() && !settings.hasKey) {
+      if (hasKey && !apiKey.trim() && !savedHasKey) {
         setError('服务商地址已变更，原 API Key 已清除；请重新填写后再运行云端任务');
         setSaved(false);
       } else {
@@ -218,7 +560,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
     } finally {
       setBusy(false);
     }
-  }, [apiKey, baseUrl, hasKey, model, protocol]);
+  }, [apiKey, baseUrl, editingProfileId, hasKey, model, profileName, protocol, thinkingEffort]);
 
   const testConnection = useCallback(async () => {
     const url = baseUrl.trim();
@@ -270,12 +612,17 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
     setProbeResult(null);
     try {
       await agentClient.clearModelSettings();
+      const next = await agentClient.listModelProfiles().catch(() => null);
+      setProfilesState(next);
+      setEditingProfileId(next?.activeProfileId ?? 'default');
+      setProfileName('默认方案');
       setProtocol('OPENAI_COMPAT');
       setBaseUrl(PROTOCOL_DEFAULT_BASE.OPENAI_COMPAT);
       setModel('');
       setApiKey('');
       setShowDraftKey(false);
       setHasKey(false);
+      setThinkingEffort('auto');
       setSaved(false);
     } catch (failure) {
       setError(String((failure as Error)?.message ?? failure));
@@ -308,6 +655,71 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
           </Text>
         </View>
 
+        <SectionLabel text="多模型方案（Multi-Profile）" />
+        <View style={styles.card}>
+          <View style={styles.profileRowHeader}>
+            <Text style={styles.capTitle}>已保存方案（{(profilesState?.profiles ?? []).length}）</Text>
+            <Pressable
+              onPress={startNewProfile}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="新建模型方案"
+              style={styles.softCardBtn}
+            >
+              <Text style={styles.softCardBtnText}>＋ 新建方案</Text>
+            </Pressable>
+          </View>
+          <View style={styles.profileChipWrap}>
+            {(profilesState?.profiles ?? []).map((item) => {
+              const isEditing = editingProfileId === item.id;
+              const isActive = profilesState?.activeProfileId === item.id;
+              return (
+                <View key={item.id} style={styles.profileChipRow}>
+                  <Pressable
+                    onPress={() => void switchProfile(item.id)}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel={`切换并使用模型方案 ${item.name}`}
+                    style={[
+                      styles.profileChip,
+                      isActive ? styles.presetChipActive : null,
+                      isEditing && !isActive ? styles.profileChipEditing : null,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: item.hasKey ? tv.colors.success : tv.colors.textFaint },
+                      ]}
+                    />
+                    <Text
+                      style={[styles.profileChipText, isActive ? styles.presetNameActive : null]}
+                      numberOfLines={1}
+                    >
+                      {item.name}
+                      {isActive ? ' · 当前' : ''}
+                    </Text>
+                  </Pressable>
+                  {(profilesState?.profiles.length ?? 0) > 1 ? (
+                    <Pressable
+                      onPress={() => confirmDeleteProfile(item)}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel={`删除方案 ${item.name}`}
+                      style={styles.profileDeleteBtn}
+                    >
+                      <Text style={styles.profileDeleteText}>×</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>
+            每个方案独立保管自己的协议、模型、推理强度与加密 API Key，聊天底部可一键秒切。
+          </Text>
+        </View>
+
         <SectionLabel text="快速选择服务商" />
         <View style={styles.card}>
           <View style={styles.presetGrid}>
@@ -335,8 +747,22 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
           <Text style={styles.hint}>{activePreset.description}</Text>
         </View>
 
-        <SectionLabel text="接口协议与模型" />
+        <SectionLabel text="接口协议、模型与推理强度" />
         <View style={styles.card}>
+          <Text style={styles.label}>方案名称（便于快速识别）</Text>
+          <TextInput
+            style={styles.input}
+            value={profileName}
+            onChangeText={(value) => {
+              setProfileName(value);
+              setSaved(false);
+            }}
+            placeholder="例如：DeepSeek 日常 / Claude 深度"
+            placeholderTextColor={tv.colors.textFaint}
+            accessibilityLabel="模型方案名称"
+          />
+
+          <Text style={styles.label}>接口协议</Text>
           <SlideSegmented<AgentProtocol>
             compact
             options={PROTOCOLS.map((value) => ({ value, label: SHORT_LABEL[value] }))}
@@ -403,6 +829,29 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
               })}
             </View>
           ) : null}
+
+          <Text style={styles.label}>默认推理深度（Thinking Effort）</Text>
+          <View style={styles.effortRow}>
+            {THINKING_EFFORT_OPTIONS.map((opt) => {
+              const selected = thinkingEffort === opt.value;
+              return (
+                <Pressable
+                  key={opt.value}
+                  onPress={() => void chooseThinkingEffort(opt.value)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`选择推理深度 ${opt.label}`}
+                  style={[styles.effortChip, selected ? styles.presetChipActive : null]}
+                >
+                  <Text style={[styles.effortChipText, selected ? styles.presetNameActive : null]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>
+            {(THINKING_EFFORT_OPTIONS.find((item) => item.value === thinkingEffort) ?? THINKING_EFFORT_OPTIONS[0]).hint}
+          </Text>
         </View>
 
         <SectionLabel text="API Key 凭据" />
@@ -520,7 +969,245 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             onChange={(next) => tv.setMode(next)}
             accessibilityLabel="选择应用外观主题"
           />
-          <Text style={styles.hint}>暖白采用 CDS 纸张底色，长时间查看执行过程更柔和。</Text>
+          <Text style={styles.hint}>暖白采用宣纸微粉底色与紫藤墨调，与 Rurea 开屏视觉同源，长时间阅读更柔和。</Text>
+        </View>
+
+        <SectionLabel text="自主决策与审批策略" />
+        <View style={styles.card}>
+          <View style={styles.approvalList}>
+            {APPROVAL_MODE_OPTIONS.map((option) => {
+              const selected = approvalMode === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  onPress={() => void chooseApprovalMode(option.value)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`切换审批策略为 ${option.label}`}
+                  accessibilityState={{ selected }}
+                  style={[styles.approvalCard, selected ? styles.presetChipActive : null]}
+                >
+                  <View style={styles.approvalHead}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: selected ? tv.colors.brand : tv.colors.textFaint },
+                      ]}
+                    />
+                    <Text style={[styles.capTitle, selected ? styles.presetNameActive : null]}>
+                      {option.label}
+                    </Text>
+                  </View>
+                  <Text style={styles.capSub}>{option.summary}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>
+            红线保护始终不可关闭：支付/转账/密码输入永久硬拒绝；屏幕点击与外链打开无论何种模式均需手动确认。
+          </Text>
+        </View>
+
+        <SectionLabel text="联网搜索与网页精读（Web Search）" />
+        <View style={styles.card}>
+          <Text style={[styles.label, { marginTop: 0 }]}>触发模式（也可在聊天点模型胶囊快速切换）</Text>
+          <View style={styles.effortRow}>
+            {WEB_SEARCH_MODE_OPTIONS.map((opt) => {
+              const selected = webMode === opt.value;
+              return (
+                <Pressable
+                  key={opt.value}
+                  onPress={() => void chooseWebSearchMode(opt.value)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`设置页切换联网搜索为 ${opt.label}`}
+                  style={[styles.effortChip, selected ? styles.presetChipActive : null]}
+                >
+                  <Text style={[styles.effortChipText, selected ? styles.presetNameActive : null]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>
+            {(WEB_SEARCH_MODE_OPTIONS.find((item) => item.value === webMode) ?? WEB_SEARCH_MODE_OPTIONS[0]).hint}
+          </Text>
+
+          <Text style={styles.label}>搜索引擎</Text>
+          <View style={styles.presetGrid}>
+            {WEB_SEARCH_PROVIDER_PRESETS.map((preset) => {
+              const selected = webProvider === preset.id;
+              return (
+                <Pressable
+                  key={preset.id}
+                  onPress={() => selectWebProvider(preset)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`选择搜索引擎 ${preset.name}`}
+                  accessibilityState={{ selected }}
+                  style={[styles.presetChip, selected ? styles.presetChipActive : null]}
+                >
+                  <Text style={[styles.presetName, selected ? styles.presetNameActive : null]}>
+                    {preset.name}
+                  </Text>
+                  <Text style={[styles.presetBadge, selected ? styles.presetBadgeActive : null]}>
+                    {preset.badge}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>{activeWebPreset.description}</Text>
+
+          {webProvider !== 'free_auto' ? (
+            <>
+              <Text style={styles.label}>
+                {webProvider === 'searxng' ? 'SearXNG 实例地址' : '自定义请求端点（可选）'}
+              </Text>
+              <TextInput
+                style={styles.input}
+                value={webCustomUrl}
+                onChangeText={(value) => {
+                  setWebCustomUrl(value);
+                  setWebSaved(false);
+                  setWebProbeResult(null);
+                }}
+                placeholder={activeWebPreset.defaultBaseUrl || 'https://search.example.com'}
+                placeholderTextColor={tv.colors.textFaint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                accessibilityLabel="搜索引擎地址"
+              />
+              {webProvider === 'searxng' ? (
+                <Pressable
+                  onPress={() => {
+                    setWebAllowLanHttp((prev) => !prev);
+                    setWebSaved(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="切换 SearXNG 允许局域网 HTTP"
+                  style={styles.capRow}
+                >
+                  <View style={styles.capMain}>
+                    <Text style={styles.capTitle}>允许局域网 / Tailscale HTTP</Text>
+                    <Text style={styles.capSub}>
+                      默认强制 HTTPS；仅内网或 Tailscale 自建实例开启
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.softCardBtn,
+                      webAllowLanHttp ? styles.presetChipActive : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.softCardBtnText,
+                        webAllowLanHttp ? styles.presetNameActive : null,
+                      ]}
+                    >
+                      {webAllowLanHttp ? '已允许' : '未开启'}
+                    </Text>
+                  </View>
+                </Pressable>
+              ) : null}
+
+              <View style={styles.keyRow}>
+                <Text style={styles.label}>搜索 API Key</Text>
+                <View style={styles.keyStatusWrap}>
+                  <View
+                    style={[
+                      styles.statusDot,
+                      { backgroundColor: webHasKey ? tv.colors.success : tv.colors.textFaint },
+                    ]}
+                  />
+                  <Text style={[styles.keyState, webHasKey ? styles.keySaved : null]}>
+                    {webHasKey ? '已加密保存在本机 Keystore' : activeWebPreset.requiresKey ? '需填写' : '可选'}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.keyInputWrap}>
+                <TextInput
+                  style={styles.keyInput}
+                  value={webApiKey}
+                  onChangeText={(value) => {
+                    setWebApiKey(value);
+                    setWebSaved(false);
+                    setWebProbeResult(null);
+                  }}
+                  placeholder={webHasKey ? '留空沿用已保存 Key；输入新 Key 则覆盖' : activeWebPreset.keyPlaceholder}
+                  placeholderTextColor={tv.colors.textFaint}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry={!webShowKey}
+                  accessibilityLabel="搜索引擎 API Key"
+                />
+                {webApiKey.length > 0 ? (
+                  <Pressable
+                    onPress={() => setWebShowKey((prev) => !prev)}
+                    accessibilityRole="button"
+                    accessibilityLabel={webShowKey ? '隐藏输入中的搜索 Key' : '显示输入中的搜索 Key'}
+                    style={styles.eyeBtn}
+                  >
+                    <Text style={styles.eyeText}>{webShowKey ? '隐藏' : '显示'}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </>
+          ) : null}
+
+          {webError ? <Text style={styles.inlineError}>{webError}</Text> : null}
+          {webSaved ? <Text style={[styles.saved, { marginHorizontal: 0 }]}>✓ 联网设置已保存</Text> : null}
+          {webProbeResult ? (
+            webProbeResult.ok ? (
+              <View style={[styles.probeOkCard, { marginHorizontal: 0 }]}>
+                <Text style={styles.probeOkTitle}>
+                  ✓ 搜索可用（{webProbeResult.providerUsed ?? webProvider}）· {webProbeResult.resultCount ?? 0} 条 · {webProbeResult.latencyMs} ms
+                </Text>
+                {webProbeResult.preview ? (
+                  <Text style={styles.probeOkPreview} numberOfLines={2}>
+                    {webProbeResult.preview}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <Text style={styles.inlineError}>
+                {webProbeResult.errorCode ? `${webProbeResult.errorCode}: ` : ''}
+                {webProbeResult.message ?? '联网搜索测试失败'}
+              </Text>
+            )
+          ) : null}
+
+          <View style={[styles.actions, { marginHorizontal: 0, marginTop: tv.space.md }]}>
+            <Pressable
+              onPress={() => void saveWebSearch(false)}
+              disabled={webBusy}
+              accessibilityRole="button"
+              accessibilityLabel="保存联网设置"
+              style={[styles.primaryBtn, webBusy ? styles.muted : null]}
+            >
+              <Text style={styles.primaryText}>{webBusy ? '保存中…' : '保存联网设置'}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void probeWebSearch()}
+              disabled={webProbing || webBusy}
+              accessibilityRole="button"
+              accessibilityLabel="测试联网搜索"
+              style={[styles.secondaryBtn, webProbing || webBusy ? styles.muted : null]}
+            >
+              <Text style={styles.secondaryText}>{webProbing ? '测试中…' : '测试搜索'}</Text>
+            </Pressable>
+            {webHasKey ? (
+              <Pressable
+                onPress={() => void saveWebSearch(true)}
+                disabled={webBusy}
+                accessibilityRole="button"
+                accessibilityLabel="清除搜索 Key"
+                style={[styles.dangerBtn, webBusy ? styles.muted : null]}
+              >
+                <Text style={styles.dangerText}>清 Key</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
 
         <SectionLabel text="电脑协同（MCP 节点）" />
@@ -543,84 +1230,25 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
           </View>
         </View>
 
-        <SectionLabel text="手机操控能力" />
-        <View style={styles.card}>
+        <SectionLabel text="手机操控与独立运行自检" />
+        <View style={styles.checklistWrap}>
+          <AgentHealthChecklistCard
+            modelConfigured={configured}
+            modelSummary={
+              configured ? `${profileName || model.trim()} · ${PROTOCOL_LABELS[protocol]}` : null
+            }
+            phone={phone}
+            onAction={handleHealthAction}
+            onRefresh={() => void loadPhone()}
+          />
+        </View>
+        <View style={[styles.card, { marginTop: tv.space.sm }]}>
           <View style={styles.capRow}>
-            <View style={styles.capMain}>
-              <View style={styles.keyStatusWrap}>
-                <View
-                  style={[
-                    styles.statusDot,
-                    {
-                      backgroundColor: phone?.accessibilityConnected
-                        ? tv.colors.success
-                        : phone?.accessibilityEnabled
-                          ? tv.colors.warning
-                          : tv.colors.textFaint,
-                    },
-                  ]}
-                />
-                <Text style={styles.capTitle}>无障碍服务</Text>
-              </View>
-              <Text style={styles.capSub}>
-                {phone
-                  ? !phone.supported
-                    ? '当前 Android 版本不支持'
-                    : phone.accessibilityConnected
-                      ? '已连接 · 可读取屏幕并在你确认后执行手势'
-                      : phone.accessibilityEnabled
-                        ? '已在系统设置开启，等待连接'
-                        : '未开启 · 仅影响操作其他 App，纯对话可用'
-                  : '检测中…'}
-              </Text>
-            </View>
-            <Pressable
-              onPress={openAccessibility}
-              accessibilityRole="button"
-              accessibilityLabel="打开无障碍设置"
-              style={styles.softCardBtn}
-            >
-              <Text style={styles.softCardBtnText}>设置</Text>
-            </Pressable>
-          </View>
-
-          <View style={[styles.capRow, styles.capRowSep]}>
-            <View style={styles.capMain}>
-              <View style={styles.keyStatusWrap}>
-                <View
-                  style={[
-                    styles.statusDot,
-                    {
-                      backgroundColor: phone?.overlayAllowed
-                        ? tv.colors.success
-                        : tv.colors.textFaint,
-                    },
-                  ]}
-                />
-                <Text style={styles.capTitle}>悬浮控制条</Text>
-              </View>
-              <Text style={styles.capSub}>
-                {phone?.overlayAllowed
-                  ? '已授权 · 运行时可跨应用暂停、停止或审批'
-                  : '未授权 · 仅在 Rurea 内审批操作'}
-                {phone?.screenLocked ? ' · 当前已锁屏' : ''}
-              </Text>
-            </View>
-            <Pressable
-              onPress={openOverlay}
-              accessibilityRole="button"
-              accessibilityLabel="打开悬浮条设置"
-              style={styles.softCardBtn}
-            >
-              <Text style={styles.softCardBtnText}>授权</Text>
-            </Pressable>
-          </View>
-
-          <View style={[styles.capRow, styles.capRowSep]}>
             <View style={styles.capMain}>
               <Text style={styles.capTitle}>后台虚拟屏（Shizuku 实验）</Text>
               <Text style={styles.capSub}>
                 让目标应用在独立副屏运行，不打断主屏操作
+                {phone?.screenLocked ? ' · 当前已锁屏' : ''}
               </Text>
             </View>
             <Pressable
@@ -632,17 +1260,23 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
               <Text style={styles.softCardBtnText}>查看</Text>
             </Pressable>
           </View>
-
           {phoneError ? <Text style={styles.inlineError}>{phoneError}</Text> : null}
-
-          <View style={styles.refreshRow}>
+        </View>
+        <View style={[styles.card, { marginTop: tv.space.sm }]}>
+          <View style={styles.capRow}>
+            <View style={styles.capMain}>
+              <Text style={styles.capTitle}>内核闭环与灵动岛自检</Text>
+              <Text style={styles.capSub}>
+                无需配置云端 Key，离线验证读写审批闭环与顶部悬浮灵动岛状态胶囊
+              </Text>
+            </View>
             <Pressable
-              onPress={() => void loadPhone()}
+              onPress={() => nav.push('AgentDemo')}
               accessibilityRole="button"
-              accessibilityLabel="刷新手机能力"
+              accessibilityLabel="打开 Agent 内核自检"
               style={styles.softCardBtn}
             >
-              <Text style={styles.softCardBtnText}>刷新能力状态</Text>
+              <Text style={styles.softCardBtnText}>自检</Text>
             </Pressable>
           </View>
         </View>
@@ -922,6 +1556,92 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     softCardBtnText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500' },
     refreshRow: { flexDirection: 'row', marginTop: tv.space.md },
+    profileRowHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: tv.space.sm,
+    },
+    profileChipWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    profileChipRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    profileChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 34,
+      maxWidth: 220,
+      paddingHorizontal: 11,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    profileChipEditing: {
+      borderColor: C.accent,
+    },
+    profileChipText: {
+      color: C.text,
+      fontSize: tv.type.xs,
+      fontWeight: '600',
+      flexShrink: 1,
+    },
+    profileDeleteBtn: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: C.dangerWash,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    profileDeleteText: {
+      color: C.danger,
+      fontSize: 14,
+      fontWeight: '700',
+      lineHeight: 16,
+    },
+    effortRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    effortChip: {
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+    },
+    effortChipText: {
+      color: C.textSecondary,
+      fontSize: tv.type.xs,
+      fontWeight: '600',
+    },
+    approvalList: {
+      gap: 8,
+    },
+    approvalCard: {
+      padding: tv.space.sm + 2,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      gap: 4,
+    },
+    approvalHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    checklistWrap: {
+      marginHorizontal: tv.layout.screenPadding,
+    },
     muted: { opacity: 0.55 },
     footnote: {
       color: C.textTertiary,
