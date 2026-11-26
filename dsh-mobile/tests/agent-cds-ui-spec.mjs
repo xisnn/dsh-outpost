@@ -323,6 +323,54 @@ test('CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell 
   }
 });
 
+test('RureaApp defers loading the legacy app until the DshClient route renders', () => {
+  let legacyLoads = 0;
+  let nav;
+  const LegacyApp = () => null;
+  const react = {
+    createElement(type, props) {
+      if (type === 'NavHost') nav = props;
+      return { type, props };
+    },
+    useCallback: fn => fn,
+    useState: value => [value, () => {}],
+  };
+  const screenModules = Object.fromEntries([
+    'AgentButlerScreen', 'AgentDemoScreen', 'AgentSettingsScreen', 'AgentMemoryScreen',
+    'AgentHistoryScreen', 'AgentNodesScreen', 'AgentWorkspaceScreen', 'BackgroundDisplayScreen',
+  ].map(name => [`../screens/${name}`, { [name]: name }]));
+  const { default: RureaApp } = loadSource('rurea/RureaApp.tsx', {
+    ...screenModules,
+    react: { ...react, default: react },
+    'react-native-gesture-handler': { GestureHandlerRootView: 'GestureHandlerRootView' },
+    'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider' },
+    '@gorhom/bottom-sheet': { BottomSheetModalProvider: 'BottomSheetModalProvider' },
+    '@react-native-async-storage/async-storage': {},
+    'react-native': { StatusBar: 'StatusBar' },
+    '../design/theme': { ThemeProvider: 'ThemeProvider' },
+    '../design/motion': { MotionProvider: 'MotionProvider' },
+    '../core/agent': {},
+    '../nav/NavHost': { NavHost: 'NavHost' },
+    './RureaSplashOverlay': { RureaSplashOverlay: 'RureaSplashOverlay' },
+    get '../App'() {
+      legacyLoads += 1;
+      return { default: LegacyApp };
+    },
+  });
+
+  assert.equal(legacyLoads, 0);
+  RureaApp();
+  assert.equal(nav.initial.name, 'AgentButler');
+  assert.equal(nav.render(nav.initial, true).type, 'AgentButlerScreen');
+  const settings = nav.render({ name: 'AgentSettings' }, true);
+  assert.equal(settings.type, 'AgentSettingsScreen');
+  assert.equal(settings.props.showDshEntry, true);
+  assert.equal(legacyLoads, 0);
+
+  assert.equal(nav.render({ name: 'DshClient' }, true).type, LegacyApp);
+  assert.equal(legacyLoads, 1);
+});
+
 test('RureaLiveAvatar motion helpers, WebP assets, reduceMotion fallback, and welcome tap whisper work end-to-end', () => {
   const {
     RUREA_AVATAR_TIMING,

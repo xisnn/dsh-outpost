@@ -328,6 +328,7 @@ test('rureaSplash timing helpers and RureaSplashOverlay tap-to-dismiss work with
   assert.equal(shouldDismissRureaSplash(1700, false), true);
 
   let finishedCount = 0;
+  const splashArt = Symbol('rurea splash art');
   const fakeRn = {
     ActivityIndicator: 'ActivityIndicator',
     Image: 'Image',
@@ -371,9 +372,13 @@ test('rureaSplash timing helpers and RureaSplashOverlay tap-to-dismiss work with
     },
     {
       'react-native': fakeRn,
-      './assets/rurea-splash.jpg': 1,
+      './assets/rurea-splash.jpg': splashArt,
     },
   );
+
+  const art = h.find(node => node.type === 'Image');
+  assert.equal(art.props.source, splashArt);
+  assert.equal(art.props.resizeMode, 'contain');
 
   const rendered = h.text();
   assert.match(rendered, /萤火剑意 · 随身执行与本机管家/);
@@ -390,9 +395,11 @@ test('Rurea brand icons, Android SplashActivity theme, and RN splash overlay ass
     assert.ok(stat.isFile() && stat.size > 0, `Missing or empty asset: ${rel}`);
   };
 
+  const strings = readRel('../android/app/src/main/res/values/strings.xml');
+  assert.match(strings, /<string name="app_name">Rurea<\/string>/);
   const colors = readRel('../android/app/src/main/res/values/colors.xml');
-  assert.match(colors, /#FAF0F1/);
-  assert.match(colors, /#F9EFF0/);
+  assert.match(colors, /<color name="ic_launcher_background">#FAF0F1<\/color>/);
+  assert.match(colors, /<color name="splash_background">#F9EFF0<\/color>/);
 
   for (const styleRel of [
     '../android/app/src/main/res/values/styles.xml',
@@ -404,6 +411,7 @@ test('Rurea brand icons, Android SplashActivity theme, and RN splash overlay ass
   }
 
   const splashAct = readRel('../android/app/src/main/java/com/dshpocket/SplashActivity.kt');
+  assert.match(splashAct, /setImageResource\(R\.drawable\.splash\)/);
   assert.match(splashAct, /FIT_CENTER/);
   assert.match(splashAct, /ShareInbox\.isShare/);
 
@@ -416,6 +424,18 @@ test('Rurea brand icons, Android SplashActivity theme, and RN splash overlay ass
     assertNonEmpty(`../android/app/src/main/res/mipmap-${density}/ic_launcher_round.png`);
   }
   assertNonEmpty('../android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png');
-  assertNonEmpty('../android/app/src/main/res/drawable-nodpi/splash.png');
   assertNonEmpty('../src/rurea/assets/rurea-splash.jpg');
+
+  const drawable = new URL('../android/app/src/main/res/drawable-nodpi/', import.meta.url);
+  assert.equal(fs.existsSync(new URL('splash.png', drawable)), false, 'duplicate splash drawable');
+  const splash = fs.readFileSync(new URL('splash.webp', drawable));
+  assert.ok(splash.length > 25 && splash.length <= 750 * 1024, 'native splash must fit its size budget');
+  assert.equal(splash.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(splash.readUInt32LE(4) + 8, splash.length);
+  assert.equal(splash.toString('ascii', 8, 16), 'WEBPVP8L');
+  assert.equal(splash[20], 0x2f);
+  // The lossless bitstream packs width - 1 and height - 1 into 14 bits each.
+  const dimensions = splash.readUInt32LE(21);
+  assert.equal((dimensions & 0x3fff) + 1, 960);
+  assert.equal(((dimensions >>> 14) & 0x3fff) + 1, 960);
 });

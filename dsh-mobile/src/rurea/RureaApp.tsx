@@ -8,8 +8,7 @@
  * are useApp()-free (verified), and the native agent core talks to cloud models
  * directly, so the agent runs fully independent of the dsh gateway.
  *
- * Additive: the default dsh build (index.js → App) is unchanged. This entry is
- * selected via -PDSH_RUREA_ENTRY=index.rurea.js.
+ * Both index.js and index.rurea.js register this shell.
  */
 import 'react-native-gesture-handler';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -33,7 +32,6 @@ import { AgentHistoryScreen } from '../screens/AgentHistoryScreen';
 import { AgentNodesScreen } from '../screens/AgentNodesScreen';
 import { AgentWorkspaceScreen, type WorkspaceTab } from '../screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from '../screens/BackgroundDisplayScreen';
-import DshApp from '../App';
 
 const THEME_KEY = 'rurea_theme_v1';
 
@@ -84,9 +82,11 @@ function renderScreen(screen: Screen, active: boolean) {
       return <BackgroundDisplayScreen />;
     case 'AgentDemo':
       return <AgentDemoScreen active={active} />;
-    case 'DshClient':
-      // The legacy dsh client, self-contained (brings its own providers).
+    case 'DshClient': {
+      // Evaluate the legacy client on first entry. Metro caches the loaded module.
+      const { default: DshApp } = require('../App') as typeof import('../App');
       return <DshApp />;
+    }
     default:
       return <AgentButlerScreen active={active} />;
   }
