@@ -169,6 +169,85 @@ test('Controller, RN bridge, TypeScript types, and UI isolate useApp() while pre
   assert.ok(screenTsx.includes('backgroundStopDiscovery'));
 });
 
+test('Shizuku status reads cached snapshots and delegates probes and teardown to the bind worker', () => {
+  const controller = read('android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayController.kt');
+  const status = controller.slice(controller.indexOf('    fun status()'), controller.indexOf('    fun setTcpKeepaliveEnabled('));
+  assert.match(status, /val shizuku = shizukuStatus/);
+  assert.match(status, /maybeRefreshShizukuAsync\(\)/);
+  assert.doesNotMatch(status, /Shizuku\.|packageManager|\.getSystemService\(|refreshShizukuStatus\(/);
+  assert.match(controller, /addBinderReceivedListenerSticky\(binderReceived, bindHandler\)/);
+  assert.match(controller, /addBinderDeadListener\(binderDead, bindHandler\)/);
+  assert.match(controller, /addRequestPermissionResultListener\(permissionResult, bindHandler\)/);
+  assert.match(controller, /bindHandler\.postDelayed\(runnable, delayMs\)[\s\S]*private fun cancelPermissionWatch/);
+  assert.match(controller, /if \(permissionLost\) "permission_revoked"/);
+  assert.equal(canStopBackgroundDisplay({ connected: false, state: 'starting' }), true);
+});
+
+test('R6 gates 5555 promotion and connection on the preference while still reporting a listening port', () => {
+  const native = 'android/app/src/main/java/com/dshpocket/agent/background/';
+  const store = read(`${native}BackgroundModeStore.kt`);
+  const controller = read(`${native}BackgroundDisplayController.kt`);
+  const adb = read(`${native}adb/AdbClient.kt`);
+  assert.match(store, /prefs\.getBoolean\(KEY_TCP_KEEPALIVE_ENABLED, true\)/);
+  assert.match(store, /fun setTcpKeepaliveEnabled[\s\S]*synchronized\(tcpKeepaliveLock\)[\s\S]*putBoolean\(KEY_TCP_KEEPALIVE_ENABLED, value\)/);
+  assert.match(store, /fun sendIfTcpKeepaliveEnabled[^\n]+synchronized\(tcpKeepaliveLock\)[\s\S]*if \(!tcpKeepaliveEnabled\(\)\) return@synchronized false\s+send\(\)/);
+  assert.match(controller, /if \(modeStore\.tcpKeepaliveEnabled\(\) && endpoint\.port != 5555 && !probeTcpKeepalive\(\)\) \{[\s\S]*client\.enableTcpip\(5555, 4_000, modeStore::sendIfTcpKeepaliveEnabled\)/);
+  assert.match(adb, /val sent = sendIfEnabled \{\s*writePacket\([\s\S]*tcpip:\$tcpPort[\s\S]*if \(!sent\) return false/);
+  assert.match(controller, /eligibleEndpoint\(mdnsStatus\.connect\) \?: eligibleEndpoint\(cachedFallbackEndpoint\)/);
+  assert.match(controller, /client\.connect\(8_000, requireTls = !modeStore\.tcpKeepaliveEnabled\(\)\)/);
+  assert.match(adb, /check\(!requireTls \|\| tlsActive\)/);
+  assert.match(controller, /endpoint\?\.takeIf \{ it\.port != 5555 \|\| modeStore\.tcpKeepaliveEnabled\(\) \}/);
+  assert.match(controller, /\.put\("tcpKeepaliveActive", tcpKeepaliveActive\)/);
+  assert.match(controller, /\.put\("tcpKeepaliveEnabled", keepaliveEnabled\)/);
+});
+
+test('R6 switch shows saved preference separately from an already-listening port', async () => {
+  const calls = [];
+  const background = {
+    supported: true, installed: false, shizukuRunning: false, permissionGranted: false,
+    connected: false, displayId: -1, frameAvailable: false, state: 'idle', error: null,
+    wifiConnected: false, tcpKeepaliveActive: true,
+  };
+  const agentClient = {
+    backgroundStart: async () => ({ ...background, tcpKeepaliveEnabled: true }),
+    async setBackgroundTcpKeepalive(enabled) {
+      calls.push(enabled);
+      return { ...background, tcpKeepaliveEnabled: enabled };
+    },
+  };
+  const h = componentHarness('screens/BackgroundDisplayScreen.tsx', 'BackgroundDisplayScreen', {}, {
+    '../components/Header': { Header: 'Header' },
+    '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/ui': { SectionLabel: 'SectionLabel' },
+    '../core/agent': { agentClient },
+    '../core/agentCapabilities': {},
+    '../core/agentRecovery': agentRecovery,
+  });
+  const toggle = () => h.button('5G 离线副屏保活（本机 5555 端口）');
+  assert.equal(toggle().props.disabled, true);
+  const start = h.button('启动后台屏');
+  assert.ok(start);
+  start.props.onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.render();
+  assert.equal(toggle().props.disabled, false);
+  assert.equal(toggle().props.value, true);
+  assert.match(h.text(), /5G \/ 离线可用/);
+  assert.match(h.text(), /公共 Wi-Fi.*端口可能被扫描/);
+
+  await toggle().props.onValueChange(false);
+  h.render();
+  assert.equal(toggle().props.value, false);
+  assert.match(h.text(), /已停止自动开启。当前周期已开启的端口会在重启手机或关闭无线调试后彻底关闭/);
+  assert.doesNotMatch(h.text(), /5G \/ 离线可用/);
+
+  await toggle().props.onValueChange(true);
+  h.render();
+  assert.equal(toggle().props.value, true);
+  assert.doesNotMatch(h.text(), /已停止自动开启/);
+  assert.deepEqual(calls, [false, true]);
+});
+
 test('agentRecovery classifies built-in setup states without regressing C4 Shizuku rules', () => {
   assert.equal(isBackgroundFailureState('wireless_setup_required'), true);
   assert.equal(isBackgroundFailureState('wireless_connect_required'), true);

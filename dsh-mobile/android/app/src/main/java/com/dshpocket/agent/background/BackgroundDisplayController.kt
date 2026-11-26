@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import com.dshpocket.BuildConfig
@@ -23,7 +24,6 @@ import com.dshpocket.agent.background.adb.AdbClient
 import com.dshpocket.agent.background.adb.AdbKey
 import com.dshpocket.agent.background.adb.AdbMdnsDiscovery
 import com.dshpocket.agent.background.adb.AdbPairingClient
-import com.facebook.react.bridge.ReactApplicationContext
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
 import java.io.ByteArrayOutputStream
@@ -47,6 +47,8 @@ class BackgroundDisplayController private constructor(
         private const val VISION_MAX_SIDE_PX = 1280
         private const val TAG = "DshBackgroundDisplay"
         private const val MAX_RETRIES = 3
+        private const val STATUS_REFRESH_MS = 2_500L
+        private const val PACKAGE_REFRESH_MS = 30_000L
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val MESSAGE_PERMISSION_REVOKED =
             "Shizuku 权限已被撤销，请在 Shizuku 中重新授权"
@@ -97,12 +99,8 @@ class BackgroundDisplayController private constructor(
     private val frameThread = HandlerThread("dsh-background-frames").apply { start() }
     private val frameHandler = Handler(frameThread.looper)
     private val mainHandler = Handler(android.os.Looper.getMainLooper())
-    // P6-next real-device fix: Shizuku binder IPC (bindUserService / createDisplay)
-    // must NEVER run on the main looper. A synchronous bind on the main thread
-    // deadlocks app startup under instrumentation on OEM (vivo): the main thread
-    // blocks uninterruptibly inside the binder call while RN init contends for the
-    // same Shizuku lock, and the mainHandler bind-timeout can never fire. Dispatch
-    // the blocking IPC here so the main thread stays free and the timeout works.
+    // Shizuku probes and UserService IPC run on this worker. Keep the bind
+    // timeout on the main handler so it can fire even if Binder blocks.
     private val bindThread = HandlerThread("dsh-background-bind").apply { start() }
     private val bindHandler = Handler(bindThread.looper)
     private val daemonExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -110,16 +108,35 @@ class BackgroundDisplayController private constructor(
     }
     private val modeStore = BackgroundModeStore(react)
     private val adbKey by lazy { AdbKey(react) }
-    private val mdns by lazy { AdbMdnsDiscovery(react) { onMdnsUpdated() } }
+    private val mdns by lazy { AdbMdnsDiscovery(react, ::onMdnsUpdated) }
+
+    private data class ShizukuStatus(
+        val installed: Boolean = false,
+        val running: Boolean = false,
+        val granted: Boolean = false,
+    )
+
+    private data class DeviceStatus(
+        val wifiConnected: Boolean = true,
+        val notificationsEnabled: Boolean = true,
+    )
+
+    @Volatile private var shizukuStatus = ShizukuStatus()
+    @Volatile private var deviceStatus = DeviceStatus()
+    @Volatile private var mdnsStatus = AdbMdnsDiscovery.State(false, null, null)
+    @Volatile private var closed = false
+    private val shizukuRefreshPending = java.util.concurrent.atomic.AtomicBoolean()
+    private val deviceRefreshPending = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var lastShizukuRefreshMs: Long? = null
+    @Volatile private var lastDeviceRefreshMs: Long? = null
+    private var lastPackageCheckMs: Long? = null // bind worker only
+    private var shizukuInstalled = false // bind worker only
 
     @Volatile
     private var activeBackend = BackendMode.NONE
 
     @Volatile
     private var cachedFallbackEndpoint: AdbMdnsDiscovery.Endpoint? = null
-
-    @Volatile
-    private var lastEndpointProbeMs = 0L
 
     @Volatile
     private var attachedBinder: IBinder? = null
@@ -154,8 +171,9 @@ class BackgroundDisplayController private constructor(
     private var latestVisionFrame: Bitmap? = null
     private var state = "idle"
     private var error: String? = null
-    private var startRequested = false
-    private var stopping = false
+    @Volatile private var startRequested = false
+    private var startGeneration = 0L
+    private var shizukuConnection: ServiceConnection? = null
 
     private val serviceArgs = Shizuku.UserServiceArgs(
         ComponentName(react.packageName, BackgroundDisplayUserService::class.java.name),
@@ -166,17 +184,17 @@ class BackgroundDisplayController private constructor(
         .version(1)
 
     private val binderReceived = Shizuku.OnBinderReceivedListener {
+        refreshShizukuStatus()
         val currentBackend = synchronized(lock) {
             if (activeBackend != BackendMode.BUILTIN &&
-                (state == "idle" || state == "shizuku_stopped" || state == "wireless_setup_required")
+                state in setOf("idle", "shizuku_stopped", "shizuku_not_running", "wireless_setup_required")
             ) {
                 state = "shizuku_ready"
             }
             activeBackend
         }
-        if (currentBackend != BackendMode.BUILTIN &&
-            startRequested &&
-            resolveConnectEndpoint() == null
+        if (currentBackend != BackendMode.BUILTIN && startRequested &&
+            synchronized(lock) { state != "starting" } && resolveConnectEndpoint() == null
         ) {
             maybeBind()
             ensurePermissionWatch()
@@ -184,24 +202,26 @@ class BackgroundDisplayController private constructor(
     }
 
     private val binderDead = Shizuku.OnBinderDeadListener {
-        val wasShizuku = synchronized(lock) { activeBackend == BackendMode.SHIZUKU }
-        if (!wasShizuku) return@OnBinderDeadListener
-        cancelPermissionWatch()
-        cancelBindTimeout()
+        refreshShizukuStatus()
         synchronized(lock) {
+            if (activeBackend != BackendMode.SHIZUKU) return@OnBinderDeadListener
+            cancelPermissionWatch()
+            cancelBindTimeout()
             service = null
             activeBackend = BackendMode.NONE
             state = "shizuku_stopped"
             error = "Shizuku 已停止；启动后会自动恢复"
             closeReaderLocked()
             displayId = -1
+            PhoneBridge.clearBackgroundDisplay()
         }
-        PhoneBridge.clearBackgroundDisplay()
         scheduleRetry("Shizuku 已停止")
     }
 
-    private val permissionResult = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
-        if (synchronized(lock) { activeBackend == BackendMode.BUILTIN }) return@OnRequestPermissionResultListener
+    private val permissionResult = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode != REQUEST_PERMISSION) return@OnRequestPermissionResultListener
+        refreshShizukuStatus()
+        if (!startRequested || activeBackend == BackendMode.BUILTIN) return@OnRequestPermissionResultListener
         if (grantResult == PackageManager.PERMISSION_GRANTED) {
             synchronized(lock) { error = null }
             retryAttempts = 0
@@ -219,108 +239,105 @@ class BackgroundDisplayController private constructor(
         }
     }
 
-    private val connection = object : ServiceConnection {
+    private fun newShizukuConnection() = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            cancelBindTimeout()
-            if (!binder.pingBinder()) {
-                fail("UserService binder 无效", IllegalStateException("invalid binder"))
-                return
-            }
-            val usable = synchronized(lock) { startRequested && !stopping }
-            if (!usable) return
-            if (!hasPermission()) {
-                // A late bind callback after a revocation must not create a
-                // display (the UserService itself runs as shell and would
-                // happily do it).
-                cancelRetry()
-                synchronized(lock) { settlePermissionStateLocked() }
-                PhoneBridge.clearBackgroundDisplay()
-                runCatching { Shizuku.unbindUserService(serviceArgs, this, true) }
-                ensurePermissionWatch()
-                return
-            }
-            val remote = IBackgroundDisplayService.Stub.asInterface(binder)
-            synchronized(lock) {
-                service = remote
-                activeBackend = BackendMode.SHIZUKU
-                stopping = false
-            }
-            bindHandler.post {
-                runCatching { createDisplay(remote) }
-                    .onFailure { fail("后台屏创建失败", it) }
-            }
+            bindHandler.post { onShizukuServiceConnected(this, binder) }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
+            bindHandler.post { onShizukuServiceDisconnected(this) }
+        }
+    }
+
+    private fun onShizukuServiceConnected(connection: ServiceConnection, binder: IBinder) {
+        synchronized(lock) {
+            if (shizukuConnection !== connection || activeBackend != BackendMode.SHIZUKU) return
             cancelBindTimeout()
-            val wasStopping = stopping
-            val permissionLost = !wasStopping && binderAlive() && !hasPermission()
-            synchronized(lock) {
-                service = null
-                activeBackend = BackendMode.NONE
-                displayId = -1
-                closeReaderLocked()
-                state = when {
-                    wasStopping -> "stopped"
-                    permissionLost -> "permission_revoked"
-                    else -> "disconnected"
-                }
-                error = when {
-                    wasStopping -> null
-                    permissionLost -> MESSAGE_PERMISSION_REVOKED
-                    else -> "Shizuku UserService 已断开"
-                }
-                stopping = false
-            }
+        }
+        if (!binder.pingBinder()) {
+            fail("UserService binder 无效", IllegalStateException("invalid binder"))
+            return
+        }
+        val current = refreshShizukuStatus()
+        if (!current.granted) {
+            // A late bind callback after revocation must not create a display.
+            if (current.running) markPermissionRevoked()
+            return
+        }
+        val remote = IBackgroundDisplayService.Stub.asInterface(binder)
+        synchronized(lock) {
+            if (shizukuConnection !== connection || activeBackend != BackendMode.SHIZUKU) return
+            service = remote
+        }
+        runCatching { createDisplay(remote) }.onFailure { fail("后台屏创建失败", it) }
+    }
+
+    private fun onShizukuServiceDisconnected(connection: ServiceConnection) {
+        if (synchronized(lock) { shizukuConnection !== connection }) return
+        val current = refreshShizukuStatus()
+        val permissionLost = current.running && !current.granted
+        synchronized(lock) {
+            if (shizukuConnection !== connection || activeBackend != BackendMode.SHIZUKU) return
+            cancelBindTimeout()
+            service = null
+            activeBackend = BackendMode.NONE
+            displayId = -1
+            closeReaderLocked()
+            state = if (permissionLost) "permission_revoked" else "disconnected"
+            error = if (permissionLost) MESSAGE_PERMISSION_REVOKED else "Shizuku UserService 已断开"
             PhoneBridge.clearBackgroundDisplay()
-            if (wasStopping) return
-            if (permissionLost) {
-                cancelRetry()
-                ensurePermissionWatch()
-            } else {
-                scheduleRetry("Shizuku UserService 已断开")
-            }
+        }
+        if (permissionLost) {
+            cancelRetry()
+            ensurePermissionWatch()
+        } else {
+            scheduleRetry("Shizuku UserService 已断开")
         }
     }
 
     init {
-        runCatching {
-            Shizuku.addBinderReceivedListenerSticky(binderReceived)
-            Shizuku.addBinderDeadListener(binderDead)
-            Shizuku.addRequestPermissionResultListener(permissionResult)
-        }.onFailure {
-            synchronized(lock) {
-                state = "error"
-                error = "Shizuku API 初始化失败：${it.message}"
+        bindHandler.post {
+            runCatching {
+                Shizuku.addBinderReceivedListenerSticky(binderReceived, bindHandler)
+                Shizuku.addBinderDeadListener(binderDead, bindHandler)
+                Shizuku.addRequestPermissionResultListener(permissionResult, bindHandler)
+                refreshShizukuStatus()
+            }.onFailure {
+                synchronized(lock) {
+                    if (!closed && state == "idle") {
+                        state = "error"
+                        error = "Shizuku API 初始化失败：${it.message}"
+                    }
+                }
             }
         }
     }
 
     fun status(): JSONObject {
-        maybeTriggerAsyncEndpointProbe()
-        val mdnsState = mdns.currentState()
-        val resolvedConnect = mdnsState.connect ?: cachedFallbackEndpoint
-        val binder = runCatching { Shizuku.getBinder() }.getOrNull()
-        val shizukuPermission = runCatching {
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        val installed = isShizukuInstalled()
+        maybeRefreshShizukuAsync()
+        maybeRefreshDeviceStatusAsync()
+        val mdnsState = mdnsStatus
+        val keepaliveEnabled = modeStore.tcpKeepaliveEnabled()
+        val resolvedConnect = (mdnsState.connect ?: cachedFallbackEndpoint)
+            ?.takeIf { keepaliveEnabled || it.port != 5555 }
+        val shizuku = shizukuStatus
+        val device = deviceStatus
         val paired = modeStore.builtinPaired()
 
         return synchronized(lock) {
             val builtinConnected = activeBackend == BackendMode.BUILTIN && service != null
-            val permissionGranted = builtinConnected || shizukuPermission
+            val permissionGranted = builtinConnected || shizuku.granted
             val backend = when {
                 service != null && activeBackend == BackendMode.BUILTIN -> "builtin"
                 service != null && activeBackend == BackendMode.SHIZUKU -> "shizuku"
                 resolvedConnect != null -> "builtin"
-                binder != null -> "shizuku"
+                shizuku.running -> "shizuku"
                 else -> "none"
             }
             JSONObject()
                 .put("supported", Build.VERSION.SDK_INT >= 31)
-                .put("installed", installed)
-                .put("shizukuRunning", binder != null)
+                .put("installed", shizuku.installed)
+                .put("shizukuRunning", shizuku.running)
                 .put("permissionGranted", permissionGranted)
                 .put("connected", service != null)
                 .put("displayId", displayId)
@@ -335,11 +352,18 @@ class BackgroundDisplayController private constructor(
                 .put("connectPort", resolvedConnect?.port ?: -1)
                 .put("connectHost", resolvedConnect?.host ?: "")
                 .put("discovering", mdnsState.discovering)
-                .put("wifiConnected", isWifiConnected())
-                .put("tcpKeepaliveActive", tcpKeepaliveActive || resolvedConnect?.port == 5555)
+                .put("wifiConnected", device.wifiConnected)
+                .put("tcpKeepaliveEnabled", keepaliveEnabled)
+                .put("tcpKeepaliveActive", tcpKeepaliveActive)
                 .put("pairingGuideActive", pairingGuideActive)
-                .put("notificationsEnabled", areNotificationsAllowed())
+                .put("notificationsEnabled", device.notificationsEnabled)
         }
+    }
+
+    fun setTcpKeepaliveEnabled(enabled: Boolean): JSONObject {
+        modeStore.setTcpKeepaliveEnabled(enabled)
+        maybeRefreshDeviceStatusAsync()
+        return status()
     }
 
     fun startDiscovery(): JSONObject {
@@ -427,7 +451,7 @@ class BackgroundDisplayController private constructor(
                     lastNotifiedPairingPort = -1
                     BackgroundPairingNotification.showSuccess(
                         react,
-                        tcpKeepaliveActive = tcpKeepaliveActive ||
+                        tcpKeepaliveActive = connectedStatus.optBoolean("tcpKeepaliveEnabled") &&
                             connectedStatus.optBoolean("tcpKeepaliveActive"),
                     )
                 } else {
@@ -519,6 +543,9 @@ class BackgroundDisplayController private constructor(
     }
 
     fun connectBuiltin(explicitPort: Int = -1): JSONObject {
+        require(explicitPort != 5555 || modeStore.tcpKeepaliveEnabled()) {
+            "5G 保活已关闭，请使用无线调试连接端口"
+        }
         if (Build.VERSION.SDK_INT < 31) {
             synchronized(lock) { state = "unsupported"; error = "需要 Android 12 及以上" }
             return status()
@@ -527,7 +554,6 @@ class BackgroundDisplayController private constructor(
         cancelRetry()
         synchronized(lock) {
             startRequested = true
-            stopping = false
             error = null
         }
 
@@ -548,6 +574,7 @@ class BackgroundDisplayController private constructor(
         }
         if (endpoint == null) {
             val wifiOn = isWifiConnected()
+            val keepaliveEnabled = modeStore.tcpKeepaliveEnabled()
             synchronized(lock) {
                 state = if (modeStore.builtinPaired()) {
                     "wireless_connect_required"
@@ -555,6 +582,8 @@ class BackgroundDisplayController private constructor(
                     "wireless_setup_required"
                 }
                 error = when {
+                    !wifiOn && !keepaliveEnabled ->
+                        "5G 保活已关闭；请连接 Wi-Fi 并开启系统「无线调试」，也可使用 Shizuku"
                     modeStore.builtinPaired() && !wifiOn ->
                         "当前处于移动数据（未连接 Wi-Fi）且本机 5555 保活尚未激活；请先连一次 Wi-Fi 开启系统「无线调试」，激活后切回 5G 也能继续用"
                     modeStore.builtinPaired() ->
@@ -573,48 +602,70 @@ class BackgroundDisplayController private constructor(
     }
 
     fun start(requestPermission: Boolean = true): JSONObject {
-        retryAttempts = 0
-        cancelRetry()
         if (Build.VERSION.SDK_INT < 31) {
             synchronized(lock) { state = "unsupported"; error = "需要 Android 12 及以上" }
             return status()
         }
-        synchronized(lock) { startRequested = true; stopping = false; error = null }
+        synchronized(lock) {
+            if (closed || state == "starting" || state == "binding") return status()
+            retryAttempts = 0
+            cancelRetry()
+            startRequested = true
+            error = null
+            if (service == null) state = "starting"
+            val generation = startGeneration
+            bindHandler.post { startOnWorker(requestPermission, generation) }
+        }
+        return status()
+    }
 
+    private fun isCurrentStart(generation: Long): Boolean = synchronized(lock) {
+        startRequested && !closed && startGeneration == generation
+    }
+
+    private fun startOnWorker(requestPermission: Boolean, generation: Long) {
+        if (!isCurrentStart(generation)) return
         val existingService = synchronized(lock) { service }
         if (existingService != null) {
             if (synchronized(lock) { displayId } <= 0) {
-                bindHandler.post {
-                    runCatching { createDisplay(existingService) }.onFailure { fail("后台屏创建失败", it) }
-                }
+                runCatching { createDisplay(existingService) }.onFailure { fail("后台屏创建失败", it) }
             }
-            return status()
+            return
         }
 
         // 1. Built-in backend takes priority whenever a live daemon binder or local ADB port exists.
         val liveBinder = BackgroundDisplayBinderProvider.currentLiveBinder()
         if (liveBinder != null) {
             onBuiltinBinderConnected(liveBinder)
-            return status()
+            return
         }
         val endpoint = discoverOrProbeConnectEndpoint()
-        if (endpoint != null && (modeStore.builtinPaired() || endpoint.port == 5555 || !binderAlive())) {
+        if (!isCurrentStart(generation)) return
+        if (endpoint != null && (modeStore.builtinPaired() || endpoint.port == 5555)) {
             maybeBindBuiltin(endpoint)
-            return status()
+            return
+        }
+        val shizuku = refreshShizukuStatus()
+        if (!isCurrentStart(generation)) return
+        if (endpoint != null && !shizuku.running) {
+            maybeBindBuiltin(endpoint)
+            return
         }
 
         // 2. External Shizuku fallback (preserves legacy users & tests identically).
-        val binder = runCatching { Shizuku.getBinder() }.getOrNull()
-        if (binder == null) {
+        if (!shizuku.running) {
+            val wifiOn = isWifiConnected()
+            val keepaliveEnabled = modeStore.tcpKeepaliveEnabled()
             synchronized(lock) {
+                if (!isCurrentStart(generation) || state != "starting") return
                 when {
-                    isShizukuInstalled() -> {
+                    shizuku.installed -> {
                         state = "shizuku_not_running"
                         error = "Shizuku 未运行；启动后会自动恢复，或使用「内置免 Shizuku 通道」"
                     }
                     modeStore.builtinPaired() -> {
                         state = "wireless_connect_required"
-                        error = if (!isWifiConnected()) {
+                        error = if (!wifiOn && keepaliveEnabled) {
                             "已配对，但当前未连 Wi-Fi 且本机 5555 保活未激活；请连一次 Wi-Fi 开启「无线调试」激活（之后切回 5G 也能继续用）"
                         } else {
                             "已配对，请先开启系统「无线调试」开关后再启动"
@@ -622,7 +673,7 @@ class BackgroundDisplayController private constructor(
                     }
                     else -> {
                         state = "wireless_setup_required"
-                        error = if (!isWifiConnected()) {
+                        error = if (!wifiOn && keepaliveEnabled) {
                             "首次免电脑激活需先连接 Wi-Fi，在「内置免 Shizuku 通道」通过通知栏输入一次 6 位配对码（激活后切回 5G 也能继续用）"
                         } else {
                             "请先在「内置免 Shizuku 通道」通过通知栏完成一次无线调试 6 位配对，或安装 Shizuku"
@@ -630,9 +681,13 @@ class BackgroundDisplayController private constructor(
                     }
                 }
             }
-            return status()
+            return
         }
-        if (!hasPermission()) {
+        if (!shizuku.granted) {
+            synchronized(lock) {
+                if (!isCurrentStart(generation) || state != "starting") return
+                settlePermissionStateLocked()
+            }
             // A revoked permission cannot be retried away. Request a new grant
             // only from an explicit user action; a send must not pop a dialog
             // whose task will be rejected anyway.
@@ -640,12 +695,10 @@ class BackgroundDisplayController private constructor(
                 runCatching { Shizuku.requestPermission(REQUEST_PERMISSION) }
                     .onFailure { fail("请求 Shizuku 权限失败", it) }
             }
-            synchronized(lock) { settlePermissionStateLocked() }
             ensurePermissionWatch()
-            return status()
+            return
         }
-        maybeBind()
-        return status()
+        bindShizukuOnWorker()
     }
 
     /**
@@ -655,42 +708,7 @@ class BackgroundDisplayController private constructor(
      * permission watcher creates the display without another tap.
      */
     fun armAutoStart(): JSONObject {
-        if (!BackgroundModeStore(react).enabled()) return status()
-        synchronized(lock) {
-            startRequested = true
-            stopping = false
-        }
-        val endpoint = resolveConnectEndpoint()
-        when {
-            endpoint != null && modeStore.builtinPaired() -> maybeBindBuiltin(endpoint)
-            hasPermission() -> maybeBind()
-            binderAlive() -> {
-                synchronized(lock) {
-                    if (state == "idle" || state == "stopped" || state == "shizuku_ready") {
-                        settlePermissionStateLocked()
-                    }
-                }
-                ensurePermissionWatch(0)
-            }
-            else -> {
-                // OnBinderReceived will bind (and re-check the permission) once
-                // the user starts Shizuku; no polling while the server is gone.
-                synchronized(lock) {
-                    if (state == "idle" || state == "shizuku_ready") {
-                        if (isShizukuInstalled()) {
-                            state = "shizuku_not_running"
-                            error = "Shizuku 未运行；启动后会自动恢复"
-                        } else if (modeStore.builtinPaired()) {
-                            state = "wireless_connect_required"
-                            error = "已配对，请开启系统「无线调试」后自动恢复"
-                        } else {
-                            state = "wireless_setup_required"
-                            error = "请先在后台屏设置完成一次无线调试配对，或安装 Shizuku"
-                        }
-                    }
-                }
-            }
-        }
+        if (modeStore.enabled()) return start(requestPermission = false)
         return status()
     }
 
@@ -702,13 +720,7 @@ class BackgroundDisplayController private constructor(
      * display.
      */
     fun startAndWait(timeoutMs: Long = 5_000, requestPermission: Boolean = true): JSONObject {
-        val first = start(requestPermission)
-        val state0 = first.optString("state")
-        if ((first.optBoolean("connected") && first.optBoolean("permissionGranted")) ||
-            state0 in FAILURE_STATES
-        ) {
-            return first
-        }
+        start(requestPermission)
         return waitForReadyOrFailure(timeoutMs)
     }
 
@@ -733,8 +745,8 @@ class BackgroundDisplayController private constructor(
         return status()
     }
 
-    private fun onMdnsUpdated() {
-        val current = mdns.currentState()
+    private fun onMdnsUpdated(current: AdbMdnsDiscovery.State) {
+        mdnsStatus = current
         if (pairingGuideActive) {
             val pairingEp = current.pairing
             if (pairingEp != null && pairingEp.port > 0 && pairingEp.port != lastNotifiedPairingPort) {
@@ -747,7 +759,7 @@ class BackgroundDisplayController private constructor(
         }
         val ep = current.connect ?: return
         cachedFallbackEndpoint = ep
-        if (startRequested && !stopping && modeStore.builtinPaired()) {
+        if (startRequested && modeStore.builtinPaired()) {
             val empty = synchronized(lock) { service == null && state != "binding" }
             if (empty && state in setOf("wireless_connect_required", "wireless_setup_required", "idle", "stopped")) {
                 maybeBindBuiltin(ep)
@@ -755,13 +767,27 @@ class BackgroundDisplayController private constructor(
         }
     }
 
-    private fun maybeTriggerAsyncEndpointProbe() {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (synchronized(lock) { service != null }) return
-        if (mdns.currentState().connect != null) return
-        if (now - lastEndpointProbeMs < 2_500L) return
-        lastEndpointProbeMs = now
-        refreshLocalEndpointsAsync()
+    private fun maybeRefreshDeviceStatusAsync() {
+        val last = lastDeviceRefreshMs
+        if (closed || (last != null && SystemClock.elapsedRealtime() - last < STATUS_REFRESH_MS)) return
+        if (!deviceRefreshPending.compareAndSet(false, true)) return
+        try {
+            daemonExecutor.execute {
+                try {
+                    deviceStatus = DeviceStatus(isWifiConnected(), areNotificationsAllowed())
+                    if (synchronized(lock) { service == null } && mdnsStatus.connect == null) {
+                        refreshLocalEndpointsBlocking()
+                    } else {
+                        probeTcpKeepalive()
+                    }
+                } finally {
+                    lastDeviceRefreshMs = SystemClock.elapsedRealtime()
+                    deviceRefreshPending.set(false)
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            deviceRefreshPending.set(false)
+        }
     }
 
     private fun refreshLocalEndpointsAsync() {
@@ -771,8 +797,7 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun refreshLocalEndpointsBlocking(): AdbMdnsDiscovery.Endpoint? {
-        val tcp5555Open = AdbMdnsDiscovery.isTcpReachable("127.0.0.1", 5555, 180)
-        tcpKeepaliveActive = tcp5555Open
+        val tcp5555Open = probeTcpKeepalive() && modeStore.tcpKeepaliveEnabled()
         if (tcp5555Open && modeStore.builtinPaired()) {
             val ep5555 = AdbMdnsDiscovery.Endpoint("127.0.0.1", 5555, "local-tcp-5555")
             cachedFallbackEndpoint = ep5555
@@ -802,8 +827,14 @@ class BackgroundDisplayController private constructor(
         return null
     }
 
+    private fun probeTcpKeepalive(): Boolean =
+        AdbMdnsDiscovery.isTcpReachable("127.0.0.1", 5555, 180).also { tcpKeepaliveActive = it }
+
+    private fun eligibleEndpoint(endpoint: AdbMdnsDiscovery.Endpoint?): AdbMdnsDiscovery.Endpoint? =
+        endpoint?.takeIf { it.port != 5555 || modeStore.tcpKeepaliveEnabled() }
+
     private fun resolveConnectEndpoint(): AdbMdnsDiscovery.Endpoint? =
-        mdns.currentState().connect ?: cachedFallbackEndpoint
+        eligibleEndpoint(mdnsStatus.connect) ?: eligibleEndpoint(cachedFallbackEndpoint)
 
     private fun discoverOrProbeConnectEndpoint(): AdbMdnsDiscovery.Endpoint? {
         resolveConnectEndpoint()?.let { return it }
@@ -823,8 +854,9 @@ class BackgroundDisplayController private constructor(
                 mdns.currentState().connect
             }.get(800, TimeUnit.MILLISECONDS)
         }.getOrNull()
-        if (probed != null) cachedFallbackEndpoint = probed
-        return probed
+        val eligible = eligibleEndpoint(probed)
+        if (eligible != null) cachedFallbackEndpoint = eligible
+        return eligible
     }
 
     private fun maybeBindBuiltin(endpoint: AdbMdnsDiscovery.Endpoint) {
@@ -833,45 +865,44 @@ class BackgroundDisplayController private constructor(
             onBuiltinBinderConnected(existingLive)
             return
         }
-        val alreadyBinding = synchronized(lock) {
-            if (state == "binding") true else {
-                state = "binding"
-                error = null
-                lastBuiltinEndpoint = endpoint
-                false
-            }
+        val generation = synchronized(lock) {
+            if (!startRequested || closed || state == "binding" || service != null) return
+            state = "binding"
+            error = null
+            lastBuiltinEndpoint = endpoint
+            startBindTimeout("内置后台服务连接超时")
+            startGeneration
         }
-        if (alreadyBinding) return
-        startBindTimeout("内置后台服务连接超时")
 
         daemonExecutor.execute {
+            if (!isCurrentStart(generation)) return@execute
             try {
                 // Zero-PC 5G keepalive promotion: when connected via Wireless Debugging TLS port,
                 // promote adbd to also listen on loopback 127.0.0.1:5555 BEFORE spawning the daemon
                 // (so adbd's TCP listener restart never kills our newly spawned daemon process).
                 var launchEndpoint = endpoint
-                if (endpoint.port != 5555 && !AdbMdnsDiscovery.isTcpReachable("127.0.0.1", 5555, 150)) {
-                    AdbClient(endpoint.host, endpoint.port, adbKey).use { client ->
-                        client.connect(8_000)
-                        runCatching { client.enableTcpip(5555, 4_000) }
-                    }
-                    val tcpDeadline = android.os.SystemClock.elapsedRealtime() + 2_200L
-                    var tcp5555Ready = false
-                    while (android.os.SystemClock.elapsedRealtime() < tcpDeadline) {
-                        if (AdbMdnsDiscovery.isTcpReachable("127.0.0.1", 5555, 150)) {
-                            tcp5555Ready = true
-                            break
+                if (modeStore.tcpKeepaliveEnabled() && endpoint.port != 5555 && !probeTcpKeepalive()) {
+                    val sent = runCatching {
+                        AdbClient(endpoint.host, endpoint.port, adbKey).use { client ->
+                            client.connect(8_000, requireTls = true)
+                            client.enableTcpip(5555, 4_000, modeStore::sendIfTcpKeepaliveEnabled)
                         }
-                        Thread.sleep(120)
-                    }
-                    if (tcp5555Ready) {
-                        tcpKeepaliveActive = true
-                        launchEndpoint = AdbMdnsDiscovery.Endpoint("127.0.0.1", 5555, "local-tcp-5555")
-                    } else {
-                        launchEndpoint = discoverOrProbeConnectEndpoint() ?: endpoint
+                    }.getOrDefault(false)
+                    if (sent) {
+                        val tcpDeadline = SystemClock.elapsedRealtime() + 2_200L
+                        while (SystemClock.elapsedRealtime() < tcpDeadline) {
+                            if (probeTcpKeepalive()) {
+                                launchEndpoint = AdbMdnsDiscovery.Endpoint("127.0.0.1", 5555, "local-tcp-5555")
+                                break
+                            }
+                            Thread.sleep(120)
+                        }
                     }
                 }
+                launchEndpoint = eligibleEndpoint(launchEndpoint) ?: eligibleEndpoint(endpoint) ?: resolveConnectEndpoint()
+                    ?: error("5G 保活已关闭，请使用无线调试连接端口")
 
+                if (!isCurrentStart(generation)) return@execute
                 val pending = BackgroundDisplayBinderProvider.armPendingToken(react)
                 val apkPath = react.applicationInfo.sourceDir
                 val pkg = react.packageName
@@ -879,13 +910,14 @@ class BackgroundDisplayController private constructor(
 
                 val usedEndpoint = try {
                     AdbClient(launchEndpoint.host, launchEndpoint.port, adbKey).use { client ->
-                        client.connect(8_000)
+                        client.connect(8_000, requireTls = !modeStore.tcpKeepaliveEnabled())
+                        if (!isCurrentStart(generation)) return@execute
                         client.shellCommand(cmd, 8_000)
                     }
                     launchEndpoint
                 } catch (primaryErr: Throwable) {
                     val fallbackEp = if (launchEndpoint.port == 5555 && endpoint.port != 5555) {
-                        discoverOrProbeConnectEndpoint() ?: endpoint
+                        eligibleEndpoint(mdnsStatus.connect) ?: endpoint
                     } else {
                         null
                     }
@@ -893,7 +925,8 @@ class BackgroundDisplayController private constructor(
                         throw primaryErr
                     }
                     AdbClient(fallbackEp.host, fallbackEp.port, adbKey).use { client ->
-                        client.connect(8_000)
+                        client.connect(8_000, requireTls = !modeStore.tcpKeepaliveEnabled())
+                        if (!isCurrentStart(generation)) return@execute
                         client.shellCommand(cmd, 8_000)
                     }
                     fallbackEp
@@ -901,15 +934,18 @@ class BackgroundDisplayController private constructor(
 
                 val remoteBinder = pending.await(8_000L)
                     ?: throw IllegalStateException("未收到内置后台守护进程的 Binder 回传")
+                if (!isCurrentStart(generation)) {
+                    runCatching { IBackgroundDisplayService.Stub.asInterface(remoteBinder).destroy() }
+                    return@execute
+                }
 
                 modeStore.setBuiltinPaired(true)
                 modeStore.setLastConnectPort(usedEndpoint.port)
-                if (usedEndpoint.port == 5555) {
-                    tcpKeepaliveActive = true
-                }
+                if (usedEndpoint.port == 5555) tcpKeepaliveActive = true
                 cachedFallbackEndpoint = usedEndpoint
                 onBuiltinBinderConnected(remoteBinder)
             } catch (t: Throwable) {
+                if (!isCurrentStart(generation)) return@execute
                 cancelBindTimeout()
                 val rawMsg = t.message ?: t.javaClass.simpleName
                 val needsPairing = t is java.io.EOFException ||
@@ -951,22 +987,29 @@ class BackgroundDisplayController private constructor(
             fail("内置守护进程 binder 无效", IllegalStateException("dead binder"))
             return
         }
-        val usable = synchronized(lock) { startRequested && !stopping }
+        val usable = synchronized(lock) { startRequested }
         if (!usable) return
 
-        val recipient = IBinder.DeathRecipient { onBuiltinBinderDied() }
+        val recipient = IBinder.DeathRecipient { onBuiltinBinderDied(binder) }
         runCatching { binder.linkToDeath(recipient, 0) }
 
         val remote = IBackgroundDisplayService.Stub.asInterface(binder)
-        synchronized(lock) {
-            attachedBinder?.let { old ->
-                builtinDeathRecipient?.let { rec -> runCatching { old.unlinkToDeath(rec, 0) } }
-            }
+        val previous = synchronized(lock) {
+            if (!startRequested || closed) return@synchronized null
+            val old = attachedBinder to builtinDeathRecipient
             attachedBinder = binder
             builtinDeathRecipient = recipient
             service = remote
             activeBackend = BackendMode.BUILTIN
-            stopping = false
+            old
+        }
+        if (previous == null) {
+            runCatching { binder.unlinkToDeath(recipient, 0) }
+            return
+        }
+        val (oldBinder, oldRecipient) = previous
+        if (oldBinder != null && oldRecipient != null) {
+            runCatching { oldBinder.unlinkToDeath(oldRecipient, 0) }
         }
         bindHandler.post {
             runCatching { createDisplay(remote) }
@@ -974,37 +1017,25 @@ class BackgroundDisplayController private constructor(
         }
     }
 
-    private fun onBuiltinBinderDied() {
-        cancelBindTimeout()
-        BackgroundDisplayBinderProvider.clearActiveBinder()
-        val wasStopping = stopping
+    private fun onBuiltinBinderDied(binder: IBinder) {
         synchronized(lock) {
+            if (attachedBinder !== binder) return
+            cancelBindTimeout()
+            BackgroundDisplayBinderProvider.clearActiveBinder()
             attachedBinder = null
             builtinDeathRecipient = null
             service = null
             activeBackend = BackendMode.NONE
             displayId = -1
             closeReaderLocked()
-            state = if (wasStopping) "stopped" else "disconnected"
-            error = if (wasStopping) null else "内置后台服务已断开"
-            stopping = false
+            state = "disconnected"
+            error = "内置后台服务已断开"
+            PhoneBridge.clearBackgroundDisplay()
         }
-        PhoneBridge.clearBackgroundDisplay()
-        if (!wasStopping) {
-            scheduleRetry("内置后台服务已断开")
-        }
+        scheduleRetry("内置后台服务已断开")
     }
 
-    fun retryNow(): JSONObject {
-        retryAttempts = 0
-        cancelRetry()
-        synchronized(lock) {
-            error = null
-            startRequested = true
-            stopping = false
-        }
-        return start()
-    }
+    fun retryNow(): JSONObject = start()
 
     /**
      * Turning auto-start off must also stop waiting for a grant: otherwise a
@@ -1012,34 +1043,18 @@ class BackgroundDisplayController private constructor(
      * user no longer asked for. A display that is already running is kept.
      */
     fun disarmAutoStart(): JSONObject {
-        if (BackgroundModeStore(react).enabled()) return status()
-        val idle = synchronized(lock) { service == null && displayId <= 0 }
-        if (idle) {
-            cancelRetry()
-            cancelPermissionWatch()
-            synchronized(lock) {
-                startRequested = false
-                if (state in setOf(
-                        "permission_required",
-                        "permission_denied",
-                        "permission_revoked",
-                        "retrying",
-                    )
-                ) {
-                    state = "stopped"
-                    error = null
-                }
-            }
+        synchronized(lock) {
+            if (!modeStore.enabled() && service == null && displayId <= 0) return stop()
         }
         return status()
     }
 
     private fun scheduleRetry(reason: String) {
-        if (!startRequested || stopping) return
+        if (!startRequested) return
         // Revoking the Shizuku permission is not a transient binder failure:
         // retrying cannot succeed and must not turn into a retry_exhausted
         // banner. Stop the retry loop and wait for a new grant instead.
-        if (resolveConnectEndpoint() == null && lastBuiltinEndpoint == null && binderAlive() && !hasPermission()) {
+        if (resolveConnectEndpoint() == null && eligibleEndpoint(lastBuiltinEndpoint) == null && binderAlive() && !hasPermission()) {
             cancelRetry()
             synchronized(lock) { settlePermissionStateLocked() }
             ensurePermissionWatch()
@@ -1059,10 +1074,11 @@ class BackgroundDisplayController private constructor(
             val runnable = object : Runnable {
                 override fun run() {
                     synchronized(lock) {
-                        if (retryRunnable === this) retryRunnable = null
+                        if (retryRunnable !== this) return
+                        retryRunnable = null
                     }
-                    if (!startRequested || stopping) return
-                    val builtinEp = resolveConnectEndpoint() ?: lastBuiltinEndpoint
+                    if (!startRequested) return
+                    val builtinEp = resolveConnectEndpoint() ?: eligibleEndpoint(lastBuiltinEndpoint)
                     when {
                         builtinEp != null && (modeStore.builtinPaired() || builtinEp.port == 5555 || !binderAlive()) ->
                             maybeBindBuiltin(builtinEp)
@@ -1084,30 +1100,49 @@ class BackgroundDisplayController private constructor(
         if (runnable != null) mainHandler.removeCallbacks(runnable)
     }
 
-    private fun binderAlive(): Boolean = runCatching { Shizuku.getBinder() != null }.getOrDefault(false)
+    private fun binderAlive(): Boolean = shizukuStatus.running
 
-    private fun hasPermission(): Boolean = runCatching {
-        Shizuku.getBinder() != null &&
+    private fun hasPermission(): Boolean = shizukuStatus.granted
+
+    // This worker is the sole writer, including listener and timer updates.
+    private fun refreshShizukuStatus(): ShizukuStatus {
+        val now = SystemClock.elapsedRealtime()
+        val running = runCatching { Shizuku.getBinder() != null }.getOrDefault(false)
+        val granted = running && runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
-
-    private fun isShizukuInstalled(): Boolean = try {
-        react.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
-        true
-    } catch (_: Throwable) {
-        false
+        }.getOrDefault(false)
+        val last = lastPackageCheckMs
+        if (last == null || now - last >= PACKAGE_REFRESH_MS) {
+            lastPackageCheckMs = now
+            shizukuInstalled = runCatching { react.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0) }.isSuccess
+        }
+        return ShizukuStatus(shizukuInstalled || running, running, granted).also {
+            shizukuStatus = it
+            lastShizukuRefreshMs = now
+        }
     }
 
-    /**
-     * Poll while an explicit start or auto-start is waiting for a grant. This
-     * covers a re-grant made outside the app (the Shizuku manager row) while
-     * the chat shows the recovery banner. Shizuku reports the permission from
-     * a process-wide cached value and force-stops the client when the manager
-     * revokes it, so a running display is not polled: in-process revocation is
-     * detected by bind/create failures or UserService disconnect instead.
-     */
+    private fun maybeRefreshShizukuAsync() {
+        val last = lastShizukuRefreshMs
+        if (closed || (last != null && SystemClock.elapsedRealtime() - last < STATUS_REFRESH_MS)) return
+        if (!shizukuRefreshPending.compareAndSet(false, true)) return
+        val posted = bindHandler.post {
+            try {
+                val previous = shizukuStatus
+                val current = refreshShizukuStatus()
+                if (activeBackend == BackendMode.SHIZUKU && previous.granted && current.running && !current.granted) {
+                    markPermissionRevoked()
+                }
+            } finally {
+                shizukuRefreshPending.set(false)
+            }
+        }
+        if (!posted) shizukuRefreshPending.set(false)
+    }
+
+    /** Also watch for grants made in the Shizuku manager while a start is pending. */
     private fun ensurePermissionWatch(delayMs: Long = 3_000) {
-        if (!startRequested || stopping) return
+        if (!startRequested) return
         synchronized(lock) {
             if (permissionWatchRunnable != null) return
             val runnable = object : Runnable {
@@ -1119,7 +1154,7 @@ class BackgroundDisplayController private constructor(
                 }
             }
             permissionWatchRunnable = runnable
-            mainHandler.postDelayed(runnable, delayMs)
+            bindHandler.postDelayed(runnable, delayMs)
         }
     }
 
@@ -1129,15 +1164,13 @@ class BackgroundDisplayController private constructor(
             permissionWatchRunnable = null
             current
         }
-        if (runnable != null) mainHandler.removeCallbacks(runnable)
+        if (runnable != null) bindHandler.removeCallbacks(runnable)
     }
 
     private fun checkPermission() {
-        if (!startRequested || stopping) {
-            cancelPermissionWatch()
-            return
-        }
-        if (!binderAlive()) {
+        if (!startRequested || activeBackend == BackendMode.BUILTIN) return
+        val current = refreshShizukuStatus()
+        if (!current.running) {
             // The server is gone; OnBinderReceived will resume the bind.
             synchronized(lock) {
                 if (state != "stopped") {
@@ -1147,8 +1180,8 @@ class BackgroundDisplayController private constructor(
             }
             return
         }
-        if (!hasPermission()) {
-            val active = synchronized(lock) { service != null || displayId > 0 }
+        if (!current.granted) {
+            val active = synchronized(lock) { activeBackend == BackendMode.SHIZUKU && service != null }
             if (active) {
                 markPermissionRevoked()
             } else {
@@ -1170,57 +1203,76 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun markPermissionRevoked() {
-        synchronized(lock) { if (stopping || !startRequested) return }
-        cancelBindTimeout()
         val remote: IBackgroundDisplayService?
         val id: Int
+        val connection: ServiceConnection?
         synchronized(lock) {
+            if (!startRequested) return
+            cancelBindTimeout()
+            cancelRetry()
             remote = service
             id = displayId
-        }
-        runCatching { if (remote != null && id > 0) remote.releaseDisplay(id) }
-        cancelRetry()
-        synchronized(lock) {
+            connection = shizukuConnection
+            shizukuConnection = null
             service = null
+            activeBackend = BackendMode.NONE
             displayId = -1
             closeReaderLocked()
             state = "permission_revoked"
             error = MESSAGE_PERMISSION_REVOKED
             retryAttempts = 0
+            if (connection != null) shizukuStatus = shizukuStatus.copy(granted = false)
+            PhoneBridge.clearBackgroundDisplay()
         }
-        PhoneBridge.clearBackgroundDisplay()
-        runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
+        runCatching { if (remote != null && id > 0) remote.releaseDisplay(id) }
+        if (connection != null) runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
         ensurePermissionWatch()
     }
 
     private fun maybeBind() {
-        val granted = runCatching {
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        if (!granted) {
+        synchronized(lock) {
+            val generation = startGeneration
+            bindHandler.post { if (isCurrentStart(generation)) bindShizukuOnWorker() }
+        }
+    }
+
+    private fun bindShizukuOnWorker() {
+        if (!startRequested || activeBackend == BackendMode.BUILTIN) return
+        val shizuku = refreshShizukuStatus()
+        if (!shizuku.running) {
+            synchronized(lock) {
+                if (state == "starting" && startRequested) {
+                    state = "shizuku_not_running"
+                    error = "Shizuku 未运行；启动后会自动恢复"
+                }
+            }
+            return
+        }
+        if (!shizuku.granted) {
             cancelRetry()
-            synchronized(lock) { settlePermissionStateLocked() }
+            synchronized(lock) {
+                if (!startRequested || activeBackend == BackendMode.BUILTIN) return
+                if (state != "permission_denied") settlePermissionStateLocked()
+            }
             ensurePermissionWatch()
             return
         }
         val current = synchronized(lock) { service }
         if (current != null) {
             if (synchronized(lock) { displayId } <= 0) {
-                bindHandler.post {
-                    runCatching { createDisplay(current) }.onFailure { fail("后台屏创建失败", it) }
-                }
+                runCatching { createDisplay(current) }.onFailure { fail("后台屏创建失败", it) }
             }
             return
         }
-        val alreadyBinding = synchronized(lock) {
-            if (state == "binding") true else { state = "binding"; false }
+        val connection = synchronized(lock) {
+            if (!startRequested || state == "binding" || activeBackend == BackendMode.BUILTIN) return
+            state = "binding"
+            activeBackend = BackendMode.SHIZUKU
+            startBindTimeout()
+            shizukuConnection ?: newShizukuConnection().also { shizukuConnection = it }
         }
-        if (alreadyBinding) return
-        startBindTimeout()
-        bindHandler.post {
-            runCatching { Shizuku.bindUserService(serviceArgs, connection) }
-                .onFailure { fail("绑定 Shizuku UserService 失败", it) }
-        }
+        runCatching { Shizuku.bindUserService(serviceArgs, connection) }
+            .onFailure { fail("绑定 Shizuku UserService 失败", it) }
     }
 
     private fun startBindTimeout(timeoutMessage: String = "绑定 Shizuku UserService 超时") {
@@ -1229,7 +1281,7 @@ class BackgroundDisplayController private constructor(
             override fun run() {
                 val timedOut = synchronized(lock) {
                     if (bindTimeoutRunnable === this) bindTimeoutRunnable = null
-                    if (state == "binding" && startRequested && !stopping) {
+                    if (state == "binding" && startRequested) {
                         state = "error"
                         error = timeoutMessage
                         true
@@ -1260,42 +1312,53 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun createDisplay(remote: IBackgroundDisplayService) {
+        if (synchronized(lock) { service !== remote || !startRequested || displayId > 0 }) return
         val metrics = react.resources.displayMetrics
         val width = metrics.widthPixels.coerceAtLeast(1)
         val height = metrics.heightPixels.coerceAtLeast(1)
         val dpi = metrics.densityDpi
         val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader.setOnImageAvailableListener({ source -> onFrame(source) }, frameHandler)
-        synchronized(lock) { reader = imageReader }
-        val id = remote.createDisplay(imageReader.surface, width, height, dpi)
-        if (id <= 0) {
+        val id = try {
+            remote.createDisplay(imageReader.surface, width, height, dpi).also {
+                check(it > 0) { "createDisplay returned $it" }
+            }
+        } catch (error: Throwable) {
             imageReader.close()
-            synchronized(lock) { reader = null }
-            throw IllegalStateException("createDisplay returned $id")
+            if (synchronized(lock) { service === remote && startRequested }) throw error
+            return
         }
-        synchronized(lock) {
+        val accepted = synchronized(lock) {
+            if (service !== remote || !startRequested) return@synchronized false
+            reader = imageReader
             displayId = id
             state = "running"
             error = null
             everConnected = true
+            PhoneBridge.setBackgroundDisplay(
+                displayId = id,
+                launcher = { packageName -> launchForTool(packageName) },
+                keyHandler = { key -> injectKeyForTool(key) },
+                textHandler = { text -> injectTextForTool(text) },
+            )
+            true
+        }
+        if (!accepted) {
+            imageReader.close()
+            runCatching { remote.releaseDisplay(id) }
+            return
         }
         BackgroundModeStore(react).markAuthorized()
         if (pairingGuideActive) {
             cancelPairingGuideTimeout()
             pairingGuideActive = false
             lastNotifiedPairingPort = -1
-            BackgroundPairingNotification.showSuccess(react, tcpKeepaliveActive)
+            BackgroundPairingNotification.showSuccess(react, modeStore.tcpKeepaliveEnabled() && tcpKeepaliveActive)
         }
         retryAttempts = 0
         cancelRetry()
         cancelPermissionWatch()
         cancelBindTimeout()
-        PhoneBridge.setBackgroundDisplay(
-            displayId = id,
-            launcher = { packageName -> launchForTool(packageName) },
-            keyHandler = { key -> injectKeyForTool(key) },
-            textHandler = { text -> injectTextForTool(text) },
-        )
         // Auto-start must not land on a sensitive system screen. Contacts is a
         // safe visible default; the task can launch its real target via phone_open.
         runCatching { launchInternal(remote, id, "com.android.contacts") }
@@ -1333,7 +1396,12 @@ class BackgroundDisplayController private constructor(
             val component = intent.component ?: continue
             try {
                 remote.launchComponent(id, component.flattenToString())
-                synchronized(lock) { state = "running"; error = null }
+                synchronized(lock) {
+                    if (service === remote && displayId == id) {
+                        state = "running"
+                        error = null
+                    }
+                }
                 return
             } catch (error: Throwable) {
                 lastError = error
@@ -1422,6 +1490,11 @@ class BackgroundDisplayController private constructor(
                 scaledPreview
             }
             synchronized(lock) {
+                if (reader !== source) {
+                    visionBitmap.recycle()
+                    preview.recycle()
+                    return
+                }
                 latestDisplaySize = rawWidth to rawHeight
                 latestVisionFrame?.recycle()
                 latestVisionFrame = visionBitmap
@@ -1479,27 +1552,20 @@ class BackgroundDisplayController private constructor(
     }
 
     fun stop(): JSONObject {
-        cancelRetry()
-        cancelPermissionWatch()
-        cancelBindTimeout()
-        retryAttempts = 0
-        synchronized(lock) { startRequested = false; stopping = true }
-        val remote = synchronized(lock) { service }
-        val id = synchronized(lock) { displayId }
-        val prevBackend = synchronized(lock) { activeBackend }
-        val prevBinder = synchronized(lock) { attachedBinder }
-        val prevRecipient = synchronized(lock) { builtinDeathRecipient }
-        if (prevBinder != null && prevRecipient != null) {
-            runCatching { prevBinder.unlinkToDeath(prevRecipient, 0) }
-        }
-        if (remote != null && id > 0) {
-            runCatching { remote.releaseDisplay(id) }
-        }
-        if (remote != null && prevBackend == BackendMode.BUILTIN) {
-            runCatching { remote.destroy() }
-        }
-        BackgroundDisplayBinderProvider.clearActiveBinder()
         synchronized(lock) {
+            cancelRetry()
+            cancelPermissionWatch()
+            cancelBindTimeout()
+            retryAttempts = 0
+            startRequested = false
+            startGeneration++
+            val connection = shizukuConnection
+            shizukuConnection = null
+            val remote = service
+            val id = displayId
+            val prevBackend = activeBackend
+            val prevBinder = attachedBinder
+            val prevRecipient = builtinDeathRecipient
             service = null
             activeBackend = BackendMode.NONE
             attachedBinder = null
@@ -1508,11 +1574,18 @@ class BackgroundDisplayController private constructor(
             closeReaderLocked()
             state = "stopped"
             error = null
-            stopping = false
-        }
-        PhoneBridge.clearBackgroundDisplay()
-        if (prevBackend == BackendMode.SHIZUKU || prevBackend == BackendMode.NONE) {
-            runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
+            BackgroundDisplayBinderProvider.clearActiveBinder()
+            PhoneBridge.clearBackgroundDisplay()
+            bindHandler.post {
+                if (prevBinder != null && prevRecipient != null) {
+                    runCatching { prevBinder.unlinkToDeath(prevRecipient, 0) }
+                }
+                if (remote != null && id > 0) runCatching { remote.releaseDisplay(id) }
+                if (prevBackend == BackendMode.BUILTIN && remote != null) runCatching { remote.destroy() }
+                if (connection != null) {
+                    runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
+                }
+            }
         }
         return status()
     }
@@ -1530,7 +1603,7 @@ class BackgroundDisplayController private constructor(
     private fun fail(prefix: String, error: Throwable) {
         cancelBindTimeout()
         if (isPermissionFailure(error)) {
-            markPermissionRevoked()
+            bindHandler.post { markPermissionRevoked() }
             return
         }
         synchronized(lock) {
@@ -1556,13 +1629,16 @@ class BackgroundDisplayController private constructor(
     }
 
     fun shutdown() {
+        closed = true
         runCatching { stopPairingGuide() }
         runCatching { stop() }
         runCatching { mdns.stop() }
-        runCatching {
-            Shizuku.removeBinderReceivedListener(binderReceived)
-            Shizuku.removeBinderDeadListener(binderDead)
-            Shizuku.removeRequestPermissionResultListener(permissionResult)
+        bindHandler.post {
+            runCatching {
+                Shizuku.removeBinderReceivedListener(binderReceived)
+                Shizuku.removeBinderDeadListener(binderDead)
+                Shizuku.removeRequestPermissionResultListener(permissionResult)
+            }
         }
         frameThread.quitSafely()
         bindThread.quitSafely()

@@ -96,6 +96,7 @@ const RECOVERABLE_INTERRUPTED_REASONS = new Set([
 ]);
 
 const STOPPABLE_BACKGROUND_STATES = new Set([
+  'starting',
   'binding',
   'retrying',
   'retry_exhausted',
@@ -331,19 +332,24 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
     let hint = '后台虚拟屏已断开或尚未就绪，任务不会悄悄切到主屏操作；可重试连接或打开后台屏设置查看原因。';
     const actions: AgentRecoveryAction[] = [];
 
+    const wifiRequired = bg?.wifiConnected === false && bg.tcpKeepaliveEnabled === false;
     if (bg && bg.state === 'wireless_setup_required') {
       title = '需要完成内置无线调试配对';
       hint =
-        bg.wifiConnected === false && !bg.tcpKeepaliveActive
-          ? '首次免电脑激活需先连接 Wi-Fi，在「后台屏设置」通过通知栏直接输入一次 6 位配对码；激活后切回 5G 流量也能继续使用。'
-          : '当前未安装 Shizuku，内置后台通道只需在「后台屏设置」通过通知栏输入一次系统无线调试 6 位配对码即可免电脑使用。';
+        wifiRequired
+          ? '请先连接 Wi-Fi，在「后台屏设置」通过通知栏输入系统的 6 位配对码。'
+          : bg.wifiConnected === false && !bg.tcpKeepaliveActive
+            ? '首次免电脑激活需先连接 Wi-Fi，在「后台屏设置」通过通知栏直接输入一次 6 位配对码；激活后切回 5G 流量也能继续使用。'
+            : '当前未安装 Shizuku，内置后台通道只需在「后台屏设置」通过通知栏输入一次系统无线调试 6 位配对码即可免电脑使用。';
       actions.push({ id: 'open_background', label: '后台屏设置', emphasis: 'primary' });
     } else if (bg && bg.state === 'wireless_connect_required') {
       title = '需要开启无线调试开关';
       hint =
-        bg.wifiConnected === false && !bg.tcpKeepaliveActive
-          ? '当前处于移动数据且本机 5555 保活尚未激活（如刚重启手机）；请临时连一次 Wi-Fi 开启「无线调试」激活保活，之后切回 5G 也能继续用。'
-          : '已完成内置配对，但当前未检测到无线调试端口；请在系统开发者选项中开启「无线调试」后重试后台屏。';
+        wifiRequired
+          ? '5G 保活已关闭。请连接 Wi-Fi 并开启系统「无线调试」，也可使用 Shizuku。'
+          : bg.wifiConnected === false && !bg.tcpKeepaliveActive
+            ? '当前处于移动数据且本机 5555 保活尚未激活（如刚重启手机）；请临时连一次 Wi-Fi 开启「无线调试」激活保活，之后切回 5G 也能继续用。'
+            : '已完成内置配对，但当前未检测到无线调试端口；请在系统开发者选项中开启「无线调试」后重试后台屏。';
       actions.push(
         { id: 'retry_background', label: '重试后台屏', emphasis: 'primary' },
         { id: 'open_background', label: '后台屏设置', emphasis: 'secondary' },

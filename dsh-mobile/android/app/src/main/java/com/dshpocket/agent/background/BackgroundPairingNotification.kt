@@ -123,7 +123,7 @@ object BackgroundPairingNotification {
             val body = if (wifiConnected) {
                 "请在系统「开发者选项 → 无线调试」开启开关并点「使用配对码配对设备」。发现端口后本通知会自动出现输入框（切勿关闭系统弹窗）。"
             } else {
-                "首次免电脑配对需连接任意 Wi-Fi；完成一次配对并自动激活 5555 保活后，切回 5G 流量也能继续使用副屏。"
+                "首次免电脑配对需要连接 Wi-Fi，之后可在 Rurea 的后台屏设置中管理 5G 保活。"
             }
             val notification = newBuilder(context)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
@@ -174,7 +174,7 @@ object BackgroundPairingNotification {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             ensureChannel(nm)
             val title = "正在验证配对码并启动后台副屏…"
-            val body = "正在连接本地端口 $port 并自动开启 5G 离线保活（127.0.0.1:5555），请稍候…"
+            val body = "正在连接无线调试配对端口 $port，请稍候…"
             val notification = newBuilder(context)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentTitle(title)
@@ -197,7 +197,7 @@ object BackgroundPairingNotification {
             ensureChannel(nm)
             val title = "✓ 后台副屏免电脑激活成功"
             val body = if (tcpKeepaliveActive) {
-                "本机 5555 保活已自动开启，现在关闭 Wi-Fi 用 5G 流量也能随时启动副屏（点击返回 Rurea）。"
+                "本机 5555 保活已就绪，现在切到 5G 也能启动副屏。点击返回 Rurea。"
             } else {
                 "内置免 Shizuku 副屏通道已连接就绪，点击返回 Rurea 查看。"
             }
