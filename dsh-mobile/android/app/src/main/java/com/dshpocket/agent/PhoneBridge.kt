@@ -37,6 +37,8 @@ data class PhoneScreenshotResult(
  * successful phone action.
  */
 object PhoneBridge {
+    internal const val DEFAULT_APP_LIST_LIMIT = 100
+
     @Volatile
     private var activeDisplayId: Int = Display.DEFAULT_DISPLAY
 
@@ -372,7 +374,7 @@ object PhoneBridge {
         return root.toString()
     }
 
-    fun launchableApps(context: Context): List<PhoneApp> {
+    fun launchableApps(context: Context, limit: Int = DEFAULT_APP_LIST_LIMIT): List<PhoneApp> {
         val manager = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = try {
@@ -393,7 +395,7 @@ object PhoneBridge {
             }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
-            .take(100)
+            .take(limit)
             .toList()
     }
 
@@ -417,9 +419,6 @@ object PhoneBridge {
             "OPEN_FAILED: ${error.message}"
         }
     }
-
-    fun appListText(apps: List<PhoneApp>): String =
-        apps.joinToString("\n") { "${it.label}\t${it.packageName}" }
 
     fun resolveDisplayDimensions(context: Context, displayId: Int): Pair<Int, Int>? {
         if (displayId > 0 && displayId != Display.DEFAULT_DISPLAY) {

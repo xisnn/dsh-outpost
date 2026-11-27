@@ -12,16 +12,21 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.background.BackgroundModeStore
 import com.dshpocket.agent.core.AgentMessage
+import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.AppPlaybook
+import com.dshpocket.agent.core.AppPlaybookPatch
 import com.dshpocket.agent.core.CloudModelClient
 import com.dshpocket.agent.core.ModelReply
 import com.dshpocket.agent.core.ModelRequest
@@ -576,6 +581,86 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             fail(promise, error)
         }
     }
+
+    @ReactMethod
+    fun listAppCatalog(query: String?, promise: Promise) = completeAppPlaybookRequest(promise) {
+        Arguments.makeNativeArray(listAppCatalog(query).map { it.toReactFields() })
+    }
+
+    @ReactMethod
+    fun listAppPlaybooks(promise: Promise) = completeAppPlaybookRequest(promise) {
+        Arguments.makeNativeArray(listAppPlaybooks().map { it.toReactFields() })
+    }
+
+    @ReactMethod
+    fun saveAppPlaybook(payload: ReadableMap, promise: Promise) = completeAppPlaybookRequest(promise) {
+        val fields = payload.toHashMap()
+        val packageName = fields["packageName"] as? String ?: throw IllegalArgumentException("INVALID_PACKAGE")
+        val summary = fields["summary"] as? String ?: throw IllegalArgumentException("INVALID_PLAYBOOK_SUMMARY")
+        val patch = AppPlaybookPatch(
+            summary = summary,
+            keywords = fields.optionalPlaybookStrings("keywords"),
+            entryHints = fields.optionalPlaybookStrings("entryHints"),
+            pitfalls = fields.optionalPlaybookStrings("pitfalls"),
+            shortcuts = fields.optionalPlaybookStrings("shortcuts"),
+        )
+        Arguments.makeNativeMap(saveAppPlaybook(packageName, patch).toReactFields())
+    }
+
+    @ReactMethod
+    fun deleteAppPlaybook(packageName: String, promise: Promise) = completeAppPlaybookRequest(promise) {
+        deleteAppPlaybook(packageName)
+    }
+
+    @ReactMethod
+    fun setAppPlaybookPinned(packageName: String, pinned: Boolean, promise: Promise) = completeAppPlaybookRequest(promise) {
+        Arguments.makeNativeMap(setAppPlaybookPinned(packageName, pinned).toReactFields())
+    }
+
+    private inline fun completeAppPlaybookRequest(promise: Promise, action: AgentRuntime.() -> Any?) {
+        if (!supported()) {
+            promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED")
+            return
+        }
+        try {
+            promise.resolve(action(AgentRuntime.get(react)))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    private fun Map<String, Any?>.optionalPlaybookStrings(key: String): List<String>? {
+        val value = this[key] ?: return null
+        require(value is List<*>) { "INVALID_PLAYBOOK_PAYLOAD" }
+        return value.map { it as? String ?: throw IllegalArgumentException("INVALID_PLAYBOOK_PAYLOAD") }
+    }
+
+    private fun AppCatalog.Match.toReactFields(): Map<String, Any?> = mapOf(
+        "packageName" to packageName,
+        "label" to label,
+        "category" to category,
+        "summary" to summary,
+        "keywords" to keywords,
+        "source" to source?.wire,
+        "paymentRestricted" to paymentRestricted,
+        "updatedAt" to updatedAt,
+        "hasPlaybook" to hasPlaybook,
+    )
+
+    private fun AppPlaybook.toReactFields(): Map<String, Any?> = mapOf(
+        "packageName" to packageName,
+        "appName" to appName,
+        "appVersion" to appVersion,
+        "summary" to summary,
+        "keywords" to keywords,
+        "entryHints" to entryHints,
+        "pitfalls" to pitfalls,
+        "shortcuts" to shortcuts,
+        "pinned" to pinned,
+        "stale" to stale,
+        "source" to source.wire,
+        "updatedAt" to updatedAt,
+    )
 
     @ReactMethod
     fun listReminders(promise: Promise) {
