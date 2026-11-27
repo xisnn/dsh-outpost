@@ -64,7 +64,12 @@ object StorageMigrator {
         val error: String? = null,
     )
 
-    fun atomicWriteBytes(target: Path, bytes: ByteArray, tempPrefix: String = ".tmp-") {
+    fun atomicWriteBytes(
+        target: Path,
+        bytes: ByteArray,
+        tempPrefix: String = ".tmp-",
+        requireAtomicMove: Boolean = false,
+    ) {
         val parent = target.toAbsolutePath().normalize().parent
             ?: throw IllegalArgumentException("target has no parent: $target")
         Files.createDirectories(parent)
@@ -77,7 +82,8 @@ object StorageMigrator {
             }
             try {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
+            } catch (error: AtomicMoveNotSupportedException) {
+                if (requireAtomicMove) throw error
                 Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
             }
         } finally {
