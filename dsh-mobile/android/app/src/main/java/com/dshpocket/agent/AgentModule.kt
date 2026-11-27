@@ -45,6 +45,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     override fun getName() = "OutpostAgent"
 
+    private val workspaceDocuments = AgentWorkspaceDocuments(react)
     private val streamListeners = AtomicInteger(0)
     private val streamLock = Any()
     private val streamMain = Handler(Looper.getMainLooper())
@@ -482,6 +483,18 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             fail(promise, error)
         }
     }
+
+    @ReactMethod
+    fun readWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.read(path, promise)
+
+    @ReactMethod
+    fun saveWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.save(path, promise)
+
+    @ReactMethod
+    fun shareWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.share(path, promise)
+
+    @ReactMethod
+    fun openWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.open(path, promise)
 
     @ReactMethod
     fun writeWorkspaceFile(relativePath: String, content: String, promise: Promise) {
@@ -1517,6 +1530,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         // waiting" and returns rather than blocking on a module being torn down.
         runCatching { startExecutor.shutdownNow() }
         runCatching { probeExecutor.shutdownNow() }
+        workspaceDocuments.close()
         runCatching { BackgroundDisplayController.close(react) }
         super.invalidate()
     }
@@ -1559,6 +1573,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             .put("usage", update.usage ?: JSONObject.NULL)
             .put("compactionNotice", update.compactionNotice ?: JSONObject.NULL)
             .put("retryNotice", update.retryNotice ?: JSONObject.NULL)
+            .put("deliverables", deliverablesJson(update.deliverables))
             .apply { if (update.threadChanged) put("threadChanged", true) }
             .toString()
         runCatching {
