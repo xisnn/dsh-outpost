@@ -202,6 +202,7 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   workspace_write: { title: '写入工作区文件', icon: '✎', category: 'workspace' },
   doc_create_word: { title: '生成 Word 文档', icon: '▤', category: 'workspace' },
   doc_create_excel: { title: '生成 Excel 工作簿', icon: '▦', category: 'workspace' },
+  doc_create_ppt: { title: '生成 PowerPoint 演示文稿', icon: '▣', category: 'workspace' },
   memory_search: { title: '检索本机记忆', icon: '⌕', category: 'workspace' },
   memory_save: { title: '写入本机记忆', icon: '✦', category: 'workspace' },
   web_search: { title: '联网搜索', icon: '🌐', category: 'other' },

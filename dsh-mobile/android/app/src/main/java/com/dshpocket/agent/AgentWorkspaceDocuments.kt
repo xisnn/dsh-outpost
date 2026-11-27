@@ -21,6 +21,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import com.dshpocket.SplashActivity
 import com.dshpocket.agent.core.OfficeFiles
+import com.dshpocket.agent.core.PptOutlineExtractor
 import com.dshpocket.agent.core.Workspace
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -57,11 +58,16 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
     }
 
     fun read(path: String, promise: Promise) = submit(path, promise) { document ->
+        val primaryPart = when (document.extension) {
+            "docx" -> "word/document.xml"
+            "xlsx" -> "xl/workbook.xml"
+            else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请使用 PowerPoint 大纲预览")
+        }
         // Inspect and encode the same bytes even if the workspace document is replaced.
         val snapshot = Files.createTempFile(react.cacheDir.toPath(), "rurea-preview-", ".tmp")
         val encoded = try {
             Files.newOutputStream(snapshot).use { copy(document.source, it) }
-            validatePreview(snapshot, document.primaryPart)
+            validatePreview(snapshot, primaryPart)
             val encodedLength = ((Files.size(snapshot) + 2) / 3 * 4).toInt()
             val bytes = ByteArrayOutputStream(encodedLength)
             Base64OutputStream(bytes, Base64.NO_WRAP).use { copy(snapshot, it) }
@@ -70,6 +76,20 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
             snapshot.toFile().delete()
         }
         resolve(promise, encoded)
+    }
+
+    fun readPptOutline(path: String, promise: Promise) = submit(path, promise) { document ->
+        if (document.extension != "pptx") throw invalidPackage()
+        val snapshot = Files.createTempFile(react.cacheDir.toPath(), "rurea-ppt-outline-", ".tmp")
+        val outline = try {
+            Files.newOutputStream(snapshot).use { copy(document.source, it) }
+            PptOutlineExtractor.extract(snapshot)
+        } catch (error: IllegalArgumentException) {
+            throw invalidPackage(error)
+        } finally {
+            snapshot.toFile().delete()
+        }
+        resolve(promise, outline)
     }
 
     fun save(path: String, promise: Promise) = submit(path, promise) { document ->
@@ -122,7 +142,8 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         val mime = when (extension) {
             "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "仅支持 DOCX 和 XLSX 文档")
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "仅支持 DOCX、XLSX 和 PPTX 文档")
         }
         val sanitized = name.substringBeforeLast('.')
             .map { if (it.isISOControl() || it in INVALID_FILENAME_CHARACTERS) '_' else it }
@@ -348,7 +369,6 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
 
     private data class Document(val source: Path, val stem: String, val extension: String, val mime: String) {
         val name: String get() = "$stem.$extension"
-        val primaryPart: String get() = if (extension == "docx") "word/document.xml" else "xl/workbook.xml"
     }
 
     private class DocumentError(val code: String, message: String, cause: Throwable? = null) : IOException(message, cause)

@@ -345,6 +345,21 @@ export interface AgentDeliverable {
   summary: string;
 }
 
+export interface AgentPptSlideOutline {
+  index: number;
+  title: string;
+  items: string[];
+  tableRows: string[][];
+  imageCount: number;
+  notes: string;
+}
+
+export interface AgentPptOutline {
+  slideCount: number;
+  truncated: boolean;
+  slides: AgentPptSlideOutline[];
+}
+
 export interface AgentDocumentSaveResult {
   name: string;
   location: string;
@@ -567,6 +582,7 @@ interface NativeAgent {
   listWorkspaceFiles(relativePath: string | null): Promise<string>;
   readWorkspaceFile(relativePath: string): Promise<string>;
   readWorkspaceDocument(relativePath: string): Promise<string>;
+  readWorkspacePptOutline(relativePath: string): Promise<string>;
   saveWorkspaceDocument(relativePath: string): Promise<string>;
   shareWorkspaceDocument(relativePath: string): Promise<void>;
   openWorkspaceDocument(relativePath: string): Promise<void>;
@@ -786,6 +802,8 @@ export const agentClient = {
   readWorkspaceFile: async (relativePath: string) =>
     JSON.parse(await native().readWorkspaceFile(relativePath)) as AgentWorkspaceFileContent,
   readWorkspaceDocument: async (relativePath: string) => native().readWorkspaceDocument(relativePath),
+  readWorkspacePptOutline: async (relativePath: string) =>
+    JSON.parse(await native().readWorkspacePptOutline(relativePath)) as AgentPptOutline,
   saveWorkspaceDocument: async (relativePath: string): Promise<AgentDocumentSaveResult> => {
     const bridge = native();
     if (Number(Platform.Version) < 29) {

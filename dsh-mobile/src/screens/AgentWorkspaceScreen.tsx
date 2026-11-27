@@ -592,7 +592,7 @@ export function AgentWorkspaceScreen({
             ) : (
               files.map((item) => {
                 const extension = /\.([^.]+)$/.exec(item.name.toLowerCase())?.[1];
-                if (!item.isDirectory && (extension === 'docx' || extension === 'xlsx')) {
+                if (!item.isDirectory && (extension === 'docx' || extension === 'xlsx' || extension === 'pptx')) {
                   return (
                     <AgentDeliverableCard
                       key={item.path}

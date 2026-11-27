@@ -488,6 +488,9 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     fun readWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.read(path, promise)
 
     @ReactMethod
+    fun readWorkspacePptOutline(path: String, promise: Promise) = workspaceDocuments.readPptOutline(path, promise)
+
+    @ReactMethod
     fun saveWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.save(path, promise)
 
     @ReactMethod

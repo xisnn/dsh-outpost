@@ -19,6 +19,7 @@ import com.dshpocket.agent.core.CompactionReport
 import com.dshpocket.agent.core.ContextBudget
 import com.dshpocket.agent.core.ContextCompactor
 import com.dshpocket.agent.core.DocCreateExcelTool
+import com.dshpocket.agent.core.DocCreatePptTool
 import com.dshpocket.agent.core.DocCreateWordTool
 import com.dshpocket.agent.core.FileRunStore
 import com.dshpocket.agent.core.HttpTransport
@@ -136,6 +137,7 @@ class AgentRuntime private constructor(context: Context) {
             "\n\nWorkspace & standalone mobile capabilities:\n" +
                 "- workspace_read directly inspects UTF-8 text/code, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic returned visually), .pdf files (visually by page range via `pages`, e.g. '1-3'), and .docx/.xlsx documents. User-uploaded attachments are also mirrored into `uploads/`.\n" +
                 "- When asked to create a Word or Excel document, generate the real file with doc_create_word or doc_create_excel using a new relative workspace path. The app shows a document card after a successful tool call. Tell the user what the document contains.\n" +
+                "- For requests to create a PPT, presentation or report slides, call doc_create_ppt directly to create an editable .pptx at a new workspace-relative path. Split the story into concise slides, using cover, toc, bullets, two_column, table, image_text and summary where appropriate. Choose business, minimal or dark to suit the presentation.\n" +
                 "- Read-only: phone_device_info (time/battery/network/reminders), phone_clipboard_read, memory_search.\n" +
                 "- Approval-gated: phone_clipboard_write, phone_open_url (safe web/mailto/geo links; payment schemes denied), phone_share, phone_remind (local notification reminder 5s..7d), memory_save."
 
@@ -658,6 +660,7 @@ class AgentRuntime private constructor(context: Context) {
                 WorkspaceListTool(workspace),
                 DocCreateWordTool(workspace),
                 DocCreateExcelTool(workspace),
+                DocCreatePptTool(workspace),
             )
             toolList += localUtilityTools.all()
             val searchCfg = AgentSettingsStore(app).webSearchConfig()
@@ -972,7 +975,7 @@ class AgentRuntime private constructor(context: Context) {
                         // The approval may have been pending when the background
                         // display disappeared. Fail closed right before execution;
                         // the next beforeStep pauses the Run.
-                        if ((tool is DocCreateWordTool || tool is DocCreateExcelTool) &&
+                        if ((tool is DocCreateWordTool || tool is DocCreateExcelTool || tool is DocCreatePptTool) &&
                             lock.withLock { liveDeliverables.size >= FileRunStore.MAX_DELIVERABLES }
                         ) {
                             ToolOutput(ToolStatus.ERROR, "DOCUMENT_LIMIT: this turn already generated ${FileRunStore.MAX_DELIVERABLES} documents")
