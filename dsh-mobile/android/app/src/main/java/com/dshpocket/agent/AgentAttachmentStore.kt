@@ -178,17 +178,21 @@ class AgentAttachmentStore(
         localPath: String,
         maxPages: Int = 15,
         maxSidePx: Int = 1440,
-    ): JSONObject {
-        val file = verifyAccessibleStoredFile(localPath)
+    ): JSONObject = renderPdfFile(verifyAccessibleStoredFile(localPath), maxPages, 0, maxSidePx)
+
+    internal fun renderPdfFile(file: File, maxPages: Int, startPage: Int, maxSidePx: Int = 1440): JSONObject {
+        require(startPage >= 0) { "INVALID_PDF_PAGE" }
         val pageLimit = maxPages.coerceIn(1, 25)
         val sideLimit = maxSidePx.coerceIn(1, 1440)
-        val cacheKey = sha256Short("2:${file.canonicalPath}:${file.length()}:${file.lastModified()}:$pageLimit:$sideLimit")
+        val cacheKey = sha256Short("3:${file.canonicalPath}:${file.length()}:${file.lastModified()}:$startPage:$pageLimit:$sideLimit")
         return pdfCache.useEntry(cacheKey) { targetDir ->
             val pagesArray = JSONArray()
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                 PdfRenderer(fd).use { renderer ->
                     val total = renderer.pageCount
-                    for (index in 0 until minOf(total, pageLimit)) {
+                    require(startPage < total || (startPage == 0 && total == 0)) { "INVALID_PDF_PAGE" }
+                    val endPage = startPage + minOf(total - startPage, pageLimit)
+                    for (index in startPage until endPage) {
                         val pageFile = File(targetDir, "page_${index + 1}.jpg")
                         val dims = if (pageFile.isFile && pageFile.length() > 0L) readImageBounds(pageFile) else null
                         val renderedDims = dims ?: renderer.openPage(index).use { page ->

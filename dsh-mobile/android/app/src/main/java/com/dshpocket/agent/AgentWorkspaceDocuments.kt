@@ -61,7 +61,7 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         val primaryPart = when (document.extension) {
             "docx" -> "word/document.xml"
             "xlsx" -> "xl/workbook.xml"
-            else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请使用 PowerPoint 大纲预览")
+            else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请使用 PowerPoint 或 PDF 专用预览")
         }
         // Inspect and encode the same bytes even if the workspace document is replaced.
         val snapshot = Files.createTempFile(react.cacheDir.toPath(), "rurea-preview-", ".tmp")
@@ -90,6 +90,12 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
             snapshot.toFile().delete()
         }
         resolve(promise, outline)
+    }
+
+    fun renderPdf(path: String, maxPages: Int, startPage: Int, promise: Promise) = submit(path, promise) { document ->
+        if (document.extension != "pdf") throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请选择 PDF 文件")
+        val result = AgentRuntime.get(react).renderWorkspacePdf(document.source.toFile(), maxPages, startPage)
+        resolve(promise, result.toString())
     }
 
     fun save(path: String, promise: Promise) = submit(path, promise) { document ->
@@ -143,7 +149,8 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
             "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "仅支持 DOCX、XLSX 和 PPTX 文档")
+            "pdf" -> "application/pdf"
+            else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "仅支持 DOCX、XLSX、PPTX 和 PDF 文档")
         }
         val sanitized = name.substringBeforeLast('.')
             .map { if (it.isISOControl() || it in INVALID_FILENAME_CHARACTERS) '_' else it }

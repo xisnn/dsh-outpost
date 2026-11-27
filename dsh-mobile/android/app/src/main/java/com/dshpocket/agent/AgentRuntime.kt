@@ -19,8 +19,12 @@ import com.dshpocket.agent.core.CompactionReport
 import com.dshpocket.agent.core.ContextBudget
 import com.dshpocket.agent.core.ContextCompactor
 import com.dshpocket.agent.core.DocCreateExcelTool
+import com.dshpocket.agent.core.DocCreatePdfTool
 import com.dshpocket.agent.core.DocCreatePptTool
 import com.dshpocket.agent.core.DocCreateWordTool
+import com.dshpocket.agent.core.DocEditExcelTool
+import com.dshpocket.agent.core.DocEditPptTool
+import com.dshpocket.agent.core.DocEditWordTool
 import com.dshpocket.agent.core.FileRunStore
 import com.dshpocket.agent.core.HttpTransport
 import com.dshpocket.agent.core.InterruptPolicy
@@ -135,7 +139,9 @@ class AgentRuntime private constructor(context: Context) {
 
         private const val LOCAL_TOOLS_PROMPT_ADDENDUM =
             "\n\nWorkspace & standalone mobile capabilities:\n" +
-                "- workspace_read directly inspects UTF-8 text/code, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic returned visually), .pdf files (visually by page range via `pages`, e.g. '1-3'), and .docx/.xlsx documents. User-uploaded attachments are also mirrored into `uploads/`.\n" +
+                "- workspace_read directly inspects UTF-8 text/code, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic returned visually), .pdf files (visually by page range), .docx/.xlsx documents, and .pptx outlines (slide titles, text, table excerpts and speaker notes). For PDF and PPTX pass a 1-based range in `pages`, e.g. '1-3'. Follow `nextPage` in long PPTX outlines. User-uploaded files are mirrored into `uploads/`.\n" +
+                "- To revise an uploaded or existing Office file, read the original with workspace_read before calling doc_edit_word, doc_edit_excel or doc_edit_ppt. Apply the edits in order and save to a new outputPath distinct from sourcePath.\n" +
+                "- When the user requests PDF or a fixed-layout copy for sharing, call doc_create_pdf with structured blocks or an existing workspace .md/.txt/.docx sourcePath and a new .pdf path.\n" +
                 "- When asked to create a Word or Excel document, generate the real file with doc_create_word or doc_create_excel using a new relative workspace path. The app shows a document card after a successful tool call. Tell the user what the document contains.\n" +
                 "- For requests to create a PPT, presentation or report slides, call doc_create_ppt directly to create an editable .pptx at a new workspace-relative path. Split the story into concise slides, using cover, toc, bullets, two_column, table, image_text and summary where appropriate. Choose business, minimal or dark to suit the presentation.\n" +
                 "- Read-only: phone_device_info (time/battery/network/reminders), phone_clipboard_read, memory_search.\n" +
@@ -468,6 +474,9 @@ class AgentRuntime private constructor(context: Context) {
     fun renderPdfPages(localPath: String, maxPages: Int = 15): JSONObject =
         attachmentStore.renderPdfPages(localPath, maxPages)
 
+    internal fun renderWorkspacePdf(file: File, maxPages: Int, startPage: Int): JSONObject =
+        attachmentStore.renderPdfFile(file, maxPages, startPage)
+
     /**
      * P6-1 cloud run. The provider/model is fixed before the run starts; a
      * provider failure ends this run and is never retried against another
@@ -661,6 +670,10 @@ class AgentRuntime private constructor(context: Context) {
                 DocCreateWordTool(workspace),
                 DocCreateExcelTool(workspace),
                 DocCreatePptTool(workspace),
+                DocEditWordTool(workspace),
+                DocEditExcelTool(workspace),
+                DocEditPptTool(workspace),
+                DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
             )
             toolList += localUtilityTools.all()
             val searchCfg = AgentSettingsStore(app).webSearchConfig()
@@ -975,7 +988,7 @@ class AgentRuntime private constructor(context: Context) {
                         // The approval may have been pending when the background
                         // display disappeared. Fail closed right before execution;
                         // the next beforeStep pauses the Run.
-                        if ((tool is DocCreateWordTool || tool is DocCreateExcelTool || tool is DocCreatePptTool) &&
+                        if (ActionSafetyPolicy.createsWorkspaceDocument(tool.spec.name) &&
                             lock.withLock { liveDeliverables.size >= FileRunStore.MAX_DELIVERABLES }
                         ) {
                             ToolOutput(ToolStatus.ERROR, "DOCUMENT_LIMIT: this turn already generated ${FileRunStore.MAX_DELIVERABLES} documents")
