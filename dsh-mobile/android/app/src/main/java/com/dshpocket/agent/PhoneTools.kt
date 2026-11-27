@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Base64
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AgentTool
+import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.AppPlaybookStore
 import com.dshpocket.agent.core.ModelImagePart
 import com.dshpocket.agent.core.PhoneCoordinatePolicy
 import com.dshpocket.agent.core.PhoneOpenPolicy
@@ -21,13 +23,15 @@ fun interface HandoffGate {
 /** P6-2 phone tools. Element ids replace model-supplied coordinates. */
 class PhoneTools(
     private val context: Context,
+    private val installedApps: () -> List<AppCatalog.InstalledApp>,
+    private val appPlaybooks: AppPlaybookStore,
     private val handoff: HandoffGate,
 ) {
     fun all(): List<AgentTool> = listOf(
         PhoneScreenTool(handoff),
         PhoneScreenshotTool(context, handoff),
-        PhoneAppsTool(context),
-        PhoneOpenTool(context, handoff),
+        PhoneAppsTool(installedApps, appPlaybooks),
+        PhoneOpenTool(context, handoff, appPlaybooks),
         PhoneTapTool(handoff),
         PhoneTapXyTool(context, handoff),
         PhoneTypeTool(handoff),
@@ -149,23 +153,63 @@ private class PhoneScreenTool(private val handoff: HandoffGate) : AgentTool {
     }
 }
 
-private class PhoneAppsTool(private val context: Context) : AgentTool {
+private class PhoneAppsTool(
+    private val installedApps: () -> List<AppCatalog.InstalledApp>,
+    private val appPlaybooks: AppPlaybookStore,
+) : AgentTool {
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "phone_apps",
-        description = "List launchable apps (label and package name) that can be opened with phone_open.",
-        parameters = mapOf("type" to "object", "properties" to emptyMap<String, Any>()),
+        description = "List launchable apps, or pass a query to search installed apps by name, category, or capability. " +
+            "Never recommend apps marked [支付受限] for payment or banking.",
+        parameters = mapOf(
+            "type" to "object",
+            "properties" to mapOf("query" to mapOf("type" to "string")),
+        ),
     )
 
     override fun execute(call: ToolCall): ToolOutput {
-        val apps = PhoneBridge.launchableApps(context)
-        return ToolOutput(ToolStatus.OK, PhoneBridge.appListText(apps).ifBlank { "NO_LAUNCHABLE_APPS" })
+        val apps = installedApps()
+        val query = stringArgument(call, "query")
+        if (query != null) {
+            val matches = appPlaybooks.searchCatalog(query, apps)
+            val content = matches.joinToString("\n") { appCatalogLine(it.label, it.packageName, it, includeUnknown = true) }
+            return ToolOutput(ToolStatus.OK, content.ifBlank { "NO_MATCHING_APPS" })
+        }
+
+        val legacyApps = apps.take(PhoneBridge.DEFAULT_APP_LIST_LIMIT)
+        if (legacyApps.isEmpty()) return ToolOutput(ToolStatus.OK, "NO_LAUNCHABLE_APPS")
+        val metadata = runCatching {
+            appPlaybooks.searchCatalog(null, legacyApps, limit = legacyApps.size).associateBy { it.packageName }
+        }.getOrDefault(emptyMap())
+        val content = legacyApps.joinToString("\n") { app ->
+            appCatalogLine(app.label, app.packageName, metadata[app.packageName])
+        }
+        return ToolOutput(ToolStatus.OK, content)
+    }
+
+    private fun appCatalogLine(
+        label: String,
+        packageName: String,
+        match: AppCatalog.Match?,
+        includeUnknown: Boolean = false,
+    ): String = buildString {
+        append(label).append('\t').append(packageName)
+        if (match != null) {
+            if ((match.source != null || includeUnknown) && match.summary.isNotBlank()) {
+                append('\t').append(match.summary)
+            }
+            if (match.keywords.isNotEmpty()) append("\t标签 ").append(match.keywords.joinToString("、"))
+            if (match.hasPlaybook) append("\t[已建手册]")
+        }
+        if (match?.paymentRestricted == true || AppCatalog.isPaymentRestricted(packageName)) append("\t[支付受限]")
     }
 }
 
 private class PhoneOpenTool(
     private val context: Context,
     private val handoff: HandoffGate,
+    private val appPlaybooks: AppPlaybookStore,
 ) : AgentTool {
     override val risk = ToolRisk.PHONE
     override val spec = ToolSpec(
@@ -243,7 +287,14 @@ private class PhoneOpenTool(
                     if (resumed) " (handoff resumed)" else " (handoff stopped)",
             )
         }
-        return ToolOutput(ToolStatus.OK, "OPENED $packageName\n" + PhoneBridge.screenJson(screen))
+        val screenContent = "OPENED $packageName\n" + PhoneBridge.screenJson(screen)
+        val playbook = if (!screen.locked && !PhoneBridge.isCancelled() && !AppCatalog.isPaymentRestricted(packageName)) {
+            runCatching { appPlaybooks.get(packageName)?.renderForPrompt() }.getOrNull()
+        } else {
+            null
+        }
+        val content = if (playbook.isNullOrBlank()) screenContent else "$screenContent\n\n$playbook"
+        return ToolOutput(ToolStatus.OK, content)
     }
 }
 
