@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { agentClient, type AgentDeliverable } from '../core/agent';
 import { formatFileSize } from '../core/agentSkills';
 import { useTheme } from '../design/theme';
+import { AgentPptPreviewModal } from './AgentPptPreviewModal';
 import { DocumentViewer } from './DocumentViewer';
 import { MotionPressable as Pressable } from './MotionPressable';
 
@@ -57,11 +58,73 @@ export function AgentDeliverableCard({
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const { kind, name, relativePath, sizeBytes, summary } = deliverable;
+  const { pending, feedback, runAction } = useDocumentActions(relativePath);
+  const supportsActions = kind === 'docx' || kind === 'xlsx' || kind === 'pptx';
+
+  const preview = () => {
+    if (onPreview) onPreview(deliverable);
+    else setPreviewOpen(true);
+  };
+  const identity = (
+    <>
+      <Text style={styles.name} numberOfLines={2} accessibilityLabel={name}>
+        {name}
+      </Text>
+      <Text style={styles.detail}>{formatFileSize(sizeBytes)}</Text>
+    </>
+  );
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.header}>
+        <View style={[styles.badge, kind === 'xlsx' && styles.excelBadge, kind === 'pptx' && styles.pptBadge]}>
+          <Text style={[styles.badgeText, kind === 'xlsx' && styles.excelBadgeText, kind === 'pptx' && styles.pptBadgeText]}>
+            {FORMAT_LABEL[kind]}
+          </Text>
+        </View>
+        {kind === 'pptx' ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`查看文件 ${name}`}
+            onPress={preview}
+            style={[styles.identity, styles.pptIdentity]}
+          >
+            {identity}
+          </Pressable>
+        ) : <View style={styles.identity}>{identity}</View>}
+      </View>
+      {summary ? <Text style={styles.detail}>{summary}</Text> : null}
+      {supportsActions ? (
+        <DocumentActions
+          name={name}
+          styles={styles}
+          pending={pending}
+          feedback={feedback}
+          runAction={runAction}
+          onDelete={onDelete}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`预览 ${name}`}
+            onPress={preview}
+            style={[styles.button, styles.previewButton]}
+          >
+            <Text style={[styles.buttonLabel, styles.previewLabel]}>预览</Text>
+          </Pressable>
+        </DocumentActions>
+      ) : null}
+      {previewOpen ? (
+        <AgentDeliverablePreview deliverable={deliverable} onClose={() => setPreviewOpen(false)} />
+      ) : null}
+    </View>
+  );
+}
+
+function useDocumentActions(relativePath: string) {
   const [pending, setPending] = useState<DocumentAction | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const actionInFlight = useRef(false);
-  const { kind, name, relativePath, sizeBytes, summary } = deliverable;
-  const supportsActions = kind === 'docx' || kind === 'xlsx';
 
   const runAction = async (action: DocumentAction) => {
     if (actionInFlight.current) return;
@@ -95,62 +158,53 @@ export function AgentDeliverableCard({
     }
   };
 
+  return { pending, feedback, runAction };
+}
+
+function DocumentActions({
+  name,
+  styles,
+  pending,
+  feedback,
+  runAction,
+  onDelete,
+  children,
+}: ReturnType<typeof useDocumentActions> & {
+  name: string;
+  styles: ReturnType<typeof makeStyles>;
+  onDelete?: () => void;
+  children?: React.ReactNode;
+}) {
   return (
-    <View style={styles.card}>
-      <View style={styles.header}>
-        <View style={[styles.badge, kind === 'xlsx' && styles.excelBadge]}>
-          <Text style={[styles.badgeText, kind === 'xlsx' && styles.excelBadgeText]}>
-            {FORMAT_LABEL[kind]}
-          </Text>
-        </View>
-        <View style={styles.identity}>
-          <Text style={styles.name} numberOfLines={2} accessibilityLabel={name}>
-            {name}
-          </Text>
-          <Text style={styles.detail}>{formatFileSize(sizeBytes)}</Text>
-        </View>
-      </View>
-      {summary ? <Text style={styles.detail}>{summary}</Text> : null}
-      {supportsActions ? (
-        <View style={styles.actions}>
+    <>
+      <View style={styles.actions}>
+        {children}
+        {DOCUMENT_ACTIONS.map((action) => (
+          <Pressable
+            key={action.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${action.label} ${name}`}
+            accessibilityState={{ disabled: pending !== null, busy: pending?.id === action.id }}
+            disabled={pending !== null}
+            onPress={() => void runAction(action)}
+            style={[styles.button, pending !== null && styles.disabled]}
+          >
+            <Text style={styles.buttonLabel}>{action.label}</Text>
+          </Pressable>
+        ))}
+        {onDelete ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`预览 ${name}`}
-            onPress={() => {
-              if (onPreview) onPreview(deliverable);
-              else setPreviewOpen(true);
-            }}
-            style={[styles.button, styles.previewButton]}
+            accessibilityLabel={`删除 ${name}`}
+            accessibilityState={{ disabled: pending !== null }}
+            disabled={pending !== null}
+            onPress={onDelete}
+            style={[styles.button, styles.deleteButton, pending !== null && styles.disabled]}
           >
-            <Text style={[styles.buttonLabel, styles.previewLabel]}>预览</Text>
+            <Text style={[styles.buttonLabel, styles.error]}>删除</Text>
           </Pressable>
-          {DOCUMENT_ACTIONS.map((action) => (
-            <Pressable
-              key={action.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${action.label} ${name}`}
-              accessibilityState={{ disabled: pending !== null, busy: pending?.id === action.id }}
-              disabled={pending !== null}
-              onPress={() => void runAction(action)}
-              style={[styles.button, pending !== null && styles.disabled]}
-            >
-              <Text style={styles.buttonLabel}>{action.label}</Text>
-            </Pressable>
-          ))}
-          {onDelete ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`删除 ${name}`}
-              accessibilityState={{ disabled: pending !== null }}
-              disabled={pending !== null}
-              onPress={onDelete}
-              style={[styles.button, styles.deleteButton, pending !== null && styles.disabled]}
-            >
-              <Text style={[styles.buttonLabel, styles.error]}>删除</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
+        ) : null}
+      </View>
       {pending || feedback ? (
         <Text
           role={feedback?.error ? 'alert' : undefined}
@@ -160,10 +214,7 @@ export function AgentDeliverableCard({
           {pending?.pending ?? feedback?.text}
         </Text>
       ) : null}
-      {previewOpen ? (
-        <AgentDeliverablePreview deliverable={deliverable} onClose={() => setPreviewOpen(false)} />
-      ) : null}
-    </View>
+    </>
   );
 }
 
@@ -174,14 +225,35 @@ export function AgentDeliverablePreview({
   deliverable: AgentDeliverable;
   onClose: () => void;
 }) {
-  const { name, relativePath } = deliverable;
+  const { kind, name, relativePath } = deliverable;
   const readBytes = useCallback(() => agentClient.readWorkspaceDocument(relativePath), [relativePath]);
+  if (kind === 'pptx') {
+    return <PptDeliverablePreview key={relativePath} name={name} relativePath={relativePath} onClose={onClose} />;
+  }
   return (
     <DocumentViewer
       visible
       file={{ uri: relativePath, name }}
       readBytes={readBytes}
       onClose={onClose}
+    />
+  );
+}
+
+function PptDeliverablePreview({ name, relativePath, onClose }: {
+  name: string;
+  relativePath: string;
+  onClose: () => void;
+}) {
+  const tv = useTheme();
+  const styles = useMemo(() => makeStyles(tv), [tv]);
+  const actions = useDocumentActions(relativePath);
+  return (
+    <AgentPptPreviewModal
+      name={name}
+      relativePath={relativePath}
+      onClose={onClose}
+      actions={<DocumentActions name={name} styles={styles} {...actions} />}
     />
   );
 }
@@ -208,7 +280,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     badgeText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: tv.weight.semibold },
     excelBadge: { backgroundColor: C.successWash },
     excelBadgeText: { color: C.textSecondary },
+    pptBadge: { backgroundColor: C.brandWash },
+    pptBadgeText: { color: C.text },
     identity: { flex: 1, minWidth: 0, gap: 2 },
+    pptIdentity: { minHeight: 48, justifyContent: 'center' },
     name: { color: C.text, fontSize: tv.type.sm, fontWeight: tv.weight.semibold },
     detail: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.45 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.xs },
