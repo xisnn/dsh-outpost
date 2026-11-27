@@ -592,7 +592,7 @@ export function AgentWorkspaceScreen({
             ) : (
               files.map((item) => {
                 const extension = /\.([^.]+)$/.exec(item.name.toLowerCase())?.[1];
-                if (!item.isDirectory && (extension === 'docx' || extension === 'xlsx' || extension === 'pptx')) {
+                if (!item.isDirectory && (extension === 'docx' || extension === 'xlsx' || extension === 'pptx' || extension === 'pdf')) {
                   return (
                     <AgentDeliverableCard
                       key={item.path}
@@ -601,7 +601,9 @@ export function AgentWorkspaceScreen({
                         name: item.name,
                         kind: extension,
                         sizeBytes: item.size,
-                        summary: item.updatedAt ? `更新 ${formatShortTime(item.updatedAt)}` : '',
+                        summary: extension === 'pdf'
+                          ? 'PDF 文档'
+                          : item.updatedAt ? `更新 ${formatShortTime(item.updatedAt)}` : '',
                       }}
                       onDelete={() => confirmDeleteFile(item.path)}
                     />
