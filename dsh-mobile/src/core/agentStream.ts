@@ -7,6 +7,7 @@
  * 4. 零闪烁收尾视图模型（streaming → stopping → completed 落盘前无缝衔接，直到 thread 同步完成）。
  */
 import type {
+  AgentDeliverable,
   AgentPhase,
   AgentSnapshot,
   AgentStreamEvent,
@@ -117,6 +118,7 @@ export function applyStreamEvent(
       usage: event.usage ?? null,
       compactionNotice: event.compactionNotice ?? null,
       retryNotice: event.retryNotice ?? null,
+      deliverables: event.deliverables,
     };
   }
   if (sameRun && isTerminalAgentPhase(prev.phase) && !isTerminalAgentPhase(event.phase)) {
@@ -137,6 +139,9 @@ export function applyStreamEvent(
     ...(event.thinkingMs !== undefined ? { thinkingMs: event.thinkingMs } : {}),
     ...(event.usage !== undefined ? { usage: event.usage } : {}),
     ...(event.compactionNotice !== undefined ? { compactionNotice: event.compactionNotice } : {}),
+    ...(event.phase === 'idle'
+      ? { deliverables: undefined }
+      : event.deliverables !== undefined ? { deliverables: event.deliverables } : {}),
     ...(event.retryNotice !== undefined ? { retryNotice: event.retryNotice } : {}),
   };
 }
@@ -155,6 +160,7 @@ export interface StreamingBubbleState {
   targetText: string;
   showCursor: boolean;
   canStop: boolean;
+  deliverables?: readonly AgentDeliverable[];
 }
 
 export interface ResolveStreamingBubbleInput {
@@ -175,6 +181,22 @@ export function resolveStreamingBubble({
   thread,
   backgroundPermissionMissing,
 }: ResolveStreamingBubbleInput): StreamingBubbleState {
+  const phase = snapshot?.phase ?? 'idle';
+  const terminal = isTerminalAgentPhase(phase);
+  const last = thread[thread.length - 1];
+  const deliverables = phase === 'idle' ? undefined : snapshot?.deliverables;
+  const savedReplies = snapshot && (terminal || deliverables?.length)
+    ? thread.filter((message) => message.role === 'assistant' && (
+        message.runId
+          ? message.runId === snapshot.runId
+          : terminal && message === last && message.text === snapshot.text
+      ))
+    : [];
+  const unsavedDeliverables = savedReplies.length > 0
+    ? deliverables?.filter((file) => !savedReplies.some((message) =>
+        message.deliverables?.some((saved) => saved.relativePath === file.relativePath)))
+    : deliverables;
+  const deliveryState = unsavedDeliverables?.length ? { deliverables: unsavedDeliverables } : {};
   const hidden: StreamingBubbleState = {
     visible: false,
     mode: 'hidden',
@@ -182,11 +204,10 @@ export function resolveStreamingBubble({
     targetText: '',
     showCursor: false,
     canStop: false,
+    ...deliveryState,
   };
-  if (!snapshot) return hidden;
-  if (snapshot.pendingApproval || snapshot.pendingHandoff) return hidden;
+  if (!snapshot || snapshot.pendingApproval || snapshot.pendingHandoff) return hidden;
 
-  const phase = snapshot.phase;
   const streamText = snapshot.streamText ?? '';
 
   if (isActiveAgentPhase(phase)) {
@@ -209,6 +230,7 @@ export function resolveStreamingBubble({
       targetText: streamText,
       showCursor: streamText.length > 0,
       canStop: true,
+      ...deliveryState,
     };
   }
 
@@ -220,13 +242,12 @@ export function resolveStreamingBubble({
       targetText: streamText,
       showCursor: false,
       canStop: false,
+      ...deliveryState,
     };
   }
 
   if (phase === 'completed' && snapshot.text && snapshot.text.trim().length > 0) {
-    const last = thread.length > 0 ? thread[thread.length - 1] : null;
-    const synced = last !== null && last.role === 'assistant' && last.text === snapshot.text;
-    if (!synced) {
+    if (!savedReplies.some((message) => message.text === snapshot.text)) {
       return {
         visible: true,
         mode: 'settling',
@@ -234,6 +255,7 @@ export function resolveStreamingBubble({
         targetText: snapshot.text,
         showCursor: false,
         canStop: false,
+        ...deliveryState,
       };
     }
   }

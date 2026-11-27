@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import test from 'node:test';
+import mammoth from 'mammoth';
+import XLSX from 'xlsx';
+import XLSXMini from 'xlsx/dist/xlsx.mini.min.js';
+import { componentHarness, loadSource } from './support/component-harness.mjs';
+
+const fixture = (extension) => readFileSync(new URL(`./fixtures/r9/rurea-r9.${extension}`, import.meta.url));
+const cardSource = 'components/AgentDeliverableCard.tsx';
+const deliverable = {
+  relativePath: 'reports/预算.xlsx',
+  name: '预算.xlsx',
+  kind: 'xlsx',
+  sizeBytes: 2048,
+  summary: '2 个工作表 · 3 行数据',
+};
+
+// These packages come from OfficeDocumentToolsTest's fixture export. Parsing the
+// produced bytes exercises the same readers used by the in-app viewer.
+test('Mammoth reads generated Word headings, escaped text and table cells', async () => {
+  const { docxHtmlToBlocks, workspaceDocxStyleMap } = loadSource('core/docx.ts');
+  const { value: html, messages } = await mammoth.convertToHtml({ buffer: fixture('docx') }, {
+    styleMap: workspaceDocxStyleMap,
+    includeEmbeddedStyleMap: false,
+  });
+  assert.deepEqual(messages, []);
+  assert.match(html, /<h1[^>]*>Rurea Office<\/h1>/);
+  assert.match(html, /<h1[^>]*>项目概览<\/h1>/);
+  assert.match(html, /A&amp;B &lt;C(?:&gt;|>)/);
+  const blocks = docxHtmlToBlocks(html);
+  assert.ok(blocks.some((block) => block.text === 'A&B <C>'));
+  assert.equal(JSON.stringify(blocks.find((block) => block.kind === 'table')?.rows),
+    JSON.stringify([['项目', '金额'], ['云服务', '120']]));
+});
+
+test('SheetJS reads generated Excel values, formula, filter and frozen header', () => {
+  const bytes = fixture('xlsx');
+  const workbook = XLSX.read(bytes, { bookFiles: true, cellFormula: true, sheetStubs: true });
+  assert.equal(workbook.SheetNames[0], '预算');
+  const sheet = workbook.Sheets['预算'];
+  assert.equal(sheet.A1.v, '项目');
+  assert.equal(sheet.B1.v, '金额');
+  assert.equal(sheet.A2.v, '云服务');
+  assert.equal(sheet.B2.v, 120);
+  assert.equal(sheet.B3.f, 'SUM(B2:B2)');
+  assert.equal(sheet['!autofilter'].ref, 'A1:B3');
+  const xml = Buffer.from(workbook.files['xl/worksheets/sheet1.xml'].content).toString();
+  assert.match(xml, /<pane\b[^>]*ySplit="1"[^>]*state="frozen"/);
+  assert.match(xml, /<cols><col[^>]*width="8\.0"[^>]*\/><col[^>]*width="13\.0"[^>]*\/><\/cols>/);
+  assert.match(xml, /<c r="B3"><f>SUM\(B2:B2\)<\/f><\/c>/);
+
+  const miniWorkbook = XLSXMini.read(bytes.toString('base64'), { type: 'base64', sheetStubs: true });
+  const miniSheet = miniWorkbook.Sheets['预算'];
+  assert.equal(miniSheet.B3.f, 'SUM(B2:B2)');
+  const rows = XLSXMini.utils.sheet_to_json(miniSheet, { header: 1, defval: '' });
+  assert.deepEqual(rows.slice(0, 2), [['项目', '金额'], ['云服务', 120]]);
+});
+
+const palettes = loadSource('design/tokens.ts');
+const documentViewerMock = { DocumentViewer: 'MockDocumentViewer' };
+const press = (h, action) => {
+  const button = h.button(`${action} ${deliverable.name}`);
+  assert.ok(button, action);
+  assert.equal(button.props.accessibilityRole, 'button');
+  button.props.onPress();
+};
+const afterAction = () => new Promise((resolve) => setImmediate(resolve));
+
+test('Office delivery card uses each theme and only acts on a user press', async () => {
+  const calls = [];
+  let resolveSave;
+  const h = componentHarness(cardSource, 'AgentDeliverableCard', {
+    deliverable,
+    onPreview: (file) => calls.push(['preview', file]),
+  }, {
+    './DocumentViewer': documentViewerMock,
+    '../core/agent': { agentClient: {
+      saveWorkspaceDocument: (path) => {
+        calls.push(['save', path]);
+        return new Promise((resolve) => { resolveSave = resolve; });
+      },
+      shareWorkspaceDocument: async (path) => { calls.push(['share', path]); },
+      openWorkspaceDocument: async (path) => {
+        calls.push(['open', path]);
+        throw '未安装查看应用';
+      },
+    } },
+  });
+
+  for (const colors of [palettes.lightPalette, palettes.warmPalette, palettes.darkPalette]) {
+    h.theme.colors = colors;
+    h.render();
+    assert.ok(h.find((node) => node.props.style?.backgroundColor === colors.bgRaised));
+    assert.match(h.text(), /Excel[\s\S]*预算\.xlsx[\s\S]*2(?:\.0)?\s*KB[\s\S]*2 个工作表 · 3 行数据/);
+  }
+  assert.deepEqual(calls, []);
+  press(h, '预览');
+  press(h, '保存到手机');
+  h.render();
+  assert.match(h.text(), /正在保存/);
+  assert.equal(h.button(`保存到手机 ${deliverable.name}`).props.disabled, true);
+  resolveSave({ name: '预算.xlsx', location: 'Download/Rurea', uri: 'content://downloads/42' });
+  await afterAction();
+  h.render();
+  assert.match(h.text(), /已保存 预算\.xlsx · Download\/Rurea/);
+
+  press(h, '分享');
+  await afterAction();
+  h.render();
+  assert.match(h.text(), /已打开系统分享面板/);
+  press(h, '其他应用打开');
+  await afterAction();
+  h.render();
+  assert.match(h.text(), /打开失败：未安装查看应用/);
+  assert.deepEqual(calls, [
+    ['preview', deliverable], ['save', deliverable.relativePath],
+    ['share', deliverable.relativePath], ['open', deliverable.relativePath],
+  ]);
+});
+
+test('Word preview delegates document bytes to the controlled workspace reader', async () => {
+  const document = { ...deliverable, relativePath: 'reports/总结.docx', name: '总结.docx', kind: 'docx' };
+  const paths = [];
+  const h = componentHarness(cardSource, 'AgentDeliverablePreview', { deliverable: document, onClose() {} }, {
+    './DocumentViewer': documentViewerMock,
+    '../core/agent': { agentClient: { readWorkspaceDocument: async (path) => {
+      paths.push(path);
+      return 'UEsDBA==';
+    } } },
+  });
+  const preview = h.find((node) => node.type === 'MockDocumentViewer');
+  assert.equal(preview.props.file.name, '总结.docx');
+  assert.equal(preview.props.visible, true);
+  assert.deepEqual(paths, []);
+  assert.equal(await preview.props.readBytes(), 'UEsDBA==');
+  assert.deepEqual(paths, [document.relativePath]);
+});
+
+test('Download storage permission is requested only on Android API 26–28 saves', async () => {
+  const path = deliverable.relativePath;
+  const calls = [];
+  const platform = { OS: 'android', Version: 28 };
+  let permission = 'denied';
+  const saved = { name: deliverable.name, location: 'Download/Rurea', uri: 'content://downloads/1' };
+  const { agentClient } = loadSource('core/agent.ts', { 'react-native': {
+    Platform: platform,
+    PermissionsAndroid: {
+      PERMISSIONS: { WRITE_EXTERNAL_STORAGE: 'storage' },
+      RESULTS: { GRANTED: 'granted' },
+      request: async (name) => { calls.push(name); return permission; },
+    },
+    NativeModules: { OutpostAgent: {
+      saveWorkspaceDocument: async (relativePath) => { calls.push(relativePath); return JSON.stringify(saved); },
+    } },
+  } });
+  await assert.rejects(agentClient.saveWorkspaceDocument(path), /存储权限/);
+  assert.deepEqual(calls.splice(0), ['storage']);
+  permission = 'granted';
+  assert.equal((await agentClient.saveWorkspaceDocument(path)).location, saved.location);
+  assert.deepEqual(calls.splice(0), ['storage', path]);
+  platform.Version = 29;
+  assert.equal((await agentClient.saveWorkspaceDocument(path)).uri, saved.uri);
+  assert.deepEqual(calls, [path]);
+});
+
+test('A live delivery stays visible until its own final reply is persisted', () => {
+  const { applyStreamEvent, resolveStreamingBubble } = loadSource('core/agentStream.ts');
+  const { reconcileAgentThread } = loadSource('core/agentScreenRefresh.ts');
+  const snapshot = { runId: 'run-report', phase: 'running', step: 2, streamText: null };
+  const event = { ...snapshot, deliverables: [deliverable] };
+  const running = applyStreamEvent(snapshot, event);
+  const view = (state, thread) => resolveStreamingBubble({
+    snapshot: state, thread, backgroundPermissionMissing: false,
+  });
+  assert.equal(view(running, []).deliverables[0], deliverable);
+
+  const final = { ...running, phase: 'completed', text: '已生成预算。' };
+  const previousReply = { role: 'assistant', runId: 'another-run', text: final.text, at: 10, deliverables: [deliverable] };
+  assert.equal(view(final, [previousReply]).deliverables[0], deliverable);
+  const savedReply = { ...previousReply, runId: snapshot.runId };
+  assert.equal(view(final, [savedReply]).deliverables, undefined);
+  const withoutDelivery = [{ ...savedReply, deliverables: undefined }];
+  assert.equal(reconcileAgentThread(withoutDelivery, [savedReply])[0], savedReply);
+  const withDelivery = [savedReply];
+  assert.equal(reconcileAgentThread(withDelivery, [{ ...savedReply, deliverables: [{ ...deliverable }] }]), withDelivery);
+
+  const next = applyStreamEvent(final, { ...snapshot, runId: 'run-next', phase: 'queued', deliverables: [] });
+  assert.equal(view(next, [savedReply]).deliverables, undefined);
+});
+
+test('Agent screens and components keep document delivery independent of application context', () => {
+  function checkDirectory(url) {
+    for (const entry of readdirSync(url, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        checkDirectory(new URL(`${entry.name}/`, url));
+      } else if (entry.isFile() && (/^Agent.*\.tsx?$/.test(entry.name) || entry.name === 'DocumentViewer.tsx')) {
+        const code = readFileSync(new URL(entry.name, url), 'utf8');
+        assert.doesNotMatch(code, /\buseApp\s*\(|\bimport\s+[^;]*\b(?:useApp|AppContext)\b/, entry.name);
+      }
+    }
+  }
+  checkDirectory(new URL('../src/', import.meta.url));
+});

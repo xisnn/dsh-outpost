@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AgentDeliverableList } from '../components/AgentDeliverableCard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useTheme } from '../design/theme';
@@ -231,6 +232,7 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
                   {item.resultText}
                 </Text>
               ) : null}
+              {item.deliverables?.length ? <AgentDeliverableList deliverables={item.deliverables} /> : null}
 
               {formatCheckpointSummary(item.checkpoint) ? (
                 <View style={styles.checkpointBox}>

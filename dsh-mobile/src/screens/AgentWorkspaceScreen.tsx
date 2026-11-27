@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 
+import { AgentDeliverableCard } from '../components/AgentDeliverableCard';
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { Header } from '../components/Header';
 import { MarkdownView } from '../components/MarkdownView';
@@ -282,9 +283,8 @@ export function AgentWorkspaceScreen({
     }
   }, [cwd, fileContentInput, filePathInput, loadFiles, showToast]);
 
-  const confirmDeleteFile = useCallback(() => {
-    const target = filePathInput.trim();
-    if (!target || fileIsNew) return;
+  const confirmDeleteFile = useCallback((target: string) => {
+    if (!target) return;
     Alert.alert('删除工作区文件', `确认删除「${target}」？此操作不可恢复。`, [
       { text: '取消', style: 'cancel' },
       {
@@ -307,7 +307,7 @@ export function AgentWorkspaceScreen({
         },
       },
     ]);
-  }, [cwd, fileIsNew, filePathInput, loadFiles, showToast]);
+  }, [cwd, loadFiles, showToast]);
 
   const openSkillEditor = useCallback((skill?: AgentSkill) => {
     setEditingSkill(skill ?? null);
@@ -590,29 +590,47 @@ export function AgentWorkspaceScreen({
                 </Text>
               </View>
             ) : (
-              files.map((item) => (
-                <Pressable
-                  key={item.path}
-                  onPress={() => void openFile(item)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${item.isDirectory ? '打开目录' : '查看文件'} ${item.name}`}
-                  style={styles.itemCard}
-                >
-                  <View style={styles.itemIconBox}>
-                    <Text style={styles.itemIcon}>{item.isDirectory ? '📁' : '📄'}</Text>
-                  </View>
-                  <View style={styles.itemMain}>
-                    <Text style={styles.itemTitle} numberOfLines={1}>
-                      {item.name}
-                    </Text>
-                    <Text style={styles.itemMeta}>
-                      {item.isDirectory ? '目录' : formatFileSize(item.size)}
-                      {item.updatedAt ? ` · ${formatShortTime(item.updatedAt)}` : ''}
-                    </Text>
-                  </View>
-                  <Text style={styles.chevron}>›</Text>
-                </Pressable>
-              ))
+              files.map((item) => {
+                const extension = /\.([^.]+)$/.exec(item.name.toLowerCase())?.[1];
+                if (!item.isDirectory && (extension === 'docx' || extension === 'xlsx')) {
+                  return (
+                    <AgentDeliverableCard
+                      key={item.path}
+                      deliverable={{
+                        relativePath: item.path,
+                        name: item.name,
+                        kind: extension,
+                        sizeBytes: item.size,
+                        summary: item.updatedAt ? `更新 ${formatShortTime(item.updatedAt)}` : '',
+                      }}
+                      onDelete={() => confirmDeleteFile(item.path)}
+                    />
+                  );
+                }
+                return (
+                  <Pressable
+                    key={item.path}
+                    onPress={() => void openFile(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.isDirectory ? '打开目录' : '查看文件'} ${item.name}`}
+                    style={styles.itemCard}
+                  >
+                    <View style={styles.itemIconBox}>
+                      <Text style={styles.itemIcon}>{item.isDirectory ? '📁' : '📄'}</Text>
+                    </View>
+                    <View style={styles.itemMain}>
+                      <Text style={styles.itemTitle} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.itemMeta}>
+                        {item.isDirectory ? '目录' : formatFileSize(item.size)}
+                        {item.updatedAt ? ` · ${formatShortTime(item.updatedAt)}` : ''}
+                      </Text>
+                    </View>
+                    <Text style={styles.chevron}>›</Text>
+                  </Pressable>
+                );
+              })
             )}
           </View>
         ) : null}
@@ -1052,7 +1070,7 @@ export function AgentWorkspaceScreen({
                 <Text style={styles.secondaryMiniText}>复制</Text>
               </Pressable>
               {!fileIsNew ? (
-                <Pressable onPress={confirmDeleteFile} style={styles.dangerMiniBtn}>
+                <Pressable onPress={() => confirmDeleteFile(filePathInput.trim())} style={styles.dangerMiniBtn}>
                   <Text style={styles.dangerMiniText}>删除</Text>
                 </Pressable>
               ) : null}

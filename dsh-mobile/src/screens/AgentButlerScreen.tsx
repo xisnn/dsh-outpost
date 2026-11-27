@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AgentAttachmentSheet, type PickedAgentAttachmentItem } from '../components/AgentAttachmentSheet';
 import { AgentApprovalPrompt } from '../components/AgentApprovalPrompt';
 import { AgentBackgroundRecoveryNotice } from '../components/AgentBackgroundRecoveryNotice';
+import { AgentDeliverableList, AgentDeliverablePreview } from '../components/AgentDeliverableCard';
 import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
 import { AgentMoreMenuSheet } from '../components/AgentMoreMenuSheet';
 import { AgentSessionsSheet } from '../components/AgentSessionsSheet';
@@ -47,6 +48,7 @@ import {
   agentClient,
   type AgentApproval,
   type AgentAttachment,
+  type AgentDeliverable,
   type AgentMemoryKind,
   type AgentModelProfilesState,
   type AgentModelSettings,
@@ -151,6 +153,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [failoverRunId, setFailoverRunId] = useState<string | null>(null);
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [thread, setThread] = useState<AgentThreadMessage[]>([]);
+  const [previewDeliverable, setPreviewDeliverable] = useState<AgentDeliverable | null>(null);
   const [sessionsState, setSessionsState] = useState<AgentSessionsState | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -183,6 +186,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
   const [pipMode, setPipMode] = useState<AgentPipSizeMode>('compact');
   const prevBgConnectedRef = useRef(false);
+  const snapshotReadId = useRef(0);
   const threadReadId = useRef(0);
   const backgroundReadId = useRef(0);
   const [showJumpFab, setShowJumpFab] = useState(false);
@@ -208,13 +212,16 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, []);
 
   const refresh = useCallback(async () => {
+    const readId = ++snapshotReadId.current;
     try {
-      setSnapshot(await agentClient.snapshot());
+      const next = await agentClient.snapshot();
+      if (readId !== snapshotReadId.current) return;
+      setSnapshot(next);
       if (errorSource.current === 'read') {
         clearError();
       }
     } catch (failure) {
-      reportError('read', failure);
+      if (readId === snapshotReadId.current) reportError('read', failure);
     }
   }, [clearError, reportError]);
 
@@ -682,13 +689,14 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       setSessionsState(await agentClient.createSession());
       setSessionsOpen(false);
       setRenamingSessionId(null);
+      await refresh();
       await Promise.all([refreshThread(), refreshPhone()]);
     } catch (failure) {
       reportError('action', failure);
     } finally {
       setSessionBusy(false);
     }
-  }, [clearError, refreshPhone, refreshThread, reportError, sessionBusy]);
+  }, [clearError, refresh, refreshPhone, refreshThread, reportError, sessionBusy]);
 
   const selectSession = useCallback(async (sessionId: string) => {
     if (sessionBusy) return;
@@ -698,7 +706,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       setSessionsState(await agentClient.switchSession(sessionId));
       setSessionsOpen(false);
       setRenamingSessionId(null);
-      await Promise.all([refreshThread(), refreshSettings(), refresh()]);
+      await refresh();
+      await Promise.all([refreshThread(), refreshSettings()]);
     } catch (failure) {
       reportError('action', failure);
     } finally {
@@ -739,6 +748,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             try {
               setSessionsState(await agentClient.deleteSession(session.id));
               if (renamingSessionId === session.id) setRenamingSessionId(null);
+              await refresh();
               await refreshThread();
             } catch (failure) {
               reportError('action', failure);
@@ -749,7 +759,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         },
       },
     ]);
-  }, [clearError, refreshThread, renamingSessionId, reportError]);
+  }, [clearError, refresh, refreshThread, renamingSessionId, reportError]);
 
   const openSaveToMemory = useCallback((message: AgentThreadMessage) => {
     setMemoryToast(null);
@@ -1087,6 +1097,10 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     if (!nearBottomRef.current) setHasNewBelow(true);
     // ScrollView follows new lines in onContentSizeChange when already near the bottom.
   }, []);
+  const liveDeliverableCount = streamingBubble.deliverables?.length ?? 0;
+  useEffect(() => {
+    if (visible && liveDeliverableCount > 0) handleStreamAdvance();
+  }, [visible, liveDeliverableCount, handleStreamAdvance]);
 
   useEffect(() => {
     if (background?.connected) setDismissedBgState(null);
@@ -1353,6 +1367,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             thread={thread}
             styles={styles}
             onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
+            onPreviewDeliverable={setPreviewDeliverable}
           />
 
           {memoryToast ? (
@@ -1508,6 +1523,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
               onStop={stop}
               onAdvance={handleStreamAdvance}
             />
+          ) : null}
+          {liveDeliverableCount > 0 ? (
+            <View style={{ paddingHorizontal: tv.layout.screenPadding + tv.layout.assistantInset }}>
+              <AgentDeliverableList
+                key={snapshot?.runId}
+                deliverables={streamingBubble.deliverables}
+                onPreview={setPreviewDeliverable}
+              />
+            </View>
           ) : null}
 
           <AgentExecutionTimeline
@@ -1843,6 +1867,12 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         onPicked={(items) => void stagePickedItems(items)}
         onError={(msg) => reportError('action', new Error(msg))}
       />
+      {previewDeliverable ? (
+        <AgentDeliverablePreview
+          deliverable={previewDeliverable}
+          onClose={() => setPreviewDeliverable(null)}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
