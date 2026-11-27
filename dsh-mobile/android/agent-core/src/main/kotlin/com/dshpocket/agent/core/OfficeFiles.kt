@@ -1,5 +1,6 @@
 package com.dshpocket.agent.core
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -59,7 +60,7 @@ data class OfficeDeliverable(
 
 object OfficeFiles {
     const val MAX_FILE_BYTES = 16L * 1024 * 1024
-    private val documentExtensions = setOf("docx", "xlsx")
+    private val documentExtensions = setOf("docx", "xlsx", "pptx")
 
     /** Resolves an existing regular Office file for preview or export. */
     fun resolve(workspace: Workspace, relativePath: String): Path =
@@ -73,6 +74,25 @@ object OfficeFiles {
         require(attributes?.isRegularFile == true) { "file not found: $relativePath" }
         require(attributes.size() in 1..maxBytes) { "file is empty or exceeds $maxBytes bytes" }
         return path
+    }
+
+    internal fun readImage(workspace: Workspace, relativePath: String, maxBytes: Long): OfficeImage {
+        val path = existing(workspace, relativePath, setOf("png", "jpg", "jpeg"), maxBytes)
+        val extension = if (path.fileName.toString().endsWith(".png", ignoreCase = true)) "png" else "jpeg"
+        val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { stream ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= maxBytes) { "image exceeds $maxBytes bytes" }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+        val (width, height) = imageDimensions(bytes, extension)
+        require(width in 1..8192 && height in 1..8192) { "image dimensions must be 1–8192 pixels" }
+        return OfficeImage(extension, bytes, width, height)
     }
 
     internal fun create(
@@ -262,3 +282,33 @@ internal fun officeNumber(value: Any?, field: String): Double {
 }
 
 internal fun officeStringSchema(description: String) = mapOf("type" to "string", "description" to description)
+
+internal data class OfficeImage(val extension: String, val bytes: ByteArray, val width: Int, val height: Int)
+
+private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+private val JPEG_SOF = setOf(0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf)
+
+private fun imageDimensions(bytes: ByteArray, extension: String): Pair<Int, Int> {
+    fun byte(offset: Int) = bytes[offset].toInt() and 0xff
+    fun short(offset: Int) = (byte(offset) shl 8) or byte(offset + 1)
+    fun int(offset: Int) = (short(offset) shl 16) or short(offset + 2)
+    if (extension == "png") {
+        require(bytes.size >= 33 && PNG_SIGNATURE.indices.all { bytes[it] == PNG_SIGNATURE[it] } &&
+            int(8) == 13 && int(12) == 0x49484452) { "invalid PNG image" }
+        return int(16) to int(20)
+    }
+    require(bytes.size >= 12 && short(0) == 0xffd8) { "invalid JPEG image" }
+    var offset = 2
+    while (offset < bytes.size && byte(offset) == 0xff) {
+        while (offset < bytes.size && byte(offset) == 0xff) offset++
+        if (offset >= bytes.size) break
+        val marker = byte(offset++)
+        if (marker == 0xda || marker == 0xd9 || offset + 2 > bytes.size) break
+        if (marker == 0x01 || marker in 0xd0..0xd7) continue
+        val length = short(offset)
+        if (length < 2 || offset + length > bytes.size) break
+        if (marker in JPEG_SOF && length >= 8) return short(offset + 5) to short(offset + 3)
+        offset += length
+    }
+    throw IllegalArgumentException("invalid JPEG image dimensions")
+}
