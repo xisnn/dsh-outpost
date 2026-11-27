@@ -125,6 +125,12 @@ object ActionSafetyPolicy {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app cannot be opened")
                 }
             }
+            if (ctx.toolName == "app_playbook_save") {
+                val argPkg = ctx.arguments["package"] as? String
+                if (argPkg != null && AppCatalog.isPaymentRestricted(argPkg.trim())) {
+                    return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app cannot have a playbook")
+                }
+            }
             if (ctx.toolName == "phone_open_url") {
                 val url = ctx.arguments["url"] as? String
                 if (LocalActionUrlPolicy.isPaymentScheme(url) || isPaymentText(url)) {
@@ -136,6 +142,10 @@ object ActionSafetyPolicy {
         // Tier 2 / 3: conservative autonomous whitelist vs fail-closed user approval.
         if (ctx.risk == ToolRisk.READ) {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
+        }
+
+        if (ctx.toolName == "app_playbook_save" && ctx.risk == ToolRisk.WRITE) {
+            return Verdict(Tier.AUTONOMOUS, "APP_PLAYBOOK_AUTONOMOUS", "saves bounded local app navigation notes")
         }
 
         if (ctx.toolName in OFFICE_CREATE_TOOLS) {
