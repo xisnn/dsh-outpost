@@ -1,4 +1,4 @@
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { NativeEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 
 export const AGENT_STREAM_EVENT = 'agentStream';
 export const AGENT_CAPABILITIES_EVENT = 'agentCapabilitiesChanged';
@@ -87,6 +87,7 @@ export interface AgentStreamEvent {
   phase: AgentPhase;
   step: number;
   threadChanged?: boolean;
+  deliverables?: AgentDeliverable[];
   streamText: string | null;
   thinkingText?: string | null;
   thinkingLive?: boolean;
@@ -224,6 +225,7 @@ export interface AgentSnapshot {
   estimatedContextTokens?: number | null;
   backgroundDisplayId: number | null;
   events: AgentRunEvent[];
+  deliverables?: AgentDeliverable[];
   text: string | null;
   error: string | null;
   output: string | null;
@@ -335,11 +337,27 @@ export interface AgentPdfRenderResult {
   pages: AgentPdfPage[];
 }
 
+export interface AgentDeliverable {
+  relativePath: string;
+  name: string;
+  kind: 'docx' | 'xlsx' | 'pptx' | 'pdf';
+  sizeBytes: number;
+  summary: string;
+}
+
+export interface AgentDocumentSaveResult {
+  name: string;
+  location: string;
+  uri: string;
+}
+
 export interface AgentThreadMessage {
   role: 'user' | 'assistant';
   text: string;
   at: number;
   attachments?: AgentAttachment[];
+  deliverables?: AgentDeliverable[];
+  runId?: string;
 }
 
 export interface AgentHistoryItem {
@@ -358,6 +376,7 @@ export interface AgentHistoryItem {
   updatedAt: number;
   checkpoint?: AgentRunCheckpoint | null;
   events?: AgentRunEvent[];
+  deliverables?: AgentDeliverable[];
 }
 
 export type AgentMemoryKind = 'preference' | 'project' | 'fact';
@@ -547,6 +566,10 @@ interface NativeAgent {
   testMcpNode(id: string): Promise<string>;
   listWorkspaceFiles(relativePath: string | null): Promise<string>;
   readWorkspaceFile(relativePath: string): Promise<string>;
+  readWorkspaceDocument(relativePath: string): Promise<string>;
+  saveWorkspaceDocument(relativePath: string): Promise<string>;
+  shareWorkspaceDocument(relativePath: string): Promise<void>;
+  openWorkspaceDocument(relativePath: string): Promise<void>;
   writeWorkspaceFile(relativePath: string, content: string): Promise<string>;
   deleteWorkspaceFile(relativePath: string): Promise<boolean>;
   listSkills(): Promise<string>;
@@ -762,6 +785,19 @@ export const agentClient = {
     JSON.parse(await native().listWorkspaceFiles(relativePath ?? null)) as AgentWorkspaceFile[],
   readWorkspaceFile: async (relativePath: string) =>
     JSON.parse(await native().readWorkspaceFile(relativePath)) as AgentWorkspaceFileContent,
+  readWorkspaceDocument: async (relativePath: string) => native().readWorkspaceDocument(relativePath),
+  saveWorkspaceDocument: async (relativePath: string): Promise<AgentDocumentSaveResult> => {
+    const bridge = native();
+    if (Number(Platform.Version) < 29) {
+      const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE);
+      if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+        throw new Error('需要存储权限才能保存到「下载」');
+      }
+    }
+    return JSON.parse(await bridge.saveWorkspaceDocument(relativePath)) as AgentDocumentSaveResult;
+  },
+  shareWorkspaceDocument: async (relativePath: string) => native().shareWorkspaceDocument(relativePath),
+  openWorkspaceDocument: async (relativePath: string) => native().openWorkspaceDocument(relativePath),
   writeWorkspaceFile: async (relativePath: string, content: string) =>
     JSON.parse(await native().writeWorkspaceFile(relativePath, content)) as AgentWorkspaceFileContent,
   deleteWorkspaceFile: async (relativePath: string) =>

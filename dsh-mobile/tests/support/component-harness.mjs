@@ -39,6 +39,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
     useMemo: fn => fn(), useCallback: fn => fn, useEffect() {},
+    memo: component => component,
     useRef(value) { const index = refCursor++; return refs[index] ??= { current: value }; },
     useState(initial) {
       const index = cursor++;

@@ -30,16 +30,21 @@ import { MarkdownView } from './MarkdownView';
 import { FileActionSheet, type MoreAction } from './FileActionSheet';
 
 export { docKindOf, canPreviewInside } from '../core/docx';
-import { docKindOf, canPreviewInside, docxHtmlToBlocks, type DocxBlock } from '../core/docx';
+import { docKindOf, docxHtmlToBlocks, workspaceDocxStyleMap, type DocxBlock } from '../core/docx';
 
 // ── 查看器 ──────────────────────────────────────────────────────────
+
+const WORKSPACE_PREVIEW_ROWS = 200;
+const WORKSPACE_PREVIEW_COLUMNS = 32;
+
+type PreviewSheet = { name: string; rows: string[][]; truncated?: boolean };
 
 type LoadState =
   | { phase: 'loading' }
   | { phase: 'md'; text: string }
   | { phase: 'text'; text: string }
   | { phase: 'docx'; blocks: DocxBlock[] }
-  | { phase: 'sheet'; sheets: { name: string; rows: string[][] }[] }
+  | { phase: 'sheet'; sheets: PreviewSheet[] }
   | { phase: 'error'; message: string };
 
 export function DocumentViewer({
@@ -49,10 +54,13 @@ export function DocumentViewer({
   onShare,
   onSave,
   onRetry,
+  readBytes,
 }: {
   visible: boolean;
-  /** 本地缓存路径（file:// 前缀可有可无）+ 文件名 */
+  /** 文件名和本地缓存路径。传入 readBytes 时，uri 用来标识预览来源。 */
   file: { uri: string; name: string } | null;
+  /** 可选的 Office 文件 base64 读取器，调用方需保持引用稳定。 */
+  readBytes?: () => Promise<string>;
   onClose: () => void;
   /** 转发（交给系统分享面板）。不传则不显示该项 */
   onShare?: () => void;
@@ -71,17 +79,8 @@ export function DocumentViewer({
 
   const kind = file ? docKindOf(file.name) : 'unsupported';
   const fsPath = file?.uri.replace(/^file:\/\//, '') ?? '';
-  const fileName = file?.name ?? '';
 
-  // ⚠️ 下面这个 effect 的依赖里**不能直接放 `file` 对象**。
-  //
-  // 父组件只要重渲染一次（哪怕内容完全没变），`file={{...}}`
-  // 也是新引用 → effect 重跑 → 重新读文件、重新解析 docx →
-  // 界面在 loading 和内容之间反复切换。
-  // 用户看到的就是「打开 word 后每隔几秒重新加载一次，阅读时一直闪」。
-  //
-  // 所以只依赖标量值：fsPath（字符串）和 kind（字符串字面量）。
-  // 父组件那边也用 useMemo 稳定了引用，这里是第二道保险。
+  // 文件对象可能每次渲染都不同。按路径、格式和稳定的读取回调加载。
   useEffect(() => {
     if (!visible || !fsPath) return;
     let alive = true;
@@ -90,7 +89,7 @@ export function DocumentViewer({
 
     void (async () => {
       try {
-        if (kind === 'md' || kind === 'text') {
+        if (!readBytes && (kind === 'md' || kind === 'text')) {
           const text = await ReactNativeBlobUtil.fs.readFile(fsPath, 'utf8');
           if (alive) setState({ phase: kind, text: String(text) });
           return;
@@ -103,12 +102,20 @@ export function DocumentViewer({
           installTextDecoderPolyfill();
 
           // 用 base64 读，再转 ArrayBuffer 给 mammoth
-          const b64 = await ReactNativeBlobUtil.fs.readFile(fsPath, 'base64');
-          const bin = atob(String(b64));
+          const b64 = await (readBytes ? readBytes() : ReactNativeBlobUtil.fs.readFile(fsPath, 'base64'));
+          if (!alive) return;
+          const bin = ReactNativeBlobUtil.base64.decode(String(b64));
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
           const mammoth = await import('mammoth');
-          const res = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
+          // 工作区预览只渲染原生文本块。跳过图片解码和文档提供的样式。
+          const options = readBytes ? {
+            externalFileAccess: false,
+            includeEmbeddedStyleMap: false,
+            styleMap: workspaceDocxStyleMap,
+            convertImage: mammoth.images.imgElement(async () => ({ src: '' })),
+          } : undefined;
+          const res = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer }, options);
           if (alive) setState({ phase: 'docx', blocks: docxHtmlToBlocks(res.value) });
           return;
         }
@@ -121,18 +128,49 @@ export function DocumentViewer({
           //   Requiring unknown module "867"
           // mini 版不含 cpexcel（245 KB vs 861 KB），也不依赖它，
           // 而且我们只需要「读 xlsx、转二维数组」，mini 完全够。
-          const b64 = await ReactNativeBlobUtil.fs.readFile(fsPath, 'base64');
+          const b64 = await (readBytes ? readBytes() : ReactNativeBlobUtil.fs.readFile(fsPath, 'base64'));
+          if (!alive) return;
           const XLSX = await import('xlsx/dist/xlsx.mini.min.js');
-          const lib = (XLSX as { default?: unknown }).default ?? XLSX;
-          const wb = (lib as typeof import('xlsx')).read(String(b64), { type: 'base64' });
-          const sheets = wb.SheetNames.map((name) => {
+          const lib = ((XLSX as { default?: unknown }).default ?? XLSX) as typeof import('xlsx');
+          // 保留有公式但尚无缓存值的单元格。
+          const wb = lib.read(String(b64), { type: 'base64', ...(readBytes ? { sheetStubs: true } : {}) });
+          const sheets = wb.SheetNames.map((name): PreviewSheet => {
             const ws = wb.Sheets[name];
-            const rows = (lib as typeof import('xlsx')).utils.sheet_to_json<string[]>(ws, {
+            let range: import('xlsx').Range | undefined;
+            let truncated = false;
+            if (readBytes && ws?.['!ref']) {
+              // 工作簿可声明整张表格的范围，即使实际只写了几个单元格。
+              const { s, e } = lib.utils.decode_range(ws['!ref']);
+              if (!(s.r >= 0 && s.r <= e.r && e.r < 1_048_576 &&
+                    s.c >= 0 && s.c <= e.c && e.c < 16_384)) {
+                throw new Error('工作表范围无效');
+              }
+              const end = {
+                r: Math.min(e.r, s.r + WORKSPACE_PREVIEW_ROWS - 1),
+                c: Math.min(e.c, s.c + WORKSPACE_PREVIEW_COLUMNS - 1),
+              };
+              range = { s, e: end };
+              truncated = end.r < e.r || end.c < e.c;
+            }
+            const rows = lib.utils.sheet_to_json<string[]>(ws, {
               header: 1,
               raw: false,
               defval: '',
-            }) as string[][];
-            return { name, rows };
+              ...(range ? { range } : {}),
+            });
+            if (range) {
+              const { r, c } = range.s;
+              const columnCount = range.e.c - c + 1;
+              rows.forEach((row, rowIndex) => {
+                // SheetJS 可能在二维数组中跳过公式占位单元格。
+                for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
+                  const address = lib.utils.encode_cell({ r: r + rowIndex, c: c + columnIndex });
+                  const formula = ws[address]?.f;
+                  row[columnIndex] = formula ? `=${formula}` : row[columnIndex] ?? '';
+                }
+              });
+            }
+            return { name, rows, truncated };
           });
           if (alive) setState({ phase: 'sheet', sheets });
           return;
@@ -152,8 +190,7 @@ export function DocumentViewer({
     return () => {
       alive = false;
     };
-    // 只依赖标量，不依赖 file 对象引用（见上面的注释）
-  }, [visible, fsPath, kind]);
+  }, [visible, fsPath, kind, readBytes]);
 
   if (!file) return null;
 
@@ -189,32 +226,42 @@ export function DocumentViewer({
       <View style={styles.root}>
         {/* 顶栏 */}
         <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-          <Pressable onPress={onClose} hitSlop={12} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="返回聊天">
+          <Pressable
+            onPress={onClose}
+            hitSlop={12}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel={readBytes ? '关闭文档预览' : '返回聊天'}
+          >
             <Text style={styles.backText}>‹</Text>
           </Pressable>
           <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={title}>
             {title}
           </Text>
           {/* 右上角三点：转发 / 保存到手机，和微信看文件一致 */}
-          <Pressable
-            onPress={() => setMenuOpen(true)}
-            hitSlop={12}
-            style={styles.moreBtn}
-          >
-            <Text style={styles.moreText}>⋯</Text>
-          </Pressable>
+          {!readBytes || menuActions.length > 0 ? (
+            <Pressable
+              onPress={() => setMenuOpen(true)}
+              hitSlop={12}
+              style={styles.moreBtn}
+              accessibilityRole="button"
+              accessibilityLabel="更多文档操作"
+            >
+              <Text style={styles.moreText}>⋯</Text>
+            </Pressable>
+          ) : <View style={styles.moreBtn} />}
         </View>
 
         {/* 内容 */}
         {state.phase === 'loading' ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color={tv.colors.accent} />
-            <Text style={styles.hint}>正在打开…</Text>
+            <Text style={styles.hint} accessibilityLiveRegion="polite">正在打开…</Text>
           </View>
         ) : state.phase === 'error' ? (
           <View style={styles.center}>
             <Text style={styles.errorIcon}>⚠</Text>
-            <Text style={styles.errorText}>{state.message}</Text>
+            <Text style={styles.errorText} role="alert" accessibilityLiveRegion="assertive">{state.message}</Text>
             {onRetry ? (
               <Pressable
                 onPress={onRetry}
@@ -334,7 +381,7 @@ function SheetView({
   onIndex,
   bottomInset,
 }: {
-  sheets: { name: string; rows: string[][] }[];
+  sheets: PreviewSheet[];
   index: number;
   onIndex: (i: number) => void;
   bottomInset: number;
@@ -343,16 +390,8 @@ function SheetView({
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const sheet = sheets[index];
 
-  if (!sheet || sheet.rows.length === 0) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.hint}>这个表格是空的</Text>
-      </View>
-    );
-  }
-
   // 列宽：按列数均分，最少 90 保证能看清
-  const colW = Math.max(90, Math.floor(SCREEN_W / Math.max(sheet.rows[0].length, 1)));
+  const colW = Math.max(90, Math.floor(SCREEN_W / Math.max(sheet?.rows[0]?.length ?? 0, 1)));
 
   return (
     <View style={{ flex: 1 }}>
@@ -368,6 +407,8 @@ function SheetView({
             <Pressable
               key={s.name}
               onPress={() => onIndex(i)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: i === index }}
               style={[styles.sheetTab, i === index ? styles.sheetTabOn : null]}
             >
               <Text
@@ -384,30 +425,36 @@ function SheetView({
         </ScrollView>
       ) : null}
 
-      {/* 表格本体：双向滚动 */}
-      <ScrollView horizontal showsHorizontalScrollIndicator>
-        <ScrollView contentContainerStyle={{ paddingBottom: bottomInset + 24 }}>
-          <View>
-            {sheet.rows.map((r, ri) => (
-              <View key={ri} style={[styles.tr, ri === 0 ? styles.thead : null]}>
-                {(r.length ? r : ['']).map((c, ci) => (
-                  <Text
-                    key={ci}
-                    style={[
-                      styles.td,
-                      ri === 0 ? styles.th : null,
-                      { width: colW },
-                    ]}
-                    numberOfLines={6}
-                  >
-                    {c === '' ? ' ' : String(c)}
-                  </Text>
-                ))}
-              </View>
-            ))}
-          </View>
+      {sheet?.truncated ? (
+        <Text style={styles.hint}>
+          最多预览 {WORKSPACE_PREVIEW_ROWS} 行、{WORKSPACE_PREVIEW_COLUMNS} 列。可用其他应用查看完整工作表。
+        </Text>
+      ) : null}
+      {!sheet || sheet.rows.length === 0 ? (
+        <View style={styles.center}>
+          <Text style={styles.hint}>这个表格是空的</Text>
+        </View>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator>
+          <ScrollView contentContainerStyle={{ paddingBottom: bottomInset + 24 }}>
+            <View>
+              {sheet.rows.map((r, ri) => (
+                <View key={ri} style={[styles.tr, ri === 0 ? styles.thead : null]}>
+                  {(r.length ? r : ['']).map((c, ci) => (
+                    <Text
+                      key={ci}
+                      style={[styles.td, ri === 0 ? styles.th : null, { width: colW }]}
+                      numberOfLines={6}
+                    >
+                      {c === '' ? ' ' : String(c)}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+            </View>
+          </ScrollView>
         </ScrollView>
-      </ScrollView>
+      )}
     </View>
   );
 }

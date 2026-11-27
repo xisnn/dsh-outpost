@@ -8,6 +8,13 @@
  * 对「在手机上看一眼文档内容」够用，不是做完整 Docx 渲染引擎。
  */
 
+export const workspaceDocxStyleMap = [
+  "p[style-name='Title'] => h1:fresh",
+  "p[style-name='Subtitle'] => p:fresh",
+  "p[style-name='Quote'] => p:fresh",
+  "p[style-name='Caption'] => p:fresh",
+];
+
 export type DocxBlock =
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'para'; text: string }
@@ -37,9 +44,9 @@ export function docxHtmlToBlocks(html: string): DocxBlock[] {
     return `\u0000T${tables.length - 1}\u0000`;
   });
 
-  const chunks = src.split(/(?=<h[1-6][^>]*>|<p[^>]*>|<ul[^>]*>|<ol[^>]*>)/i);
+  const chunks = src.split(/(\u0000T\d+\u0000)|(?=<h[1-6][^>]*>|<p[^>]*>|<ul[^>]*>|<ol[^>]*>)/i);
   for (const chunk of chunks) {
-    const t = chunk.trim();
+    const t = chunk?.trim();
     if (!t) continue;
 
     const tIdx = /^\u0000T(\d+)\u0000$/.exec(t);

@@ -17,9 +17,14 @@ export function reconcileAgentThread(previous: AgentThreadMessage[], next: Agent
     const old = previous[index];
     const oldFiles = old?.attachments ?? [];
     const files = message.attachments ?? [];
+    const oldDeliverables = old?.deliverables ?? [];
+    const deliverables = message.deliverables ?? [];
     if (
       old && old.role === message.role && old.text === message.text && old.at === message.at &&
-      oldFiles.length === files.length && oldFiles.every((file, i) => sameFields(file, files[i]))
+      old.runId === message.runId &&
+      oldFiles.length === files.length && oldFiles.every((file, i) => sameFields(file, files[i])) &&
+      oldDeliverables.length === deliverables.length &&
+      oldDeliverables.every((file, i) => sameFields(file, deliverables[i]))
     ) {
       return old;
     }
