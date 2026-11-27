@@ -2,7 +2,6 @@
  * Rurea × CDS 离线本机工作台（B3 + C1/C2）：
  * - 100% 脱离电脑与大模型 API Key，直接真机可用；
  * - 四个分段面板：沙箱文件浏览/Markdown 预览与编辑、`/` 快捷技能库、离线定时提醒、本机工具直测。
- * - 保持与 dsh AppContext 完全隔离（绝不调用 useApp）。
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {

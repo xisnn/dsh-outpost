@@ -420,6 +420,42 @@ export interface AgentMemoryBudget {
   disabledIds: string[];
 }
 
+export interface AgentAppCatalogRow {
+  packageName: string;
+  label: string;
+  category: string;
+  summary: string;
+  keywords: string[];
+  source: 'builtin' | 'learned' | 'user' | null;
+  paymentRestricted: boolean;
+  updatedAt: number;
+  hasPlaybook: boolean;
+}
+
+export interface AgentAppPlaybook {
+  packageName: string;
+  appName: string;
+  appVersion?: string | null;
+  summary: string;
+  entryHints: string[];
+  pitfalls: string[];
+  shortcuts: string[];
+  keywords: string[];
+  pinned: boolean;
+  stale: boolean;
+  source: 'auto' | 'user';
+  updatedAt: number;
+}
+
+export interface AgentAppPlaybookInput {
+  packageName: string;
+  summary: string;
+  entryHints?: string[];
+  pitfalls?: string[];
+  keywords?: string[];
+  shortcuts?: string[];
+}
+
 export interface AgentSessionSummary {
   id: string;
   title: string;
@@ -567,6 +603,11 @@ interface NativeAgent {
     enabled: boolean,
   ): Promise<string>;
   deleteMemory(id: string): Promise<boolean>;
+  listAppCatalog(query: string | null): Promise<AgentAppCatalogRow[]>;
+  listAppPlaybooks(): Promise<AgentAppPlaybook[]>;
+  saveAppPlaybook(payload: AgentAppPlaybookInput): Promise<AgentAppPlaybook>;
+  deleteAppPlaybook(packageName: string): Promise<boolean>;
+  setAppPlaybookPinned(packageName: string, pinned: boolean): Promise<AgentAppPlaybook>;
   listMcpNodes(): Promise<string>;
   saveMcpNode(
     id: string | null,
@@ -772,6 +813,12 @@ export const agentClient = {
       await native().saveMemoryEntry(id, key, value, kind, pinned, enabled),
     ) as AgentMemoryEntry,
   deleteMemory: async (id: string) => native().deleteMemory(id),
+  listAppCatalog: async (query: string | null = null) => native().listAppCatalog(query),
+  listAppPlaybooks: async () => native().listAppPlaybooks(),
+  saveAppPlaybook: async (payload: AgentAppPlaybookInput) => native().saveAppPlaybook(payload),
+  deleteAppPlaybook: async (packageName: string) => native().deleteAppPlaybook(packageName),
+  setAppPlaybookPinned: async (packageName: string, pinned: boolean) =>
+    native().setAppPlaybookPinned(packageName, pinned),
   listMcpNodes: async () => JSON.parse(await native().listMcpNodes()) as AgentMcpNode[],
   saveMcpNode: async (input: {
     id?: string | null;

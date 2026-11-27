@@ -1,6 +1,6 @@
 /**
  * Rurea 附件选择面板（相册图片 / 直接拍照 / 本地文件与文档）。
- * 保持完全独立，不引入任何 dsh AppContext / socket 依赖。
+ * 与 dsh 客户端和连接状态隔离。
  */
 import React, { useMemo, useRef, useState } from 'react';
 import {
