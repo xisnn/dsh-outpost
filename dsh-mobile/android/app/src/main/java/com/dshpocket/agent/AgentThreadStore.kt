@@ -3,6 +3,8 @@ package com.dshpocket.agent
 import android.content.Context
 import com.dshpocket.agent.core.AgentMessage
 import com.dshpocket.agent.core.ContextCompactor
+import com.dshpocket.agent.core.FileRunStore
+import com.dshpocket.agent.core.OfficeDeliverable
 import com.dshpocket.agent.core.StorageMigrator
 import com.dshpocket.agent.core.TokenEstimator
 import org.json.JSONArray
@@ -15,7 +17,13 @@ data class AgentThreadMessage(
     val text: String,
     val at: Long,
     val attachments: List<AgentAttachmentMeta> = emptyList(),
+    val deliverables: List<OfficeDeliverable> = emptyList(),
+    val runId: String? = null,
 )
+
+internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONArray().apply {
+    for (item in items) put(JSONObject(item.toJsonString()))
+}
 
 /**
  * Multi-session local conversation store (schema v2).
@@ -66,13 +74,17 @@ class AgentThreadStore(context: Context) {
         role: String,
         text: String,
         attachments: List<AgentAttachmentMeta> = emptyList(),
+        deliverables: List<OfficeDeliverable> = emptyList(),
+        runId: String? = null,
     ) {
         if (role != "user" && role != "assistant") return
         val clean = text.trim()
-        if (clean.isEmpty() && attachments.isEmpty()) return
+        val files = if (role == "assistant") deliverables.takeLast(FileRunStore.MAX_DELIVERABLES) else emptyList()
+        if (clean.isEmpty() && attachments.isEmpty() && files.isEmpty()) return
         val state = loadState()
-        val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
-            ?: activeSession(state)
+        val target = if (sessionId == null) activeSession(state) else {
+            state.sessions.firstOrNull { it.id == sessionId } ?: return
+        }
         val now = System.currentTimeMillis()
         if (role == "user" && target.messages.isEmpty() && target.title == NEW_SESSION_TITLE) {
             val firstLine = clean.lineSequence().firstOrNull()?.trim().orEmpty()
@@ -83,7 +95,7 @@ class AgentThreadStore(context: Context) {
                 target.title = titleSource.take(AUTO_TITLE_MAX_CHARS)
             }
         }
-        target.messages += AgentThreadMessage(role, clean.take(12_000), now, attachments)
+        target.messages += AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId)
         trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
@@ -178,7 +190,8 @@ class AgentThreadStore(context: Context) {
                         JSONArray().apply {
                             for (att in item.attachments) put(att.toJson())
                         },
-                    ),
+                    )
+                    .putDeliveryFields(item),
             )
         }
     }
@@ -297,7 +310,9 @@ class AgentThreadStore(context: Context) {
                     add(AgentMessage.User(mergedText))
                 }
             } else {
-                add(AgentMessage.Assistant(item.text))
+                val files = item.deliverables.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.relativePath }
+                val text = if (files == null) item.text else "${item.text}\n\n[工作区交付文件: $files]".trimStart()
+                add(AgentMessage.Assistant(text))
             }
         }
     }
@@ -428,6 +443,19 @@ class AgentThreadStore(context: Context) {
         )
     }
 
+    private fun JSONObject.putDeliveryFields(item: AgentThreadMessage): JSONObject = apply {
+        if (item.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(item.deliverables))
+        item.runId?.let { put("runId", it) }
+    }
+
+    private fun parseDeliverables(array: JSONArray?): List<OfficeDeliverable> = buildList {
+        if (array == null) return@buildList
+        for (index in maxOf(0, array.length() - FileRunStore.MAX_DELIVERABLES) until array.length()) {
+            val row = array.optJSONObject(index) ?: continue
+            OfficeDeliverable.fromJsonString(row.toString())?.let { add(it) }
+        }
+    }
+
     private fun parseMessages(array: JSONArray?): MutableList<AgentThreadMessage> {
         val rows = mutableListOf<AgentThreadMessage>()
         if (array == null) return rows
@@ -436,8 +464,12 @@ class AgentThreadStore(context: Context) {
             val role = row.optString("role")
             val text = row.optString("text").trim()
             val attachments = AgentAttachmentMeta.listFromJsonArray(row.optJSONArray("attachments"))
-            if ((role == "user" || role == "assistant") && (text.isNotEmpty() || attachments.isNotEmpty())) {
-                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments)
+            val deliverables = if (role == "assistant") parseDeliverables(row.optJSONArray("deliverables")) else emptyList()
+            val runId = (row.opt("runId") as? String)?.takeIf { it.isNotBlank() }
+            if ((role == "user" || role == "assistant") &&
+                (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty())
+            ) {
+                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId)
             }
         }
         return rows
@@ -522,7 +554,8 @@ class AgentThreadStore(context: Context) {
                                                                 },
                                                             )
                                                         }
-                                                    },
+                                                    }
+                                                    .putDeliveryFields(item),
                                             )
                                         }
                                     },

@@ -18,6 +18,8 @@ import com.dshpocket.agent.core.CloudModelClient
 import com.dshpocket.agent.core.CompactionReport
 import com.dshpocket.agent.core.ContextBudget
 import com.dshpocket.agent.core.ContextCompactor
+import com.dshpocket.agent.core.DocCreateExcelTool
+import com.dshpocket.agent.core.DocCreateWordTool
 import com.dshpocket.agent.core.FileRunStore
 import com.dshpocket.agent.core.HttpTransport
 import com.dshpocket.agent.core.InterruptPolicy
@@ -27,6 +29,7 @@ import com.dshpocket.agent.core.ModelConfig
 import com.dshpocket.agent.core.ModelReply
 import com.dshpocket.agent.core.ModelRequest
 import com.dshpocket.agent.core.ModelWindowCatalog
+import com.dshpocket.agent.core.OfficeDeliverable
 import com.dshpocket.agent.core.RetryConfig
 import com.dshpocket.agent.core.RunCheckpoint
 import com.dshpocket.agent.core.RunControl
@@ -132,6 +135,7 @@ class AgentRuntime private constructor(context: Context) {
         private const val LOCAL_TOOLS_PROMPT_ADDENDUM =
             "\n\nWorkspace & standalone mobile capabilities:\n" +
                 "- workspace_read directly inspects UTF-8 text/code, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic returned visually), .pdf files (visually by page range via `pages`, e.g. '1-3'), and .docx/.xlsx documents. User-uploaded attachments are also mirrored into `uploads/`.\n" +
+                "- When asked to create a Word or Excel document, generate the real file with doc_create_word or doc_create_excel using a new relative workspace path. The app shows a document card after a successful tool call. Tell the user what the document contains.\n" +
                 "- Read-only: phone_device_info (time/battery/network/reminders), phone_clipboard_read, memory_search.\n" +
                 "- Approval-gated: phone_clipboard_write, phone_open_url (safe web/mailto/geo links; payment schemes denied), phone_share, phone_remind (local notification reminder 5s..7d), memory_save."
 
@@ -231,6 +235,7 @@ class AgentRuntime private constructor(context: Context) {
     private var runProfileId: String? = null
     private var runModelName: String? = null
     private val liveEvents = mutableListOf<JSONObject>()
+    private var liveDeliverables: List<OfficeDeliverable> = emptyList()
     private var eventSequence = 0
 
     data class StreamUpdate(
@@ -246,6 +251,7 @@ class AgentRuntime private constructor(context: Context) {
         val retryNotice: String?,
         val immediate: Boolean,
         val threadChanged: Boolean = false,
+        val deliverables: List<OfficeDeliverable> = emptyList(),
     )
 
     fun setStreamListener(listener: ((StreamUpdate) -> Unit)?) {
@@ -290,6 +296,7 @@ class AgentRuntime private constructor(context: Context) {
             compactionNotice = lastCompactionNotice,
             retryNotice = lastRetryNotice,
             immediate = immediate,
+            deliverables = liveDeliverables,
         )
     }
 
@@ -566,6 +573,7 @@ class AgentRuntime private constructor(context: Context) {
         runProfileId = null
         runModelName = null
         liveEvents.clear()
+        liveDeliverables = emptyList()
         eventSequence = 0
         pending = null
         decision = null
@@ -648,6 +656,8 @@ class AgentRuntime private constructor(context: Context) {
                 WorkspaceReadTool(workspace, attachmentStore.workspaceRichReader()),
                 WorkspaceWriteTool(workspace),
                 WorkspaceListTool(workspace),
+                DocCreateWordTool(workspace),
+                DocCreateExcelTool(workspace),
             )
             toolList += localUtilityTools.all()
             val searchCfg = AgentSettingsStore(app).webSearchConfig()
@@ -896,6 +906,15 @@ class AgentRuntime private constructor(context: Context) {
                         fullDetail = result.content.take(2400),
                         durationMs = durationMs,
                     )
+                    if (result.status == ToolStatus.OK && result.deliverable != null) {
+                        val documents = runs.snapshot(id)?.deliverables.orEmpty()
+                        val update = lock.withLock {
+                            if (runId != id) return@withLock null
+                            liveDeliverables = documents
+                            buildStreamUpdateLocked(immediate = true)
+                        }
+                        emitStream(update)
+                    }
                 }
             }
             val runResult = AgentLoop(
@@ -953,7 +972,11 @@ class AgentRuntime private constructor(context: Context) {
                         // The approval may have been pending when the background
                         // display disappeared. Fail closed right before execution;
                         // the next beforeStep pauses the Run.
-                        if (tool.risk == ToolRisk.PHONE && PhoneBridge.runBackgroundLost()) {
+                        if ((tool is DocCreateWordTool || tool is DocCreateExcelTool) &&
+                            lock.withLock { liveDeliverables.size >= FileRunStore.MAX_DELIVERABLES }
+                        ) {
+                            ToolOutput(ToolStatus.ERROR, "DOCUMENT_LIMIT: this turn already generated ${FileRunStore.MAX_DELIVERABLES} documents")
+                        } else if (tool.risk == ToolRisk.PHONE && PhoneBridge.runBackgroundLost()) {
                             ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST")
                         } else {
                             val bindingFailure = if (tool.risk == ToolRisk.PHONE && approvalBoundElement) {
@@ -1109,7 +1132,8 @@ class AgentRuntime private constructor(context: Context) {
                         result?.let { "任务未完成：${it.error ?: it.phase.name.lowercase()}$trail" }
                             ?: "任务失败：${lastError ?: "未知错误"}$trail"
                     }
-                thread.appendToSession(targetSessionId, "assistant", answer)
+                val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
+                thread.appendToSession(targetSessionId, "assistant", answer, deliverables = documents, runId = id)
                 emitThreadChanged()
             }
             var next: QueuedTask? = null
@@ -1141,6 +1165,7 @@ class AgentRuntime private constructor(context: Context) {
                     runProfileId = null
                     runModelName = null
                     liveEvents.clear()
+                    liveDeliverables = emptyList()
                     eventSequence = 0
                     pending = null
                     decision = null
@@ -1339,7 +1364,9 @@ class AgentRuntime private constructor(context: Context) {
 
     fun createSession(title: String? = null): JSONObject = synchronized(attachmentLifecycle) {
         ensureSessionMutable()
-        thread.createSession(title)
+        val result = thread.createSession(title)
+        lock.withLock { resetVisualTelemetryLocked() }
+        result
     }
 
     private fun resetVisualTelemetryLocked() {
@@ -1357,6 +1384,7 @@ class AgentRuntime private constructor(context: Context) {
         runEstimatedContextTokens = 0
         runProfileId = null
         runModelName = null
+        liveDeliverables = emptyList()
     }
 
     fun switchSession(sessionId: String): JSONObject = synchronized(attachmentLifecycle) {
@@ -1787,7 +1815,8 @@ class AgentRuntime private constructor(context: Context) {
                         .put("createdAt", run.createdAt)
                         .put("updatedAt", run.updatedAt)
                         .put("checkpoint", checkpointJson(run.checkpoint))
-                        .put("events", eventsArray),
+                        .put("events", eventsArray)
+                        .apply { if (run.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(run.deliverables)) },
                 )
             }
         }
@@ -1965,6 +1994,7 @@ class AgentRuntime private constructor(context: Context) {
                 },
             )
             .put("events", JSONArray(liveEvents))
+            .put("deliverables", deliverablesJson(liveDeliverables))
         val request = pending
         result.put(
             "pendingApproval",
