@@ -2,6 +2,7 @@ package com.dshpocket.agent.core
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
@@ -24,6 +26,8 @@ data class OfficeDeliverable(
     val kind: String,
     val sizeBytes: Long,
     val summary: String,
+    val pageCount: Int? = null,
+    val pageSize: String? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("relativePath", relativePath)
@@ -31,6 +35,8 @@ data class OfficeDeliverable(
         put("kind", kind)
         put("sizeBytes", sizeBytes)
         put("summary", summary)
+        pageCount?.let { put("pageCount", it) }
+        pageSize?.let { put("pageSize", it) }
     }
 
     fun toJsonString(): String = toJson().toString()
@@ -53,16 +59,19 @@ data class OfficeDeliverable(
             val summary = text("summary", 512) ?: return null
             val parts = runCatching { officePathParts(path) }.getOrNull() ?: return null
             if (parts.last() != name || !name.substringAfterLast('.', "").equals(kind, ignoreCase = true)) return null
-            return OfficeDeliverable(path, name, kind, size, summary)
+            val pages = if (kind == "pdf") (value["pageCount"] as? JsonPrimitive)
+                ?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 } else null
+            val paper = if (kind == "pdf") text("pageSize", 6)?.takeIf { it in setOf("A4", "Letter") } else null
+            return OfficeDeliverable(path, name, kind, size, summary, pages, paper)
         }
     }
 }
 
 object OfficeFiles {
     const val MAX_FILE_BYTES = 16L * 1024 * 1024
-    private val documentExtensions = setOf("docx", "xlsx", "pptx")
+    private val documentExtensions = setOf("docx", "xlsx", "pptx", "pdf")
 
-    /** Resolves an existing regular Office file for preview or export. */
+    /** Resolves an existing regular workspace document for preview or export. */
     fun resolve(workspace: Workspace, relativePath: String): Path =
         existing(workspace, relativePath, documentExtensions, MAX_FILE_BYTES)
 
@@ -101,34 +110,49 @@ object OfficeFiles {
         extension: String,
         summary: String,
         write: (OfficePackage) -> Unit,
+    ): ToolOutput = publish(workspace, requestedPath, extension) { output ->
+        ZipOutputStream(output).use { write(OfficePackage(it)) }
+        DocumentSummary(summary)
+    }
+
+    internal fun publish(
+        workspace: Workspace,
+        requestedPath: String,
+        extension: String,
+        write: (OutputStream) -> DocumentSummary,
     ): ToolOutput = synchronized(workspace) {
-        val requestedParts = officePathParts(requestedPath)
-        val name = requestedParts.last()
-        val parts = if ('.' in name) {
-            require(name.substringAfterLast('.').equals(extension, ignoreCase = true)) { "expected .$extension output" }
-            requestedParts
-        } else {
-            officePathParts(requestedParts.joinToString("/") + ".$extension")
-        }
+        val parts = outputParts(requestedPath, extension)
         val path = checkedPath(workspace, parts, createParents = true)
         require(attributes(path) == null) { "destination already exists; choose another path" }
         val temporary = Files.createTempFile(path.parent, ".office-", ".tmp")
         try {
-            ZipOutputStream(Files.newOutputStream(temporary)).use { write(OfficePackage(it)) }
+            val metadata = Files.newOutputStream(temporary).use { write(LimitedDocumentOutput(it)) }
             val size = Files.size(temporary)
-            require(size in 1..MAX_FILE_BYTES) { "Office file exceeds $MAX_FILE_BYTES bytes" }
-            require(checkedPath(workspace, parts) == path) { "workspace changed while creating Office file" }
+            require(size in 1..MAX_FILE_BYTES) { "document must contain 1–$MAX_FILE_BYTES bytes" }
+            require(checkedPath(workspace, parts) == path) { "workspace changed while creating document" }
             try {
-                // A same-directory hard link publishes complete bytes atomically and fails if the
-                // destination exists, including files created after the initial check.
+                // Publish complete bytes in one operation that fails if the destination exists.
                 Files.createLink(path, temporary)
             } catch (_: FileAlreadyExistsException) {
                 throw IllegalArgumentException("destination already exists; choose another path")
             }
-            val deliverable = OfficeDeliverable(parts.joinToString("/"), parts.last(), extension, size, summary)
-            ToolOutput(ToolStatus.OK, deliverable.toJson().toString(), deliverable = deliverable)
+            val deliverable = OfficeDeliverable(
+                parts.joinToString("/"), parts.last(), extension, size, metadata.summary, metadata.pageCount, metadata.pageSize,
+            )
+            ToolOutput(ToolStatus.OK, deliverable.toJsonString(), deliverable = deliverable)
         } finally {
             Files.deleteIfExists(temporary)
+        }
+    }
+
+    internal fun outputParts(requestedPath: String, extension: String): List<String> {
+        val requestedParts = officePathParts(requestedPath)
+        val name = requestedParts.last()
+        return if ('.' in name) {
+            require(name.substringAfterLast('.').equals(extension, ignoreCase = true)) { "expected .$extension output" }
+            requestedParts
+        } else {
+            officePathParts(requestedParts.joinToString("/") + ".$extension")
         }
     }
 
@@ -159,6 +183,32 @@ object OfficeFiles {
         Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
     } catch (_: NoSuchFileException) {
         null
+    }
+}
+
+internal data class DocumentSummary(val summary: String, val pageCount: Int? = null, val pageSize: String? = null)
+
+private class LimitedDocumentOutput(private val stream: OutputStream) : OutputStream() {
+    private var size = 0L
+
+    override fun write(value: Int) {
+        reserve(1)
+        stream.write(value)
+    }
+
+    override fun write(bytes: ByteArray, offset: Int, length: Int) {
+        reserve(length)
+        stream.write(bytes, offset, length)
+    }
+
+    override fun flush() = stream.flush()
+    override fun close() = stream.close()
+
+    private fun reserve(length: Int) {
+        require(length >= 0 && length <= OfficeFiles.MAX_FILE_BYTES - size) {
+            "document exceeds ${OfficeFiles.MAX_FILE_BYTES} bytes"
+        }
+        size += length
     }
 }
 
@@ -248,6 +298,12 @@ internal fun officeEscape(value: String): String = buildString(value.length) {
 
 internal class OfficeInput {
     private var textLength = 0
+    private var editedTextLength = 0L
+
+    fun reserveEditedText(length: Long) {
+        require(length in 0..(1_000_000 - editedTextLength)) { "Office replacement exceeds 1,000,000 characters" }
+        editedTextLength += length
+    }
 
     fun text(value: Any?, field: String, max: Int = 32_767): String {
         require(value is String) { "$field must be text" }

@@ -44,7 +44,7 @@ class DocCreateExcelTool(private val workspace: Workspace) : AgentTool {
     }
 }
 
-private enum class ExcelFormat(val key: String, val numFmtId: Int) {
+internal enum class ExcelFormat(val key: String, val numFmtId: Int) {
     CURRENCY("currency", 164),
     PERCENT("percent", 10),
     INTEGER("integer", 1),
@@ -53,7 +53,7 @@ private enum class ExcelFormat(val key: String, val numFmtId: Int) {
 }
 
 private val EXCEL_SCALAR_SCHEMA = listOf("string", "number", "boolean", "null").map { mapOf("type" to it) }
-private val EXCEL_CELL_SCHEMA = mapOf("anyOf" to EXCEL_SCALAR_SCHEMA + mapOf(
+internal val EXCEL_CELL_SCHEMA = mapOf("anyOf" to EXCEL_SCALAR_SCHEMA + mapOf(
     "type" to "object",
     "properties" to mapOf(
         "value" to mapOf("anyOf" to EXCEL_SCALAR_SCHEMA),
@@ -62,10 +62,10 @@ private val EXCEL_CELL_SCHEMA = mapOf("anyOf" to EXCEL_SCALAR_SCHEMA + mapOf(
     ),
 ))
 
-private const val SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-private const val SHEET_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml"
-private const val MAX_EXCEL_COLUMNS = 256
-private const val MAX_EXCEL_ROWS = 10_000
+internal const val SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+internal const val SHEET_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+internal const val MAX_EXCEL_COLUMNS = 256
+internal const val MAX_EXCEL_ROWS = 10_000
 
 private class ExcelWorkbook(private val input: OfficeInput, private val sheets: List<Map<*, *>>) {
     private val strings = linkedMapOf<String, Int>()
@@ -268,7 +268,7 @@ private fun displayTextWidth(value: String): Int {
     return maxOf(longest, line)
 }
 
-private fun numericValue(value: Number, ref: String): String = when (value) {
+internal fun numericValue(value: Number, ref: String): String = when (value) {
     is Byte, is Short, is Int, is Long -> value.toString()
     else -> officeNumber(value, "cell $ref").toString()
 }
@@ -276,14 +276,15 @@ private fun numericValue(value: Number, ref: String): String = when (value) {
 private val excelEpoch = LocalDate.of(1899, 12, 31)
 private val excelLeapBug = LocalDate.of(1900, 3, 1)
 
-private fun dateSerial(value: String): String {
+internal fun dateSerial(value: String, date1904: Boolean = false): String {
     val date = try {
         LocalDate.parse(value)
     } catch (_: DateTimeParseException) {
         throw IllegalArgumentException("date must use yyyy-MM-dd")
     }
-    require(date >= excelEpoch) { "date precedes Excel's date range" }
-    return (date.toEpochDay() - excelEpoch.toEpochDay() + if (date >= excelLeapBug) 1 else 0).toString()
+    val epoch = if (date1904) LocalDate.of(1904, 1, 1) else excelEpoch
+    require(date >= epoch) { "date precedes Excel's date range" }
+    return (date.toEpochDay() - epoch.toEpochDay() + if (!date1904 && date >= excelLeapBug) 1 else 0).toString()
 }
 
 private fun sheetNamePrefix(name: String, limit: Int): String {
@@ -291,7 +292,7 @@ private fun sheetNamePrefix(name: String, limit: Int): String {
     return name.substring(0, if (Character.isHighSurrogate(name[limit - 1])) limit - 1 else limit)
 }
 
-private fun columnName(zeroBased: Int): String {
+internal fun columnName(zeroBased: Int): String {
     var index = zeroBased + 1
     return buildString {
         while (index > 0) {
@@ -303,7 +304,8 @@ private fun columnName(zeroBased: Int): String {
 }
 
 private val excelEscapeToken = Regex("_(?=[xX][0-9a-fA-F]{4}_)")
-private fun excelEscape(value: String): String = officeEscape(excelEscapeToken.replace(value, "_x005F_"))
+internal fun excelEncodeText(value: String): String = excelEscapeToken.replace(value, "_x005F_")
+private fun excelEscape(value: String): String = officeEscape(excelEncodeText(value))
 
 // A workbook without external links or UDFs can still request external data through certain Excel
 // functions. Only built-in local calculation functions and references to this workbook are emitted.
@@ -324,7 +326,7 @@ private val localExcelFunctions = """
     WORKDAY.INTL XLOOKUP XMATCH XOR YEAR YEARFRAC
 """.trim().split(Regex("\\s+")).toHashSet()
 
-private fun localFormula(raw: String, sheetNames: Set<String>): String {
+internal fun localFormula(raw: String, sheetNames: Set<String>): String {
     val formula = raw.replace("\r\n", "\n").replace('\r', '\n').trim().removePrefix("=").trim()
     require(formula.isNotEmpty() && !formula.startsWith('=')) { "empty or invalid Excel formula" }
     var offset = 0
@@ -371,7 +373,7 @@ private fun formulaStringEnd(formula: String, start: Int, quote: Char): Int {
     throw IllegalArgumentException("unclosed Excel formula quotation")
 }
 
-private val EXCEL_STYLES = buildString {
+internal val EXCEL_STYLES = buildString {
     append("""<styleSheet xmlns="$SHEET_NS"><numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;${'$'}&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd"/></numFmts>""")
     append("""<fonts count="2"><font><sz val="11"/><name val="Microsoft YaHei"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Microsoft YaHei"/></font></fonts>""")
     append("""<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF244061"/><bgColor indexed="64"/></patternFill></fill></fills>""")

@@ -56,8 +56,8 @@ class DocCreateWordTool(private val workspace: Workspace) : AgentTool {
 }
 
 private val WORD_BLOCKS = listOf("heading", "paragraph", "bullet_list", "numbered_list", "quote", "table", "image", "page_break")
-private val WORD_ALIGNMENTS = listOf("left", "center", "right", "justify")
-private val WORD_RUN = mapOf(
+internal val WORD_ALIGNMENTS = listOf("left", "center", "right", "justify")
+internal val WORD_RUN = mapOf(
     "text" to officeStringSchema("Text for this run."),
     "bold" to mapOf("type" to "boolean"),
     "italic" to mapOf("type" to "boolean"),
@@ -69,11 +69,12 @@ private val WORD_HIGHLIGHTS = setOf(
 )
 private const val WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 private const val DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006"
-private const val WORD_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+internal const val WORD_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml"
 private const val IMAGE_MAX_BYTES = 4L * 1024 * 1024
 private const val EMU_PER_PIXEL = 9_525L
 
 private class WordDocument(private val workspace: Workspace, private val input: OfficeInput, args: Map<String, Any?>) {
+    private val content = WordBlockContent(input)
     private val title = input.text(args["title"], "title", 512).also { require(it.isNotBlank()) { "title must not be empty" } }
     private val subtitle = input.optionalText(args["subtitle"], "subtitle", 512)
     private val author = input.optionalText(args["author"], "author", 512)
@@ -82,8 +83,6 @@ private class WordDocument(private val workspace: Workspace, private val input: 
     private val images = mutableListOf<WordImage>()
     private val lists = mutableListOf<Boolean>()
     private var imageBytes = 0L
-    private var tableCells = 0
-    private var runCount = 0
     private var listItems = 0
 
     fun write(pkg: OfficePackage, blocks: List<Map<*, *>>) {
@@ -133,10 +132,10 @@ private class WordDocument(private val workspace: Workspace, private val input: 
             "heading" -> {
                 val level = officeNumber(block["level"], "heading level")
                 require(level == 1.0 || level == 2.0 || level == 3.0) { "heading level must be 1–3" }
-                paragraph(runs(block), "Heading${level.toInt()}", alignment(block))
+                paragraph(content.runs(block), "Heading${level.toInt()}", content.alignment(block))
             }
-            "paragraph" -> paragraph(runs(block), alignment = alignment(block))
-            "quote" -> paragraph(runs(block), "Quote", alignment(block))
+            "paragraph" -> paragraph(content.runs(block), alignment = content.alignment(block))
+            "quote" -> paragraph(content.runs(block), "Quote", content.alignment(block))
             "bullet_list", "numbered_list" -> {
                 val items = input.list(block["items"], "list items", 300)
                 require(items.isNotEmpty()) { "list items must not be empty" }
@@ -144,84 +143,15 @@ private class WordDocument(private val workspace: Workspace, private val input: 
                 require(listItems <= 5_000) { "too many Word list items" }
                 lists += type == "numbered_list"
                 for (item in items) {
-                    val itemRuns = if (item is Map<*, *>) runs(item) else wordRun(input.text(item, "list item"))
+                    val itemRuns = if (item is Map<*, *>) content.runs(item) else wordRun(input.text(item, "list item"))
                     paragraph(itemRuns, numId = lists.size)
                 }
             }
-            "table" -> table(block)
+            "table" -> with(content) { table(block) }
             "image" -> image(block)
             "page_break" -> paragraph("<w:r><w:br w:type=\"page\"/></w:r>")
             else -> throw IllegalArgumentException("unsupported Word block type: $type")
         }
-    }
-
-    private fun runs(block: Map<*, *>): String {
-        val bold = officeBoolean(block["bold"], "bold")
-        val italic = officeBoolean(block["italic"], "italic")
-        val highlight = highlight(block["highlight"])
-        val items = block["runs"] ?: return wordRun(input.text(block["text"], "text"), bold, italic, highlight)
-        require(block["text"] == null) { "use either text or runs" }
-        val runs = input.list(items, "runs", 300)
-        runCount += runs.size
-        require(runCount <= 5_000) { "too many Word text runs" }
-        return buildString {
-            for (value in runs) {
-                val run = officeObject(value, "run")
-                append(wordRun(
-                    input.text(run["text"], "run text"),
-                    officeBoolean(run["bold"], "run bold", bold),
-                    officeBoolean(run["italic"], "run italic", italic),
-                    if ("highlight" in run) highlight(run["highlight"]) else highlight,
-                ))
-            }
-        }
-    }
-
-    private fun alignment(block: Map<*, *>): String? {
-        val value = block["alignment"] ?: block["align"] ?: return null
-        require(value in WORD_ALIGNMENTS) { "unsupported paragraph alignment" }
-        return if (value == "justify") "both" else value as String
-    }
-
-    private fun highlight(value: Any?): String? = when (value) {
-        null, false -> null
-        true -> "yellow"
-        in WORD_HIGHLIGHTS -> value as String
-        else -> throw IllegalArgumentException("unsupported Word highlight color")
-    }
-
-    private fun StringBuilder.table(block: Map<*, *>) {
-        val headers = block["headers"]?.let { input.list(it, "table headers", 50) }
-        val rows = input.list(block["rows"], "table rows", 300).map { input.list(it, "table row", 50) }
-        val columns = maxOf(headers?.size ?: 0, rows.maxOfOrNull { it.size } ?: 0)
-        require(columns > 0) { "table must have at least one column" }
-        tableCells += columns * (rows.size + if (headers != null) 1 else 0)
-        require(tableCells <= 5_000) { "too many Word table cells" }
-        val width = 9360 / columns
-        append("""<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid>""")
-        repeat(columns) { append("<w:gridCol w:w=\"$width\"/>") }
-        append("</w:tblGrid>")
-        fun row(values: List<*>, header: Boolean) {
-            append("<w:tr>")
-            if (header) append("<w:trPr><w:tblHeader/></w:trPr>")
-            repeat(columns) { column ->
-                val text = when (val value = values.getOrNull(column)) {
-                    null -> ""
-                    is String -> input.text(value, "table cell")
-                    is Number, is Boolean -> input.text(value.toString(), "table cell")
-                    else -> throw IllegalArgumentException("table cell must be a scalar")
-                }
-                append("<w:tc><w:tcPr><w:tcW w:w=\"$width\" w:type=\"dxa\"/>")
-                if (header) append("<w:shd w:val=\"clear\" w:fill=\"DCE6F1\"/>")
-                append("</w:tcPr>")
-                paragraph(wordRun(text, bold = header))
-                append("</w:tc>")
-            }
-            append("</w:tr>")
-        }
-        headers?.let { row(it, true) }
-        rows.forEach { row(it, false) }
-        append("</w:tbl>")
     }
 
     private fun StringBuilder.image(block: Map<*, *>) {
@@ -274,7 +204,81 @@ private class WordDocument(private val workspace: Workspace, private val input: 
     }
 }
 
-private fun StringBuilder.paragraph(content: String, style: String? = null, alignment: String? = null, numId: Int? = null) {
+internal class WordBlockContent(private val input: OfficeInput) {
+    private var runCount = 0
+    private var tableCells = 0
+
+    fun runs(block: Map<*, *>): String {
+        val bold = officeBoolean(block["bold"], "bold")
+        val italic = officeBoolean(block["italic"], "italic")
+        val highlight = highlight(block["highlight"])
+        val items = block["runs"] ?: return wordRun(input.text(block["text"], "text"), bold, italic, highlight)
+        require(block["text"] == null) { "use either text or runs" }
+        val runs = input.list(items, "runs", 300)
+        runCount += runs.size
+        require(runCount <= 5_000) { "too many Word text runs" }
+        return buildString {
+            for (value in runs) {
+                val run = officeObject(value, "run")
+                append(wordRun(
+                    input.text(run["text"], "run text"),
+                    officeBoolean(run["bold"], "run bold", bold),
+                    officeBoolean(run["italic"], "run italic", italic),
+                    if ("highlight" in run) highlight(run["highlight"]) else highlight,
+                ))
+            }
+        }
+    }
+
+    fun alignment(block: Map<*, *>): String? {
+        val value = block["alignment"] ?: block["align"] ?: return null
+        require(value in WORD_ALIGNMENTS) { "unsupported paragraph alignment" }
+        return if (value == "justify") "both" else value as String
+    }
+
+    private fun highlight(value: Any?): String? = when (value) {
+        null, false -> null
+        true -> "yellow"
+        in WORD_HIGHLIGHTS -> value as String
+        else -> throw IllegalArgumentException("unsupported Word highlight color")
+    }
+
+    fun StringBuilder.table(block: Map<*, *>) {
+        val headers = block["headers"]?.let { input.list(it, "table headers", 50) }
+        val rows = input.list(block["rows"], "table rows", 300).map { input.list(it, "table row", 50) }
+        val columns = maxOf(headers?.size ?: 0, rows.maxOfOrNull { it.size } ?: 0)
+        require(columns > 0) { "table must have at least one column" }
+        tableCells += columns * (rows.size + if (headers != null) 1 else 0)
+        require(tableCells <= 5_000) { "too many Word table cells" }
+        val width = 9360 / columns
+        append("""<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid>""")
+        repeat(columns) { append("<w:gridCol w:w=\"$width\"/>") }
+        append("</w:tblGrid>")
+        fun row(values: List<*>, header: Boolean) {
+            append("<w:tr>")
+            if (header) append("<w:trPr><w:tblHeader/></w:trPr>")
+            repeat(columns) { column ->
+                val text = when (val value = values.getOrNull(column)) {
+                    null -> ""
+                    is String -> input.text(value, "table cell")
+                    is Number, is Boolean -> input.text(value.toString(), "table cell")
+                    else -> throw IllegalArgumentException("table cell must be a scalar")
+                }
+                append("<w:tc><w:tcPr><w:tcW w:w=\"$width\" w:type=\"dxa\"/>")
+                if (header) append("<w:shd w:val=\"clear\" w:fill=\"DCE6F1\"/>")
+                append("</w:tcPr>")
+                paragraph(wordRun(text, bold = header))
+                append("</w:tc>")
+            }
+            append("</w:tr>")
+        }
+        headers?.let { row(it, true) }
+        rows.forEach { row(it, false) }
+        append("</w:tbl>")
+    }
+}
+
+internal fun StringBuilder.paragraph(content: String, style: String? = null, alignment: String? = null, numId: Int? = null) {
     append("<w:p>")
     if (style != null || alignment != null || numId != null) {
         append("<w:pPr>")
@@ -288,7 +292,7 @@ private fun StringBuilder.paragraph(content: String, style: String? = null, alig
 
 private val wordWhitespace = Regex("\r\n|[\r\n\t]")
 
-private fun wordRun(text: String, bold: Boolean = false, italic: Boolean = false, highlight: String? = null) = buildString {
+internal fun wordRun(text: String, bold: Boolean = false, italic: Boolean = false, highlight: String? = null) = buildString {
     append("<w:r>")
     if (bold || italic || highlight != null) {
         append("<w:rPr>")
