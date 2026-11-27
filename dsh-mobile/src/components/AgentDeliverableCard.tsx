@@ -58,9 +58,11 @@ export function AgentDeliverableCard({
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const { kind, name, relativePath, sizeBytes, summary } = deliverable;
+  const { kind, name, relativePath, sizeBytes, summary, pageCount, pageSize } = deliverable;
   const { pending, feedback, runAction } = useDocumentActions(relativePath);
-  const supportsActions = kind === 'docx' || kind === 'xlsx' || kind === 'pptx';
+  const detail = kind === 'pdf'
+    ? [summary || (pageCount ? `PDF 文档 · ${pageCount} 页` : ''), pageSize].filter(Boolean).join(' · ')
+    : summary;
 
   const preview = () => {
     if (onPreview) onPreview(deliverable);
@@ -78,42 +80,50 @@ export function AgentDeliverableCard({
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <View style={[styles.badge, kind === 'xlsx' && styles.excelBadge, kind === 'pptx' && styles.pptBadge]}>
-          <Text style={[styles.badgeText, kind === 'xlsx' && styles.excelBadgeText, kind === 'pptx' && styles.pptBadgeText]}>
+        <View style={[
+          styles.badge,
+          kind === 'xlsx' && styles.excelBadge,
+          kind === 'pptx' && styles.pptBadge,
+          kind === 'pdf' && styles.pdfBadge,
+        ]}>
+          <Text style={[
+            styles.badgeText,
+            kind === 'xlsx' && styles.excelBadgeText,
+            kind === 'pptx' && styles.pptBadgeText,
+            kind === 'pdf' && styles.pdfBadgeText,
+          ]}>
             {FORMAT_LABEL[kind]}
           </Text>
         </View>
-        {kind === 'pptx' ? (
+        {kind === 'pptx' || kind === 'pdf' ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`查看文件 ${name}`}
             onPress={preview}
-            style={[styles.identity, styles.pptIdentity]}
+            style={[styles.identity, styles.previewIdentity]}
           >
             {identity}
           </Pressable>
         ) : <View style={styles.identity}>{identity}</View>}
       </View>
-      {summary ? <Text style={styles.detail}>{summary}</Text> : null}
-      {supportsActions ? (
-        <DocumentActions
-          name={name}
-          styles={styles}
-          pending={pending}
-          feedback={feedback}
-          runAction={runAction}
-          onDelete={onDelete}
+      {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+      <DocumentActions
+        name={name}
+        styles={styles}
+        pending={pending}
+        feedback={feedback}
+        runAction={runAction}
+        onDelete={onDelete}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`预览 ${name}`}
+          onPress={preview}
+          style={[styles.button, styles.previewButton]}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`预览 ${name}`}
-            onPress={preview}
-            style={[styles.button, styles.previewButton]}
-          >
-            <Text style={[styles.buttonLabel, styles.previewLabel]}>预览</Text>
-          </Pressable>
-        </DocumentActions>
-      ) : null}
+          <Text style={[styles.buttonLabel, styles.previewLabel]}>预览</Text>
+        </Pressable>
+      </DocumentActions>
       {previewOpen ? (
         <AgentDeliverablePreview deliverable={deliverable} onClose={() => setPreviewOpen(false)} />
       ) : null}
@@ -227,8 +237,8 @@ export function AgentDeliverablePreview({
 }) {
   const { kind, name, relativePath } = deliverable;
   const readBytes = useCallback(() => agentClient.readWorkspaceDocument(relativePath), [relativePath]);
-  if (kind === 'pptx') {
-    return <PptDeliverablePreview key={relativePath} name={name} relativePath={relativePath} onClose={onClose} />;
+  if (kind === 'pptx' || kind === 'pdf') {
+    return <DocumentPreviewWithActions key={relativePath} deliverable={deliverable} onClose={onClose} />;
   }
   return (
     <DocumentViewer
@@ -240,21 +250,22 @@ export function AgentDeliverablePreview({
   );
 }
 
-function PptDeliverablePreview({ name, relativePath, onClose }: {
-  name: string;
-  relativePath: string;
+function DocumentPreviewWithActions({ deliverable, onClose }: {
+  deliverable: AgentDeliverable;
   onClose: () => void;
 }) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
+  const { name, relativePath } = deliverable;
   const actions = useDocumentActions(relativePath);
+  const actionBar = <DocumentActions name={name} styles={styles} {...actions} />;
+
+  if (deliverable.kind === 'pdf') {
+    const { AgentPdfViewerModal } = require('./AgentPdfViewerModal') as typeof import('./AgentPdfViewerModal');
+    return <AgentPdfViewerModal visible file={deliverable} onClose={onClose} actions={actionBar} />;
+  }
   return (
-    <AgentPptPreviewModal
-      name={name}
-      relativePath={relativePath}
-      onClose={onClose}
-      actions={<DocumentActions name={name} styles={styles} {...actions} />}
-    />
+    <AgentPptPreviewModal name={name} relativePath={relativePath} onClose={onClose} actions={actionBar} />
   );
 }
 
@@ -282,8 +293,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     excelBadgeText: { color: C.textSecondary },
     pptBadge: { backgroundColor: C.brandWash },
     pptBadgeText: { color: C.text },
+    pdfBadge: { backgroundColor: C.dangerWash },
+    pdfBadgeText: { color: C.danger },
     identity: { flex: 1, minWidth: 0, gap: 2 },
-    pptIdentity: { minHeight: 48, justifyContent: 'center' },
+    previewIdentity: { minHeight: 48, justifyContent: 'center' },
     name: { color: C.text, fontSize: tv.type.sm, fontWeight: tv.weight.semibold },
     detail: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.45 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.xs },

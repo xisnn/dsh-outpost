@@ -343,6 +343,8 @@ export interface AgentDeliverable {
   kind: 'docx' | 'xlsx' | 'pptx' | 'pdf';
   sizeBytes: number;
   summary: string;
+  pageCount?: number;
+  pageSize?: 'A4' | 'Letter';
 }
 
 export interface AgentPptSlideOutline {
@@ -583,6 +585,7 @@ interface NativeAgent {
   readWorkspaceFile(relativePath: string): Promise<string>;
   readWorkspaceDocument(relativePath: string): Promise<string>;
   readWorkspacePptOutline(relativePath: string): Promise<string>;
+  renderWorkspacePdfPages(relativePath: string, maxPages: number, startPage: number): Promise<string>;
   saveWorkspaceDocument(relativePath: string): Promise<string>;
   shareWorkspaceDocument(relativePath: string): Promise<void>;
   openWorkspaceDocument(relativePath: string): Promise<void>;
@@ -804,6 +807,8 @@ export const agentClient = {
   readWorkspaceDocument: async (relativePath: string) => native().readWorkspaceDocument(relativePath),
   readWorkspacePptOutline: async (relativePath: string) =>
     JSON.parse(await native().readWorkspacePptOutline(relativePath)) as AgentPptOutline,
+  renderWorkspacePdfPages: async (relativePath: string, maxPages: number, startPage: number) =>
+    JSON.parse(await native().renderWorkspacePdfPages(relativePath, maxPages, startPage)) as AgentPdfRenderResult,
   saveWorkspaceDocument: async (relativePath: string): Promise<AgentDocumentSaveResult> => {
     const bridge = native();
     if (Number(Platform.Version) < 29) {

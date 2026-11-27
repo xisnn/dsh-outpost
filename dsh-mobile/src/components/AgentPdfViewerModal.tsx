@@ -17,61 +17,97 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MotionModal as Modal } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { ImageViewer, type ViewerImage } from './ImageViewer';
-import { agentClient, type AgentAttachment, type AgentPdfPage } from '../core/agent';
+import { agentClient, type AgentAttachment, type AgentDeliverable, type AgentPdfPage } from '../core/agent';
 import { useTheme } from '../design/theme';
 
-export function AgentPdfViewerModal({
-  visible,
-  file,
-  onClose,
-}: {
+const PDF_PAGE_BATCH_SIZE = 15;
+
+type PdfFile = Pick<AgentAttachment, 'name' | 'localPath' | 'pageCount'>
+  | Pick<AgentDeliverable, 'name' | 'relativePath' | 'pageCount'>;
+
+type Props = {
   visible: boolean;
-  file: Pick<AgentAttachment, 'name' | 'localPath' | 'pageCount'> | null;
+  file: PdfFile | null;
   onClose: () => void;
+  actions?: React.ReactNode;
+};
+
+export function AgentPdfViewerModal({ visible, file, ...props }: Props) {
+  if (!file) return null;
+  const workspace = 'relativePath' in file;
+  const targetPath = workspace ? file.relativePath : file.localPath;
+  return (
+    <PdfViewer
+      key={`${workspace ? 'workspace' : 'attachment'}:${targetPath}`}
+      visible={visible}
+      {...props}
+      file={file}
+      workspace={workspace}
+      targetPath={targetPath}
+    />
+  );
+}
+
+function PdfViewer({ visible, file, onClose, actions, workspace, targetPath }: Omit<Props, 'file'> & {
+  file: PdfFile;
+  workspace: boolean;
+  targetPath: string;
 }) {
   const tv = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(tv), [tv]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pageCount, setPageCount] = useState(file?.pageCount ?? 0);
+  const [pageCount, setPageCount] = useState(file.pageCount ?? 0);
   const [pages, setPages] = useState<AgentPdfPage[]>([]);
   const [zoomIndex, setZoomIndex] = useState<number | null>(null);
+  const [batch, setBatch] = useState({ startPage: 0 });
 
-  const targetPath = file?.localPath ?? '';
-  const targetName = file?.name ?? 'PDF 预览';
+  const targetName = file.name;
 
   useEffect(() => {
-    if (!visible || !targetPath) {
-      setZoomIndex(null);
-      return;
-    }
+    if (!visible) return;
     let alive = true;
     setLoading(true);
     setError(null);
     setPages([]);
-    setPageCount(file?.pageCount ?? 0);
-    void agentClient
-      .renderPdfPages(targetPath, 15)
-      .then((res) => {
+    void (async () => {
+      try {
+        const result = workspace
+          ? await agentClient.renderWorkspacePdfPages(targetPath, PDF_PAGE_BATCH_SIZE, batch.startPage)
+          : await agentClient.renderPdfPages(targetPath, PDF_PAGE_BATCH_SIZE);
         if (!alive) return;
-        setPageCount(res.pageCount);
-        setPages(res.pages ?? []);
-      })
-      .catch((failure) => {
-        if (!alive) return;
-        setError(String((failure as Error)?.message ?? failure));
-      })
-      .finally(() => {
+        if (result.ok === false) throw new Error('无法读取 PDF 页面');
+        setPageCount(result.pageCount);
+        setPages(result.pages ?? []);
+      } catch (failure) {
+        if (alive) setError(String((failure as Error)?.message ?? failure));
+      } finally {
         if (alive) setLoading(false);
-      });
+      }
+    })();
     return () => {
       alive = false;
     };
-  }, [visible, targetPath, file?.pageCount]);
+  }, [visible, targetPath, workspace, batch]);
 
-  if (!file) return null;
+  const loadBatch = (startPage: number) => {
+    setLoading(true);
+    setZoomIndex(null);
+    setBatch({ startPage });
+  };
+  const firstPage = pages[0]?.page;
+  const lastPage = pages[pages.length - 1]?.page;
+  const hasMorePages = lastPage !== undefined && lastPage < pageCount;
+  const showPagination = workspace && (pageCount > PDF_PAGE_BATCH_SIZE || batch.startPage > 0);
+  const previousDisabled = loading || batch.startPage === 0;
+  const nextDisabled = loading || !hasMorePages;
+  let detail = pageCount > 0 ? `共 ${pageCount} 页` : '正在读取页数…';
+  if (!loading && firstPage !== undefined && pages.length < pageCount) {
+    detail += workspace ? ` · 第 ${firstPage}–${lastPage} 页` : `（显示前 ${pages.length} 页）`;
+  }
+  if (!loading && pages.length > 0) detail += ' · 点击单页可放大';
 
   const pageWidth = Math.max(240, width - 24);
   const viewerImages: ViewerImage[] = pages.map((p) => ({
@@ -88,13 +124,7 @@ export function AgentPdfViewerModal({
             <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
               {targetName}
             </Text>
-            <Text style={styles.sub}>
-              {pageCount > 0
-                ? pages.length < pageCount
-                  ? `共 ${pageCount} 页（显示前 ${pages.length} 页 · 点击单页可放大）`
-                  : `共 ${pageCount} 页 · 点击单页可放大`
-                : '正在读取页数…'}
-            </Text>
+            <Text style={styles.sub} accessibilityLiveRegion="polite">{detail}</Text>
           </View>
           <Pressable
             onPress={onClose}
@@ -113,14 +143,19 @@ export function AgentPdfViewerModal({
           </View>
         ) : error ? (
           <View style={styles.center}>
-            <Text style={styles.errorText}>PDF 渲染失败：{error}</Text>
+            <Text style={styles.errorText} role="alert" accessibilityLiveRegion="assertive">PDF 渲染失败：{error}</Text>
+            {workspace ? (
+              <Pressable accessibilityRole="button" onPress={() => loadBatch(batch.startPage)} style={styles.batchButton}>
+                <Text style={styles.closeText}>重试</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : pages.length === 0 ? (
           <View style={styles.center}>
             <Text style={styles.centerText}>未检测到可显示页面</Text>
           </View>
         ) : (
-          <ScrollView contentContainerStyle={styles.scrollContent}>
+          <ScrollView key={batch.startPage} style={styles.scroll} contentContainerStyle={styles.scrollContent}>
             {pages.map((p, index) => {
               const aspect = p.width > 0 && p.height > 0 ? p.height / p.width : 1.414;
               const pageHeight = Math.round(pageWidth * aspect);
@@ -146,6 +181,37 @@ export function AgentPdfViewerModal({
           </ScrollView>
         )}
 
+        {showPagination || actions ? (
+          <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, tv.space.sm) }]}>
+            {showPagination ? (
+              <View style={styles.pagination}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="查看上一批 PDF 页面"
+                  accessibilityState={{ disabled: previousDisabled }}
+                  disabled={previousDisabled}
+                  onPress={() => loadBatch(Math.max(0, batch.startPage - PDF_PAGE_BATCH_SIZE))}
+                  style={[styles.batchButton, previousDisabled && styles.disabled]}
+                >
+                  <Text style={styles.closeText}>上一批</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="查看下一批 PDF 页面"
+                  accessibilityState={{ disabled: nextDisabled }}
+                  disabled={nextDisabled}
+                  onPress={() => {
+                    if (lastPage !== undefined) loadBatch(lastPage);
+                  }}
+                  style={[styles.batchButton, nextDisabled && styles.disabled]}
+                >
+                  <Text style={styles.closeText}>下一批</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {actions}
+          </View>
+        ) : null}
         <ImageViewer
           visible={zoomIndex !== null}
           images={viewerImages}
@@ -193,6 +259,26 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     centerText: { color: C.textSecondary, fontSize: tv.type.sm },
     errorText: { color: C.danger, fontSize: tv.type.sm, textAlign: 'center' },
+    scroll: { flex: 1 },
+    footer: {
+      paddingHorizontal: tv.layout.screenPadding,
+      paddingTop: tv.space.sm,
+      gap: tv.space.xs,
+      backgroundColor: C.surfaceElevated,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.border,
+    },
+    pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    batchButton: {
+      minHeight: 48,
+      minWidth: 48,
+      paddingHorizontal: tv.space.sm,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    disabled: { opacity: 0.5 },
     scrollContent: {
       padding: 12,
       gap: 12,
