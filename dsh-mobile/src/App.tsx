@@ -1637,6 +1637,10 @@ function renderScreen(screen: Screen, active: boolean) {
       return <AgentSettingsScreen />;
     case 'AgentMemory':
       return <AgentMemoryScreen active={active} />;
+    case 'AgentPlaybooks': {
+      const { AgentPlaybooksScreen } = require('./screens/AgentPlaybooksScreen') as typeof import('./screens/AgentPlaybooksScreen');
+      return <AgentPlaybooksScreen active={active} />;
+    }
     case 'AgentHistory':
       return <AgentHistoryScreen active={active} />;
     case 'AgentNodes':

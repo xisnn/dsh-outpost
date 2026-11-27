@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { MotionModal as Modal } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
@@ -27,6 +27,7 @@ export function AgentMoreMenuSheet({
   onOpenNodes,
   onOpenWorkspace,
   onOpenMemory,
+  onOpenPlaybooks,
   onOpenHistory,
   onOpenBackground,
   onClearThread,
@@ -53,6 +54,7 @@ export function AgentMoreMenuSheet({
   onOpenNodes: () => void;
   onOpenWorkspace: () => void;
   onOpenMemory: () => void;
+  onOpenPlaybooks: () => void;
   onOpenHistory: () => void;
   onOpenBackground: () => void;
   onClearThread: () => void;
@@ -77,7 +79,7 @@ export function AgentMoreMenuSheet({
           onPress={onClose}
           accessible={false}
         />
-        <View style={styles.sheetCard}>
+        <ScrollView style={[styles.sheetCard, menuStyles.scroll]}>
           <View style={styles.sheetHandle} />
           <View style={styles.menuBrandHeader}>
             <RureaLiveAvatar variant="compact" size={28} active={running} />
@@ -155,6 +157,19 @@ export function AgentMoreMenuSheet({
           </Pressable>
 
           <Pressable
+            onPress={() => closeAnd(onOpenPlaybooks)}
+            accessibilityRole="button"
+            accessibilityLabel="打开应用手册"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>应用手册</Text>
+              <Text style={styles.menuDesc}>管理已学手册，查找本机应用能力</Text>
+            </View>
+            <Text style={styles.menuArrow}>›</Text>
+          </Pressable>
+
+          <Pressable
             onPress={() => closeAnd(onOpenHistory)}
             accessibilityRole="button"
             accessibilityLabel="打开任务历史"
@@ -205,8 +220,10 @@ export function AgentMoreMenuSheet({
               <Text style={styles.menuDangerText}>清空当前对话</Text>
             </Pressable>
           ) : null}
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
 }
+
+const menuStyles = StyleSheet.create({ scroll: { flexGrow: 0 } });
