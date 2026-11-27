@@ -1,8 +1,5 @@
 package com.dshpocket.agent.core
 
-import java.io.ByteArrayOutputStream
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import kotlin.math.roundToLong
 
 class DocCreateWordTool(private val workspace: Workspace) : AgentTool {
@@ -230,23 +227,10 @@ private class WordDocument(private val workspace: Workspace, private val input: 
     private fun StringBuilder.image(block: Map<*, *>) {
         require(images.size < 24) { "too many Word images" }
         val relativePath = block["path"] as? String ?: throw IllegalArgumentException("image path must be text")
-        val path = OfficeFiles.existing(workspace, relativePath, setOf("png", "jpg", "jpeg"), IMAGE_MAX_BYTES)
-        val extension = if (path.fileName.toString().endsWith(".png", ignoreCase = true)) "png" else "jpeg"
-        val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { stream ->
-            val buffer = ByteArray(8192)
-            val output = ByteArrayOutputStream()
-            while (true) {
-                val read = stream.read(buffer)
-                if (read < 0) break
-                require(output.size() + read <= IMAGE_MAX_BYTES) { "image exceeds $IMAGE_MAX_BYTES bytes" }
-                output.write(buffer, 0, read)
-            }
-            output.toByteArray()
-        }
+        val source = OfficeFiles.readImage(workspace, relativePath, IMAGE_MAX_BYTES)
+        val (extension, bytes, sourceWidth, sourceHeight) = source
         imageBytes += bytes.size
         require(imageBytes <= 12L * 1024 * 1024) { "Word images exceed 12 MiB in total" }
-        val (sourceWidth, sourceHeight) = imageDimensions(bytes, extension)
-        require(sourceWidth in 1..8192 && sourceHeight in 1..8192) { "image dimensions must be 1–8192 pixels" }
         fun measure(value: Any?, name: String): Double? = value?.let {
             officeNumber(it, name).also { size -> require(size in 1.0..8192.0) { "$name must be 1–8192 pixels" } }
         }
@@ -351,32 +335,4 @@ private val WORD_STYLES = buildString {
 private data class WordImage(val number: Int, val extension: String, val bytes: ByteArray) {
     val id = "image$number"
     val part = "media/$id.$extension"
-}
-
-private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
-private val JPEG_SOF = setOf(0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf)
-
-private fun imageDimensions(bytes: ByteArray, extension: String): Pair<Int, Int> {
-    fun byte(offset: Int) = bytes[offset].toInt() and 0xff
-    fun short(offset: Int) = (byte(offset) shl 8) or byte(offset + 1)
-    fun int(offset: Int) = (short(offset) shl 16) or short(offset + 2)
-    if (extension == "png") {
-        require(bytes.size >= 33 && PNG_SIGNATURE.indices.all { bytes[it] == PNG_SIGNATURE[it] } &&
-            int(8) == 13 && int(12) == 0x49484452) { "invalid PNG image" }
-        return int(16) to int(20)
-    }
-    require(bytes.size >= 12 && short(0) == 0xffd8) { "invalid JPEG image" }
-    var offset = 2
-    while (offset < bytes.size && byte(offset) == 0xff) {
-        while (offset < bytes.size && byte(offset) == 0xff) offset++
-        if (offset >= bytes.size) break
-        val marker = byte(offset++)
-        if (marker == 0xda || marker == 0xd9 || offset + 2 > bytes.size) break
-        if (marker == 0x01 || marker in 0xd0..0xd7) continue
-        val length = short(offset)
-        if (length < 2 || offset + length > bytes.size) break
-        if (marker in JPEG_SOF && length >= 8) return short(offset + 5) to short(offset + 3)
-        offset += length
-    }
-    throw IllegalArgumentException("invalid JPEG image dimensions")
 }

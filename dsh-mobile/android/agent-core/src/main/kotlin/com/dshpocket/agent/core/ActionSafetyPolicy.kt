@@ -82,6 +82,7 @@ object ActionSafetyPolicy {
         "delete", "uninstall", "authorize",
     )
 
+    private val OFFICE_CREATE_TOOLS = setOf("doc_create_word", "doc_create_excel", "doc_create_ppt")
     private val NAV_KEYS = setOf("back", "home", "recents")
     private val BALANCED_LOCAL_TOOLS = setOf("workspace_write", "phone_clipboard_write", "phone_remind", "memory_save")
 
@@ -134,7 +135,7 @@ object ActionSafetyPolicy {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
         }
 
-        if (ctx.toolName == "doc_create_word" || ctx.toolName == "doc_create_excel") {
+        if (ctx.toolName in OFFICE_CREATE_TOOLS) {
             return Verdict(Tier.AUTONOMOUS, "OFFICE_CREATE_AUTONOMOUS", "creates a local Office deliverable")
         }
 
