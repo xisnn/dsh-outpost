@@ -83,6 +83,9 @@ object ActionSafetyPolicy {
     )
 
     private val OFFICE_CREATE_TOOLS = setOf("doc_create_word", "doc_create_excel", "doc_create_ppt")
+    private val DOCUMENT_VERSION_TOOLS = setOf("doc_edit_word", "doc_edit_excel", "doc_edit_ppt", "doc_create_pdf")
+
+    fun createsWorkspaceDocument(toolName: String): Boolean = toolName in OFFICE_CREATE_TOOLS || toolName in DOCUMENT_VERSION_TOOLS
     private val NAV_KEYS = setOf("back", "home", "recents")
     private val BALANCED_LOCAL_TOOLS = setOf("workspace_write", "phone_clipboard_write", "phone_remind", "memory_save")
 
@@ -137,6 +140,10 @@ object ActionSafetyPolicy {
 
         if (ctx.toolName in OFFICE_CREATE_TOOLS) {
             return Verdict(Tier.AUTONOMOUS, "OFFICE_CREATE_AUTONOMOUS", "creates a local Office deliverable")
+        }
+
+        if (ctx.toolName in DOCUMENT_VERSION_TOOLS) {
+            return Verdict(Tier.AUTONOMOUS, "DOCUMENT_AUTONOMOUS", "creates a new local document deliverable")
         }
 
         if (ctx.approvalMode == ApprovalMode.BALANCED && ctx.toolName in BALANCED_LOCAL_TOOLS) {

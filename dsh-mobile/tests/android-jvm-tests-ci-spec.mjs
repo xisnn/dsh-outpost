@@ -90,6 +90,7 @@ const EXPECTED = {
   'AttachmentStorageTest.kt': 10,
   'OfficeDocumentToolsTest.kt': 12,
   'PowerPointDocumentToolsTest.kt': 11,
+  'OfficeEditAndPdfToolsTest.kt': 10,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

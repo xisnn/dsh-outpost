@@ -22,11 +22,15 @@ import org.xml.sax.ext.DefaultHandler2
 
 /** Extracts text and picture counts from ZIP parts. No assets are inflated or rendered. */
 object PptOutlineExtractor {
-    fun extract(file: Path): String {
+    fun extract(file: Path): String = extract(file, null, workspaceRead = false)
+
+    internal fun readWorkspace(file: Path, pages: String?): String = extract(file, pages, workspaceRead = true)
+
+    private fun extract(file: Path, pages: String?, workspaceRead: Boolean): String {
         require(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "PowerPoint file is unavailable" }
         require(Files.size(file) in 1..OfficeFiles.MAX_FILE_BYTES) { "PowerPoint file is empty or too large" }
         return try {
-            ZipFile(file.toFile()).use { Archive(it).outline() }
+            ZipFile(file.toFile()).use { Archive(it).outline(pages, workspaceRead) }
         } catch (error: IOException) {
             throw IllegalArgumentException("Invalid PowerPoint package", error)
         } catch (error: SAXException) {
@@ -49,7 +53,7 @@ object PptOutlineExtractor {
             }
         }
 
-        fun outline(): String {
+        fun outline(pages: String?, workspaceRead: Boolean): String {
             val document = requireNotNull(relationships("").singleOrNull { it.type == "officeDocument" }) {
                 "Expected one PowerPoint presentation relationship"
             }
@@ -57,19 +61,39 @@ object PptOutlineExtractor {
             val root = xml(presentation, PPT_NS, "presentation")
             val ids = root.child(PPT_NS, "sldIdLst")?.children.orEmpty().filter { it.isElement(PPT_NS, "sldId") }
             val rels = relationships(presentation).associateBy { it.id }
-            val slides = ids.take(MAX_PPT_SLIDES).mapIndexed { index, id ->
-                val relation = rels[id.relationshipId]
+            val selected = if (workspaceRead) workspacePages(pages, ids.size) else 1..minOf(MAX_PPT_SLIDES, ids.size)
+            val slides = mutableListOf<Slide>()
+            var remaining = AgentLoop.MAX_TOOL_RESULT_CHARS - 256
+            for (number in selected) {
+                val relation = rels[ids[number - 1].relationshipId]
                 require(relation?.type == "slide") { "Missing PowerPoint slide relationship" }
-                slide(requireNotNull(relation).part, index + 1)
+                val slide = slide(requireNotNull(relation).part, number, workspaceRead)
+                val length = if (workspaceRead) slide.value.toString().length + 1 else 0
+                if (length > remaining) break
+                slides += slide
+                remaining -= length
             }
             return buildJsonObject {
                 put("slideCount", ids.size)
                 put("truncated", ids.size > slides.size || slides.any { it.truncated })
+                val next = selected.first + slides.size
+                if (workspaceRead && next <= ids.size) put("nextPage", next)
                 put("slides", buildJsonArray { slides.forEach { add(it.value) } })
             }.toString()
         }
 
-        private fun slide(part: String, index: Int): Slide {
+        private fun workspacePages(pages: String?, count: Int): IntRange {
+            if (pages == null) return 1..minOf(4, count)
+            val range = pages.split('-', limit = 2)
+            val start = range.first().trim().toIntOrNull()
+            val end = range.getOrNull(1)?.trim()?.toIntOrNull() ?: start.takeIf { range.size == 1 }
+            require(start != null && end != null && start in 1..count && end in start..count && end - start < 4) {
+                "Expected one slide or a range of up to four slides within 1..$count"
+            }
+            return start..end
+        }
+
+        private fun slide(part: String, index: Int, workspaceRead: Boolean): Slide {
             val spTree = xml(part, PPT_NS, "sld").child(PPT_NS, "cSld")?.child(PPT_NS, "spTree")
             requireNotNull(spTree) { "Missing slide shape tree" }
             val shapes = spTree.descendants(PPT_NS, "sp").filterNot { it.isFooter() }
@@ -87,19 +111,22 @@ object PptOutlineExtractor {
                 xml(note.part, PPT_NS, "notes").descendants(PPT_NS, "sp").filter { it.placeholder() == "body" }
                     .flatMap { it.paragraphs().asSequence() }.joinToString("\n").trim()
             }.orEmpty()
-            val truncated = items.size > 24 || rows.size > 12 || rows.any { row -> row.size > 8 || row.any { it.length > 240 } } ||
-                title.length > 240 || items.any { it.length > 480 } || notes.length > 4_000
+            val itemLimit = if (workspaceRead) 80 else 480
+            val cellLimit = if (workspaceRead) 32 else 240
+            val notesLimit = if (workspaceRead) 1_400 else 4_000
+            val truncated = items.size > 24 || rows.size > 12 || rows.any { row -> row.size > 8 || row.any { it.length > cellLimit } } ||
+                title.length > 240 || items.any { it.length > itemLimit } || notes.length > notesLimit
             return Slide(truncated, buildJsonObject {
                 put("index", index)
                 put("title", title.excerpt(240))
-                put("items", buildJsonArray { items.take(24).forEach { add(it.excerpt(480)) } })
+                put("items", buildJsonArray { items.take(24).forEach { add(it.excerpt(itemLimit)) } })
                 put("tableRows", buildJsonArray {
-                    rows.take(12).forEach { row -> add(buildJsonArray { row.take(8).forEach { add(it.excerpt(240)) } }) }
+                    rows.take(12).forEach { row -> add(buildJsonArray { row.take(8).forEach { add(it.excerpt(cellLimit)) } }) }
                 })
                 put("imageCount", spTree.descendants(PPT_NS, "pic").count { pic ->
                     pic.descendants(PPT_DRAWING_NS, "blip").any { it.embedded }
                 })
-                put("notes", notes.excerpt(4_000))
+                put("notes", notes.excerpt(notesLimit))
             })
         }
 

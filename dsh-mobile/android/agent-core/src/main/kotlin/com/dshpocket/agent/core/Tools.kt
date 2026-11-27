@@ -200,14 +200,14 @@ class WorkspaceReadTool(
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "workspace_read",
-        description = "Read a file inside the workspace. Supports UTF-8 text/code files, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic) returned visually, .pdf documents (rendered visually by page range), and .docx/.xlsx documents.",
+        description = "Read a file inside the workspace. Supports UTF-8 text/code files, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic) returned visually, .pdf documents (rendered visually by page range), and .docx/.xlsx documents. PowerPoint (.pptx) returns a slide outline with titles, text, table excerpts and speaker notes.",
         parameters = mapOf(
             "type" to "object",
             "properties" to mapOf(
                 "path" to mapOf("type" to "string"),
                 "pages" to mapOf(
                     "type" to "string",
-                    "description" to "Optional 1-based page or range for .pdf files, e.g. '1-3' or '4' (default '1-3', max 4 pages per call).",
+                    "description" to "Optional 1-based page or slide range for PDF and PPTX, e.g. '1-3' or '4' (max 4 per call).",
                 ),
             ),
             "required" to listOf("path"),
@@ -219,6 +219,10 @@ class WorkspaceReadTool(
         val path = workspace.resolve(relative)
         require(Files.isRegularFile(path)) { "file not found: ${call.arguments["path"]}" }
         val pagesSpec = (call.arguments["pages"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        if (path.fileName.toString().endsWith(".pptx", ignoreCase = true)) {
+            val presentation = OfficeFiles.existing(workspace, relative, setOf("pptx"), OfficeFiles.MAX_FILE_BYTES)
+            return ToolOutput(ToolStatus.OK, PptOutlineExtractor.readWorkspace(presentation, pagesSpec))
+        }
         richReader?.readIfSupported(path, relative, pagesSpec)?.let { return it }
         if (looksBinaryFile(path)) {
             return ToolOutput(

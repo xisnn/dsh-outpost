@@ -19,30 +19,7 @@ class DocCreatePptTool(private val workspace: Workspace) : AgentTool {
                 ),
                 "slides" to mapOf(
                     "type" to "array",
-                    "items" to mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "layout" to mapOf("type" to "string", "enum" to PPT_LAYOUTS),
-                            "title" to officeStringSchema("Slide title."),
-                            "subtitle" to officeStringSchema("Optional subtitle."),
-                            "author" to officeStringSchema("Optional cover author."),
-                            "date" to officeStringSchema("Optional cover date."),
-                            "items" to PPT_ITEMS_SCHEMA,
-                            "left" to PPT_COLUMN_SCHEMA,
-                            "right" to PPT_COLUMN_SCHEMA,
-                            "headers" to PPT_ITEMS_SCHEMA,
-                            "rows" to mapOf(
-                                "type" to "array",
-                                "items" to mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "number", "boolean", "null"))),
-                            ),
-                            "path" to officeStringSchema("Existing workspace-relative PNG or JPEG image for an image_text slide."),
-                            "side" to mapOf("type" to "string", "enum" to listOf("left", "right"), "description" to "Side of the slide that contains the image. Defaults to left."),
-                            "caption" to officeStringSchema("Optional image caption."),
-                            "notes" to officeStringSchema("Optional speaker notes."),
-                            "footer" to officeStringSchema("Optional slide footer."),
-                        ),
-                        "required" to listOf("layout"),
-                    ),
+                    "items" to PPT_SLIDE_SCHEMA,
                 ),
             ),
             "required" to listOf("path", "slides"),
@@ -72,10 +49,10 @@ internal const val MAX_PPT_SLIDES = 50
 private const val MAX_PPT_IMAGES = 24
 private const val MAX_PPT_TABLE_ROWS = 18
 private const val MAX_PPT_TABLE_COLUMNS = 8
-private const val MAX_PPT_NOTES_CHARS = 8_000
+internal const val MAX_PPT_NOTES_CHARS = 8_000
 private const val EMU_PER_INCH = 914_400L
-private const val SLIDE_WIDTH = 12_192_000L
-private const val SLIDE_HEIGHT = 6_858_000L
+internal const val PPT_SLIDE_WIDTH = 12_192_000L
+internal const val PPT_SLIDE_HEIGHT = 6_858_000L
 private const val NOTES_WIDTH = 6_858_000L
 private const val NOTES_HEIGHT = 9_144_000L
 private const val PPT_NS_DECL = "xmlns:p=\"$PPT_NS\" xmlns:a=\"$PPT_DRAWING_NS\" xmlns:r=\"$OFFICE_REL_NS\""
@@ -87,6 +64,30 @@ private val PPT_COLUMN_SCHEMA = mapOf(
     "type" to "object",
     "description" to "Column content for a two_column slide.",
     "properties" to mapOf("title" to officeStringSchema("Column heading."), "items" to PPT_ITEMS_SCHEMA),
+)
+internal val PPT_SLIDE_SCHEMA = mapOf(
+    "type" to "object",
+    "properties" to mapOf(
+        "layout" to mapOf("type" to "string", "enum" to PPT_LAYOUTS),
+        "title" to officeStringSchema("Slide title."),
+        "subtitle" to officeStringSchema("Optional subtitle."),
+        "author" to officeStringSchema("Optional cover author."),
+        "date" to officeStringSchema("Optional cover date."),
+        "items" to PPT_ITEMS_SCHEMA,
+        "left" to PPT_COLUMN_SCHEMA,
+        "right" to PPT_COLUMN_SCHEMA,
+        "headers" to PPT_ITEMS_SCHEMA,
+        "rows" to mapOf(
+            "type" to "array",
+            "items" to mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "number", "boolean", "null"))),
+        ),
+        "path" to officeStringSchema("Existing workspace-relative PNG or JPEG image for an image_text slide."),
+        "side" to mapOf("type" to "string", "enum" to listOf("left", "right"), "description" to "Side of the slide that contains the image. Defaults to left."),
+        "caption" to officeStringSchema("Optional image caption."),
+        "notes" to officeStringSchema("Optional speaker notes."),
+        "footer" to officeStringSchema("Optional slide footer."),
+    ),
+    "required" to listOf("layout"),
 )
 private val PPT_THEME_LABELS = mapOf(
     "business" to "商务深蓝",
@@ -111,7 +112,7 @@ private fun colorsFor(theme: String): PptColors = when (theme) {
     else -> PptColors("0B1F3A", "16375D", "2F80ED", "6B7A90", "E8EDF3", "172033", "53657C", "CCD6E3")
 }
 
-private class PptDocument(
+internal class PptDocument(
     private val workspace: Workspace,
     private val input: OfficeInput,
     private val theme: String,
@@ -130,7 +131,7 @@ private class PptDocument(
     private var shapeId = 1
 
     fun write(pkg: OfficePackage, slides: List<Map<*, *>>) {
-        val slideXml = slides.mapIndexed { index, slide -> renderSlide(index + 1, slide) }
+        val renderedSlides = slides.mapIndexed { index, slide -> renderSlide(index + 1, slide) }
         val notes = slides.mapIndexedNotNull { index, slide ->
             input.optionalText(slide["notes"], "slide ${index + 1} notes", MAX_PPT_NOTES_CHARS)
                 ?.takeIf { it.isNotBlank() }?.let { index + 1 to it }
@@ -169,11 +170,11 @@ private class PptDocument(
         pkg.relationships("ppt/slideLayouts/_rels/slideLayout1.xml.rels", listOf(
             officeRelationship("rId1", "slideMaster", "../slideMasters/slideMaster1.xml"),
         ))
-        slideXml.forEachIndexed { index, xml ->
+        renderedSlides.forEachIndexed { index, slide ->
             val slideNumber = index + 1
-            pkg.xml("ppt/slides/slide$slideNumber.xml", xml)
+            pkg.xml("ppt/slides/slide$slideNumber.xml", slide.xml)
             val relationships = mutableListOf(officeRelationship("rIdLayout", "slideLayout", "../slideLayouts/slideLayout1.xml"))
-            images.filter { it.slideNumber == slideNumber }.forEach { image ->
+            slide.images.forEach { image ->
                 relationships += officeRelationship(image.relationshipId, "image", "../media/${image.partName}")
             }
             if (slideNumber in notes) relationships += officeRelationship("rIdNotes", "notesSlide", "../notesSlides/notesSlide$slideNumber.xml")
@@ -208,7 +209,7 @@ private class PptDocument(
         if (hasNotes) append("""<p:notesMasterIdLst><p:notesMasterId r:id="rIdNotesMaster"/></p:notesMasterIdLst>""")
         append("<p:sldIdLst>")
         repeat(slideCount) { append("<p:sldId id=\"${256 + it}\" r:id=\"rIdSlide${it + 1}\"/>") }
-        append("</p:sldIdLst><p:sldSz cx=\"$SLIDE_WIDTH\" cy=\"$SLIDE_HEIGHT\" type=\"screen16x9\"/><p:notesSz cx=\"$NOTES_WIDTH\" cy=\"$NOTES_HEIGHT\"/>")
+        append("</p:sldIdLst><p:sldSz cx=\"$PPT_SLIDE_WIDTH\" cy=\"$PPT_SLIDE_HEIGHT\" type=\"screen16x9\"/><p:notesSz cx=\"$NOTES_WIDTH\" cy=\"$NOTES_HEIGHT\"/>")
         append("</p:presentation>")
     }
 
@@ -220,17 +221,17 @@ private class PptDocument(
     private fun slideLayoutXml() =
         """<p:sldLayout $PPT_NS_DECL type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${groupProperties()}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"""
 
-    private fun notesMasterXml() =
+    fun notesMasterXml() =
         """<p:notesMaster $PPT_NS_DECL><p:cSld name="Notes Master"><p:spTree>${groupProperties()}${notesShapes("")}</p:spTree></p:cSld>$colorMap<p:hf dt="0" hdr="0" ftr="0" sldNum="0"/><p:notesStyle><a:lvl1pPr marL="0" algn="l"/></p:notesStyle></p:notesMaster>"""
 
-    private fun notesSlideXml(slideNumber: Int, notes: String) =
+    fun notesSlideXml(slideNumber: Int, notes: String) =
         """<p:notes $PPT_NS_DECL><p:cSld name="Notes $slideNumber"><p:spTree>${groupProperties()}${notesShapes(notes)}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>"""
 
     private fun notesShapes(notes: String) =
         textShape("Slide Image", 2, "", 0.75, 0.65, 6.0, 3.375, "202124", 12, placeholder = "sldImg") +
             textShape("Speaker Notes", 3, notes, 0.75, 4.35, 6.0, 4.9, "202124", 12, placeholder = "body")
 
-    private fun themeXml(): String = buildString {
+    fun themeXml(): String = buildString {
         val name = "Rurea ${PPT_THEME_LABELS.getValue(theme)}"
         append("""<a:theme xmlns:a="$PPT_DRAWING_NS" name="$name"><a:themeElements><a:clrScheme name="$name">""")
         val scheme = mapOf("dk1" to colors.text, "lt1" to colors.background, "dk2" to colors.primary,
@@ -251,7 +252,8 @@ private class PptDocument(
         append("</a:effectStyleLst><a:bgFillStyleLst>${placeholderFill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>")
     }
 
-    private fun renderSlide(slideNumber: Int, slide: Map<*, *>): String {
+    fun renderSlide(slideNumber: Int, slide: Map<*, *>): RenderedPptSlide {
+        val imageStart = images.size
         val layout = normalizedLayout(input.optionalText(slide["layout"], "slide $slideNumber layout", 32) ?: "bullets")
         val title = input.optionalText(slide["title"], "slide $slideNumber title", 512)
         val footer = input.optionalText(slide["footer"], "slide $slideNumber footer", 256)
@@ -270,7 +272,8 @@ private class PptDocument(
         }
         footer?.let { currentSlide.append(textShape("Footer $slideNumber", nextId(), it, 0.6, 7.05, 11.4, 0.25, footerColor, 9)) }
         currentSlide.append(textShape("Page $slideNumber", nextId(), "$slideNumber", 12.25, 7.02, 0.45, 0.25, footerColor, 9, align = "r"))
-        return "<p:sld $PPT_NS_DECL><p:cSld name=\"Slide $slideNumber\">${currentSlide}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+        val xml = "<p:sld $PPT_NS_DECL><p:cSld name=\"Slide $slideNumber\">${currentSlide}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+        return RenderedPptSlide(xml, images.drop(imageStart))
     }
 
     private fun cover(slide: Map<*, *>, title: String) {
@@ -346,7 +349,7 @@ private class PptDocument(
         require(images.size < MAX_PPT_IMAGES) { "too many PowerPoint images" }
         val source = OfficeFiles.readImage(workspace, relativePath, minOf(IMAGE_MAX_BYTES, IMAGE_TOTAL_MAX_BYTES - imageBytes))
         imageBytes += source.bytes.size
-        val image = PptImage(slideNumber, images.size + 1, source.extension, source.bytes)
+        val image = PptImage(images.size + 1, source.extension, source.bytes)
         images += image
         val caption = input.optionalText(slide["caption"], "image caption", 512)?.takeIf { it.isNotBlank() }
         val frameHeight = if (caption == null) 4.95 else 4.35
@@ -501,8 +504,9 @@ private class PptDocument(
     private fun emu(inches: Double): Long = kotlin.math.round(inches * EMU_PER_INCH).toLong()
 }
 
-private data class PptImage(
-    val slideNumber: Int,
+internal data class RenderedPptSlide(val xml: String, val images: List<PptImage>)
+
+internal data class PptImage(
     val number: Int,
     val extension: String,
     val bytes: ByteArray,
