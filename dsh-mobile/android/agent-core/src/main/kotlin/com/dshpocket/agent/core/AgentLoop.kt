@@ -313,6 +313,9 @@ class AgentLoop(
                         val result = executor.execute(spec.id, call) {
                             store.toolStarted(spec.id, call.id, call.name, digest, mayHaveSideEffect)
                         }
+                        if (result.status == ToolStatus.OK) {
+                            result.deliverable?.let { store.recordDeliverable(spec.id, it) }
+                        }
                         observer.onToolFinished(call, result)
                         store.toolFinished(spec.id, call.id, result.status.name)
                         toolResults += result

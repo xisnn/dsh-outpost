@@ -69,6 +69,7 @@ data class RunSnapshot(
     val events: List<RunEventRecord> = emptyList(),
     val reconciledAt: Long? = null,
     val checkpoint: RunCheckpoint? = null,
+    val deliverables: List<OfficeDeliverable> = emptyList(),
 )
 
 data class RunResult(
@@ -124,6 +125,7 @@ data class ToolResult(
     val content: String,
     val digest: String,
     val images: List<ModelImagePart> = emptyList(),
+    val deliverable: OfficeDeliverable? = null,
 )
 
 /** Deterministic canonical form for approval binding; not a general JSON encoder. */

@@ -170,6 +170,27 @@ class FileRunStoreTest {
     }
 
     @Test
+    fun `deliverables survive reload and event pruning alongside old runs`() {
+        val root = runs()
+        writeRaw(root, "run-legacy")
+        val store = FileRunStore(root)
+        val id = "run-documents"
+        store.begin(RunSpec(id, "生成文档"))
+        val word = OfficeDeliverable("reports/报告.docx", "报告.docx", "docx", 1024L, "1 个表格")
+        val excel = OfficeDeliverable("预算.xlsx", "预算.xlsx", "xlsx", 4096L, "2 个工作表")
+        store.recordDeliverable(id, word)
+        store.recordDeliverable(id, excel)
+        repeat(FileRunStore.MAX_EVENTS + 1) { store.recordEvent(id, RunEventRecord(it + 1, "tool_finished")) }
+        store.transition(id, RunPhase.INTERRUPTED)
+
+        val reloaded = FileRunStore(root)
+        assertEquals(emptyList<OfficeDeliverable>(), reloaded.snapshot("run-legacy")?.deliverables)
+        assertEquals(listOf(word, excel), reloaded.snapshot(id)?.deliverables)
+        assertEquals(FileRunStore.MAX_EVENTS, reloaded.snapshot(id)?.events?.size)
+        assertEquals(RunPhase.INTERRUPTED, reloaded.snapshot(id)?.phase)
+    }
+
+    @Test
     fun `recordEvent persists bounded tool timeline and redacts secrets`() {
         val root = runs()
         val store = FileRunStore(root)

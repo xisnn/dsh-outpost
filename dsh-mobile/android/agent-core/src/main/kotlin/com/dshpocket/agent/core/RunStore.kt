@@ -38,6 +38,7 @@ interface RunStore {
     )
 
     fun toolFinished(runId: String, callId: String, status: String)
+    fun recordDeliverable(runId: String, deliverable: OfficeDeliverable) {}
     fun setResult(runId: String, text: String?)
     fun saveCheckpoint(runId: String, checkpoint: RunCheckpoint) {}
     fun recordEvent(runId: String, event: RunEventRecord) {}
@@ -65,6 +66,9 @@ internal fun appendBoundedRunEvent(
     val combined = existing + clean
     return if (combined.size <= maxEvents) combined else combined.takeLast(maxEvents)
 }
+
+private fun mergeDeliverable(existing: List<OfficeDeliverable>, item: OfficeDeliverable): List<OfficeDeliverable> =
+    (existing.filterNot { it.relativePath == item.relativePath } + item).takeLast(FileRunStore.MAX_DELIVERABLES)
 
 class MemoryRunStore : RunStore {
     private val runs = LinkedHashMap<String, RunSnapshot>()
@@ -135,6 +139,11 @@ class MemoryRunStore : RunStore {
         val current = runs[runId] ?: return
         if (current.lastToolCallId != callId) return
         runs[runId] = current.copy(lastToolStatus = status, updatedAt = System.currentTimeMillis())
+    }
+
+    override fun recordDeliverable(runId: String, deliverable: OfficeDeliverable) {
+        val current = runs[runId] ?: return
+        runs[runId] = current.copy(deliverables = mergeDeliverable(current.deliverables, deliverable))
     }
 
     override fun setResult(runId: String, text: String?) {
@@ -282,6 +291,13 @@ class FileRunStore(root: Path) : RunStore {
     }
 
     @Synchronized
+    override fun recordDeliverable(runId: String, deliverable: OfficeDeliverable) {
+        val current = snapshot(runId) ?: return
+        if (current.reason == "run-state-unreadable" && current.requiresReconciliation) return
+        write(current.copy(deliverables = mergeDeliverable(current.deliverables, deliverable)))
+    }
+
+    @Synchronized
     override fun setResult(runId: String, text: String?) {
         val current = snapshot(runId) ?: return
         write(current.copy(resultText = text, updatedAt = System.currentTimeMillis()))
@@ -381,10 +397,19 @@ class FileRunStore(root: Path) : RunStore {
                 events = events,
                 reconciledAt = reconciledAt,
                 checkpoint = checkpoint,
+                deliverables = decodeDeliverables(properties.getProperty("deliverablesJson")),
             )
         } catch (error: Exception) {
             corrupt(runId)
         }
+    }
+
+    private fun decodeDeliverables(raw: String?): List<OfficeDeliverable> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            Json.parseToJsonElement(raw).jsonArray.takeLast(MAX_DELIVERABLES)
+                .mapNotNull { (it as? JsonObject)?.let(OfficeDeliverable::fromJson) }
+        }.getOrDefault(emptyList())
     }
 
     private fun decodeCheckpoint(raw: String?): RunCheckpoint? {
@@ -513,6 +538,11 @@ class FileRunStore(root: Path) : RunStore {
                 setProperty("eventsJson", encodeEvents(snapshot.events))
             }
             snapshot.checkpoint?.let { setProperty("checkpointJson", encodeCheckpoint(it)) }
+            if (snapshot.deliverables.isNotEmpty()) {
+                setProperty("deliverablesJson", buildJsonArray {
+                    snapshot.deliverables.forEach { add(it.toJson()) }
+                }.toString())
+            }
             snapshot.goal?.let { setProperty("goal", it) }
             snapshot.lastToolCallId?.let { setProperty("lastToolCallId", it) }
             snapshot.lastToolName?.let { setProperty("lastToolName", it) }
@@ -536,6 +566,7 @@ class FileRunStore(root: Path) : RunStore {
         /** The run history screen only ever shows the most recent 30. */
         const val MAX_RUN_FILES = 60
         const val MAX_EVENTS = 20
+        const val MAX_DELIVERABLES = 32
         const val MAX_CHECKPOINT_LINES = 16
         val TERMINAL_PHASES = setOf(RunPhase.COMPLETED, RunPhase.FAILED, RunPhase.INTERRUPTED)
     }
