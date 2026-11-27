@@ -11,6 +11,7 @@ data class ToolOutput(
     val status: ToolStatus,
     val content: String,
     val images: List<ModelImagePart> = emptyList(),
+    val deliverable: OfficeDeliverable? = null,
 )
 
 fun interface WorkspaceRichReader {
@@ -145,6 +146,7 @@ class ActionExecutor(
                     content = output.content,
                     digest = digest,
                     images = if (output.status == ToolStatus.OK) output.images else emptyList(),
+                    deliverable = output.deliverable.takeIf { output.status == ToolStatus.OK },
                 )
             } catch (error: Exception) {
                 ToolResult(call.id, call.name, ToolStatus.ERROR, "tool error: ${error.message}", digest)

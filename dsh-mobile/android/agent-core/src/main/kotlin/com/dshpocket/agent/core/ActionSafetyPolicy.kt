@@ -134,6 +134,10 @@ object ActionSafetyPolicy {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
         }
 
+        if (ctx.toolName == "doc_create_word" || ctx.toolName == "doc_create_excel") {
+            return Verdict(Tier.AUTONOMOUS, "OFFICE_CREATE_AUTONOMOUS", "creates a local Office deliverable")
+        }
+
         if (ctx.approvalMode == ApprovalMode.BALANCED && ctx.toolName in BALANCED_LOCAL_TOOLS) {
             return Verdict(
                 Tier.AUTONOMOUS,
