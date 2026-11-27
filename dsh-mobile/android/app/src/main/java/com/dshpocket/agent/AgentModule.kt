@@ -491,6 +491,10 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     fun readWorkspacePptOutline(path: String, promise: Promise) = workspaceDocuments.readPptOutline(path, promise)
 
     @ReactMethod
+    fun renderWorkspacePdfPages(path: String, maxPages: Int, startPage: Int, promise: Promise) =
+        workspaceDocuments.renderPdf(path, maxPages, startPage, promise)
+
+    @ReactMethod
     fun saveWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.save(path, promise)
 
     @ReactMethod
