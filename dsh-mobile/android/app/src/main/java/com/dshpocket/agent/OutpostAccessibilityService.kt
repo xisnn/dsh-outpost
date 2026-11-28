@@ -20,7 +20,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.ScreenGuard
+import com.dshpocket.agent.core.ToolRisk
 import com.dshpocket.agent.core.ApprovalNodeBinding
 import com.dshpocket.agent.core.SensitiveWordMatch
 import com.dshpocket.agent.core.KeyOutcomeDecision
@@ -229,6 +231,10 @@ class OutpostAccessibilityService : AccessibilityService() {
         }
         val root = rootFor(displayId)
             ?: return PhoneSnapshot(id, null, emptyList(), false, null, false, false, "ACCESSIBILITY_NO_ACTIVE_WINDOW", displayId)
+        return snapshotOf(root, id, displayId)
+    }
+
+    private fun snapshotOf(root: AccessibilityNodeInfo, id: Int, displayId: Int): PhoneSnapshot {
         val elements = mutableListOf<PhoneElement>()
         var truncated = false
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
@@ -287,12 +293,20 @@ class OutpostAccessibilityService : AccessibilityService() {
         )
     }
 
-    fun tap(elementId: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+    fun tap(elementId: String, displayId: Int = Display.DEFAULT_DISPLAY, autonomous: Boolean = false): String {
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
-        if (isStaleScreen(displayId)) return "STALE_SCREEN"
+        if (!autonomous && isStaleScreen(displayId)) return "STALE_SCREEN"
         val node = findElement(root, elementId) ?: return "STALE_ELEMENT"
         if (!node.isEnabled) return "ELEMENT_DISABLED"
         val target = if (node.isClickable) node else clickableAncestor(node)
+        if (autonomous) {
+            val ctx = autonomousContext(root, displayId, "phone_tap") ?: return "STALE_SCREEN"
+            autonomousVeto(ctx, node)?.let { return it }
+            tapActionRestriction(ctx, target)?.let { return it.code }
+            if (cancelRequested) return "CANCELLED"
+            // ACTION_CLICK failure must never turn unapproved navigation into a coordinate gesture.
+            return if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) "OK" else "TAP_APPROVAL"
+        }
         if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return "OK"
         }
@@ -355,13 +369,28 @@ class OutpostAccessibilityService : AccessibilityService() {
         return status
     }
 
-    fun type(elementId: String?, text: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+    fun type(elementId: String?, text: String, displayId: Int = Display.DEFAULT_DISPLAY, autonomous: Boolean = false): String {
         if (text.length > MAX_TYPE_CHARS) return "TEXT_TOO_LONG"
         if (cancelRequested) return "CANCELLED"
+        if (autonomous && elementId.isNullOrBlank()) return "TYPE_APPROVAL"
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
-        if (isStaleScreen(displayId)) return "STALE_SCREEN"
+        if (!autonomous && isStaleScreen(displayId)) return "STALE_SCREEN"
         var node = (if (elementId.isNullOrBlank()) findFocusedEditable(root) else findElement(root, elementId))
             ?: return if (elementId.isNullOrBlank()) "NO_FOCUSED_EDITABLE" else "STALE_ELEMENT"
+        if (autonomous) {
+            if (node.isPassword) return "PASSWORD_FIELD_BLOCKED"
+            if (!node.isEnabled) return "ELEMENT_DISABLED"
+            val ctx = autonomousContext(root, displayId, "phone_type") ?: return "STALE_SCREEN"
+            autonomousVeto(ctx.copy(arguments = mapOf("text" to text)), node)?.let { return it }
+            if (cancelRequested) return "CANCELLED"
+            // Write only to the verified node. Focus changes and fallback input can target other fields.
+            val accepted = performSetText(node, text)
+            return when {
+                accepted && matchText(node, text) == TextMatch.EXACT -> "OK"
+                accepted -> "SET_TEXT_UNVERIFIED"
+                else -> "TYPE_APPROVAL"
+            }
+        }
         // P6-next candidate 1: pure gate decides editable path vs guarded custom
         // fallback vs refusal; password/disabled never enter the fallback.
         val subtreeEditable = if (node.isEditable) null else findEditableInSubtree(node)
@@ -480,12 +509,16 @@ class OutpostAccessibilityService : AccessibilityService() {
         return "SET_TEXT_UNVERIFIED"
     }
 
-    private fun setTextOnNode(node: AccessibilityNodeInfo, text: String): Boolean {
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    private fun performSetText(node: AccessibilityNodeInfo, text: String): Boolean {
         val arguments = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        var ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+    }
+
+    private fun setTextOnNode(node: AccessibilityNodeInfo, text: String): Boolean {
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        var ok = performSetText(node, text)
         if (!ok || !textMatches(node, text)) {
             // Some fields need an actual click before the input connection is
             // ready, even though setText is an accessibility action.
@@ -493,7 +526,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             Thread.sleep(120)
             node.refresh()
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) || ok
+            ok = performSetText(node, text) || ok
             Thread.sleep(120)
         }
         node.refresh()
@@ -758,6 +791,73 @@ class OutpostAccessibilityService : AccessibilityService() {
             return null
         }
         return visit(root, 0)
+    }
+
+    private fun autonomousContext(root: AccessibilityNodeInfo, displayId: Int, toolName: String): ActionSafetyPolicy.ActionContext? {
+        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return null
+        val screen = snapshotOf(root, 0, displayId)
+        if (ScreenGuard.isStale(fingerprintOf(screen))) return null
+        return ActionSafetyPolicy.ActionContext(
+            toolName = toolName,
+            risk = ToolRisk.PHONE,
+            screenPackage = screen.packageName,
+            screenSensitiveReason = screen.sensitiveReason,
+            approvalMode = AgentSettingsStore(this).approvalMode(),
+            screenSensitive = screen.sensitive,
+            sensitiveScreenPackage = PhoneBridge.isSensitivePackage(screen.packageName),
+        )
+    }
+
+    private fun ActionSafetyPolicy.ActionContext.forNode(node: AccessibilityNodeInfo) = copy(
+        targetResolved = node.isVisibleToUser && node.packageName?.toString() == screenPackage,
+        targetText = if (node.isPassword) "" else node.text?.toString(),
+        targetDescription = if (node.isPassword) "" else node.contentDescription?.toString(),
+        targetClassName = node.className?.toString(),
+        targetHintText = hintTextOf(node),
+        targetResourceId = resourceIdOf(node),
+        targetClickable = node.isClickable,
+        targetEditable = node.isEditable,
+        targetPassword = node.isPassword,
+    )
+
+    private fun autonomousVeto(ctx: ActionSafetyPolicy.ActionContext, node: AccessibilityNodeInfo): String? {
+        val verdict = ActionSafetyPolicy.evaluate(ctx.forNode(node))
+        return verdict.code.takeUnless { verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS }
+    }
+
+    internal fun tapActionRestriction(ctx: ActionSafetyPolicy.ActionContext, elementId: String, displayId: Int): ActionSafetyPolicy.Verdict? {
+        val root = rootFor(displayId)
+        val node = root?.let { findElement(it, elementId) }
+        return tapActionRestriction(ctx, node?.let { if (it.isClickable) it else clickableAncestor(it) })
+    }
+
+    private fun tapActionRestriction(ctx: ActionSafetyPolicy.ActionContext, target: AccessibilityNodeInfo?): ActionSafetyPolicy.Verdict? {
+        val approval = ActionSafetyPolicy.Verdict(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, "TAP_APPROVAL", "tap needs a verified accessibility click target")
+        if (target == null || !target.isEnabled || !target.isVisibleToUser || target.packageName?.toString() != ctx.screenPackage) {
+            return approval
+        }
+        // A text label can be a child of the real click target. Check the action
+        // owner and its visible labels, including labels outside the snapshot cap.
+        var remaining = MAX_ELEMENTS
+        var restriction: ActionSafetyPolicy.Verdict? = null
+        fun inspect(node: AccessibilityNodeInfo, depth: Int): ActionSafetyPolicy.Verdict? {
+            if (--remaining < 0 || depth > MAX_DEPTH) return approval
+            if (!node.isVisibleToUser) return null
+            val verdict = ActionSafetyPolicy.evaluate(ctx.forNode(node))
+            if (verdict.tier == ActionSafetyPolicy.Tier.HARD_DENY) return verdict
+            if (verdict.code == "OUTWARD_ACTION_APPROVAL") restriction = verdict
+            if (node.isPassword || node.isCheckable || (node.isEditable && verdict.tier != ActionSafetyPolicy.Tier.AUTONOMOUS)) {
+                restriction = restriction ?: approval
+            }
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: continue
+                inspect(child, depth + 1)?.let { return it }
+            }
+            return null
+        }
+        return inspect(target, 0) ?: restriction ?: approval.takeUnless {
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK in target.actionList
+        }
     }
 
     private fun clickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {

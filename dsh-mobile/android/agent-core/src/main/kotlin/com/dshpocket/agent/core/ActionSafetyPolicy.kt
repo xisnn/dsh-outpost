@@ -4,7 +4,7 @@ package com.dshpocket.agent.core
  * Rurea C2 three-tier product safety policy (pure JVM, covered by CI tests):
  *  1. HARD_DENY (no approval channel): payment and financial actions/apps.
  *  2. AUTONOMOUS: information gathering (read tools, scroll, nav keys, opening
- *     non-sensitive non-payment apps).
+ *     non-sensitive non-payment apps), plus bounded browsing/search in BALANCED.
  *  3. REQUIRE_APPROVAL: tap, text input, workspace write, sensitive open, and
  *     any unknown/unlabeled action (strict fail-closed).
  */
@@ -43,6 +43,15 @@ object ActionSafetyPolicy {
         val screenSensitiveReason: String? = null,
         val sensitivePackage: Boolean = false,
         val approvalMode: ApprovalMode = ApprovalMode.STRICT,
+        val targetResolved: Boolean = false,
+        val targetClassName: String? = null,
+        val targetHintText: String? = null,
+        val targetResourceId: String? = null,
+        val targetClickable: Boolean = false,
+        val targetEditable: Boolean = false,
+        val targetPassword: Boolean = false,
+        val screenSensitive: Boolean = false,
+        val sensitiveScreenPackage: Boolean = false,
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -61,6 +70,10 @@ object ActionSafetyPolicy {
         "cmb.pb",
         "com.pingan.paces.ccms",
         "com.bankcomm.Bankcomm",
+        "com.boc.bocsoft.mobile.bocmobile",
+        "com.psbc.mobilebank",
+        "com.venmo",
+        "com.squareup.cash",
     )
 
     private val PAYMENT_PREFIX_KEYWORDS = listOf(
@@ -81,6 +94,30 @@ object ActionSafetyPolicy {
         "send", "post", "publish", "submit", "share", "forward", "reply",
         "delete", "uninstall", "authorize",
     )
+
+    private val BALANCED_TAP_RISK_KEYWORDS = listOf(
+        "确认", "确定", "同意", "允许", "立即", "开通", "订阅", "关注", "取关", "拉黑", "举报", "注销",
+        "解绑", "绑定", "清空", "重置", "购物车", "领券", "预约", "报名", "登录", "登入", "注册", "验证码",
+        "取消订单", "保存", "修改", "启用", "停用", "安装", "下载", "点赞", "收藏", "兑换", "发消息",
+        "ok", "yes", "confirm", "allow", "accept", "agree", "grant", "permission", "subscribe", "unsubscribe", "subscription",
+        "follow", "unfollow", "block", "report", "logout", "log out", "sign out", "login", "log in", "sign in",
+        "sign up", "register", "add to cart", "order", "book", "reserve", "apply", "reset", "clear", "remove",
+        "call", "dial", "save", "edit", "update", "change", "enable", "disable", "install", "download", "redeem",
+        "like", "favorite", "comment", "commenting", "message", "sending", "posting", "sharing", "authorization", "deletion", "remove account",
+    ) + OUTWARD_KEYWORDS
+    private val NON_SEARCH_KEYWORDS = listOf(
+        "聊天", "消息", "评论", "留言", "回复", "发帖", "登录", "注册", "密码", "验证码", "手机号", "邮箱",
+        "账号", "账户", "地址", "订单号", "表单", "chat", "comment", "comments", "message", "messages", "reply", "compose", "post",
+        "login", "log in", "sign in", "register", "password", "passcode", "pin", "otp", "verification",
+        "phone", "mobile number", "email", "account", "address", "form", "username", "order number", "url", "omnibox", "网址",
+    )
+    private val SEARCH_KEYWORDS = listOf(
+        "搜索", "搜一下", "搜一搜", "搜寻", "查找", "查一查", "找一找", "search", "query", "searchview", "searchbar", "searchbox",
+    )
+    private val SHORT_SEARCH_HINT = Regex("^(?:找|查)(?:$|[\\s\\p{P}]|商品|内容|资料|产品)")
+    private val CAMEL_CASE = Regex("(?<=[a-z0-9])(?=[A-Z])")
+    private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
+    private val LINE_BREAK = Regex("\\R")
 
     private val OFFICE_CREATE_TOOLS = setOf("doc_create_word", "doc_create_excel", "doc_create_ppt")
     private val DOCUMENT_VERSION_TOOLS = setOf("doc_edit_word", "doc_edit_excel", "doc_edit_ppt", "doc_create_pdf")
@@ -107,6 +144,44 @@ object ActionSafetyPolicy {
         return SensitiveWordMatch.anySensitive(value, OUTWARD_KEYWORDS)
     }
 
+    private fun normalizeTarget(value: String): String =
+        NON_WORD.replace(CAMEL_CASE.replace(value, " "), " ").trim()
+
+    private fun ActionContext.semanticLabels(): List<String> =
+        listOfNotNull(targetText, targetDescription, targetHintText, targetResourceId).filter { it.isNotBlank() }
+
+    private fun matchesWord(value: String, keywords: List<String>): Boolean =
+        keywords.any { SensitiveWordMatch.matchesExactWord(value, it) }
+
+    private fun isSearchInputTarget(ctx: ActionContext): Boolean {
+        val signals = ctx.semanticLabels() + ctx.targetClassName.orEmpty().substringAfterLast('.')
+        val normalized = signals.map(::normalizeTarget)
+        return normalized.none { matchesWord(it, NON_SEARCH_KEYWORDS) } &&
+            signals.indices.any { index ->
+                matchesWord(normalized[index], SEARCH_KEYWORDS) || SHORT_SEARCH_HINT.containsMatchIn(signals[index].trim())
+            }
+    }
+
+    private fun balancedTap(ctx: ActionContext): Verdict {
+        val labels = ctx.semanticLabels()
+        if (labels.any { matchesWord(normalizeTarget(it), BALANCED_TAP_RISK_KEYWORDS) }) {
+            return Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "outward or high-risk action requires user approval")
+        }
+        if (ctx.screenSensitive || ctx.screenSensitiveReason != null || ctx.sensitiveScreenPackage ||
+            !ctx.targetResolved || ctx.targetPassword || labels.isEmpty() ||
+            (ctx.targetEditable && !isSearchInputTarget(ctx))
+        ) return Verdict(Tier.REQUIRE_APPROVAL, "TAP_APPROVAL", "tap target or screen requires user approval")
+        return Verdict(Tier.AUTONOMOUS, "BALANCED_BROWSE_TAP_AUTONOMOUS", "verified low-risk browsing tap")
+    }
+
+    private fun allowsSearchQuery(ctx: ActionContext): Boolean {
+        val text = ctx.arguments["text"] as? String ?: return false
+        return !ctx.screenSensitive && ctx.screenSensitiveReason.isNullOrBlank() && !ctx.sensitiveScreenPackage &&
+            ctx.targetResolved && ctx.targetEditable && !ctx.targetPassword && isSearchInputTarget(ctx) &&
+            text.isNotBlank() && text.length <= 120 && !LINE_BREAK.containsMatchIn(text) &&
+            text.none { it.isISOControl() }
+    }
+
     fun evaluate(ctx: ActionContext): Verdict {
         // Tier 1: payment hard-deny takes priority over every tool except user handoff.
         if (ctx.toolName != "phone_handoff") {
@@ -115,7 +190,10 @@ object ActionSafetyPolicy {
             }
             if (ctx.toolName == "phone_tap" || ctx.toolName == "phone_tap_xy" || ctx.toolName == "phone_type") {
                 val combined = listOfNotNull(ctx.targetText, ctx.targetDescription).joinToString(" ")
-                if (isPaymentText(combined) || isPaymentText(ctx.screenSensitiveReason)) {
+                if (isPaymentText(combined) || isPaymentText(ctx.screenSensitiveReason) ||
+                    ctx.semanticLabels().any { isPaymentText(normalizeTarget(it)) } ||
+                    (ctx.toolName == "phone_type" && isPaymentText(ctx.arguments["text"] as? String))
+                ) {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment action is hard-denied")
                 }
             }
@@ -184,7 +262,9 @@ object ActionSafetyPolicy {
             }
             "phone_tap", "phone_tap_xy" -> {
                 val combined = listOfNotNull(ctx.targetText, ctx.targetDescription).joinToString(" ").trim()
-                if (isOutwardText(combined)) {
+                if (ctx.approvalMode == ApprovalMode.BALANCED && ctx.toolName == "phone_tap") {
+                    balancedTap(ctx)
+                } else if (ctx.approvalMode == ApprovalMode.STRICT && isOutwardText(combined)) {
                     Verdict(
                         Tier.REQUIRE_APPROVAL,
                         "OUTWARD_ACTION_APPROVAL",
@@ -200,7 +280,11 @@ object ActionSafetyPolicy {
                     Verdict(Tier.REQUIRE_APPROVAL, "TAP_APPROVAL", "tap action requires user approval")
                 }
             }
-            "phone_type" -> Verdict(Tier.REQUIRE_APPROVAL, "TYPE_APPROVAL", "text input requires user approval")
+            "phone_type" -> if (ctx.approvalMode == ApprovalMode.BALANCED && allowsSearchQuery(ctx)) {
+                Verdict(Tier.AUTONOMOUS, "BALANCED_SEARCH_TYPE_AUTONOMOUS", "short query in a verified search field")
+            } else {
+                Verdict(Tier.REQUIRE_APPROVAL, "TYPE_APPROVAL", "text input requires user approval")
+            }
             "workspace_write" -> Verdict(Tier.REQUIRE_APPROVAL, "WRITE_APPROVAL", "workspace write requires user approval")
             "phone_clipboard_write" -> Verdict(Tier.REQUIRE_APPROVAL, "CLIPBOARD_WRITE_APPROVAL", "writing clipboard requires user approval")
             "phone_open_url" -> Verdict(Tier.REQUIRE_APPROVAL, "OPEN_URL_APPROVAL", "opening external link requires user approval")
