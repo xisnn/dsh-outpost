@@ -39,12 +39,12 @@ class BalancedPhoneAutonomyTest {
 
     @Test
     fun `balanced taps safe labels including nonclickable titles and search metadata`() {
-        for (label in listOf("跳过广告", "首页", "搜索", "推荐", "返回", "展开", "关闭", "Recall details", "Bookmarked Articles", "Posters")) {
+        for (label in listOf("跳过广告", "首页", "搜索", "推荐", "返回", "展开", "关闭", "Recall details", "Browse Bookmarked Articles", "Browse Posters")) {
             val verdict = evaluate(tap.copy(targetText = label))
             assertEquals(label, Tier.AUTONOMOUS, verdict.tier)
             assertEquals("BALANCED_BROWSE_TAP_AUTONOMOUS", verdict.code)
         }
-        assertEquals(Tier.AUTONOMOUS, evaluate(tap.copy(targetText = "轻便雨伞", targetClickable = false)).tier)
+        assertEquals(Tier.AUTONOMOUS, evaluate(tap.copy(targetText = "轻便雨伞", targetClickable = false, targetBrowsingContent = true)).tier)
         assertEquals(Tier.AUTONOMOUS, evaluate(tap.copy(targetResourceId = "searchIcon")).tier)
         assertEquals(Tier.AUTONOMOUS, evaluate(search.copy(toolName = "phone_tap")).tier)
     }
@@ -54,7 +54,7 @@ class BalancedPhoneAutonomyTest {
         val labels = listOf(
             "发送", "发布", "评论", "分享", "删除", "确认", "确定", "关注", "登录", "授权", "加入购物车",
             "预约", "开通", "允许", "领券", "注销", "清空", "点赞", "Confirm", "Always allow", "Add to cart",
-            "Call", "Sign-in", "Follow", "Apply", "Report", "Remove", "Unsubscribe",
+            "Call", "Sign-in", "Follow", "Apply", "Report", "Remove", "Unsubscribe", "Repost", "OK", "Continue",
         )
         for (label in labels) {
             assertEquals(label, Tier.REQUIRE_APPROVAL, evaluate(tap.copy(targetText = label)).tier)
@@ -87,7 +87,7 @@ class BalancedPhoneAutonomyTest {
             search.copy(targetHintText = null, targetResourceId = "search_bar"),
             search.copy(targetHintText = null, targetResourceId = null, targetClassName = "android.widget.SearchView"),
             search.copy(targetHintText = null, targetResourceId = null, targetDescription = "Query"),
-            search.copy(targetHintText = null, targetResourceId = null, targetText = "找商品"),
+            search.copy(targetHintText = null, targetResourceId = null, targetText = "找商品", targetTextIsHint = true),
             search.copy(arguments = mapOf("element" to "n3", "text" to "a".repeat(120))),
         )
         for (ctx in cases) {
@@ -108,6 +108,8 @@ class BalancedPhoneAutonomyTest {
             search.copy(targetEditable = false),
             search.copy(targetHintText = null, targetResourceId = null),
             search.copy(targetHintText = "Research notes", targetResourceId = null),
+            search.copy(targetText = "Search for hotels", targetHintText = null, targetResourceId = "note_editor"),
+            search.copy(arguments = search.arguments + ("requireApproval" to true)),
             search.copy(targetResolved = false, arguments = mapOf("text" to "雨伞")),
             search.copy(screenSensitive = true),
             search.copy(screenSensitiveReason = "password field"),

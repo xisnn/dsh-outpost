@@ -11,7 +11,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 
 internal object SomScreenshotRenderer {
-    data class Annotated(val jpegBytes: ByteArray, val legend: String)
+    data class Annotated(val jpegBytes: ByteArray, val legend: String, val elementIds: Set<String>)
 
     /** Null leaves the caller's original JPEG and its dimensions intact. */
     fun render(shot: PhoneScreenshotResult, screen: PhoneSnapshot): Annotated? = runCatching {
@@ -50,7 +50,7 @@ internal object SomScreenshotRenderer {
             draw(Canvas(bitmap), plan)
             ByteArrayOutputStream().use { output ->
                 if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) return null
-                Annotated(output.toByteArray(), plan.legend)
+                Annotated(output.toByteArray(), plan.legend, plan.marks.map { it.id }.toSet())
             }
         } finally {
             bitmap.recycle()

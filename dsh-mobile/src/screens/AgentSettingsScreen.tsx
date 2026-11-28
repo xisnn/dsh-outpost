@@ -1003,7 +1003,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             })}
           </View>
           <Text style={styles.hint}>
-            红线保护始终不可关闭：支付/转账/密码输入永久硬拒绝；屏幕点击与外链打开无论何种模式均需手动确认。
+            两种模式都禁止支付和转账。检测到密码框或其他敏感页面时，Rurea 会暂停并交由你操作。
           </Text>
         </View>
 

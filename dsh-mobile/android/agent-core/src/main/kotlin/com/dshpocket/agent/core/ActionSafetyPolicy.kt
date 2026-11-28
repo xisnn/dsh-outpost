@@ -52,6 +52,8 @@ object ActionSafetyPolicy {
         val targetPassword: Boolean = false,
         val screenSensitive: Boolean = false,
         val sensitiveScreenPackage: Boolean = false,
+        val targetTextIsHint: Boolean = false,
+        val targetBrowsingContent: Boolean = false,
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -103,8 +105,14 @@ object ActionSafetyPolicy {
         "follow", "unfollow", "block", "report", "logout", "log out", "sign out", "login", "log in", "sign in",
         "sign up", "register", "add to cart", "order", "book", "reserve", "apply", "reset", "clear", "remove",
         "call", "dial", "save", "edit", "update", "change", "enable", "disable", "install", "download", "redeem",
-        "like", "favorite", "comment", "commenting", "message", "sending", "posting", "sharing", "authorization", "deletion", "remove account",
+        "like", "favorite", "comment", "commenting", "message", "sending", "posting", "sharing", "authorization",
+        "deletion", "repost", "resend", "retweet", "reshare", "checkout", "reporting", "forwarding",
     ) + OUTWARD_KEYWORDS
+    private val BROWSE_LABELS = listOf(
+        "跳过", "关闭", "首页", "推荐", "返回", "展开", "收起", "分类", "发现", "详情", "下一页", "上一页",
+        "skip", "dismiss", "close", "home", "back", "expand", "collapse", "browse", "discover", "explore",
+        "recommendations", "details", "categories", "next page", "previous page",
+    )
     private val NON_SEARCH_KEYWORDS = listOf(
         "聊天", "消息", "评论", "留言", "回复", "发帖", "登录", "注册", "密码", "验证码", "手机号", "邮箱",
         "账号", "账户", "地址", "订单号", "表单", "chat", "comment", "comments", "message", "messages", "reply", "compose", "post",
@@ -154,12 +162,13 @@ object ActionSafetyPolicy {
         keywords.any { SensitiveWordMatch.matchesExactWord(value, it) }
 
     private fun isSearchInputTarget(ctx: ActionContext): Boolean {
-        val signals = ctx.semanticLabels() + ctx.targetClassName.orEmpty().substringAfterLast('.')
-        val normalized = signals.map(::normalizeTarget)
-        return normalized.none { matchesWord(it, NON_SEARCH_KEYWORDS) } &&
-            signals.indices.any { index ->
-                matchesWord(normalized[index], SEARCH_KEYWORDS) || SHORT_SEARCH_HINT.containsMatchIn(signals[index].trim())
-            }
+        val signals = listOfNotNull(
+            ctx.targetText.takeIf { ctx.targetTextIsHint || !ctx.targetEditable },
+            ctx.targetHintText, ctx.targetDescription, ctx.targetResourceId,
+            ctx.targetClassName?.substringAfterLast('.'),
+        )
+        return (signals + ctx.targetText.orEmpty()).none { matchesWord(normalizeTarget(it), NON_SEARCH_KEYWORDS) } &&
+            signals.any { matchesWord(normalizeTarget(it), SEARCH_KEYWORDS) || SHORT_SEARCH_HINT.containsMatchIn(it.trim()) }
     }
 
     private fun balancedTap(ctx: ActionContext): Verdict {
@@ -167,9 +176,11 @@ object ActionSafetyPolicy {
         if (labels.any { matchesWord(normalizeTarget(it), BALANCED_TAP_RISK_KEYWORDS) }) {
             return Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "outward or high-risk action requires user approval")
         }
+        val isSearch = isSearchInputTarget(ctx)
+        val isBrowsing = ctx.targetBrowsingContent || labels.any { matchesWord(normalizeTarget(it), BROWSE_LABELS) }
         if (ctx.screenSensitive || ctx.screenSensitiveReason != null || ctx.sensitiveScreenPackage ||
             !ctx.targetResolved || ctx.targetPassword || labels.isEmpty() ||
-            (ctx.targetEditable && !isSearchInputTarget(ctx))
+            !(isSearch || (!ctx.targetEditable && isBrowsing)) || ctx.arguments["requireApproval"] == true
         ) return Verdict(Tier.REQUIRE_APPROVAL, "TAP_APPROVAL", "tap target or screen requires user approval")
         return Verdict(Tier.AUTONOMOUS, "BALANCED_BROWSE_TAP_AUTONOMOUS", "verified low-risk browsing tap")
     }
@@ -178,7 +189,7 @@ object ActionSafetyPolicy {
         val text = ctx.arguments["text"] as? String ?: return false
         return !ctx.screenSensitive && ctx.screenSensitiveReason.isNullOrBlank() && !ctx.sensitiveScreenPackage &&
             ctx.targetResolved && ctx.targetEditable && !ctx.targetPassword && isSearchInputTarget(ctx) &&
-            text.isNotBlank() && text.length <= 120 && !LINE_BREAK.containsMatchIn(text) &&
+            ctx.arguments["requireApproval"] != true && text.isNotBlank() && text.length <= 120 && !LINE_BREAK.containsMatchIn(text) &&
             text.none { it.isISOControl() }
     }
 

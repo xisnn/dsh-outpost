@@ -308,7 +308,10 @@ private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
         description = "Tap the exact element ID shown by phone_screen or the phone_screenshot SoM legend. Balanced mode can tap verified in-app browsing controls autonomously. Other taps require approval, and payment actions are hard-denied.",
         parameters = mapOf(
             "type" to "object",
-            "properties" to mapOf("element" to mapOf("type" to "string")),
+            "properties" to mapOf(
+                "element" to mapOf("type" to "string"),
+                "requireApproval" to mapOf("type" to "boolean", "description" to "Ask the user before retrying a tap that needs a gesture."),
+            ),
             "required" to listOf("element"),
         ),
     )
@@ -324,7 +327,8 @@ private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_ELEMENT")
         val result = OutpostAccessibilityService.instance?.tap(element, PhoneBridge.currentDisplayId(), autonomous)
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
-        if (result == "PAYMENT_HARD_DENIED") return ToolOutput(ToolStatus.DENIED, result)
+        if (result == "PAYMENT_HARD_DENIED" || result == "PASSWORD_FIELD_BLOCKED") return ToolOutput(ToolStatus.DENIED, result)
+        if (result == "TAP_APPROVAL") return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
         if (result != "OK" && result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("TAPPED $element ($result)")
@@ -341,6 +345,7 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
             "properties" to mapOf(
                 "element" to mapOf("type" to "string"),
                 "text" to mapOf("type" to "string"),
+                "requireApproval" to mapOf("type" to "boolean", "description" to "Ask the user before retrying input that requires focus or another fallback."),
             ),
             "required" to listOf("text"),
         ),
@@ -366,6 +371,7 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
                     if (resumed) " (handoff resumed)" else " (handoff stopped)",
             )
         }
+        if (result == "TYPE_APPROVAL") return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
         if (result != "OK") return ToolOutput(ToolStatus.ERROR, result)
         if (!sleepCancellable(250)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("TYPED${element?.let { " $it" } ?: ""}")
@@ -497,7 +503,7 @@ private class PhoneScreenshotTool(
         }
         val b64 = Base64.encodeToString(annotated?.jpegBytes ?: original, Base64.NO_WRAP)
         val guidance = if (annotated != null) {
-            PhoneBridge.publishScreen(screen)
+            PhoneBridge.publishScreen(screen, annotated.elementIds)
             "SoM legend (use these exact IDs with phone_tap/phone_type):\n${annotated.legend}"
         } else {
             "Unmarked screenshot. Read phone_screen for element IDs before using phone_tap or phone_type."
