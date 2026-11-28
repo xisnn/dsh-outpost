@@ -232,7 +232,7 @@ class AgentLoop(
                     }
                     messages += AgentMessage.Assistant(reply.text, reply.calls)
                     for (call in reply.calls) {
-                        if (!control.beforeStep()) {
+                        if (!control.beforeTool(call)) {
                             return interrupted(
                                 spec,
                                 messages,

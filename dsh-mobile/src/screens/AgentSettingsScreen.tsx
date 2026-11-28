@@ -1245,7 +1245,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
         <View style={[styles.card, { marginTop: tv.space.sm }]}>
           <View style={styles.capRow}>
             <View style={styles.capMain}>
-              <Text style={styles.capTitle}>后台虚拟屏（Shizuku 实验）</Text>
+              <Text style={styles.capTitle}>后台虚拟屏</Text>
               <Text style={styles.capSub}>
                 让目标应用在独立副屏运行，不打断主屏操作
                 {phone?.screenLocked ? ' · 当前已锁屏' : ''}

@@ -248,6 +248,54 @@ test('R6 switch shows saved preference separately from an already-listening port
   assert.deepEqual(calls, [false, true]);
 });
 
+test('background poll retains a manual pairing failure until built-in pairing recovers', async () => {
+  const message = 'Pairing endpoint not found';
+  const waiting = {
+    supported: true, installed: false, shizukuRunning: false, permissionGranted: false,
+    connected: false, displayId: -1, frameAvailable: false, state: 'idle', error: null,
+    backend: 'none', wifiConnected: true, builtinPaired: false,
+  };
+  let status = waiting;
+  const agentClient = {
+    backgroundStatus: async () => status,
+    backgroundPairWireless: async () => { throw new Error(message); },
+  };
+  const h = componentHarness('screens/BackgroundDisplayScreen.tsx', 'BackgroundDisplayScreen', {}, {
+    '../components/Header': { Header: 'Header' },
+    '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/ui': { SectionLabel: 'SectionLabel' },
+    '../core/agent': { agentClient },
+    '../core/agentCapabilities': {},
+    '../core/agentRecovery': agentRecovery,
+  });
+  async function refreshOnce() {
+    const cleanup = h.effects[1]();
+    await new Promise((resolve) => setImmediate(resolve));
+    cleanup();
+    h.render();
+  }
+
+  await refreshOnce();
+  h.button('无线调试 6 位配对码').props.onChangeText('123456');
+  h.render();
+  await h.button('完成无线调试配对').props.onPress();
+  await refreshOnce();
+  assert.match(h.text(), /Pairing endpoint not found/);
+
+  status = { ...waiting, backend: 'builtin', builtinPaired: true };
+  await refreshOnce();
+  assert.match(h.text(), /Pairing endpoint not found/);
+
+  status = { ...status, connected: true, displayId: 2, state: 'running' };
+  await refreshOnce();
+  assert.doesNotMatch(h.text(), /Pairing endpoint not found/);
+  assert.match(h.text(), /running/);
+
+  status = { ...status, error: 'New backend failure' };
+  await refreshOnce();
+  assert.match(h.text(), /New backend failure/);
+});
+
 test('agentRecovery classifies built-in setup states without regressing C4 Shizuku rules', () => {
   assert.equal(isBackgroundFailureState('wireless_setup_required'), true);
   assert.equal(isBackgroundFailureState('wireless_connect_required'), true);
@@ -567,6 +615,10 @@ test('On-demand lazy background display activation is wired in AgentRuntime and 
   const runtimeKt = read('android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt');
   assert.match(runtimeKt, /ON_DEMAND_DISPLAY_TOOLS/);
   assert.match(runtimeKt, /BackgroundDisplayController\.get\(app\)\s*\.startAndWait\(/);
+  const preApproval = runtimeKt.slice(runtimeKt.indexOf('preApproval = preApproval@'), runtimeKt.indexOf('preExecute ='));
+  assert.match(preApproval, /call\.name in ON_DEMAND_DISPLAY_TOOLS && PhoneBridge\.runBackgroundLost\(\)[\s\S]*?return@preApproval ToolOutput\(ToolStatus\.ERROR, "BACKGROUND_DISPLAY_LOST"\)[\s\S]*?\.startAndWait\(/);
+  assert.match(runtimeKt, /override fun beforeTool\(call: ToolCall\): Boolean =\s*this@AgentRuntime\.beforeStep\(reportBackgroundLoss = call\.name in ON_DEMAND_DISPLAY_TOOLS\)/);
+  assert.match(runtimeKt, /if \(PhoneBridge\.runBackgroundLost\(\)\) \{\s*backgroundLost = true[\s\S]*?if \(reportBackgroundLoss\) return true/);
 
   const butlerTsx = read('src/screens/AgentButlerScreen.tsx');
   assert.match(butlerTsx, /<AgentFloatingPip\b/);

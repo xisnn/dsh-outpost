@@ -189,7 +189,7 @@ export function AgentMoreMenuSheet({
             style={styles.menuRow}
           >
             <View style={styles.menuMain}>
-              <Text style={styles.menuLabel}>后台虚拟屏（Shizuku）</Text>
+              <Text style={styles.menuLabel}>后台虚拟屏</Text>
               <Text style={styles.menuDesc}>
                 {background?.connected ? `已连接 #${background.displayId}` : '未连接 · 点击管理或查看画面'}
               </Text>
