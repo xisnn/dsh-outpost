@@ -153,7 +153,7 @@ object AppCatalog {
             com.microsoft.office.onenote|OneNote|查找笔记本、分区及页面|OneNote 笔记 notes
             com.baidu.netdisk|百度网盘|查找云盘中的文件和共享目录|BaiduNetdisk 百度网盘 云盘 文件
         """) + entries(Category.MEDIA, """
-            tv.danmaku.bili|哔哩哔哩|查找公开视频、教程和番剧|Bilibili B站 哔哩哔哩 视频 教程 番剧
+            tv.danmaku.bili|哔哩哔哩|查找公开视频、教程和番剧|Bilibili B站 哔哩哔哩 视频 弹幕 教程 番剧
             com.google.android.youtube|YouTube|查找视频、教程及频道|YouTube video tutorials channel
             com.tencent.qqlive|腾讯视频|查找剧集、综艺和纪录片|TencentVideo 腾讯视频 电视剧 综艺
             com.qiyi.video|爱奇艺|查找电影、剧集和综艺|iQIYI 爱奇艺 电影 电视剧

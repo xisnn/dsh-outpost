@@ -24,7 +24,7 @@ node scripts/run-rurea-acceptance.mjs --suite c3 --report-out ../docs/audits/202
 ```
 
 ### 2. `c1c2c4` — 流式 UX + 三层安全门 + 错误恢复 7 用例验收
-覆盖 `OPENAI_COMPAT` / `OPENAI_RESPONSES` 原生流式增量、在途 `stop()` 中断、401/503/断流重试、`BACKGROUND_NOT_READY` 拒退主屏与三层安全策略 + 审批 TTL：
+覆盖 `OPENAI_COMPAT` / `OPENAI_RESPONSES` 原生流式增量、在途 `stop()` 中断、401、503/断流耗尽自动重试后的手动恢复、手机工具按需唤醒后台屏失败时拒退主屏，以及三层安全策略和审批 TTL。
 ```bash
 node scripts/run-rurea-acceptance.mjs --suite c1c2c4 --report-out ../docs/audits/2026-11-19-p6-next/evidence/P6-rurea-c1c2c4-report.json
 ```

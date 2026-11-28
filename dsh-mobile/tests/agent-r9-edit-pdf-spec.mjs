@@ -37,6 +37,8 @@ function button(tree, label) {
 function native(members) {
   return {
     ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Text', 'TextInput', 'View'].map((name) => [name, name])),
+    Platform: { OS: 'android' },
+    StatusBar: { currentHeight: 30 },
     StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
     useWindowDimensions: () => ({ width: 360, height: 800 }),
     ...members,
@@ -217,11 +219,11 @@ test('A workspace .PDF file opens the PDF viewer on filename press and Preview',
   h.unmount();
 });
 
-function pdfHarness(file, agentClient, props = {}) {
+function pdfHarness(file, agentClient, props = {}, safeTop = 24) {
   return hookHarness((react) => {
     const { AgentPdfViewerModal } = loadSource(pdfSource, {
       react, 'react-native': native(),
-      'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 16 }) },
+      'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: safeTop, bottom: 16 }) },
       './MotionModal': { MotionModal: 'Modal' },
       './MotionPressable': { MotionPressable: 'Pressable' },
       './ImageViewer': { ImageViewer: 'ImageViewer' },
@@ -234,6 +236,15 @@ function pdfHarness(file, agentClient, props = {}) {
     };
   }, { visible: true, file, onClose() {}, ...props });
 }
+
+test('Android PDF preview clears a translucent status bar when the modal inherits zero top inset', () => {
+  const h = pdfHarness(deliverable, { renderWorkspacePdfPages: async () => ({ ok: true, pages: [], pageCount: 0 }) }, {}, 0);
+  const tree = h.render();
+  const close = button(tree, '关闭 PDF 预览');
+  const topBar = nodes(tree).find((node) => node.children.includes(close));
+  assert.equal(topBar?.props.style[1].paddingTop, 38);
+  h.unmount();
+});
 
 function renderedBatch(maxPages, startPage) {
   const count = Math.min(maxPages, deliverable.pageCount - startPage);

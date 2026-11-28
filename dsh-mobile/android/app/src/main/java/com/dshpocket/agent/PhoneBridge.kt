@@ -182,6 +182,7 @@ object PhoneBridge {
 
     private val SENSITIVE_PACKAGES = setOf(
         "com.android.settings",
+        "com.vivo.appfilter",
         "com.google.android.settings",
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",

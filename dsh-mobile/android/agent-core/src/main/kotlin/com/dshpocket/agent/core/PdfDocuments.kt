@@ -321,7 +321,7 @@ private class PdfInput(private val workspace: Workspace) {
     private fun structured(block: Map<*, *>) {
         when (val type = block["type"]) {
             "heading", "paragraph", "quote" -> {
-                val level = if (type == "heading") officeNumber(block["level"], "heading level") else 0.0
+                val level = if (type == "heading") officeNumber(block["level"] ?: 1, "heading level") else 0.0
                 require(type != "heading" || level in listOf(1.0, 2.0, 3.0)) { "heading level must be 1–3" }
                 val quote = type == "quote"
                 val text = PdfText(styledRuns(block, level > 0, quote), headingSize(level.toInt()), alignment(block), muted = quote)

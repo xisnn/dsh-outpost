@@ -24,7 +24,7 @@ class DocCreateWordTool(private val workspace: Workspace) : AgentTool {
                             "type" to mapOf("type" to "string", "enum" to WORD_BLOCKS),
                             "text" to officeStringSchema("Text for a heading, paragraph or quote."),
                             "runs" to mapOf("type" to "array", "items" to mapOf("type" to "object", "properties" to WORD_RUN)),
-                            "level" to mapOf("type" to "integer", "minimum" to 1, "maximum" to 3),
+                            "level" to mapOf("type" to "integer", "minimum" to 1, "maximum" to 3, "default" to 1),
                             "alignment" to mapOf("type" to "string", "enum" to WORD_ALIGNMENTS),
                             "items" to mapOf("type" to "array", "items" to mapOf("type" to "string")),
                             "headers" to mapOf("type" to "array", "items" to mapOf("type" to "string")),
@@ -130,7 +130,7 @@ private class WordDocument(private val workspace: Workspace, private val input: 
     private fun StringBuilder.block(block: Map<*, *>) {
         when (val type = block["type"]) {
             "heading" -> {
-                val level = officeNumber(block["level"], "heading level")
+                val level = officeNumber(block["level"] ?: 1, "heading level")
                 require(level == 1.0 || level == 2.0 || level == 3.0) { "heading level must be 1–3" }
                 paragraph(content.runs(block), "Heading${level.toInt()}", content.alignment(block))
             }

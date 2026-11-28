@@ -16,6 +16,7 @@ const TAGS = [
   '[C4_HTTP_401]',
   '[C4_HTTP_503]',
   '[C4_SOCKET_DROP]',
+  '[C4_BG_NOT_READY]',
   '[C4_BG_RECOVERED]',
   '[C2_POLICY_SUITE]',
 ];
@@ -216,7 +217,8 @@ function handleChatCompletions(req, res, body) {
   }
 
   if (tag === '[C4_HTTP_503]') {
-    if (n === 1) {
+    // Exhaust the initial request and both native retries before a new Run succeeds.
+    if (n <= 3) {
       res.writeHead(503, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'upstream overloaded' } }));
       return;
@@ -226,7 +228,7 @@ function handleChatCompletions(req, res, body) {
   }
 
   if (tag === '[C4_SOCKET_DROP]') {
-    if (n === 1) {
+    if (n <= 3) {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',
@@ -240,6 +242,14 @@ function handleChatCompletions(req, res, body) {
       return;
     }
     sseChatChunks(res, ['C4_RETRY_', 'NET_OK'], 60, 'socket-retry');
+    return;
+  }
+
+  if (tag === '[C4_BG_NOT_READY]') {
+    const action = toolCount === 0
+      ? call('phone_open', { package: 'com.android.bbkcalculator' })
+      : { kind: 'text', text: 'C4_BG_TOOL_RETURNED' };
+    sseChatToolCall(res, action);
     return;
   }
 
@@ -364,5 +374,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[stub] Rurea C1+C2+C4 acceptance server on http://127.0.0.1:${PORT}/v1`);
+  console.log(`[stub] Rurea C1+C2+C4 acceptance server on http://127.0.0.1:${server.address().port}/v1`);
 });

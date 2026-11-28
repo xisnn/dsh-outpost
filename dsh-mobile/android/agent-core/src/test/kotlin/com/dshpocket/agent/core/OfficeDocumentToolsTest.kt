@@ -28,7 +28,7 @@ class OfficeDocumentToolsTest {
             "title" to "计划 <2026>", "subtitle" to "读者 & 客户", "author" to "林 & 王",
             "header" to "页眉", "footer" to "页脚",
             "blocks" to listOf(
-                block("heading", "level" to 1, "text" to "一"), block("heading", "level" to 2, "text" to "二"),
+                block("heading", "text" to "一"), block("heading", "level" to 2, "text" to "二"),
                 block("heading", "level" to 3, "text" to "三"),
                 block("paragraph", "alignment" to "justify", "runs" to listOf(
                     mapOf("text" to " <A>&\u0000\uD800😀\r\nB\tC ", "bold" to true, "italic" to true, "highlight" to "yellow"),
@@ -222,6 +222,32 @@ class OfficeDocumentToolsTest {
             excel.execute(call(excel, "failed.xlsx", excelRows(listOf(listOf(Double.NaN)))))
         }
         Files.list(workspace.root).use { files -> assertEquals(listOf(output), files.toArray().toList()) }
+    }
+
+    @Test fun publishesCompleteBytesWhenHardLinksAreDeniedAndPreservesConcurrentDestination() {
+        val bytes = byteArrayOf(1, 2, 3)
+        val deniedLink: (java.nio.file.Path, java.nio.file.Path) -> java.nio.file.Path = { target, temporary ->
+            throw FileSystemException(target.toString(), temporary.toString(), "hard links denied")
+        }
+        val result = OfficeFiles.publish(workspace, "fallback.docx", "docx", deniedLink) { stream ->
+            stream.write(bytes)
+            DocumentSummary("fallback")
+        }
+        val output = officeOutput(result, "fallback.docx", "docx")
+        assertArrayEquals(bytes, Files.readAllBytes(output))
+
+        val concurrent = workspace.root.resolve("concurrent.docx")
+        assertThrows(IllegalArgumentException::class.java) {
+            OfficeFiles.publish(workspace, "concurrent.docx", "docx", { target, temporary ->
+                Files.write(target, bytes)
+                deniedLink(target, temporary)
+            }) { stream ->
+                stream.write(byteArrayOf(4, 5, 6))
+                DocumentSummary("loser")
+            }
+        }
+        assertArrayEquals(bytes, Files.readAllBytes(concurrent))
+        Files.list(workspace.root).use { assertEquals(2L, it.count()) }
     }
 
     @Test fun officeSizeAndCountLimitsFailClosed() {

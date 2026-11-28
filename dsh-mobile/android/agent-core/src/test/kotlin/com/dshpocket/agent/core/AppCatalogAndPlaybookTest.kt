@@ -58,6 +58,13 @@ class AppCatalogAndPlaybookTest {
         assertTrue(store.searchCatalog("trail", apps, limit = 0).isEmpty())
     }
 
+    @Test fun `danmaku search finds Bilibili only when installed`() {
+        val store = AppPlaybookStore(temp.root)
+        val bilibili = AppCatalog.InstalledApp("tv.danmaku.bili", "哔哩哔哩")
+        assertEquals(bilibili.packageName, store.searchCatalog("弹幕", listOf(bilibili)).single().packageName)
+        assertTrue(store.searchCatalog("弹幕", listOf(unknown)).isEmpty())
+    }
+
     @Test fun `saved summary and custom tags persist and delete removes both records`() {
         val store = AppPlaybookStore(temp.root) { 100 }
         val saved = store.save(unknown, AppPlaybookPatch(summary = "Browse routes", keywords = listOf("徒步")), AUTO)

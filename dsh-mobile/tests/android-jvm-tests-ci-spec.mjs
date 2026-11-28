@@ -88,10 +88,10 @@ const EXPECTED = {
   // R8 多模态图片与文件上传 + 工具级视觉通道 / PDF 翻页 / Vision 降级 / 步数合成与空回复自愈 / 并发批次保真 / phone_tap_xy 安全坐标兜底（26）。
   'PhaseR8AttachmentsTest.kt': 26,
   'AttachmentStorageTest.kt': 10,
-  'OfficeDocumentToolsTest.kt': 12,
+  'OfficeDocumentToolsTest.kt': 13,
   'PowerPointDocumentToolsTest.kt': 11,
   'OfficeEditAndPdfToolsTest.kt': 10,
-  'AppCatalogAndPlaybookTest.kt': 13,
+  'AppCatalogAndPlaybookTest.kt': 14,
   'SomOverlayPlannerTest.kt': 6,
   'BalancedPhoneAutonomyTest.kt': 8,
   'AppShortcutPolicyTest.kt': 13,

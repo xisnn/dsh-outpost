@@ -19,7 +19,6 @@ import {
 } from '../core/agentApproval';
 import {
   classifyAgentFailure,
-  extractAgentError,
   hasRunSideEffects,
 } from '../core/agentRecovery';
 
@@ -290,26 +289,34 @@ async function runSuite(onProgress: (line: string) => void): Promise<Record<stri
   try {
     onProgress('6/7 C4_BACKGROUND_NOT_READY');
     await agentClient.setBackgroundAutoStart(true);
-    let caught: unknown = null;
-    try {
-      await agentClient.startCloud('[C4_BG_NOT_READY]');
-    } catch (e) {
-      caught = e;
+    const started = await agentClient.startCloud('[C4_BG_NOT_READY]');
+    const deadline = Date.now() + 18000;
+    let blocked = await agentClient.snapshot();
+    while (Date.now() < deadline && !TERMINAL_PHASES.has(blocked.phase) &&
+      !blocked.events?.some((event) => event.toolName === 'phone_open' && event.type === 'tool_finished')) {
+      await sleep(120);
+      blocked = await agentClient.snapshot();
     }
-    const parsed = caught ? extractAgentError(caught) : { code: null, message: '' };
+    const phoneResults = blocked.events?.filter((event) => event.toolName === 'phone_open' && event.type === 'tool_finished') ?? [];
+    const failure = phoneResults.find((event) => event.status === 'ERROR' && event.detail.startsWith('BACKGROUND_DISPLAY_LOST'));
     const bg = await agentClient.backgroundStatus();
     const plan = classifyAgentFailure({
-      raw: parsed.message,
-      code: parsed.code,
-      source: 'action',
+      raw: failure?.detail,
+      source: 'run',
       background: bg,
       autoStartEnabled: true,
     });
+    if (!TERMINAL_PHASES.has(blocked.phase)) {
+      await agentClient.stop();
+      await waitTerminal(10000);
+    }
     await agentClient.setBackgroundAutoStart(false);
     await agentClient.startCloud('[C4_BG_RECOVERED]');
     const recovered = await waitTerminal(15000);
     const ok =
-      parsed.code === 'BACKGROUND_NOT_READY' &&
+      started.goal === '[C4_BG_NOT_READY]' &&
+      Boolean(failure) &&
+      phoneResults.every((event) => event.status !== 'OK') &&
       plan.category === 'background_display' &&
       plan.actions.some((a) => a.id === 'disable_auto_start') &&
       plan.actions.some((a) => a.id === 'open_background') &&
@@ -319,8 +326,7 @@ async function runSuite(onProgress: (line: string) => void): Promise<Record<stri
       name: 'C4_BACKGROUND_NOT_READY',
       ok,
       details: {
-        rejectedCode: parsed.code,
-        rejectedMessage: parsed.message,
+        phoneResults,
         bgState: bg.state,
         category: plan.category,
         actionIds: plan.actions.map((a) => a.id),

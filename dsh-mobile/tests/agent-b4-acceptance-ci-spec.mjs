@@ -27,6 +27,7 @@ const mobileDir = path.resolve(here, '..');
 const repoDir = path.resolve(mobileDir, '..');
 const runnerPath = path.join(mobileDir, 'scripts', 'run-rurea-acceptance.mjs');
 const c3StubPath = path.join(mobileDir, 'tests', 'acceptance', 'c3-stub-server.mjs');
+const c1c2c4StubPath = path.join(mobileDir, 'tests', 'acceptance', 'c1c2c4-stub-server.mjs');
 
 function httpRequest(method, url, body = null) {
   return new Promise((resolve, reject) => {
@@ -103,6 +104,34 @@ test('c3-stub-server serves tool SSE, final text SSE, /report, and /reset cleanl
     await httpRequest('POST', `${baseUrl}/reset`);
     const afterReset = JSON.parse((await httpRequest('GET', `${baseUrl}/report`)).body);
     assert.equal(afterReset.reports.length, 0);
+  } finally {
+    child.kill();
+  }
+});
+
+test('C4 stub exhausts native retries and exercises on-demand background opening', async () => {
+  const child = spawn(process.execPath, [c1c2c4StubPath, '0'], {
+    cwd: mobileDir, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  });
+  try {
+    const baseUrl = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('C4 stub startup timeout')), 5000);
+      child.stdout.on('data', (chunk) => {
+        const match = chunk.toString().match(/acceptance server on (http:\/\/127\.0\.0\.1:\d+\/v1)/);
+        if (match) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      });
+    });
+    const chat = (tag) => httpRequest('POST', baseUrl + '/chat/completions', JSON.stringify({
+      messages: [{ role: 'user', content: tag }],
+    }));
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      assert.equal((await chat('[C4_HTTP_503]')).status, 503);
+    }
+    assert.match((await chat('[C4_HTTP_503]')).body, /503_OK/);
+    assert.match((await chat('[C4_BG_NOT_READY]')).body, /"name":"phone_open"/);
   } finally {
     child.kill();
   }

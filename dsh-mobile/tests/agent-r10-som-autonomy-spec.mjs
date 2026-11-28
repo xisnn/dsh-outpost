@@ -41,6 +41,7 @@ test('only a successfully rendered SoM image publishes the same screen fingerpri
   assert.match(tool, /isPaymentPackage\(screen\.packageName\)[\s\S]*PAYMENT_HARD_DENIED/);
   assert.match(tool, /if \(screen\.sensitive\)[\s\S]*handoff\.await/);
   const bridge = android('PhoneBridge');
+  assert.match(bridge, /SENSITIVE_PACKAGES = setOf\([\s\S]*?"com\.vivo\.appfilter"/);
   assert.match(bridge, /fun publishScreen\(snapshot: PhoneSnapshot, markedIds: Set<String>\? = null\)\s*\{\s*ScreenGuard\.publish\(OutpostAccessibilityService\.fingerprintOf\(snapshot\), markedIds\)/);
   assert.match(android('background/BackgroundDisplayController'), /latestVisionTimestampNs in requestedAt\.\.System\.nanoTime\(\)/);
   assert.match(android('AgentRuntime'), /ScreenGuard\.beginModelTurn\(\)[\s\S]*?delegate\.complete\(request/);

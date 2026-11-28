@@ -6,7 +6,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Platform,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -55,6 +57,7 @@ function PdfViewer({ visible, file, onClose, actions, workspace, targetPath }: O
 }) {
   const tv = useTheme();
   const insets = useSafeAreaInsets();
+  const topInset = Platform.OS === 'android' ? Math.max(insets.top, StatusBar.currentHeight ?? 0) : insets.top;
   const { width } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [loading, setLoading] = useState(true);
@@ -119,7 +122,7 @@ function PdfViewer({ visible, file, onClose, actions, workspace, targetPath }: O
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.root}>
-        <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+        <View style={[styles.topBar, { paddingTop: topInset + 8 }]}>
           <View style={styles.titleWrap}>
             <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
               {targetName}
