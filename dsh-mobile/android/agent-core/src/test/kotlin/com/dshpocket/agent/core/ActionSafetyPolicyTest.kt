@@ -6,6 +6,96 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ActionSafetyPolicyTest {
+    @Test
+    fun verifiedWeChatFileSendDoesNotApplyToOtherOutwardActions() {
+        val verified = fileTransferContext()
+        assertEquals(ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS, ActionSafetyPolicy.evaluate(verified).code)
+        val english = fileTransferContext("File Transfer", "Send", "Cancel", "Send to:")
+        assertEquals(ActionSafetyPolicy.Tier.AUTONOMOUS, ActionSafetyPolicy.evaluate(english).tier)
+        val rejected = listOf(
+            verified.copy(allowWeChatFileTransfer = false),
+            verified.copy(approvalMode = ActionSafetyPolicy.ApprovalMode.STRICT),
+            verified.copy(weChatFileTransfer = null),
+            verified.copy(screenPackage = "com.tencent.mm.clone"),
+            verified.copy(screenPackage = null),
+            verified.copy(screenSensitive = true),
+            verified.copy(screenSensitiveReason = "password"),
+            verified.copy(sensitiveScreenPackage = true),
+            verified.copy(targetPassword = true),
+            verified.copy(targetEditable = true),
+            verified.copy(targetClickable = false),
+            verified.copy(targetResolved = false),
+            verified.copy(arguments = mapOf("element" to "n4", "requireApproval" to true)),
+            verified.copy(toolName = "phone_tap_xy"),
+            verified.copy(targetText = "发送(2)"),
+            verified.copy(targetDescription = "发送给其他好友"),
+        )
+        for (action in rejected) {
+            val verdict = ActionSafetyPolicy.evaluate(action)
+            assertEquals(action.toString(), ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, verdict.tier)
+            assertEquals(action.toString(), "OUTWARD_ACTION_APPROVAL", verdict.code)
+        }
+        assertEquals(ActionSafetyPolicy.Tier.HARD_DENY, ActionSafetyPolicy.evaluate(verified.copy(screenSensitiveReason = "支付")).tier)
+    }
+
+    @Test
+    fun weChatRequiresExactSingleRecipientAndTheExpectedDocument() {
+        val verified = fileTransferContext()
+        val evidence = requireNotNull(verified.weChatFileTransfer)
+        val unsafe = listOf(
+            evidence.copy(hasRecipientSelector = true),
+            evidence.copy(complete = false),
+            evidence.copy(visibleLabels = evidence.visibleLabels + "文件传输助手"),
+            evidence.copy(visibleLabels = evidence.visibleLabels + "好友"),
+            evidence.copy(visibleLabels = evidence.visibleLabels + "File"),
+            evidence.copy(visibleLabels = evidence.visibleLabels + "File Transfer"),
+            evidence.copy(visibleLabels = evidence.visibleLabels + "发送"),
+            evidence.copy(visibleLabels = evidence.visibleLabels - "发送给"),
+            evidence.copy(visibleLabels = evidence.visibleLabels - "report.docx"),
+            evidence.copy(documentName = "another.docx"),
+        ) + listOf("文件传输助手群", "假文件传输助手", "File Transfer Group", "file transfer", "文件传输助手 ").map {
+            requireNotNull(fileTransferContext(it).weChatFileTransfer)
+        }
+        for (context in unsafe) {
+            val verdict = ActionSafetyPolicy.evaluate(verified.copy(weChatFileTransfer = context))
+            assertEquals(context.toString(), "OUTWARD_ACTION_APPROVAL", verdict.code)
+            assertEquals(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, verdict.tier)
+        }
+    }
+
+    @Test
+    fun workspaceExportAndFileShareAlwaysRequireOutwardApproval() {
+        for (tool in listOf("workspace_export_public", "phone_share_file", "phone_share")) {
+            for (mode in ActionSafetyPolicy.ApprovalMode.entries) {
+                val verdict = ActionSafetyPolicy.evaluate(fileTransferContext().copy(toolName = tool, risk = ToolRisk.WRITE, approvalMode = mode))
+                assertEquals("OUTWARD_ACTION_APPROVAL", verdict.code)
+                assertEquals(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, verdict.tier)
+            }
+        }
+        assertEquals("WRITE_APPROVAL", ActionSafetyPolicy.evaluate(ActionSafetyPolicy.ActionContext("workspace_append", ToolRisk.WRITE)).code)
+        assertEquals(ActionSafetyPolicy.Tier.AUTONOMOUS, ActionSafetyPolicy.evaluate(
+            ActionSafetyPolicy.ActionContext("workspace_append", ToolRisk.WRITE, approvalMode = ActionSafetyPolicy.ApprovalMode.BALANCED),
+        ).tier)
+    }
+
+    private fun fileTransferContext(
+        recipient: String = "文件传输助手",
+        send: String = "发送",
+        cancel: String = "取消",
+        prompt: String = "发送给",
+    ) = ActionSafetyPolicy.ActionContext(
+        toolName = "phone_tap",
+        risk = ToolRisk.PHONE,
+        arguments = mapOf("element" to "n4"),
+        screenPackage = WeChatFileTransfer.PACKAGE,
+        targetText = send,
+        targetResolved = true,
+        targetClickable = true,
+        approvalMode = ActionSafetyPolicy.ApprovalMode.BALANCED,
+        allowWeChatFileTransfer = true,
+        weChatFileTransfer = WeChatFileTransfer.Confirmation("report.docx", listOf(prompt, recipient, "report.docx", cancel, send)),
+    )
+
     private class StubTool(
         name: String,
         override val risk: ToolRisk,

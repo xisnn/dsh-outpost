@@ -108,6 +108,8 @@ object PhoneBridge {
 
     fun runBackgroundLost(): Boolean = runUsesBackground() && activeDisplayId == Display.DEFAULT_DISPLAY
 
+    fun shareDisplayId(): Int = if (runBackgroundLost()) -1 else activeDisplayId
+
     /**
      * Virtual display key injection supports back/home/recents via Shizuku
      * `input -d <displayId> keyevent`, keeping actions scoped to the target

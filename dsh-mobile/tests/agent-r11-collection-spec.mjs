@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { componentHarness } from './support/component-harness.mjs';
+
+const label = '允许自动发送到微信文件传输助手';
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+const read = (path) => fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+
+test('WeChat opt-in defaults off and renders native preference and saved toggle values', async () => {
+  let preference;
+  const writes = [];
+  const bridge = {
+    getModelSettings: async () => JSON.stringify({
+      supported: true, protocol: 'OPENAI_COMPAT', baseUrl: 'https://api.openai.com/v1', model: '', hasKey: false,
+      allowWeChatFileTransfer: preference,
+    }),
+    listModelProfiles: async () => JSON.stringify({ profiles: [], approvalMode: 'strict' }),
+    getWebSearchSettings: async () => JSON.stringify({ mode: 'off', provider: 'free_auto' }),
+    setWeChatFileTransferAllowed: async (allowed) => {
+      writes.push(allowed);
+      preference = allowed;
+      return allowed;
+    },
+  };
+  const components = {
+    '../components/AgentHealthChecklistCard': { AgentHealthChecklistCard: 'AgentHealthChecklistCard' },
+    '../components/AgentRecoveryCard': { AgentRecoveryCard: 'AgentRecoveryCard' },
+    '../components/Header': { Header: 'Header' },
+    '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
+    '../components/ui': { SectionLabel: 'SectionLabel' },
+    '../nav/NavHost': { useNav: () => ({ push() {} }) },
+    '../core/agentCapabilities': { subscribeLivePhoneCapabilities: () => () => {} },
+  };
+  function openSettings() {
+    return componentHarness('screens/AgentSettingsScreen.tsx', 'AgentSettingsScreen', {}, {
+      ...components,
+      'react-native': {
+        NativeModules: { OutpostAgent: bridge }, Platform: { OS: 'android' },
+        StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
+        ...Object.fromEntries(['ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map((name) => [name, name])),
+      },
+    });
+  }
+  async function load(harness) {
+    harness.effects[0]();
+    await turn();
+    harness.render();
+    const toggle = harness.button(label);
+    assert.equal(toggle.type, 'Switch');
+    assert.match(toggle.props.accessibilityHint, /唯一收件人/);
+    return toggle.props;
+  }
+  const settings = openSettings();
+  const off = await load(settings);
+  assert.equal(off.value, false);
+  off.onValueChange(true);
+  await turn();
+  settings.render();
+  assert.equal(settings.button(label).props.value, true);
+  const reopened = openSettings();
+  const on = await load(reopened);
+  assert.equal(on.value, true);
+  on.onValueChange(false);
+  await turn();
+  reopened.render();
+  assert.equal(reopened.button(label).props.value, false);
+  assert.deepEqual(writes, [true, false]);
+});
+
+test('outbound tools use MediaStore and a display-scoped FileProvider grant', () => {
+  const native = read('android/app/src/main/java/com/dshpocket/agent/AgentWorkspaceDocuments.kt');
+  assert.match(native, /workspace_export_public/);
+  assert.match(native, /MediaStore\.Downloads\.getContentUri[\s\S]+IS_PENDING, 1[\s\S]+IS_PENDING, 0/);
+  assert.match(native, /phone_share_file/);
+  assert.match(native, /FileProvider\.getUriForFile[\s\S]+EXTRA_STREAM[\s\S]+FLAG_GRANT_READ_URI_PERMISSION/);
+  assert.match(native, /if \(targetPackage != null\) launch\.addFlags\(Intent\.FLAG_ACTIVITY_MULTIPLE_TASK\)/);
+  assert.match(native, /setPackage\(targetPackage\)[\s\S]+isActivityStartAllowedOnDisplay[\s\S]+setLaunchDisplayId\(displayId\)/);
+});

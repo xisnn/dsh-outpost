@@ -29,6 +29,7 @@ import com.dshpocket.agent.core.ApprovalNodeBinding
 import com.dshpocket.agent.core.SensitiveWordMatch
 import com.dshpocket.agent.core.KeyOutcomeDecision
 import com.dshpocket.agent.core.TypeFallbackDecision
+import com.dshpocket.agent.core.WeChatFileTransfer
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -309,6 +310,8 @@ class OutpostAccessibilityService : AccessibilityService() {
         elementId: String,
         displayId: Int = Display.DEFAULT_DISPLAY,
         autonomous: Boolean = false,
+        pendingWeChatDocument: (() -> String?)? = null,
+        consumeWeChatDocument: ((String) -> Boolean)? = null,
         onNavigation: ((PlaybookObservation.Navigated) -> Unit)? = null,
     ): String {
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
@@ -319,6 +322,34 @@ class OutpostAccessibilityService : AccessibilityService() {
         val target = if (node.isClickable) node else clickableAncestor(node)
         if (autonomous) {
             val ctx = autonomousContext(root, displayId, "phone_tap", elementId) ?: return "STALE_SCREEN"
+            if (pendingWeChatDocument != null) {
+                val name = pendingWeChatDocument() ?: return "OUTWARD_ACTION_APPROVAL"
+                val evidence = weChatConfirmation(root, name) ?: return "OUTWARD_ACTION_APPROVAL"
+                val live = ctx.copy(
+                    allowWeChatFileTransfer = AgentSettingsStore(this).allowsWeChatFileTransfer(),
+                    weChatFileTransfer = evidence,
+                ).forNode(node)
+                val verdict = ActionSafetyPolicy.evaluate(live)
+                if (verdict.code != ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS) return verdict.code
+                if (cancelRequested) return "CANCELLED"
+                if (target != node || !node.refresh() || !node.isEnabled || !node.isClickable ||
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK !in node.actionList
+                ) return "OUTWARD_ACTION_APPROVAL"
+                val currentRoot = rootFor(displayId)?.takeIf { it.windowId == root.windowId }
+                    ?: return "OUTWARD_ACTION_APPROVAL"
+                val currentContext = autonomousContext(currentRoot, displayId, "phone_tap", elementId)
+                    ?: return "OUTWARD_ACTION_APPROVAL"
+                val currentEvidence = weChatConfirmation(currentRoot, name) ?: return "OUTWARD_ACTION_APPROVAL"
+                val currentNode = findElement(currentRoot, elementId)?.takeIf { it == node } ?: return "OUTWARD_ACTION_APPROVAL"
+                val current = currentContext.copy(
+                    allowWeChatFileTransfer = AgentSettingsStore(this).allowsWeChatFileTransfer(),
+                    weChatFileTransfer = currentEvidence,
+                ).forNode(currentNode)
+                if (ActionSafetyPolicy.evaluate(current).code != ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS ||
+                    cancelRequested || consumeWeChatDocument?.invoke(name) != true
+                ) return "OUTWARD_ACTION_APPROVAL"
+                return if (currentNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "OK" else "OUTWARD_ACTION_APPROVAL"
+            }
             autonomousVeto(ctx, node)?.let { return it }
             tapActionRestriction(ctx, target)?.let { return it.code }
             if (cancelRequested) return "CANCELLED"
@@ -703,6 +734,36 @@ class OutpostAccessibilityService : AccessibilityService() {
 
     fun snapshotSummary(displayId: Int = Display.DEFAULT_DISPLAY): PhoneSnapshot? =
         runCatching { snapshot(displayId) }.getOrNull()
+
+    internal fun weChatConfirmation(displayId: Int, documentName: String): WeChatFileTransfer.Confirmation? =
+        rootFor(displayId)?.let { weChatConfirmation(it, documentName) }
+
+    private fun weChatConfirmation(root: AccessibilityNodeInfo, documentName: String): WeChatFileTransfer.Confirmation? {
+        if (root.packageName?.toString() != WeChatFileTransfer.PACKAGE) return null
+        val window = root.window ?: return null
+        if (!window.isActive || window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return null
+        val labels = mutableListOf<String>()
+        var nodesLeft = MAX_ELEMENTS
+        fun collect(node: AccessibilityNodeInfo, depth: Int): Boolean {
+            if (--nodesLeft < 0 || depth > MAX_DEPTH) return false
+            if (!node.isVisibleToUser) return true
+            if (node.packageName?.toString() != WeChatFileTransfer.PACKAGE || node.isCheckable ||
+                node.isEditable || node.isPassword || node.isScrollable || node.collectionInfo != null
+            ) return false
+            val text = node.text?.toString()?.takeIf(String::isNotBlank)
+            val description = node.contentDescription?.toString()?.takeIf(String::isNotBlank)
+            if (text != null) labels += text
+            if (description != null && description != text) labels += description
+            if (node.isClickable && text == null && description == null && node.childCount == 0) return false
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: return false
+                if (!collect(child, depth + 1)) return false
+            }
+            return true
+        }
+        if (!collect(root, 0)) return null
+        return WeChatFileTransfer.Confirmation(documentName, labels)
+    }
 
     fun elementInfo(elementId: String, displayId: Int = Display.DEFAULT_DISPLAY): PhoneElement? =
         snapshotSummary(displayId)?.elements?.firstOrNull { it.id == elementId }

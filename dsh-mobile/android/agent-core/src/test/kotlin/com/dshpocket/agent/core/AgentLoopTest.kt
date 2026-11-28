@@ -45,6 +45,43 @@ class AgentLoopTest {
     }
 
     @Test
+    fun collectionWrapUpBlocksBeforeApprovalAndStillProducesTheDocument() {
+        val (workspace, _) = workspace()
+        var physicalScrolls = 0
+        val scroll = object : AgentTool {
+            override val spec = ToolSpec("phone_scroll", "scroll")
+            override val risk = ToolRisk.PHONE
+            override fun execute(call: ToolCall): ToolOutput {
+                physicalScrolls++
+                return ToolOutput(ToolStatus.OK, "scroll $physicalScrolls")
+            }
+        }
+        val model = FakeModel(
+            ModelReply.Calls(listOf(ToolCall("first", "phone_scroll"))),
+            ModelReply.Calls(listOf(ToolCall("note", "workspace_append", mapOf("path" to "notes.md", "content" to "saved source")))),
+            ModelReply.Calls(listOf(ToolCall("read", "workspace_read", mapOf("path" to "notes.md")))),
+            ModelReply.Calls(listOf(ToolCall("blocked", "phone_scroll"))),
+            ModelReply.Calls(listOf(ToolCall("draft", "workspace_write", mapOf("path" to "report.md", "content" to "# Report\n\nsaved source")))),
+            ModelReply.Text("Document ready"),
+        )
+        val gate = RecordingGate(ApprovalDecision.ALLOW_ONCE)
+        val store = FileRunStore(temporary.newFolder("runs").toPath())
+        val executor = ActionExecutor(
+            ToolRegistry(listOf(scroll, WorkspaceAppendTool(workspace), WorkspaceReadTool(workspace), WorkspaceWriteTool(workspace))),
+            gate,
+        )
+        val result = AgentLoop(model, executor, store, collectionScreen = {
+            CollectionBudgetGuard.Screen("com.xingin.xhs", "page-$physicalScrolls")
+        }).run(RunSpec("r11", "Collect app posts and write a report", maxSteps = 8))
+        assertEquals(RunPhase.COMPLETED, result.phase)
+        assertEquals(1, physicalScrolls)
+        assertEquals(listOf("first", "note", "draft"), gate.requests.map { it.call.id })
+        assertTrue(result.toolResults.single { it.callId == "blocked" }.content.contains("COLLECTION_WRAP_UP_RESERVED"))
+        assertTrue((model.requests[3].messages.first() as AgentMessage.System).text.contains("wrap-up budget is active"))
+        assertEquals("# Report\n\nsaved source", Files.readString(workspace.resolve("report.md")))
+    }
+
+    @Test
     fun `read then approved write then final text completes`() {
         val (workspace, registry) = workspace()
         Files.writeString(workspace.root.resolve("input.txt"), "hello")

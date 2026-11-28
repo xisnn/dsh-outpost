@@ -3,6 +3,7 @@ package com.dshpocket.agent.core
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.name
@@ -327,6 +328,56 @@ class WorkspaceListTool(private val workspace: Workspace) : AgentTool {
             stream.map { it.fileName.toString() }.sorted().collect(java.util.stream.Collectors.toList())
         }
         return ToolOutput(ToolStatus.OK, names.joinToString("\n"))
+    }
+}
+
+class WorkspaceAppendTool(private val workspace: Workspace) : AgentTool {
+    override val risk = ToolRisk.WRITE
+    override val spec = ToolSpec(
+        name = "workspace_append",
+        description = "Append UTF-8 notes to a workspace .md or .txt file. Parent folders are created. Include any needed newline in content.",
+        parameters = mapOf(
+            "type" to "object",
+            "properties" to mapOf("path" to mapOf("type" to "string"), "content" to mapOf("type" to "string")),
+            "required" to listOf("path", "content"),
+        ),
+    )
+
+    override fun execute(call: ToolCall): ToolOutput = synchronized(workspace) {
+        val content = stringArgument(call, "content")
+        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+        require(content.isNotBlank() && bytes.size <= MAX_APPEND_BYTES) { "append must contain text within $MAX_APPEND_BYTES UTF-8 bytes" }
+        val relative = stringArgument(call, "path")
+        val path = OfficeFiles.textAppendPath(workspace, relative)
+        val previousSize = if (Files.exists(path, NOFOLLOW_LINKS)) Files.size(path) else 0
+        require(previousSize <= MAX_TEXT_BYTES - bytes.size) { "append exceeds $MAX_TEXT_BYTES total bytes" }
+        val temporary = Files.createTempFile(path.parent, ".agent-append-", ".tmp")
+        try {
+            Files.newOutputStream(temporary).use { output ->
+                if (previousSize > 0) {
+                    val previous = ByteArray(previousSize.toInt())
+                    java.io.DataInputStream(Files.newInputStream(path, NOFOLLOW_LINKS)).use { input ->
+                        input.readFully(previous)
+                        require(input.read() == -1) { "workspace file changed during append" }
+                    }
+                    output.write(previous)
+                }
+                output.write(bytes)
+            }
+            require(OfficeFiles.textAppendPath(workspace, relative) == path) { "workspace changed during append" }
+            try {
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+        ToolOutput(ToolStatus.OK, "appended ${bytes.size} bytes to $relative (total ${previousSize + bytes.size} bytes)")
+    }
+
+    private companion object {
+        const val MAX_APPEND_BYTES = 32 * 1024
     }
 }
 

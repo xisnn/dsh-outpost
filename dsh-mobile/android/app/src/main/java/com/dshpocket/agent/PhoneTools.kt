@@ -25,10 +25,11 @@ fun interface HandoffGate {
 }
 
 /** P6-2 phone tools. Element ids replace model-supplied coordinates. */
-class PhoneTools(
+internal class PhoneTools(
     private val context: Context,
     private val installedApps: () -> List<AppCatalog.InstalledApp>,
     private val appPlaybooks: AppPlaybookStore,
+    private val documents: AgentWorkspaceDocuments,
     private val handoff: HandoffGate,
 ) {
     fun all(): List<AgentTool> = listOf(
@@ -37,7 +38,7 @@ class PhoneTools(
         PhoneAppsTool(installedApps, appPlaybooks),
         PhoneOpenTool(context, handoff, appPlaybooks),
         AppShortcutOpenTool(context, handoff, appPlaybooks),
-        PhoneTapTool(handoff),
+        PhoneTapTool(handoff, documents),
         PhoneTapXyTool(context, handoff),
         PhoneTypeTool(handoff),
         PhoneScrollTool(handoff),
@@ -410,7 +411,9 @@ private fun openedAppResult(
     }
     val target = PhoneBridge.installedTarget(context, packageName)
     val book = runCatching { appPlaybooks.checkVersionStaleness(packageName, target?.app?.appVersion) }.getOrNull()
-    val playbook = book?.renderForPrompt() ?: AppPlaybook.renderShortcutHints(packageName)
+    val playbook = book?.renderForPrompt() ?: listOfNotNull(
+        AppPlaybook.renderShortcutHints(packageName), AppPlaybook.renderCollectionHints(packageName),
+    ).joinToString("\n")
     val screenContent = "OPENED $packageName\n" + PhoneBridge.screenJson(screen)
     val content = if (playbook.isNullOrBlank()) screenContent else "$screenContent\n\n$playbook"
     val observation = target?.takeIf { it.thirdParty }?.let {
@@ -419,7 +422,10 @@ private fun openedAppResult(
     return ToolOutput(ToolStatus.OK, content, playbookObservation = observation)
 }
 
-private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
+private class PhoneTapTool(
+    private val handoff: HandoffGate,
+    private val documents: AgentWorkspaceDocuments,
+) : AgentTool {
     override val risk = ToolRisk.PHONE
     override val spec = ToolSpec(
         name = "phone_tap",
@@ -436,20 +442,30 @@ private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
 
     override fun execute(call: ToolCall): ToolOutput = executeTap(call, autonomous = false)
 
-    override fun execute(call: ToolCall, verdict: ActionSafetyPolicy.Verdict): ToolOutput =
-        executeTap(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)
+    override fun execute(call: ToolCall, verdict: ActionSafetyPolicy.Verdict): ToolOutput = executeTap(
+        call,
+        autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS,
+        weChatSend = verdict.code == ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS,
+    )
 
-    private fun executeTap(call: ToolCall, autonomous: Boolean): ToolOutput {
+    private fun executeTap(call: ToolCall, autonomous: Boolean, weChatSend: Boolean = false): ToolOutput {
         val before = PhoneBridge.stableSnapshot()
         guard(handoff, before)?.let { return it }
         val element = stringArgument(call, "element")
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_ELEMENT")
         var navigation: PlaybookObservation.Navigated? = null
-        val result = OutpostAccessibilityService.instance?.tap(element, PhoneBridge.currentDisplayId(), autonomous) {
+        val displayId = PhoneBridge.currentDisplayId()
+        val result = OutpostAccessibilityService.instance?.tap(
+            element, displayId, autonomous,
+            pendingWeChatDocument = if (weChatSend) ({ documents.pendingWeChatDocument(displayId) }) else null,
+            consumeWeChatDocument = if (weChatSend) ({ name -> documents.consumeWeChatDocument(displayId, name) }) else null,
+        ) {
             navigation = it.takeIf { it.packageName == before.packageName }
         } ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         if (result == "PAYMENT_HARD_DENIED" || result == "PASSWORD_FIELD_BLOCKED") return ToolOutput(ToolStatus.DENIED, result)
-        if (result == "TAP_APPROVAL") return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
+        if (result == "TAP_APPROVAL" || result == "OUTWARD_ACTION_APPROVAL") {
+            return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
+        }
         if (result != "OK" && result != "OK_GESTURE") return navigationError(before.packageName, result)
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("TAPPED $element ($result)", navigation = navigation)

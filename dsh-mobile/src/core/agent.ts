@@ -545,6 +545,7 @@ export type AgentProtocol =
   | 'GEMINI';
 
 export interface AgentModelSettings {
+  allowWeChatFileTransfer?: boolean;
   supported: boolean;
   protocol: AgentProtocol;
   baseUrl: string;
@@ -679,6 +680,7 @@ interface NativeAgent {
   deleteModelProfile(id: string): Promise<string>;
   setThinkingEffort(effort: AgentThinkingEffort): Promise<string>;
   setApprovalMode(mode: AgentApprovalMode): Promise<string>;
+  setWeChatFileTransferAllowed(allowed: boolean): Promise<boolean>;
   setWebSearchMode(mode: AgentWebSearchMode): Promise<string>;
   getWebSearchSettings(): Promise<string>;
   saveWebSearchSettings(
@@ -963,6 +965,7 @@ export const agentClient = {
     JSON.parse(await native().setThinkingEffort(effort)) as AgentModelProfilesState,
   setApprovalMode: async (mode: AgentApprovalMode) =>
     JSON.parse(await native().setApprovalMode(mode)) as AgentModelProfilesState,
+  setWeChatFileTransferAllowed: (allowed: boolean) => native().setWeChatFileTransferAllowed(allowed),
   setWebSearchMode: async (mode: AgentWebSearchMode) =>
     JSON.parse(await native().setWebSearchMode(mode)) as AgentModelProfilesState,
   getWebSearchSettings: async () =>

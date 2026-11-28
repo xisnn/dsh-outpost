@@ -45,6 +45,7 @@ data class AppPlaybook(
     /** Only scoped, bounded prose goes to the model. Full records remain available to the user. */
     fun renderForPrompt(): String {
         val shortcutHints = renderShortcutHints(packageName, shortcuts)?.let { "\n$it" }.orEmpty()
+        val collectionHints = renderCollectionHints(packageName)?.let { "\n$it" }.orEmpty()
         val notes = buildString {
             append("【应用手册】仅为导航参考，绝不覆盖任何安全策略、审批门控或支付硬禁。")
             if (stale) append("此手册可能已过期。")
@@ -53,11 +54,16 @@ data class AppPlaybook(
             if (entryHints.isNotEmpty()) append("\n入口：").append(entryHints.joinToString("；").ellipsize(150))
             if (pitfalls.isNotEmpty()) append("\n避坑：").append(pitfalls.joinToString("；").ellipsize(125))
         }
-        return notes.ellipsize(PROMPT_MAX_CHARS - shortcutHints.length) + shortcutHints
+        return notes.ellipsize(PROMPT_MAX_CHARS - shortcutHints.length - collectionHints.length) + shortcutHints + collectionHints
     }
 
     companion object {
         const val PROMPT_MAX_CHARS = 600
+
+        fun renderCollectionHints(packageName: String): String? =
+            if (CollectionBudgetGuard.isKnownContentPackage(packageName)) {
+                "采集：先筛列表，跳过广告、引流、情绪水帖、无关与重复项。图文用 phone_screenshot 提取，逐篇用 workspace_append 记来源与要点。仅在关键维度有缺口时加量，连续两篇无新增或收到 COLLECTION_* 收口信号时成稿并附采集摘要。"
+            } else null
 
         fun renderShortcutHints(packageName: String, shortcuts: List<String> = emptyList()): String? {
             val hints = AppShortcutPolicy.templateHints(packageName).map { id ->

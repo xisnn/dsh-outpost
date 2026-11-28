@@ -42,6 +42,7 @@ class AgentSettingsStore(context: Context) {
         const val KEY_ACTIVE_PROFILE_ID = "activeProfileId"
         const val KEY_THINKING_EFFORT = "thinkingEffort"
         const val KEY_APPROVAL_MODE = "approvalMode"
+        const val KEY_WECHAT_FILE_TRANSFER = "allowWeChatFileTransfer"
         const val KEY_CONTEXT_WINDOW = "contextWindow"
         const val KEY_WEB_SEARCH_MODE = "webSearchMode"
         const val KEY_WEB_SEARCH_PROVIDER = "webSearchProvider"
@@ -76,6 +77,7 @@ class AgentSettingsStore(context: Context) {
             .put("activeProfileId", prefs.getString(KEY_ACTIVE_PROFILE_ID, null) ?: JSONObject.NULL)
             .put("thinkingEffort", thinkingEffort().name.lowercase())
             .put("approvalMode", approvalMode().name.lowercase())
+            .put("allowWeChatFileTransfer", allowsWeChatFileTransfer())
             .put("webSearchMode", webSearchMode().name.lowercase())
             .put("contextWindow", effectiveWindow)
             .put("explicitContextWindow", explicitWindow ?: JSONObject.NULL)
@@ -144,6 +146,16 @@ class AgentSettingsStore(context: Context) {
             "could not persist approval mode"
         }
         return JSONObject().put("approvalMode", parsed.name.lowercase())
+    }
+
+    fun allowsWeChatFileTransfer(): Boolean =
+        runCatching { prefs.getBoolean(KEY_WECHAT_FILE_TRANSFER, false) }.getOrDefault(false)
+
+    fun setWeChatFileTransferAllowed(allowed: Boolean): Boolean {
+        check(prefs.edit().putBoolean(KEY_WECHAT_FILE_TRANSFER, allowed).commit()) {
+            "could not persist WeChat file transfer setting"
+        }
+        return allowsWeChatFileTransfer()
     }
 
     @Synchronized
