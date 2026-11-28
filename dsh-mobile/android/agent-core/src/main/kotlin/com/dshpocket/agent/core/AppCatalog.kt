@@ -50,6 +50,10 @@ object AppCatalog {
             put("paymentRestricted", paymentRestricted)
             put("updatedAt", updatedAt)
             put("hasPlaybook", hasPlaybook)
+            if (!paymentRestricted) {
+                val shortcuts = AppShortcutPolicy.templateHints(packageName)
+                if (shortcuts.isNotEmpty()) put("shortcutIds", JsonArray(shortcuts.map(::JsonPrimitive)))
+            }
         }
     }
 

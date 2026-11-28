@@ -39,6 +39,11 @@ class AppShortcutPolicyTest {
         assertEquals(listOf("home", "search"), AppShortcutPolicy.templateHints(bilibili))
         assertEquals(listOf("home", "search"), AppShortcutPolicy.templateHints(youtube))
         assertEquals(listOf("home", "search"), AppShortcutPolicy.templateHints(reddit))
+        val zhihu = "com.zhihu.android"
+        assertEquals(listOf("home", "search"), AppShortcutPolicy.templateHints(zhihu))
+        val zhihuSearch = "https://www.zhihu.com/search?q=%E7%8C%AB"
+        assertEquals(zhihuSearch, AppShortcutPolicy.validate(zhihu, "search", "猫")?.uri)
+        assertNull(AppShortcutPolicy.validate(youtube, url = zhihuSearch))
         assertEquals(emptyList<String>(), AppShortcutPolicy.templateHints(unknownApp))
         assertEquals(emptyList<String>(), AppShortcutPolicy.templateHints(paymentApp))
         assertEquals(emptyList<String>(), AppShortcutPolicy.templateHints("$youtube.extra"))

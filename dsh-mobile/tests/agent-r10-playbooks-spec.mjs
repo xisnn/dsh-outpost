@@ -313,7 +313,7 @@ test('PhoneOpenTool reads playbooks only on the successful phone_open path', () 
   const result = tools.slice(tools.indexOf('private fun openedAppResult'), tools.indexOf('private class PhoneTapTool'));
   const gates = [
     'PhoneBridge.waitForPackage(packageName', 'PhoneBridge.isCancelled()', 'screen.locked',
-    'AppCatalog::isPaymentRestricted', 'screen.sensitive', 'screen.error != null', 'screen.packageName != packageName',
+    'AppCatalog::isPaymentRestricted', 'openScreenSensitive(context, screen)', 'screen.error != null', 'screen.packageName != packageName',
     'appPlaybooks.checkVersionStaleness(packageName', 'book?.renderForPrompt()', 'PhoneBridge.screenJson(screen)',
   ];
   let index = -1;

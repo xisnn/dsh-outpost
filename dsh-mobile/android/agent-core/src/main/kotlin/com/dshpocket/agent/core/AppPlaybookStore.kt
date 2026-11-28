@@ -80,7 +80,8 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
         val summary = patch.summary?.let(AppPlaybookInput::summary) ?: old?.summary.orEmpty()
         val entryHints = patch.entryHints?.let(AppPlaybookInput::notes)
         val pitfalls = patch.pitfalls?.let(AppPlaybookInput::notes)
-        val shortcuts = patch.shortcuts?.let(AppPlaybookInput::shortcuts)
+        // Preserve legacy links when the user edits unrelated fields. Execution still revalidates each link.
+        val shortcuts = patch.shortcuts?.takeUnless { it == old?.shortcuts }?.let(AppPlaybookInput::shortcuts)
         val keywords = patch.keywords?.let(AppPlaybookInput::keywords)
         val now = clock()
         val book = AppPlaybook(
@@ -120,8 +121,12 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
             (installed != null && installed != current.appVersion) || !current.entryHints.containsAll(hints)
         if (hints.isNotEmpty() && changed && current?.pinned != true) {
             val patch = AppPlaybookPatch(
-                entryHints = hints,
-                pitfalls = if (needsRecovery) listOf("界面与手册不一致时，先重新确认当前控件") else null,
+                // Newly verified routes must stay visible in the bounded prompt after an app update.
+                entryHints = (hints + current?.entryHints.orEmpty()).distinct().take(AppPlaybookInput.MAX_NOTES),
+                pitfalls = if (needsRecovery) {
+                    (listOf("界面与手册不一致时，先重新确认当前控件") + current?.pitfalls.orEmpty())
+                        .distinct().take(AppPlaybookInput.MAX_NOTES)
+                } else null,
             )
             val identity = app.copy(label = current?.appName ?: app.label)
             if (runCatching { save(identity, patch, AppPlaybook.Source.AUTO) }.isSuccess) return@synchronized RunUpdate.SAVED
