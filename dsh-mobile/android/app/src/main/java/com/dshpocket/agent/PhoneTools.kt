@@ -412,7 +412,8 @@ private fun openedAppResult(
     val target = PhoneBridge.installedTarget(context, packageName)
     val book = runCatching { appPlaybooks.checkVersionStaleness(packageName, target?.app?.appVersion) }.getOrNull()
     val playbook = book?.renderForPrompt() ?: listOfNotNull(
-        AppPlaybook.renderShortcutHints(packageName), AppPlaybook.renderCollectionHints(packageName),
+        AppPlaybook.renderShortcutHints(packageName),
+        AppPlaybook.COLLECTION_HINTS,
     ).joinToString("\n")
     val screenContent = "OPENED $packageName\n" + PhoneBridge.screenJson(screen)
     val content = if (playbook.isNullOrBlank()) screenContent else "$screenContent\n\n$playbook"

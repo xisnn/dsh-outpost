@@ -2,7 +2,6 @@ package com.dshpocket.agent.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,96 +9,218 @@ import org.junit.Test
 class CollectionBudgetGuardTest {
     private val scroll = ToolCall("scroll", "phone_scroll", mapOf("direction" to "down"))
     private val tap = ToolCall("tap", "phone_tap", mapOf("element" to "n1"))
+    private val type = ToolCall("type", "phone_type", mapOf("text" to "tea"))
     private val back = ToolCall("back", "phone_key", mapOf("key" to "back"))
-    private val page = screen("post")
+    private val listing = screen("listing")
+    private val detail = screen("item")
 
     @Test
-    fun blocksThirteenthSampleEvenWhenNotesKeepArriving() {
-        val guard = CollectionBudgetGuard("Collect posts", 32)
-        repeat(12) { index ->
-            assertNull(guard.before(tap, 1, screen("listing-$index")))
-            guard.after(tap, ToolStatus.OK, screen("listing-$index"), screen("post-$index"))
-            append(guard, "source $index")
+    fun arbitraryAppsAndWeChatBrowsingHaveTheSameLimitsWithoutGoalKeywords() {
+        for (pkg in listOf("com.taobao.taobao", "com.dianping.v1", "dev.sample.catalog", "com.google.android.chrome", "com.tencent.mm")) {
+            val guard = CollectionBudgetGuard(32)
+            val current = screen("article", pkg)
+            repeat(2) { action(guard, scroll, current, current) }
+            assertEquals("COLLECTION_SCROLL_STALLED", guard.before(scroll, 3, current)?.code)
+            assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(tap, 28, current)?.code)
         }
-        assertEquals("COLLECTION_SAMPLE_LIMIT", guard.before(tap, 2, page)?.code)
-        assertNull(guard.before(back, 2, page))
     }
 
     @Test
-    fun pageScrollCapSurvivesReadsAndResetsAfterNavigation() {
-        val guard = CollectionBudgetGuard("Browse", 32)
-        repeat(5) { index ->
-            val before = screen("scroll-$index")
-            val nextIndex = index + 1
-            val after = screen("scroll-$nextIndex")
-            assertNull(guard.before(scroll, 2, before))
-            guard.after(scroll, ToolStatus.OK, before, after)
-            guard.after(ToolCall("observe", "phone_screen"), ToolStatus.OK, after, after)
+    fun excludesOnlyUiInfrastructureProvidedByTheHost() {
+        val infrastructure = setOf("app.rurea", "android", "launcher.vendor", "settings.vendor", "permission.vendor")
+        val guard = CollectionBudgetGuard(32) { it !in infrastructure }
+        for (pkg in infrastructure) {
+            val sys = screen("unchanged", pkg)
+            repeat(35) { action(guard, scroll, sys, sys) }
+            assertNull(guard.before(open(pkg), 29, sys))
         }
-        val bottom = screen("scroll-5")
-        assertEquals("COLLECTION_PAGE_SCROLL_LIMIT", guard.before(scroll, 2, bottom)?.code)
-        guard.after(back, ToolStatus.OK, bottom, screen("listing"))
-        assertNull(guard.before(scroll, 3, screen("listing")))
+        assertFalse(guard.wrapUpDue(28))
+        assertNull(guard.before(tap, 27, listing))
+    }
+
+    @Test
+    fun searchesAndVisitsFiveItemsWithScrollsWithoutEarlySampleExhaustion() {
+        val guard = CollectionBudgetGuard(64)
+        val home = screen("home")
+        action(guard, open(home.packageName), null, home)
+        action(guard, tap, home, home.copy(fingerprint = "focused"))
+        action(guard, type, home, home.copy(fingerprint = "typed"))
+        action(guard, tap, home, listing)
+        repeat(5) { index ->
+            val item = screen("item-$index")
+            action(guard, tap.copy(arguments = mapOf("element" to "n" + (index + 1))), listing, item)
+            val lower = item.copy(fingerprint = "lower-$index")
+            action(guard, scroll, item, lower)
+            action(guard, scroll, lower, item.copy(fingerprint = "bottom-$index"))
+            append(guard, "source $index")
+            action(guard, back, item, listing)
+        }
+        val check = guard.before(scroll, 60, listing)!!
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", check.code)
+        assertEquals(7, check.pageVisits)
+        assertEquals(19, check.browsingActions)
+        assertEquals(4, check.stepsRemaining)
+    }
+
+    @Test
+    fun independentPageCapIgnoresScrollFramesAndBackNavigation() {
+        val guard = CollectionBudgetGuard(64)
+        repeat(12) { index ->
+            val item = screen("item-$index")
+            action(guard, tap.copy(arguments = mapOf("element" to "n$index")), listing, item)
+            action(guard, scroll, item, screen("same-item-new-viewport-$index"))
+            action(guard, back, item, listing)
+            append(guard, "source $index")
+        }
+        val block = guard.before(tap, 5, listing)!!
+        assertEquals("COLLECTION_PAGE_VISIT_LIMIT", block.code)
+        assertEquals(12, block.pageVisits)
+        assertEquals(24, block.browsingActions)
+        assertNull(guard.before(back, 5, detail))
+    }
+
+    @Test
+    fun actionCeilingIncludesFailedActionsAndCannotBeResetByNotes() {
+        val guard = CollectionBudgetGuard(64)
+        repeat(30) { index ->
+            action(guard, tap, listing, null, status = ToolStatus.ERROR)
+            append(guard, "unique $index")
+        }
+        val block = guard.before(type, 1, listing)!!
+        assertEquals("COLLECTION_BROWSING_ACTION_LIMIT", block.code)
+        assertTrue(block.content().contains("\"browsingActions\":30"))
+        assertEquals(0, block.pageVisits)
+    }
+
+    @Test
+    fun pageScrollCapSurvivesViewportChangesReadsAndSamePageTaps() {
+        val guard = CollectionBudgetGuard(64)
+        var current = detail
+        repeat(5) { index ->
+            val after = screen("scrolled-$index")
+            action(guard, scroll, current, after)
+            action(guard, ToolCall("observe", "phone_screen"), after, after)
+            action(guard, tap, after, after.copy(fingerprint = "focus-$index"))
+            current = after
+        }
+        assertEquals("COLLECTION_PAGE_SCROLL_LIMIT", guard.before(scroll, 2, current)?.code)
+        action(guard, back, current, listing)
+        assertNull(guard.before(scroll, 3, listing))
     }
 
     @Test
     fun unchangedAndFailedScrollsTriggerStructuredStall() {
-        val guard = CollectionBudgetGuard("Browse", 32)
-        assertNull(guard.before(scroll, 1, page))
-        guard.after(scroll, ToolStatus.OK, page, page)
-        assertNull(guard.before(scroll, 2, page))
-        guard.after(scroll, ToolStatus.ERROR, page, null)
-        val block = guard.before(scroll, 3, page)
-        assertEquals("COLLECTION_SCROLL_STALLED", block?.code)
-        assertTrue(block!!.content().contains("\"sampleActions\":2"))
+        val guard = CollectionBudgetGuard(32)
+        action(guard, scroll, detail, detail)
+        action(guard, scroll, detail, null, status = ToolStatus.ERROR)
+        val block = guard.before(scroll, 3, detail)!!
+        assertEquals("COLLECTION_SCROLL_STALLED", block.code)
         assertTrue(block.instruction.contains("Go back"))
-        assertNull(guard.before(tap, 3, page))
+        assertNull(guard.before(tap, 3, detail))
     }
 
     @Test
-    fun onlyDistinctSuccessfullyAppendedNotesResetLossThreshold() {
-        val guard = CollectionBudgetGuard("Browse", 32)
+    fun onlyNewSuccessfullyAppendedNotesResetLossThreshold() {
+        val guard = CollectionBudgetGuard(64)
         append(guard, "Existing note")
-        repeat(8) { index -> assertNull(guard.before(tap, index + 1, page)) }
+        repeat(16) { action(guard, tap, listing, listing) }
         append(guard, "  Existing\n note ")
         append(guard, "Failed note", ToolStatus.ERROR)
-        assertEquals("COLLECTION_NO_NEW_NOTES", guard.before(tap, 9, page)?.code)
+        assertEquals("COLLECTION_NO_NEW_NOTES", guard.before(tap, 9, listing)?.code)
         append(guard, "New note")
-        assertNull(guard.before(tap, 10, page))
+        assertNull(guard.before(tap, 10, listing))
     }
 
     @Test
-    fun rejectsGoingDeeperInRepeatedPostsUsingTrustedSignatures() {
-        val guard = CollectionBudgetGuard("Browse", 32)
-        val listing = screen("listing")
+    fun refusesKnownRouteIntoRepeatedItemWithoutBlockingOtherItems() {
+        val guard = CollectionBudgetGuard(32)
         repeat(3) {
-            assertNull(guard.before(tap, 3, listing))
-            guard.after(tap, ToolStatus.OK, listing, page)
-            guard.after(back, ToolStatus.OK, page, listing)
+            action(guard, tap, listing, detail)
+            action(guard, back, detail, listing)
         }
-        assertEquals("COLLECTION_REPEATED_PAGE", guard.before(scroll, 3, page)?.code)
-        assertNull(guard.before(back, 3, page))
+        assertEquals("COLLECTION_REPEATED_PAGE", guard.before(tap, 3, listing)?.code)
+        assertNull(guard.before(tap.copy(arguments = mapOf("element" to "n2")), 3, listing))
+        assertNull(guard.before(back, 3, detail))
     }
 
     @Test
-    fun wrapUpRejectsContentNavigationAndLeavesDeliveryAvailable() {
-        val guard = CollectionBudgetGuard("采集多篇资料并发送到微信", 32)
+    fun wrapUpBlocksNewAppUrlAndPageBrowsingButAllowsWorkspaceTools() {
+        val guard = CollectionBudgetGuard(32)
         assertFalse(guard.wrapUpDue(28))
-        assertNull(guard.before(scroll, 27, page))
+        action(guard, scroll, detail, detail, 27)
         assertTrue(guard.wrapUpDue(28))
-        val block = guard.before(tap, 28, page)
-        assertEquals("COLLECTION_WRAP_UP_RESERVED", block?.code)
-        assertEquals(4, block?.stepsRemaining)
-        assertNotNull(guard.before(ToolCall("open", "phone_open", mapOf("package" to "com.zhihu.android")), 29, page))
-        assertNull(guard.before(tap, 29, CollectionBudgetGuard.Screen(WeChatFileTransfer.PACKAGE, "send")))
+        val block = guard.before(tap, 28, detail)!!
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", block.code)
+        assertEquals(4, block.stepsRemaining)
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(open("com.tencent.mm"), 29, detail)?.code)
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(ToolCall("url", "phone_open_url"), 29, null)?.code)
         for (tool in listOf("workspace_read", "workspace_append", "workspace_write", "doc_create_word", "workspace_export_public", "phone_share_file")) {
-            assertNull(guard.before(ToolCall("wrap", tool), 31, page))
+            assertNull(guard.before(ToolCall("wrap", tool), 31, detail))
         }
     }
 
-    private fun screen(fingerprint: String) = CollectionBudgetGuard.Screen("com.xingin.xhs", fingerprint)
+    @Test
+    fun onlySuccessfulTargetedShareAllowsReceiverActionsDuringWrapUp() {
+        val guard = CollectionBudgetGuard(32)
+        val publisher = screen("article", "com.tencent.mm")
+        val receiver = screen("select contact", publisher.packageName)
+        val confirmation = screen("confirm", publisher.packageName)
+        action(guard, scroll, publisher, publisher, 27)
+        val share = outbound("phone_share_file", receiver.packageName)
+        action(guard, share, publisher, publisher, 28, ToolStatus.ERROR)
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(tap, 28, publisher)?.code)
+        action(guard, share, publisher, receiver, 29)
+        action(guard, tap, receiver, confirmation, 30)
+        action(guard, back, confirmation, publisher, 31)
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(tap, 31, publisher)?.code)
+    }
+
+    @Test
+    fun targetBoundExportSupportsManualSelectionAndCannotExemptOtherApps() {
+        val guard = CollectionBudgetGuard(32)
+        val receiver = screen("attachment picker", "com.tencent.mobileqq")
+        action(guard, scroll, detail, detail)
+        action(guard, outbound("workspace_export_public", null), detail, detail, 28)
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(open(receiver.packageName), 29, detail)?.code)
+        action(guard, outbound("workspace_export_public", receiver.packageName), detail, detail, 29)
+        action(guard, open(receiver.packageName), detail, receiver, 30)
+        assertNull(guard.before(tap, 30, receiver))
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(tap, 30, screen("feed", "com.tencent.mm"))?.code)
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(tap, 31, receiver)?.code)
+    }
+
+    @Test
+    fun deliveryInteractionLimitAndExpiryAreIndependentOfTheSampleBudget() {
+        val receiver = screen("picker", "com.tencent.mm")
+        val guard = CollectionBudgetGuard(40)
+        action(guard, scroll, detail, detail)
+        action(guard, outbound("phone_share_file", receiver.packageName), detail, receiver, 33)
+        repeat(8) { assertNull(guard.before(tap, 36, receiver)) }
+        assertEquals("DELIVERY_NAVIGATION_LIMIT", guard.before(tap, 36, receiver)?.code)
+        val expired = guard.before(tap, 40, receiver)!!
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", expired.code)
+        assertEquals(1, expired.browsingActions)
+    }
+
+    private fun screen(fingerprint: String, pkg: String = "dev.sample.catalog") = CollectionBudgetGuard.Screen(pkg, fingerprint)
+
+    private fun open(pkg: String) = ToolCall("open", "phone_open", mapOf("package" to pkg))
+
+    private fun outbound(tool: String, pkg: String?) = ToolCall("outbound", tool, mapOf("targetPackage" to pkg))
 
     private fun append(guard: CollectionBudgetGuard, content: String, status: ToolStatus = ToolStatus.OK) {
-        guard.after(ToolCall("note", "workspace_append", mapOf("content" to content)), status, null, null)
+        action(guard, ToolCall("note", "workspace_append", mapOf("content" to content)), null, null, status = status)
+    }
+
+    private fun action(
+        guard: CollectionBudgetGuard,
+        call: ToolCall,
+        before: CollectionBudgetGuard.Screen?,
+        after: CollectionBudgetGuard.Screen?,
+        step: Int = 1,
+        status: ToolStatus = ToolStatus.OK,
+    ) {
+        assertNull(guard.before(call, step, before))
+        guard.after(call, status, before, after, step)
     }
 }

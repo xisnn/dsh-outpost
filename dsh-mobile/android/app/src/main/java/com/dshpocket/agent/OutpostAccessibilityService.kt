@@ -189,6 +189,15 @@ class OutpostAccessibilityService : AccessibilityService() {
                 )
             },
         )
+
+        /** Keep layout shifts and changes to a search field out of page visit counts. */
+        fun collectionPageFingerprint(s: PhoneSnapshot): String? {
+            val content = s.elements.filter { !it.editable && !it.isPassword && (it.text.isNotBlank() || it.description.isNotBlank()) }
+            if (content.isEmpty()) return null
+            return ScreenGuard.fingerprint(s.packageName, s.displayId, s.locked, s.sensitive, content.map {
+                ScreenGuard.ElementSig("", it.text, it.description, it.className, "", "", resourceId = it.resourceId)
+            })
+        }
     }
 
     /**

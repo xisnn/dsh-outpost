@@ -71,8 +71,8 @@ class AgentLoopTest {
             gate,
         )
         val result = AgentLoop(model, executor, store, collectionScreen = {
-            CollectionBudgetGuard.Screen("com.xingin.xhs", "page-$physicalScrolls")
-        }).run(RunSpec("r11", "Collect app posts and write a report", maxSteps = 8))
+            CollectionBudgetGuard.Screen("dev.sample.catalog", "page-$physicalScrolls")
+        }).run(RunSpec("r11", "Find the best option and write a report", maxSteps = 8))
         assertEquals(RunPhase.COMPLETED, result.phase)
         assertEquals(1, physicalScrolls)
         assertEquals(listOf("first", "note", "draft"), gate.requests.map { it.call.id })

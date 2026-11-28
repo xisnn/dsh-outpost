@@ -451,6 +451,23 @@ object PhoneBridge {
 
     internal data class InstalledTarget(val app: AppCatalog.InstalledApp, val thirdParty: Boolean)
 
+    /** Exclude UI infrastructure, including the installed launcher, without excluding preloaded apps. */
+    internal fun collectionInfrastructurePackages(context: Context): Set<String> = buildSet {
+        add(context.packageName)
+        addAll(listOf(
+            "android", "com.android.systemui", "com.android.settings", "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller", "com.android.packageinstaller", "com.google.android.packageinstaller",
+        ))
+        val manager = context.packageManager
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        for (intent in listOf(home, Intent(Settings.ACTION_SETTINGS), Intent("android.intent.action.MANAGE_PERMISSIONS"))) {
+            runCatching { manager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) }
+                .getOrNull()?.activityInfo?.packageName?.let(::add)
+        }
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/')?.let(::add)
+    }
+
     @Suppress("DEPRECATION")
     internal fun installedTarget(context: Context, packageName: String): InstalledTarget? = runCatching {
         val manager = context.packageManager
