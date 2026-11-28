@@ -132,7 +132,7 @@ private class PhoneScreenTool(private val handoff: HandoffGate) : AgentTool {
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "phone_screen",
-        description = "Read the active phone screen element tree. Use only ids returned by this tool for later phone actions.",
+        description = "Read the active phone screen element tree. Use its current IDs or the same IDs from a phone_screenshot SoM legend for later phone actions.",
         parameters = mapOf("type" to "object", "properties" to emptyMap<String, Any>()),
     )
 
@@ -302,7 +302,7 @@ private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
     override val risk = ToolRisk.PHONE
     override val spec = ToolSpec(
         name = "phone_tap",
-        description = "Tap an element id from phone_screen. Only element ids are accepted, never coordinates. Requires user approval; payment actions are hard-denied.",
+        description = "Tap the exact element ID shown by phone_screen or the phone_screenshot SoM legend. Requires user approval; payment actions are hard-denied.",
         parameters = mapOf(
             "type" to "object",
             "properties" to mapOf("element" to mapOf("type" to "string")),
@@ -326,7 +326,7 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
     override val risk = ToolRisk.PHONE
     override val spec = ToolSpec(
         name = "phone_type",
-        description = "Set text in an editable element id (or the focused editable field). Requires user approval; payment fields/screens are hard-denied.",
+        description = "Set text in an editable element from phone_screen or the phone_screenshot SoM legend. Omit the ID to use the focused field with approval. Requires user approval; payment fields and screens are hard-denied.",
         parameters = mapOf(
             "type" to "object",
             "properties" to mapOf(
@@ -448,12 +448,53 @@ private class PhoneScreenshotTool(
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "phone_screenshot",
-        description = "Capture a visual screenshot of the current phone screen (background virtual display when active, or foreground display). Use this when phone_screen lacks text on images, charts, canvas UI, or game views; still use phone_screen element ids for tap/type.",
-        parameters = mapOf("type" to "object", "properties" to emptyMap<String, Any>()),
+        description = "Capture the active phone display. By default, the screenshot labels controls with the same element IDs as phone_screen and includes a legend. Pass those IDs to phone_tap or phone_type. Set annotate=false for the original image. Use phone_tap_xy only for canvas, games, or controls absent from both the legend and phone_screen.",
+        parameters = mapOf(
+            "type" to "object",
+            "properties" to mapOf("annotate" to mapOf("type" to "boolean", "default" to true)),
+        ),
     )
 
     override fun execute(call: ToolCall): ToolOutput {
+        val annotate = call.arguments["annotate"] as? Boolean ?: true
         val screen = PhoneBridge.stableSnapshot()
+        captureGuard(screen)?.let { return it }
+        val shot = PhoneBridge.captureScreenshot(context)
+        val original = shot.jpegBytes
+        if (shot.error != null || original == null) {
+            return ToolOutput(ToolStatus.ERROR, shot.error ?: "SCREENSHOT_EMPTY")
+        }
+        // Capture and the accessibility tree are separate reads. Recheck privacy
+        // after capture, and only bind marks when both snapshots agree.
+        val after = PhoneBridge.snapshot()
+        captureGuard(after)?.let { return it }
+        if (shot.displayId != screen.displayId || shot.displayId != after.displayId ||
+            screen.packageName != after.packageName || screen.error != after.error
+        ) {
+            return ToolOutput(ToolStatus.ERROR, "SCREEN_CHANGED_DURING_CAPTURE: capture the current display again")
+        }
+        val annotated = if (annotate && screen.error == null &&
+            OutpostAccessibilityService.fingerprintOf(screen) == OutpostAccessibilityService.fingerprintOf(after)
+        ) {
+            SomScreenshotRenderer.render(shot, screen)
+        } else {
+            null
+        }
+        val b64 = Base64.encodeToString(annotated?.jpegBytes ?: original, Base64.NO_WRAP)
+        val guidance = if (annotated != null) {
+            PhoneBridge.publishScreen(screen)
+            "SoM legend (use these exact IDs with phone_tap/phone_type):\n${annotated.legend}"
+        } else {
+            "Unmarked screenshot. Read phone_screen for element IDs before using phone_tap or phone_type."
+        }
+        return ToolOutput(
+            status = ToolStatus.OK,
+            content = "Captured phone screenshot (image=${shot.width}x${shot.height}, display=${shot.displayWidth}x${shot.displayHeight}, displayId=${shot.displayId}, package=${screen.packageName ?: "unknown"}). Use phone_tap_xy only for controls without an element ID, with coordinates in this ${shot.width}x${shot.height} image.\n$guidance",
+            images = listOf(ModelImagePart("image/jpeg", b64)),
+        )
+    }
+
+    private fun captureGuard(screen: PhoneSnapshot): ToolOutput? {
         if (screen.locked) {
             return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
         }
@@ -472,16 +513,7 @@ private class PhoneScreenshotTool(
         if (screen.error != null && !(PhoneBridge.isBackground() && screen.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW")) {
             return ToolOutput(ToolStatus.ERROR, screen.error)
         }
-        val shot = PhoneBridge.captureScreenshot(context)
-        if (shot.error != null || shot.jpegBytes == null) {
-            return ToolOutput(ToolStatus.ERROR, shot.error ?: "SCREENSHOT_EMPTY")
-        }
-        val b64 = Base64.encodeToString(shot.jpegBytes, Base64.NO_WRAP)
-        return ToolOutput(
-            status = ToolStatus.OK,
-            content = "Captured phone screenshot (image=${shot.width}x${shot.height}, display=${shot.displayWidth}x${shot.displayHeight}, displayId=${shot.displayId}, package=${screen.packageName ?: "unknown"}). Prefer phone_screen element ids with phone_tap/phone_type; only when a Canvas/game/icon control is absent from phone_screen, call phone_tap_xy with x/y measured in this ${shot.width}x${shot.height} screenshot space.",
-            images = listOf(ModelImagePart("image/jpeg", b64)),
-        )
+        return null
     }
 }
 

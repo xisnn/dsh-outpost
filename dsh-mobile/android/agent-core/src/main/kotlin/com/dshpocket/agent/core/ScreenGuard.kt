@@ -29,6 +29,8 @@ object ScreenGuard {
         val className: String,
         val bounds: String,
         val flags: String,
+        val hintText: String = "",
+        val resourceId: String = "",
     )
 
     @Volatile
@@ -48,12 +50,9 @@ object ScreenGuard {
             .append(sensitive)
         for (e in elements) {
             sb.append('\n')
-                .append(e.id).append('|')
-                .append(e.text).append('|')
-                .append(e.description).append('|')
-                .append(e.className).append('|')
-                .append(e.bounds).append('|')
-                .append(e.flags)
+            for (field in listOf(e.id, e.text, e.description, e.className, e.bounds, e.flags, e.hintText, e.resourceId)) {
+                sb.append(field.length).append(':').append(field)
+            }
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }

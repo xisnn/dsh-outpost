@@ -329,10 +329,13 @@ object PhoneBridge {
         return last
     }
 
-    fun screenJson(snapshot: PhoneSnapshot): String {
-        // P4-0.1 P0-3A: this is the only place a snapshot becomes model-visible.
-        // Publishing here binds later actions to exactly what the model saw.
+    /** Bind later actions to the snapshot whose element IDs were shown to the model. */
+    fun publishScreen(snapshot: PhoneSnapshot) {
         ScreenGuard.publish(OutpostAccessibilityService.fingerprintOf(snapshot))
+    }
+
+    fun screenJson(snapshot: PhoneSnapshot): String {
+        publishScreen(snapshot)
         val root = JSONObject()
             .put("screenId", snapshot.screenId)
             .put("displayId", snapshot.displayId)
@@ -350,6 +353,8 @@ object PhoneBridge {
                         .put("id", element.id)
                         .put("text", element.text)
                         .put("description", element.description)
+                        .put("hintText", element.hintText)
+                        .put("resourceId", element.resourceId)
                         .put("class", element.className)
                         .put("clickable", element.clickable)
                         .put("editable", element.editable)

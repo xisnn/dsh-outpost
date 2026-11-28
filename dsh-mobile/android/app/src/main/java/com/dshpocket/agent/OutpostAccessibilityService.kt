@@ -41,6 +41,8 @@ data class PhoneElement(
     val enabled: Boolean,
     val isPassword: Boolean,
     val bounds: Rect,
+    val hintText: String = "",
+    val resourceId: String = "",
 )
 
 data class PhoneSnapshot(
@@ -150,6 +152,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         private const val MAX_DEPTH = 40
         private const val MAX_TEXT = 160
         private const val MAX_TYPE_CHARS = 2000
+        private val HINT_PERSONAL_DATA = Regex("[\\w.+%-]+@[\\w.-]+\\.[a-zA-Z]{2,}|\\d(?:[ .()-]*\\d){3,}")
         private val SENSITIVE_KEYWORDS = listOf(
             "密码", "验证码", "支付", "付款", "转账", "银行卡", "余额", "安全码",
             "password", "passcode", "pin", "verification code", "payment", "bank card",
@@ -173,6 +176,8 @@ class OutpostAccessibilityService : AccessibilityService() {
                     className = it.className,
                     bounds = it.bounds.toShortString(),
                     flags = "${it.clickable}${it.editable}${it.scrollable}${it.enabled}${it.isPassword}",
+                    hintText = it.hintText,
+                    resourceId = it.resourceId,
                 )
             },
         )
@@ -244,15 +249,17 @@ class OutpostAccessibilityService : AccessibilityService() {
             if (interesting && node.isVisibleToUser && bounds.width() > 0 && bounds.height() > 0) {
                 elements += PhoneElement(
                     id = "n${elements.size + 1}",
-                    text = text.take(MAX_TEXT),
-                    description = description.take(MAX_TEXT),
+                    text = if (node.isPassword) "" else text.take(MAX_TEXT),
+                    description = if (node.isPassword) "" else description.take(MAX_TEXT),
                     className = node.className?.toString()?.take(160).orEmpty(),
                     clickable = node.isClickable,
                     editable = node.isEditable,
                     scrollable = node.isScrollable,
                     enabled = node.isEnabled,
                     isPassword = node.isPassword,
-                    bounds = Rect(bounds),
+                    bounds = bounds,
+                    hintText = hintTextOf(node),
+                    resourceId = resourceIdOf(node),
                 )
             }
             for (index in 0 until node.childCount) {
@@ -788,6 +795,15 @@ class OutpostAccessibilityService : AccessibilityService() {
         return visit(root)
     }
 
+    private fun hintTextOf(node: AccessibilityNodeInfo): String {
+        if (node.isPassword || Build.VERSION.SDK_INT < 26) return ""
+        val hint = node.hintText?.toString()?.trim().orEmpty()
+        return HINT_PERSONAL_DATA.replace(hint, "[已隐藏]").take(MAX_TEXT)
+    }
+
+    private fun resourceIdOf(node: AccessibilityNodeInfo): String =
+        if (node.isPassword) "" else node.viewIdResourceName?.substringAfterLast('/')?.take(MAX_TEXT).orEmpty()
+
     private fun sensitiveReason(packageName: String?, elements: List<PhoneElement>): String? {
         if (packageName == null) return "unknown foreground package"
         if (packageName == this.packageName) return "DSH Outpost itself"
@@ -796,7 +812,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         }
         if (elements.any { it.isPassword }) return "password field"
         val keyword = elements.firstOrNull {
-            val value = (it.text + " " + it.description).lowercase()
+            val value = "${it.text} ${it.description} ${it.hintText}"
             SensitiveWordMatch.anySensitive(value, SENSITIVE_KEYWORDS)
         }
         return keyword?.let { "sensitive screen content" }
