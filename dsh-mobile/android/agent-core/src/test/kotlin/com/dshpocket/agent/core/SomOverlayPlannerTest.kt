@@ -70,6 +70,26 @@ class SomOverlayPlannerTest {
     }
 
     @Test
+    fun `SoM IDs become actionable only after a model turn and only if marked`() {
+        ScreenGuard.reset()
+        try {
+            ScreenGuard.publish("old")
+            ScreenGuard.beginModelTurn()
+            ScreenGuard.publish("new", setOf("n3", "n7"))
+            assertTrue(ScreenGuard.isStaleForElement("new", "n7"))
+            ScreenGuard.beginModelTurn()
+            assertFalse(ScreenGuard.isStaleForElement("new", "n7"))
+            assertTrue(ScreenGuard.isStaleForElement("new", "n1"))
+            ScreenGuard.publish("new")
+            assertTrue(ScreenGuard.isStaleForElement("new", "n1"))
+            ScreenGuard.beginModelTurn()
+            assertFalse(ScreenGuard.isStaleForElement("new", "n1"))
+        } finally {
+            ScreenGuard.reset()
+        }
+    }
+
+    @Test
     fun `changing only hint or resource ID invalidates the screen fingerprint`() {
         val element = ScreenGuard.ElementSig("n1", "", "", "EditText", "10 50 200 100", "editable")
         fun fingerprint(sig: ScreenGuard.ElementSig) = ScreenGuard.fingerprint("pkg", 0, false, false, listOf(sig))

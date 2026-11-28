@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import com.dshpocket.agent.core.ActionExecutor
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.ScreenGuard
 import com.dshpocket.agent.core.AgentLoop
 import com.dshpocket.agent.core.AgentMessage
 import com.dshpocket.agent.core.AgentTool
@@ -365,6 +366,7 @@ class AgentRuntime private constructor(context: Context) {
             if (isRunStopped()) {
                 return ModelReply.Failure("cancelled", currentStopReason())
             }
+            ScreenGuard.beginModelTurn()
             networkInFlight = true
             return try {
                 if (delegate is StreamingModelClient) {
@@ -412,6 +414,8 @@ class AgentRuntime private constructor(context: Context) {
             targetPassword = el?.isPassword == true,
             screenSensitive = snap?.sensitive == true,
             sensitiveScreenPackage = PhoneBridge.isSensitivePackage(snap?.packageName),
+            targetTextIsHint = el?.textIsHint == true,
+            targetBrowsingContent = el?.browsingContent == true,
         )
     }
 

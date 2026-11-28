@@ -169,6 +169,7 @@ class BackgroundDisplayController private constructor(
     private var latestDisplaySize: Pair<Int, Int>? = null
     private var latestFrame: Bitmap? = null
     private var latestVisionFrame: Bitmap? = null
+    private var latestVisionTimestampNs = 0L
     private var state = "idle"
     private var error: String? = null
     @Volatile private var startRequested = false
@@ -1498,6 +1499,7 @@ class BackgroundDisplayController private constructor(
                 latestDisplaySize = rawWidth to rawHeight
                 latestVisionFrame?.recycle()
                 latestVisionFrame = visionBitmap
+                latestVisionTimestampNs = image.timestamp
                 latestFrame?.recycle()
                 latestFrame = preview
             }
@@ -1526,10 +1528,15 @@ class BackgroundDisplayController private constructor(
     }
 
     fun captureScreenshotJpeg(expectedDisplayId: Int, waitMs: Long = 1_200L): Pair<ByteArray, Pair<Int, Int>>? {
-        val deadline = System.currentTimeMillis() + waitMs.coerceAtLeast(0L)
+        // Virtual display frames use the system monotonic clock. A cached frame
+        // can still show the previous app or a sensitive page after a transition.
+        val requestedAt = System.nanoTime()
+        val deadline = requestedAt + TimeUnit.MILLISECONDS.toNanos(waitMs.coerceAtLeast(0L))
         while (true) {
             val attempt: Pair<ByteArray, Pair<Int, Int>>? = synchronized(lock) {
-                val frame = if (displayId == expectedDisplayId) latestVisionFrame else null
+                val frame = latestVisionFrame.takeIf {
+                    displayId == expectedDisplayId && latestVisionTimestampNs in requestedAt..System.nanoTime()
+                }
                 if (frame != null && !frame.isRecycled) {
                     val out = ByteArrayOutputStream()
                     val ok = runCatching {
@@ -1541,7 +1548,7 @@ class BackgroundDisplayController private constructor(
                 }
             }
             if (attempt != null) return attempt
-            if (PhoneBridge.isCancelled() || System.currentTimeMillis() >= deadline) return null
+            if (PhoneBridge.isCancelled() || System.nanoTime() >= deadline) return null
             try {
                 Thread.sleep(50L)
             } catch (_: InterruptedException) {

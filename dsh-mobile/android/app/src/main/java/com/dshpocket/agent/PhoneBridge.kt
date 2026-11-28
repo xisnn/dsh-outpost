@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import com.dshpocket.agent.background.BackgroundDisplayController
+import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.ScreenGuard
 import org.json.JSONArray
 import org.json.JSONObject
@@ -92,6 +93,7 @@ object PhoneBridge {
     fun endRun() {
         runActive = false
         runBackground = false
+        ScreenGuard.reset()
         clearLastShot()
     }
 
@@ -330,11 +332,14 @@ object PhoneBridge {
     }
 
     /** Bind later actions to the snapshot whose element IDs were shown to the model. */
-    fun publishScreen(snapshot: PhoneSnapshot) {
-        ScreenGuard.publish(OutpostAccessibilityService.fingerprintOf(snapshot))
+    fun publishScreen(snapshot: PhoneSnapshot, markedIds: Set<String>? = null) {
+        ScreenGuard.publish(OutpostAccessibilityService.fingerprintOf(snapshot), markedIds)
     }
 
     fun screenJson(snapshot: PhoneSnapshot): String {
+        if (ActionSafetyPolicy.isPaymentPackage(snapshot.packageName)) {
+            return JSONObject().put("error", "PAYMENT_HARD_DENIED").toString()
+        }
         publishScreen(snapshot)
         val root = JSONObject()
             .put("screenId", snapshot.screenId)

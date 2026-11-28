@@ -30,12 +30,12 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
   {
     value: 'strict',
     label: '严格模式',
-    summary: '所有写入文件、剪贴板、定时提醒与长期记忆写入均逐次弹窗确认',
+    summary: '屏幕点击、坐标点击、文字输入、工作区写入、剪贴板写入、定时提醒和长期记忆保存均逐次确认。',
   },
   {
     value: 'balanced',
     label: '均衡模式（推荐）',
-    summary: '低风险本机整理与提醒/记忆保存自动执行；屏幕操作、外链与敏感支付仍受严格保护',
+    summary: '自动执行本地可逆操作、低风险站内浏览点击和搜索框短查询输入。外发、外链、聊天/评论/表单输入和坐标点击仍需确认。系统敏感页需人工接管，支付类操作一律禁止。',
   },
 ];
 
