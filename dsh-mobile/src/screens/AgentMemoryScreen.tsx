@@ -162,7 +162,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
 
   return (
     <View style={styles.root}>
-      <Header title="管家记忆" subtitle="Rurea" />
+      <Header title="Rurea 记忆" subtitle="显式偏好与事实笔记" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.noticeBox}>
           <View style={styles.noticeDot} />

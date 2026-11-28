@@ -251,7 +251,7 @@ export function resolveStreamingBubble({
       return {
         visible: true,
         mode: 'settling',
-        statusLabel: '管家',
+        statusLabel: 'Rurea',
         targetText: snapshot.text,
         showCursor: false,
         canStop: false,

@@ -796,7 +796,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         true,
       );
       setMemoryDraft(null);
-      setMemoryToast(`已保存到管家记忆：${cleanKey}`);
+      setMemoryToast(`Rurea 已记住：${cleanKey}`);
     } catch (failure) {
       reportError('action', failure);
     } finally {

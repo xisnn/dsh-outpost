@@ -124,7 +124,7 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
               <Pressable
                 onPress={handleSave}
                 accessibilityRole="button"
-                accessibilityLabel="将管家回复存为记忆"
+                accessibilityLabel="将 Rurea 回复存为记忆"
                 hitSlop={6}
                 style={styles.bubbleSaveBtn}
               >

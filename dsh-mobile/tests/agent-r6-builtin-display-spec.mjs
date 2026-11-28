@@ -163,7 +163,7 @@ test('Controller, RN bridge, TypeScript types, and UI isolate useApp() while pre
   assert.ok(screenTsx.includes('取消连接'));
   assert.ok(screenTsx.includes('停止并释放'));
   assert.ok(screenTsx.includes('完成配对'));
-  assert.ok(screenTsx.includes('免 Shizuku 启动'));
+  assert.ok(screenTsx.includes('唤醒后台虚拟屏'));
   assert.ok(screenTsx.includes('打开无线调试设置'));
   assert.ok(screenTsx.includes('backgroundStartDiscovery'));
   assert.ok(screenTsx.includes('backgroundStopDiscovery'));
@@ -206,9 +206,12 @@ test('R6 switch shows saved preference separately from an already-listening port
   const background = {
     supported: true, installed: false, shizukuRunning: false, permissionGranted: false,
     connected: false, displayId: -1, frameAvailable: false, state: 'idle', error: null,
-    wifiConnected: false, tcpKeepaliveActive: true,
+    wifiConnected: false, tcpKeepaliveActive: true, builtinPaired: true,
   };
   const agentClient = {
+    getBackgroundAutoStart: async () => ({ enabled: false }),
+    backgroundStartDiscovery: async () => undefined,
+    backgroundStatus: async () => background,
     backgroundStart: async () => ({ ...background, tcpKeepaliveEnabled: true }),
     async setBackgroundTcpKeepalive(enabled) {
       calls.push(enabled);
@@ -223,27 +226,32 @@ test('R6 switch shows saved preference separately from an already-listening port
     '../core/agentCapabilities': {},
     '../core/agentRecovery': agentRecovery,
   });
-  const toggle = () => h.button('5G 离线副屏保活（本机 5555 端口）');
-  assert.equal(toggle().props.disabled, true);
-  const start = h.button('启动后台屏');
+  const keepaliveSwitch = () => h.nodes().find((node) => node.type === 'Switch' && node.props.accessibilityLabel === '5G 离线副屏保活（本机 5555 端口）');
+  assert.equal(keepaliveSwitch().props.disabled, true);
+  h.effects[0]();
+  const cleanup = h.effects[1]();
+  await new Promise((resolve) => setImmediate(resolve));
+  cleanup();
+  h.render();
+  const start = h.button('唤醒后台虚拟屏');
   assert.ok(start);
   start.props.onPress();
   await new Promise((resolve) => setImmediate(resolve));
   h.render();
-  assert.equal(toggle().props.disabled, false);
-  assert.equal(toggle().props.value, true);
-  assert.match(h.text(), /5G \/ 离线可用/);
+  assert.equal(keepaliveSwitch().props.disabled, false);
+  assert.equal(keepaliveSwitch().props.value, true);
+  assert.match(h.text(), /5G 保活已就绪/);
   assert.match(h.text(), /公共 Wi-Fi.*端口可能被扫描/);
 
-  await toggle().props.onValueChange(false);
+  await keepaliveSwitch().props.onValueChange(false);
   h.render();
-  assert.equal(toggle().props.value, false);
-  assert.match(h.text(), /已停止自动开启。当前周期已开启的端口会在重启手机或关闭无线调试后彻底关闭/);
-  assert.doesNotMatch(h.text(), /5G \/ 离线可用/);
+  assert.equal(keepaliveSwitch().props.value, false);
+  assert.match(h.text(), /已停止自动开启。旧端口会在重启手机或关闭无线调试后彻底关闭/);
+  assert.doesNotMatch(h.text(), /5G 保活已就绪/);
 
-  await toggle().props.onValueChange(true);
+  await keepaliveSwitch().props.onValueChange(true);
   h.render();
-  assert.equal(toggle().props.value, true);
+  assert.equal(keepaliveSwitch().props.value, true);
   assert.doesNotMatch(h.text(), /已停止自动开启/);
   assert.deepEqual(calls, [false, true]);
 });
@@ -276,6 +284,8 @@ test('background poll retains a manual pairing failure until built-in pairing re
   }
 
   await refreshOnce();
+  h.button('展开高级选项与诊断').props.onPress();
+  h.render();
   h.button('无线调试 6 位配对码').props.onChangeText('123456');
   h.render();
   await h.button('完成无线调试配对').props.onPress();
@@ -697,7 +707,7 @@ test('Zero-PC notification-shade RemoteInput pairing and local 5555 5G keepalive
 
   const screenTsx = read('src/screens/BackgroundDisplayScreen.tsx');
   assert.ok(screenTsx.includes('去连接 Wi-Fi'));
-  assert.ok(screenTsx.includes('通知栏配对 · 打开无线调试设置'));
+  assert.ok(screenTsx.includes('开始通知栏配对 · 打开无线调试'));
   assert.ok(screenTsx.includes('5G 保活'));
 
   // Wi-Fi-off recovery plans give explicit zero-PC Wi-Fi + 5G keepalive guidance without breaking titles.

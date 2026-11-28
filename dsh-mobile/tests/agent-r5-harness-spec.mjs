@@ -330,8 +330,8 @@ test('rureaSplash timing helpers and RureaSplashOverlay tap-to-dismiss work with
   } = loadSource('core/rureaSplash.ts');
 
   assert.equal(RUREA_SPLASH_PALETTE.bg, '#F9EFF0');
-  assert.equal(resolveRureaSplashWhisper(false), '正在唤醒萤火与 Rurea…');
-  assert.equal(resolveRureaSplashWhisper(true), 'Rurea 已就绪 · 萤火与剑意连通');
+  assert.equal(resolveRureaSplashWhisper(false), '萤火轻燃中…');
+  assert.equal(resolveRureaSplashWhisper(true), '微光已至，随时出发');
   assert.equal(shouldDismissRureaSplash(900, true), false);
   assert.equal(shouldDismissRureaSplash(1200, true), true);
   assert.equal(shouldDismissRureaSplash(1200, false), false);
@@ -391,8 +391,8 @@ test('rureaSplash timing helpers and RureaSplashOverlay tap-to-dismiss work with
   assert.equal(art.props.resizeMode, 'contain');
 
   const rendered = h.text();
-  assert.match(rendered, /萤火剑意 · 随身执行与本机管家/);
-  assert.match(rendered, /正在唤醒萤火与 Rurea…/);
+  assert.match(rendered, /萤火微明 · 并肩随行/);
+  assert.match(rendered, /萤火轻燃中…/);
 
   h.button('Rurea 开屏动画，轻触跳过').props.onPress();
   assert.equal(finishedCount, 1);

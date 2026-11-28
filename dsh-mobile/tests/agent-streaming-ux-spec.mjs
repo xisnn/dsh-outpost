@@ -412,13 +412,13 @@ test('AgentStreamingBubble renders incremental text, cursor, and interruptible s
   // Settling mode renders clean assistant bubble without spinner or cursor.
   h.render({
     mode: 'settling',
-    statusLabel: '管家',
+    statusLabel: 'Rurea',
     text: '最终结果',
     showCursor: false,
     canStop: false,
   });
   assert.equal(h.nodes().some((n) => n.type === 'ActivityIndicator'), false);
-  assert.match(h.text(), /管家/);
+  assert.match(h.text(), /Rurea/);
   assert.match(h.text(), /最终结果/);
 });
 

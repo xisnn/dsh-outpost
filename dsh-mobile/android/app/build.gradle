@@ -114,7 +114,7 @@ android {
         // Explicit isolated package for native/RN lifecycle verification; never a release fallback.
         if (project.hasProperty('DSH_TEST_APPLICATION_ID')) {
             def testId = project.property('DSH_TEST_APPLICATION_ID').toString()
-            if (!(testId ==~ /com\.dshoutpost\.p1\.[a-z][a-z0-9_]*/)) {
+            if (!(testId ==~ 'com\\.dshoutpost\\.[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*')) {
                 throw new GradleException('Invalid isolated P1 test application id')
             }
             applicationId testId
