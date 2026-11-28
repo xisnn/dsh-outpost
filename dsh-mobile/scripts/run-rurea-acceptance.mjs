@@ -7,7 +7,7 @@
  *   --serial <adb-serial>    Target adb device/emulator serial (auto if single)
  *   --abi <arm64-v8a|x86_64> Native ABI filter (auto-detected from device)
  *   --port <8787>            Host loopback stub server port
- *   --timeout-ms <180000>    Per-stage report timeout in milliseconds
+ *   --timeout-ms <ms>        Per-stage report timeout in milliseconds
  *   --skip-build             Reuse existing app-release.apk
  *   --keep-installed         Skip final adb uninstall
  *   --report-out <path>      Write normalized JSON report to path
@@ -29,7 +29,7 @@ const SUITES = {
     stubScript: 'tests/acceptance/stub-model-server.mjs',
     needsAccessibility: true,
     stages: 1,
-    defaultTimeoutMs: 150000,
+    defaultTimeoutMs: 435000,
   },
   c1c2c4: {
     name: 'c1c2c4',
@@ -267,12 +267,15 @@ function appendService(existing, component) {
   return parts.join(':');
 }
 
-function evaluateResult(suiteName, data) {
+export function evaluateResult(suiteName, data) {
   const list = Array.isArray(data) ? data : Array.isArray(data?.reports) ? data.reports : [];
   if (suiteName === 'b2') {
     const report = list[list.length - 1] ?? null;
-    const allOk = Boolean(report && report.phase === 'completed' && report.text === 'ACCEPTANCE_DONE');
-    return { suite: 'b2', allOk, report };
+    const requiredTools = ['phone_open', 'phone_screen', 'phone_scroll', 'phone_type', 'phone_tap', 'phone_key'];
+    const successfulTools = new Set(report?.events?.filter((event) => event.status === 'OK').map((event) => event.tool));
+    const missingTools = requiredTools.filter((tool) => !successfulTools.has(tool));
+    const allOk = report?.phase === 'completed' && report.text === 'ACCEPTANCE_DONE' && missingTools.length === 0;
+    return { suite: 'b2', allOk, missingTools, report };
   }
   if (suiteName === 'c1c2c4') {
     const report = list[list.length - 1] ?? null;
@@ -426,7 +429,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('[runner] FAILED:', err?.stack || err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error('[runner] FAILED:', err?.stack || err);
+    process.exit(1);
+  });
+}

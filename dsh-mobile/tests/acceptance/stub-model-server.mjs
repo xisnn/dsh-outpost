@@ -1,11 +1,11 @@
 // Rurea B1 acceptance: reactive loopback stub model (OpenAI-compatible SSE).
-// Drives a REAL agent Run through the phone_* tools on the Shizuku secondary
+// Drives a real agent run through the phone_* tools on the secondary
 // display, picking element ids from live phone_screen results. Loopback only
 // (the agent allows HTTP solely for 127.0.0.1/localhost). No paid cloud model.
 //
 // Run: node tests/acceptance/stub-model-server.mjs [port]   (default 8787)
-// The isolated verification app points baseUrl at http://10.0.2.2:<port>/v1
-// (10.0.2.2 = emulator host loopback) and POSTs its summary to /report.
+// The isolated verification app uses adb reverse to reach the loopback model
+// and POSTs its summary to /report.
 import http from 'node:http';
 
 const PORT = Number(process.argv[2] || 8787);
