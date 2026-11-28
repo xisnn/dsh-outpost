@@ -13,6 +13,7 @@ class AgentLoop(
     private val observer: RunObserver = object : RunObserver {},
     private val contextBudget: ContextBudget = ContextBudget(),
     private val retryConfig: RetryConfig = RetryConfig(),
+    private val collectionScreen: (() -> CollectionBudgetGuard.Screen?)? = null,
 ) {
     fun run(spec: RunSpec): RunResult {
         require(spec.id.isNotBlank()) { "run id required" }
@@ -33,6 +34,7 @@ class AgentLoop(
         var visionFallbackApplied = false
         var emptyReplyNudgeApplied = false
         val availableToolNames = executor.registry.specs.map { it.name }
+        val collectionBudget = collectionScreen?.let { CollectionBudgetGuard(spec.goal, spec.maxSteps) }
         store.begin(spec)
         store.transition(spec.id, RunPhase.RUNNING)
 
@@ -59,7 +61,17 @@ class AgentLoop(
                     messages = compactedMessages.toMutableList()
                 }
             }
-            var request = ModelRequest(compactedMessages, executor.registry.specs)
+            fun buildRequest(history: List<AgentMessage>): ModelRequest {
+                val requestMessages = if (collectionBudget?.wrapUpDue(step) == true) {
+                    history.mapIndexed { index, message ->
+                        if (index == 0 && message is AgentMessage.System) {
+                            message.copy(text = message.text + "\n\nThe collection wrap-up budget is active. Stop content browsing now. Read the saved notes, create the final document, and complete the requested export or sharing using the remaining steps.")
+                        } else message
+                    }
+                } else history
+                return ModelRequest(requestMessages, executor.registry.specs)
+            }
+            var request = buildRequest(compactedMessages)
 
             var reply: ModelReply
             var attempt = 0
@@ -130,7 +142,7 @@ class AgentLoop(
                     }
                     observer.onModelRetry(attempt + 1, "vision-unsupported-fallback")
                     val (recompacted, _) = ContextCompactor.compactForRequest(messages, contextBudget)
-                    request = ModelRequest(recompacted, executor.registry.specs)
+                    request = buildRequest(recompacted)
                     continue
                 }
                 if (
@@ -167,7 +179,7 @@ class AgentLoop(
                     )
                     observer.onModelRetry(attempt + 1, "empty-reply-nudge")
                     val (recompacted, _) = ContextCompactor.compactForRequest(messages, contextBudget)
-                    request = ModelRequest(recompacted, executor.registry.specs)
+                    request = buildRequest(recompacted)
                     continue
                 }
                 break
@@ -246,6 +258,19 @@ class AgentLoop(
                         }
                         val tool = executor.registry.find(call.name)
                         val digest = digestArguments(call.arguments)
+                        val trackScreen = tool != null && collectionBudget?.needsScreen(call) == true
+                        val beforeScreen = if (trackScreen) collectionScreen?.invoke() else null
+                        val collectionBlock = if (tool != null) collectionBudget?.before(call, step, beforeScreen) else null
+                        if (collectionBlock != null) {
+                            val blocked = ToolResult(call.id, call.name, ToolStatus.ERROR, collectionBlock.content(), digest)
+                            observer.onToolStarted(call)
+                            observer.onToolFinished(call, blocked)
+                            store.toolFinished(spec.id, call.id, blocked.status.name)
+                            toolResults += blocked
+                            completedStepSummaries += "step $step: ${call.name} blocked by ${collectionBlock.code}"
+                            messages += AgentMessage.Tool(call.id, call.name, blocked.content)
+                            continue
+                        }
                         val loopKey = "${call.name}:$digest"
                         val alreadyActiveInContext = call.name in IDEMPOTENT_READ_LOOP_TOOLS &&
                             request.messages.any { msg ->
@@ -313,6 +338,8 @@ class AgentLoop(
                         val result = executor.execute(spec.id, call) {
                             store.toolStarted(spec.id, call.id, call.name, digest, mayHaveSideEffect)
                         }
+                        val afterScreen = if (trackScreen) collectionScreen?.invoke() else null
+                        collectionBudget?.after(call, result.status, beforeScreen, afterScreen)
                         if (result.status == ToolStatus.OK) {
                             result.deliverable?.let { store.recordDeliverable(spec.id, it) }
                         }

@@ -2,27 +2,40 @@ package com.dshpocket.agent
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Base64OutputStream
+import android.view.Display
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import com.dshpocket.SplashActivity
 import com.dshpocket.agent.core.OfficeFiles
+import com.dshpocket.agent.core.AgentTool
 import com.dshpocket.agent.core.PptOutlineExtractor
 import com.dshpocket.agent.core.Workspace
+import com.dshpocket.agent.core.ToolCall
+import com.dshpocket.agent.core.ToolOutput
+import com.dshpocket.agent.core.ToolRisk
+import com.dshpocket.agent.core.ToolSpec
+import com.dshpocket.agent.core.ToolStatus
+import com.dshpocket.agent.core.WeChatFileTransfer
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.common.LifecycleState
@@ -48,11 +61,16 @@ import java.util.zip.CRC32
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
-/** User-initiated access to the Office documents in the agent workspace. */
-internal class AgentWorkspaceDocuments(private val react: ReactApplicationContext) {
-    private val workspace by lazy { Workspace(File(react.filesDir, "agent-workspace").toPath()) }
+/** Workspace document preview, public export and sharing. */
+internal class AgentWorkspaceDocuments(
+    private val context: Context,
+    workspace: Workspace? = null,
+) {
+    private val workspace by lazy { workspace ?: Workspace(File(context.filesDir, "agent-workspace").toPath()) }
     private val main = Handler(Looper.getMainLooper())
     private val inFlight = AtomicBoolean()
+    private data class PendingWeChatFile(val name: String, val displayId: Int, val expiresAt: Long)
+    private var pendingWeChatFile: PendingWeChatFile? = null
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "dsh-workspace-documents").apply { isDaemon = true }
     }
@@ -64,7 +82,7 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
             else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请使用 PowerPoint 或 PDF 专用预览")
         }
         // Inspect and encode the same bytes even if the workspace document is replaced.
-        val snapshot = Files.createTempFile(react.cacheDir.toPath(), "rurea-preview-", ".tmp")
+        val snapshot = Files.createTempFile(context.cacheDir.toPath(), "rurea-preview-", ".tmp")
         val encoded = try {
             Files.newOutputStream(snapshot).use { copy(document.source, it) }
             validatePreview(snapshot, primaryPart)
@@ -80,7 +98,7 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
 
     fun readPptOutline(path: String, promise: Promise) = submit(path, promise) { document ->
         if (document.extension != "pptx") throw invalidPackage()
-        val snapshot = Files.createTempFile(react.cacheDir.toPath(), "rurea-ppt-outline-", ".tmp")
+        val snapshot = Files.createTempFile(context.cacheDir.toPath(), "rurea-ppt-outline-", ".tmp")
         val outline = try {
             Files.newOutputStream(snapshot).use { copy(document.source, it) }
             PptOutlineExtractor.extract(snapshot)
@@ -94,25 +112,76 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
 
     fun renderPdf(path: String, maxPages: Int, startPage: Int, promise: Promise) = submit(path, promise) { document ->
         if (document.extension != "pdf") throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请选择 PDF 文件")
-        val result = AgentRuntime.get(react).renderWorkspacePdf(document.source.toFile(), maxPages, startPage)
+        val result = AgentRuntime.get(context).renderWorkspacePdf(document.source.toFile(), maxPages, startPage)
         resolve(promise, result.toString())
     }
 
     fun save(path: String, promise: Promise) = submit(path, promise) { document ->
-        val saved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveToMediaStore(document)
-        } else {
-            saveToPublicDownloads(document)
-        }
-        resolve(promise, saved.toString())
+        resolve(promise, export(document).toString())
     }
 
     fun share(path: String, promise: Promise) = choose(path, promise, Intent.ACTION_SEND)
 
     fun open(path: String, promise: Promise) = choose(path, promise, Intent.ACTION_VIEW)
 
+    fun outboundTools(): List<AgentTool> = listOf(
+        outboundTool("workspace_export_public", "Publish a workspace document to Download/Rurea for selection in other apps.") { document, _ ->
+            export(document)
+        },
+        outboundTool("phone_share_file", "Open Android file sharing. An optional targetPackage opens a receiver in that app. This does not confirm delivery.", targeted = true) { document, call ->
+            val target = call.arguments["targetPackage"]?.let {
+                require(it is String && PACKAGE_NAME.matches(it)) { "invalid targetPackage" }
+                it
+            }
+            launchAgentShare(document, target)
+        },
+    )
+
+    private fun outboundTool(
+        name: String,
+        description: String,
+        targeted: Boolean = false,
+        operation: (Document, ToolCall) -> JSONObject,
+    ): AgentTool = object : AgentTool {
+        override val risk = ToolRisk.WRITE
+        override val spec = ToolSpec(name, description, mapOf(
+            "type" to "object",
+            "properties" to buildMap {
+                put("path", mapOf("type" to "string", "description" to "Relative workspace .md, .txt, .docx, .xlsx, .pptx or .pdf path."))
+                if (targeted) put("targetPackage", mapOf("type" to "string", "description" to "Optional Android package, e.g. com.tencent.mm."))
+            },
+            "required" to listOf("path"),
+            "additionalProperties" to false,
+        ))
+
+        override fun execute(call: ToolCall): ToolOutput = try {
+            val path = call.arguments["path"] as? String ?: throw IllegalArgumentException("path must be a string")
+            val result = operation(resolveDocument(path, outbound = true), call)
+            ToolOutput(ToolStatus.OK, result.toString())
+        } catch (error: DocumentError) {
+            ToolOutput(ToolStatus.ERROR, "${error.code}: ${error.message}")
+        }
+    }
+
     fun close() {
         executor.shutdown()
+    }
+
+    @Synchronized
+    fun pendingWeChatDocument(displayId: Int): String? = pendingWeChatFile
+        ?.takeIf { it.displayId == displayId && it.expiresAt > SystemClock.elapsedRealtime() }
+        ?.name
+
+    @Synchronized
+    fun consumeWeChatDocument(displayId: Int, name: String): Boolean {
+        if (pendingWeChatDocument(displayId) != name) return false
+        pendingWeChatFile = null
+        return true
+    }
+
+    @Synchronized
+    fun clearPendingWeChatDocument() {
+        pendingWeChatFile = null
     }
 
     private fun submit(path: String, promise: Promise, operation: (Document) -> Unit) {
@@ -137,9 +206,9 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         }
     }
 
-    private fun resolveDocument(relativePath: String): Document {
+    private fun resolveDocument(relativePath: String, outbound: Boolean = false): Document {
         val source = try {
-            OfficeFiles.resolve(workspace, relativePath)
+            if (outbound) OfficeFiles.resolveOutbound(workspace, relativePath) else OfficeFiles.resolve(workspace, relativePath)
         } catch (error: IllegalArgumentException) {
             throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "工作区文档不存在或路径无效", error)
         }
@@ -150,6 +219,8 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             "pdf" -> "application/pdf"
+            "md" -> "text/markdown"
+            "txt" -> "text/plain"
             else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "仅支持 DOCX、XLSX、PPTX 和 PDF 文档")
         }
         val sanitized = name.substringBeforeLast('.')
@@ -163,7 +234,7 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         return Document(source, stem.trim().ifBlank { "document" }, extension, mime)
     }
 
-    private fun copy(source: Path, output: OutputStream) {
+    private fun copy(source: Path, output: OutputStream): Long {
         val channel = Files.newByteChannel(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
         Channels.newInputStream(channel).use { input ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -176,8 +247,12 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
                 output.write(buffer, 0, count)
             }
             if (total == 0L) throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "工作区文档为空")
+            return total
         }
     }
+
+    private fun export(document: Document): JSONObject =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) saveToMediaStore(document) else saveToPublicDownloads(document)
 
     private fun validatePreview(snapshot: Path, primaryPart: String) {
         try {
@@ -215,7 +290,7 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveToMediaStore(document: Document): JSONObject {
-        val resolver = react.contentResolver
+        val resolver = context.contentResolver
         val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, document.name)
@@ -226,14 +301,13 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         val uri = resolver.insert(downloads, values) ?: throw IOException("Could not create download")
         try {
             val output = resolver.openOutputStream(uri, "w") ?: throw IOException("Could not open download")
-            output.use { copy(document.source, it) }
-            val name = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                ?: document.name
-            val result = savedDocument(name, uri)
+            val size = output.use { copy(document.source, it) }
             val published = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             if (resolver.update(uri, published, null, null) != 1) throw IOException("Could not publish download")
-            return result
+            val name = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                ?: throw IOException("Could not verify published download name")
+            return savedDocument(name, uri, size)
         } catch (error: Exception) {
             runCatching { resolver.delete(uri, null, null) }
             throw error
@@ -242,7 +316,7 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
 
     @Suppress("DEPRECATION")
     private fun saveToPublicDownloads(document: Document): JSONObject {
-        if (react.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+        if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             throw DocumentError("WORKSPACE_DOCUMENT_PERMISSION_REQUIRED", "保存到下载目录需要存储权限")
         }
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
@@ -258,38 +332,29 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
             } catch (_: FileAlreadyExistsException) {
                 continue
             }
-            try {
+            val size = try {
                 output.use { copy(document.source, it) }
             } catch (error: Exception) {
                 file.delete()
                 throw error
             }
-            runCatching { MediaScannerConnection.scanFile(react, arrayOf(file.path), arrayOf(document.mime), null) }
-            return savedDocument(name, Uri.fromFile(file))
+            MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf(document.mime), null)
+            return savedDocument(name, Uri.fromFile(file), size)
         }
         throw IOException("Could not create a unique download")
     }
 
-    private fun savedDocument(name: String, uri: Uri): JSONObject = JSONObject()
+    private fun savedDocument(name: String, uri: Uri, size: Long): JSONObject = JSONObject()
         .put("name", name)
         .put("location", DOWNLOAD_LOCATION)
+        .put("path", "$DOWNLOAD_LOCATION/$name")
+        .put("sizeBytes", size)
         .put("uri", uri.toString())
 
     private fun choose(path: String, promise: Promise, action: String) = submit(path, promise) { document ->
         val file = stage(document)
         try {
-            val uri = FileProvider.getUriForFile(react, "${react.packageName}.provider", file)
-            check(uri.pathSegments.firstOrNull() == FILE_PROVIDER_ROOT)
-            val intent = Intent(action).apply {
-                if (action == Intent.ACTION_SEND) {
-                    type = document.mime
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                } else {
-                    setDataAndType(uri, document.mime)
-                }
-                clipData = ClipData.newRawUri(document.name, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val intent = documentIntent(document, file, action)
             if (!main.post { launchChooser(intent, file, promise) }) throw noActivity()
         } catch (error: Exception) {
             discard(file)
@@ -297,8 +362,85 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         }
     }
 
+    private fun documentIntent(document: Document, file: File, action: String): Intent {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+        check(uri.pathSegments.firstOrNull() == FILE_PROVIDER_ROOT)
+        return Intent(action).apply {
+            if (action == Intent.ACTION_SEND) {
+                type = document.mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+            } else {
+                setDataAndType(uri, document.mime)
+            }
+            clipData = ClipData.newRawUri(document.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun launchAgentShare(document: Document, targetPackage: String?): JSONObject {
+        clearPendingWeChatDocument()
+        val displayId = PhoneBridge.shareDisplayId()
+        if (displayId < Display.DEFAULT_DISPLAY) throw shareDisplayUnavailable()
+        val file = stage(document)
+        try {
+            val send = documentIntent(document, file, Intent.ACTION_SEND).setPackage(targetPackage)
+            val handlerExists = context.packageManager.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
+                .any { it.activityInfo.packageName != context.packageName && it.activityInfo.exported }
+            if (!handlerExists) throw shareHandlerUnavailable(targetPackage)
+            val launch = if (targetPackage != null) send else chooser(send)
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Task reuse can bring an earlier file receiver forward without delivering this URI.
+            if (targetPackage != null) launch.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            if (PhoneBridge.shareDisplayId() != displayId) throw shareDisplayUnavailable()
+            if (displayId != Display.DEFAULT_DISPLAY) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                    context.getSystemService(DisplayManager::class.java)?.getDisplay(displayId) == null ||
+                    context.getSystemService(ActivityManager::class.java)
+                        ?.isActivityStartAllowedOnDisplay(context, displayId, launch) != true
+                ) throw shareDisplayUnavailable()
+                PhoneBridge.beginRun(true)
+                context.startActivity(launch, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+            } else {
+                context.startActivity(launch)
+            }
+            if (targetPackage == WeChatFileTransfer.PACKAGE) synchronized(this) {
+                pendingWeChatFile = PendingWeChatFile(document.name, displayId, SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(2))
+            }
+            return JSONObject()
+                .put("status", "launch_requested")
+                .put("name", document.name)
+                .put("sizeBytes", file.length())
+                .put("displayId", displayId)
+                .put("targetPackage", targetPackage ?: JSONObject.NULL)
+        } catch (error: Exception) {
+            discard(file)
+            when (error) {
+                is ActivityNotFoundException -> throw shareHandlerUnavailable(targetPackage)
+                is SecurityException, is IllegalArgumentException -> if (displayId != Display.DEFAULT_DISPLAY) throw shareDisplayUnavailable()
+            }
+            throw error
+        }
+    }
+
+    private fun shareHandlerUnavailable(targetPackage: String?) = DocumentError(
+        "WORKSPACE_DOCUMENT_NO_HANDLER",
+        "${targetPackage ?: "没有应用"} 未提供此文件类型的分享接收页。可先用 workspace_export_public 导出，再在目标 App 内选择文件。",
+    )
+
+    private fun shareDisplayUnavailable() = DocumentError(
+        "SHARE_BACKGROUND_DISPLAY_UNAVAILABLE",
+        "系统未允许在当前副屏打开分享。可先用 workspace_export_public 导出，再在目标 App 内选择文件。",
+    )
+
+    private fun chooser(intent: Intent): Intent {
+        val sharing = intent.action == Intent.ACTION_SEND
+        return Intent.createChooser(intent, if (sharing) "分享文档" else "打开文档").apply {
+            if (sharing) putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, SplashActivity::class.java)))
+        }
+    }
+
     private fun stage(document: Document): File {
-        val root = File(react.cacheDir, STAGING_DIRECTORY)
+        val root = File(context.cacheDir, STAGING_DIRECTORY)
         Files.createDirectories(root.toPath())
         val expiresBefore = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
         root.listFiles()?.forEach { directory ->
@@ -322,14 +464,9 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         try {
             val activity = foregroundActivity()
             val canHandle = activity.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-                .any { it.activityInfo.packageName != react.packageName }
+                .any { it.activityInfo.packageName != context.packageName }
             if (!canHandle) throw ActivityNotFoundException()
-            val sharing = intent.action == Intent.ACTION_SEND
-            val chooser = Intent.createChooser(intent, if (sharing) "分享文档" else "打开文档")
-            if (sharing) {
-                chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(react, SplashActivity::class.java)))
-            }
-            activity.startActivity(chooser)
+            activity.startActivity(chooser(intent))
         } catch (error: Exception) {
             runCatching { executor.execute { discard(file) } }
             reject(promise, error)
@@ -339,6 +476,7 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
     }
 
     private fun foregroundActivity(): Activity {
+        val react = context as? ReactApplicationContext ?: throw noActivity()
         val activity = react.currentActivity
         if (executor.isShutdown || !react.hasActiveReactInstance() || react.lifecycleState != LifecycleState.RESUMED ||
             activity == null || activity.isFinishing || activity.isDestroyed
@@ -388,5 +526,6 @@ internal class AgentWorkspaceDocuments(private val react: ReactApplicationContex
         const val MAX_PREVIEW_ENTRIES = 1024
         const val MAX_PREVIEW_EXPANDED_BYTES = 64L * 1024 * 1024
         const val MAX_STAGED_DOCUMENTS = 32
+        val PACKAGE_NAME = Regex("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+")
     }
 }

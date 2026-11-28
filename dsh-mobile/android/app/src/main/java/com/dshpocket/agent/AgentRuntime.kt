@@ -8,6 +8,7 @@ import com.dshpocket.agent.core.ActionExecutor
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.ScreenGuard
 import com.dshpocket.agent.core.AgentLoop
+import com.dshpocket.agent.core.CollectionBudgetGuard
 import com.dshpocket.agent.core.AgentMessage
 import com.dshpocket.agent.core.AgentTool
 import com.dshpocket.agent.core.AppCatalog
@@ -74,6 +75,8 @@ import com.dshpocket.agent.core.Workspace
 import com.dshpocket.agent.core.WorkspaceListTool
 import com.dshpocket.agent.core.WorkspaceReadTool
 import com.dshpocket.agent.core.WorkspaceWriteTool
+import com.dshpocket.agent.core.WorkspaceAppendTool
+import com.dshpocket.agent.core.WeChatFileTransfer
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.background.BackgroundModeStore
 import org.json.JSONArray
@@ -133,7 +136,7 @@ class AgentRuntime private constructor(context: Context) {
         }
 
         private const val MAX_QUEUED_TASKS = 8
-        private const val DEFAULT_CLOUD_MAX_STEPS = 24
+        private const val DEFAULT_CLOUD_MAX_STEPS = 32
 
         private val ON_DEMAND_DISPLAY_TOOLS = setOf(
             "phone_screen",
@@ -159,7 +162,11 @@ class AgentRuntime private constructor(context: Context) {
                 "- Use app_shortcut_open with an app's listed shortcutId and optional query, or a verified HTTPS link for that exact package. Use it for read-only navigation. Strict mode asks every time. If a link cannot be resolved, use phone_open then phone_screenshot.\n" +
                 "- phone_screenshot normally marks controls with their phone_screen element IDs and returns a SoM legend. Pass the exact ID to phone_tap or phone_type. For unmarked images, check phone_screen for IDs. Use phone_tap_xy only for canvas, games, or controls without an element ID. Set annotate=false to see the original image.\n" +
                 "- Read-only: phone_device_info (time/battery/network/reminders), phone_clipboard_read, memory_search.\n" +
-                "- Approval-gated: phone_clipboard_write, phone_open_url (safe web/mailto/geo links; payment schemes denied), phone_share, phone_remind (local notification reminder 5s..7d), memory_save."
+                "- Approval-gated: phone_clipboard_write, phone_open_url (safe web/mailto/geo links; payment schemes denied), phone_share, phone_remind (local notification reminder 5s..7d), memory_save.\n" +
+                "- For a cross-app collection, screen the list for substantive posts. Quickly skip ads, sales funnels, emotional filler, off-topic posts and near duplicates, and exclude them from useful counts. Collect more only while key questions remain unanswered. Stop once they are covered or two consecutive posts add almost nothing.\n" +
+                "- For image-heavy posts such as 小红书, use phone_screenshot on the working display to extract reading lists, timelines or data from images. After each useful post, use workspace_append to persist its source and findings in a .md or .txt notes file. Do not put discarded material in the notes.\n" +
+                "- Obey COLLECTION_* guard instructions immediately. In wrap-up, read the saved notes, create a structured .md or .docx and conclude with a 采集摘要 showing posts browsed, useful posts adopted, low-value posts skipped and whether a guard ended collection.\n" +
+                "- When asked to deliver a workspace document, use workspace_export_public for Download/Rurea or phone_share_file for Android file sharing. Both require approval. For WeChat use targetPackage=com.tencent.mm, verify the confirmation screen and request approval unless the exact sole File Transfer recipient is verified by Rurea with the user's opt-in. A share launch is not a delivery receipt."
 
         private fun buildTimeAndWebPromptBlock(mode: WebSearchMode): String {
             val timeLabel = if (Build.VERSION.SDK_INT >= 26) {
@@ -185,6 +192,7 @@ class AgentRuntime private constructor(context: Context) {
     private val migrationReport: StorageMigrator.MigrationReport =
         StorageMigrator.migrateIfNeeded(app.filesDir.toPath())
     private val workspace = Workspace(File(app.filesDir, "agent-workspace").toPath())
+    private val workspaceDocuments = AgentWorkspaceDocuments(app, workspace)
     private val attachmentStore = AgentAttachmentStore(app, workspace)
     private val attachmentLifecycle = Any()
     private val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath())
@@ -396,7 +404,11 @@ class AgentRuntime private constructor(context: Context) {
         val elementId = call.arguments["element"] as? String
         val el = if (!elementId.isNullOrBlank()) snap?.elements?.firstOrNull { it.id == elementId } else null
         val shortcutTool = tool as? AppShortcutOpenTool
-        val targetPkg = if (tool.spec.name == "phone_open" || shortcutTool != null) call.arguments["package"] as? String else null
+        val targetPkg = when {
+            tool.spec.name == "phone_open" || shortcutTool != null -> call.arguments["package"] as? String
+            tool.spec.name == "phone_share_file" -> call.arguments["targetPackage"] as? String
+            else -> null
+        }
         val targetInstalled = shortcutTool != null && targetPkg != null &&
             PhoneBridge.installedTarget(app, targetPkg) != null
         val shortcutValidated = shortcutTool != null && targetPkg != null && targetInstalled &&
@@ -404,6 +416,15 @@ class AgentRuntime private constructor(context: Context) {
             (snap.error == null || (snap.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW" && displayId > 0)) &&
             shortcutTool.validate(call, targetPkg) != null
         val reasonArg = (call.arguments["reason"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val settings = AgentSettingsStore(app)
+        val weChatConfirmation = if (tool.spec.name == "phone_tap" && snap?.packageName == WeChatFileTransfer.PACKAGE &&
+            snap.error == null && !snap.truncated && !snap.locked && !snap.sensitive && el != null &&
+            (ActionSafetyPolicy.isOutwardText(el.text) || ActionSafetyPolicy.isOutwardText(el.description))
+        ) {
+            workspaceDocuments.pendingWeChatDocument(displayId)?.let { name ->
+                OutpostAccessibilityService.instance?.weChatConfirmation(displayId, name)
+            }
+        } else null
         return ActionSafetyPolicy.ActionContext(
             toolName = tool.spec.name,
             risk = tool.risk,
@@ -414,7 +435,7 @@ class AgentRuntime private constructor(context: Context) {
             targetDescription = el?.description,
             screenSensitiveReason = snap?.sensitiveReason?.takeIf { shortcutTool == null || openScreenSensitive(app, snap) },
             sensitivePackage = !targetPkg.isNullOrBlank() && PhoneBridge.isSensitivePackage(targetPkg),
-            approvalMode = AgentSettingsStore(app).approvalMode(),
+            approvalMode = settings.approvalMode(),
             targetResolved = !elementId.isNullOrBlank() && el != null,
             targetClassName = el?.className,
             targetHintText = el?.hintText,
@@ -428,6 +449,8 @@ class AgentRuntime private constructor(context: Context) {
             targetBrowsingContent = el?.browsingContent == true,
             shortcutValidated = shortcutValidated,
             targetInstalled = targetInstalled,
+            allowWeChatFileTransfer = weChatConfirmation != null && settings.allowsWeChatFileTransfer(),
+            weChatFileTransfer = weChatConfirmation,
         )
     }
 
@@ -435,7 +458,8 @@ class AgentRuntime private constructor(context: Context) {
         val ctx = buildSafetyContext(tool, call)
         val verdict = ActionSafetyPolicy.evaluate(ctx)
         if (ctx.toolName == "phone_tap" && ctx.approvalMode == ActionSafetyPolicy.ApprovalMode.BALANCED &&
-            ctx.targetResolved && verdict.tier != ActionSafetyPolicy.Tier.HARD_DENY
+            ctx.targetResolved && verdict.tier != ActionSafetyPolicy.Tier.HARD_DENY &&
+            verdict.code != ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS
         ) {
             val restriction = OutpostAccessibilityService.instance?.tapActionRestriction(
                 ctx, call.arguments["element"] as String, PhoneBridge.currentDisplayId(),
@@ -716,11 +740,11 @@ class AgentRuntime private constructor(context: Context) {
         var interruptedByStop = false
         var interruptedPartial: String? = null
         var recordedStopReason = "stopped-by-user"
-        var backgroundBound = false
         try {
             val toolList = mutableListOf<AgentTool>(
                 WorkspaceReadTool(workspace, attachmentStore.workspaceRichReader()),
                 WorkspaceWriteTool(workspace),
+                WorkspaceAppendTool(workspace),
                 WorkspaceListTool(workspace),
                 DocCreateWordTool(workspace),
                 DocCreateExcelTool(workspace),
@@ -731,6 +755,7 @@ class AgentRuntime private constructor(context: Context) {
                 DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
             )
             toolList += localUtilityTools.all()
+            toolList += workspaceDocuments.outboundTools()
             toolList += AppCatalogSearchTool(appPlaybooks, ::installedApps)
             toolList += AppPlaybookGetTool(appPlaybooks)
             toolList += AppPlaybookSaveTool(appPlaybooks, ::installedApps)
@@ -745,12 +770,11 @@ class AgentRuntime private constructor(context: Context) {
             val timeAndWebPromptBlock = buildTimeAndWebPromptBlock(searchCfg.mode)
             val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && PhoneBridge.isConnected()
             if (phoneToolsConnected) {
-                toolList += PhoneTools(app, ::installedApps, appPlaybooks) { reason -> awaitHandoff(reason) }.all()
+                toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments) { reason -> awaitHandoff(reason) }.all()
                 // Bind to the background display immediately only if it is already
                 // active; otherwise wake and bind it lazily on the first screen-control
                 // tool call so ordinary chat turns never spin up the virtual display.
                 PhoneBridge.beginRun(PhoneBridge.hasBackgroundDisplay())
-                backgroundBound = true
             }
             val phoneCapabilityPromptBlock = if (phoneToolsConnected) {
                 "\n\nLive device capability status for this turn: Accessibility screen-control service IS CONNECTED right now, " +
@@ -1141,6 +1165,13 @@ class AgentRuntime private constructor(context: Context) {
                     maxModelRetries = if (recordThread) 2 else 0,
                     baseDelayMs = 600L,
                 ),
+                collectionScreen = if (phoneToolsConnected) ({
+                    val snapshot = OutpostAccessibilityService.instance?.snapshotSummary(PhoneBridge.currentDisplayId())
+                    val pkg = snapshot?.packageName
+                    if (snapshot != null && pkg != null && snapshot.error == null && !snapshot.locked) {
+                        CollectionBudgetGuard.Screen(pkg, OutpostAccessibilityService.fingerprintOf(snapshot))
+                    } else null
+                }) else null,
             ).run(
                 RunSpec(
                     id = id,
@@ -1208,7 +1239,8 @@ class AgentRuntime private constructor(context: Context) {
             activeMcpClients = emptyList()
             activeWebTransport = null
             activeRedactionTokens = emptyList()
-            if (backgroundBound) PhoneBridge.endRun()
+            workspaceDocuments.clearPendingWeChatDocument()
+            PhoneBridge.endRun()
             if (recordThread) {
                 val answer = result?.finalText
                     ?: if (interruptedByStop) {

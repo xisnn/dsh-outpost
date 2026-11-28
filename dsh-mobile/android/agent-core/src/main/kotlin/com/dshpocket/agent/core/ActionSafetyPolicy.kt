@@ -56,6 +56,8 @@ object ActionSafetyPolicy {
         val targetBrowsingContent: Boolean = false,
         val shortcutValidated: Boolean = false,
         val targetInstalled: Boolean = false,
+        val allowWeChatFileTransfer: Boolean = false,
+        val weChatFileTransfer: WeChatFileTransfer.Confirmation? = null,
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -134,7 +136,8 @@ object ActionSafetyPolicy {
 
     fun createsWorkspaceDocument(toolName: String): Boolean = toolName in OFFICE_CREATE_TOOLS || toolName in DOCUMENT_VERSION_TOOLS
     private val NAV_KEYS = setOf("back", "home", "recents")
-    private val BALANCED_LOCAL_TOOLS = setOf("workspace_write", "phone_clipboard_write", "phone_remind", "memory_save")
+    private val BALANCED_LOCAL_TOOLS = setOf("workspace_write", "workspace_append", "phone_clipboard_write", "phone_remind", "memory_save")
+    const val WECHAT_FILE_TRANSFER_AUTONOMOUS = "WECHAT_FILE_TRANSFER_AUTONOMOUS"
 
     fun isPaymentPackage(packageName: String?): Boolean {
         val pkg = packageName?.trim()?.takeIf { it.isNotEmpty() } ?: return false
@@ -253,6 +256,28 @@ object ActionSafetyPolicy {
             return shortcutOpen(ctx)
         }
 
+        if (ctx.toolName in setOf("phone_share", "phone_share_file", "workspace_export_public")) {
+            return Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "making workspace content available outside Rurea requires user approval")
+        }
+
+        if (ctx.screenPackage == WeChatFileTransfer.PACKAGE && (
+                ctx.toolName == "phone_tap_xy" || ctx.toolName == "phone_tap" &&
+                    (ctx.weChatFileTransfer != null || ctx.semanticLabels().any(::isOutwardText))
+            )
+        ) {
+            val evidence = ctx.weChatFileTransfer
+            if (ctx.toolName == "phone_tap" && ctx.risk == ToolRisk.PHONE &&
+                ctx.allowWeChatFileTransfer && ctx.approvalMode == ApprovalMode.BALANCED &&
+                ctx.targetResolved && ctx.targetClickable && !ctx.targetEditable && !ctx.targetPassword &&
+                !ctx.screenSensitive && ctx.screenSensitiveReason == null && !ctx.sensitiveScreenPackage &&
+                ctx.arguments["requireApproval"] != true && evidence != null &&
+                WeChatFileTransfer.verified(evidence, ctx.targetText, ctx.targetDescription)
+            ) {
+                return Verdict(Tier.AUTONOMOUS, WECHAT_FILE_TRANSFER_AUTONOMOUS, "verified single-recipient WeChat file transfer")
+            }
+            return Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "WeChat sending requires approval unless the file and sole File Transfer recipient are verified")
+        }
+
         // Tier 2 / 3: conservative autonomous whitelist vs fail-closed user approval.
         if (ctx.risk == ToolRisk.READ) {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
@@ -321,10 +346,9 @@ object ActionSafetyPolicy {
             } else {
                 Verdict(Tier.REQUIRE_APPROVAL, "TYPE_APPROVAL", "text input requires user approval")
             }
-            "workspace_write" -> Verdict(Tier.REQUIRE_APPROVAL, "WRITE_APPROVAL", "workspace write requires user approval")
+            "workspace_write", "workspace_append" -> Verdict(Tier.REQUIRE_APPROVAL, "WRITE_APPROVAL", "workspace write requires user approval")
             "phone_clipboard_write" -> Verdict(Tier.REQUIRE_APPROVAL, "CLIPBOARD_WRITE_APPROVAL", "writing clipboard requires user approval")
             "phone_open_url" -> Verdict(Tier.REQUIRE_APPROVAL, "OPEN_URL_APPROVAL", "opening external link requires user approval")
-            "phone_share" -> Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "sharing content externally requires user approval")
             "phone_remind" -> Verdict(Tier.REQUIRE_APPROVAL, "REMINDER_APPROVAL", "scheduling a phone reminder requires user approval")
             "memory_save" -> Verdict(Tier.REQUIRE_APPROVAL, "MEMORY_WRITE_APPROVAL", "saving phone memory requires user approval")
             else -> Verdict(Tier.REQUIRE_APPROVAL, "DEFAULT_APPROVAL", "tool ${ctx.toolName} requires approval")

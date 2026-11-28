@@ -11,6 +11,7 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -103,6 +104,8 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const [profileName, setProfileName] = useState('默认方案');
   const [thinkingEffort, setThinkingEffort] = useState<AgentThinkingEffort>('auto');
   const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>('strict');
+  const [allowWeChatFileTransfer, setAllowWeChatFileTransfer] = useState(false);
+  const [savingWeChatPermission, setSavingWeChatPermission] = useState(false);
   const [protocol, setProtocol] = useState<AgentProtocol>('OPENAI_COMPAT');
   const [baseUrl, setBaseUrl] = useState(PROTOCOL_DEFAULT_BASE.OPENAI_COMPAT);
   const [model, setModel] = useState('');
@@ -152,6 +155,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
         agentClient.listModelProfiles().catch(() => null),
         agentClient.getWebSearchSettings().catch(() => null),
       ]);
+      setAllowWeChatFileTransfer(settings.allowWeChatFileTransfer === true);
       if (searchCfg) {
         setWebMode(searchCfg.mode);
         setWebProvider(searchCfg.provider);
@@ -357,6 +361,18 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
       setApprovalMode(next.approvalMode);
     } catch (failure) {
       setError(String((failure as Error)?.message ?? failure));
+    }
+  }, []);
+
+  const toggleWeChatFileTransfer = useCallback(async (allowed: boolean) => {
+    setSavingWeChatPermission(true);
+    setError(null);
+    try {
+      setAllowWeChatFileTransfer(await agentClient.setWeChatFileTransferAllowed(allowed));
+    } catch (failure) {
+      setError(String((failure as Error)?.message ?? failure));
+    } finally {
+      setSavingWeChatPermission(false);
     }
   }, []);
 
@@ -1004,6 +1020,22 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
           </View>
           <Text style={styles.hint}>
             两种模式都禁止支付和转账。检测到密码框或其他敏感页面时，Rurea 会暂停并交由你操作。
+          </Text>
+          <View style={styles.approvalHead}>
+            <Text style={[styles.capTitle, { flex: 1 }]}>允许自动发送到微信文件传输助手</Text>
+            <Switch
+              value={allowWeChatFileTransfer}
+              disabled={savingWeChatPermission}
+              onValueChange={(allowed) => void toggleWeChatFileTransfer(allowed)}
+              accessibilityLabel="允许自动发送到微信文件传输助手"
+              accessibilityHint="均衡模式下，仅在核实唯一收件人为文件传输助手时自动发送文档"
+              testID="agent-allow-wechat-file-transfer"
+              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
+              thumbColor={allowWeChatFileTransfer ? tv.colors.brand : tv.colors.textTertiary}
+            />
+          </View>
+          <Text style={styles.hint}>
+            仅在均衡模式下核实唯一收件人为文件传输助手时自动发送文档。严格模式以及发送给其他联系人或群聊时仍需确认。
           </Text>
         </View>
 

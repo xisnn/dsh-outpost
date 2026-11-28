@@ -50,13 +50,13 @@ const testRoot = path.join(androidDir, 'agent-core', 'src', 'test', 'kotlin', 'c
 
 /** agent-core 各测试类及其预期 @Test 数量。 */
 const EXPECTED = {
-  // C2 安全门：ActionSafetyPolicy 12 条（支付硬禁/三层动作策略/ActionExecutor 闭环）；
+  // C2 安全门与 R11 微信单收件人审批、文档出站审批。
   // AgentLoopTest +2（在途取消写 INTERRUPTED / hard-deny 不问批）；
   // SensitiveWordMatch/ApprovalTtl/RunDeadline 各 +2。
-  'ActionSafetyPolicyTest.kt': 12,
+  'ActionSafetyPolicyTest.kt': 15,
   // C1 流式 UX：AgentLoopTest 新增 2 条流式 observer 契约（14 -> 16），
   // CloudModelClientTest 新增 5 条 Responses/Anthropic/Gemini 流式增量与失败闭环契约（13 -> 18）。
-  'AgentLoopTest.kt': 19,
+  'AgentLoopTest.kt': 20,
   'CloudModelClientTest.kt': 18,
   // C3 记忆与持久化深度，及 R9 Office 交付物持久化。
   'FileRunStoreTest.kt': 13,
@@ -96,6 +96,8 @@ const EXPECTED = {
   'BalancedPhoneAutonomyTest.kt': 8,
   'AppShortcutPolicyTest.kt': 13,
   'PlaybookRunTrackerTest.kt': 8,
+  'CollectionBudgetGuardTest.kt': 6,
+  'WorkspaceOutboundTest.kt': 4,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

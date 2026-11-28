@@ -1316,6 +1316,16 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun setWeChatFileTransferAllowed(allowed: Boolean, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentSettingsStore(react).setWeChatFileTransferAllowed(allowed))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
     fun setWebSearchMode(mode: String, promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {

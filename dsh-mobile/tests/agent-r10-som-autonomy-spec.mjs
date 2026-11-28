@@ -70,8 +70,9 @@ test('live target metadata feeds both policy checks and autonomy stays on the ve
   assert.match(runtime, /preExecute = [\s\S]*?evaluateActionSafety\(tool, call\)[\s\S]*?Tier\.HARD_DENY/);
   assert.match(runtime, /safetyPolicy = [\s\S]*?evaluateActionSafety\(tool, call\)/);
   const tools = android('PhoneTools');
+  assert.match(tools, /executeTap\(\s*call,\s*autonomous = verdict\.tier == ActionSafetyPolicy\.Tier\.AUTONOMOUS,\s*weChatSend = verdict\.code == ActionSafetyPolicy\.WECHAT_FILE_TRANSFER_AUTONOMOUS,/);
+  assert.ok(tools.includes('executeType(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)'));
   for (const method of ['executeTap', 'executeType']) {
-    assert.ok(tools.includes(`${method}(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)`));
     assert.match(tools, new RegExp(`private fun ${method}[^\\n]*\\n\\s*val before = PhoneBridge\\.stableSnapshot\\(\\)\\s+guard\\(handoff, before\\)`));
   }
   const service = android('OutpostAccessibilityService');
