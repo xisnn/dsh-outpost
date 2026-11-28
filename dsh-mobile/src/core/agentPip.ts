@@ -71,6 +71,7 @@ export const HIDDEN_PIP_DIMENSIONS: AgentPipDimensions = resolvePipDimensions('h
 
 const SCREEN_CONTROL_TOOL_NAMES = new Set([
   'phone_open',
+  'app_shortcut_open',
   'phone_screen',
   'phone_screenshot',
   'phone_tap',

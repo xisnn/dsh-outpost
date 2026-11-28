@@ -21,6 +21,8 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.PlaybookObservation
+import com.dshpocket.agent.core.PlaybookRunTracker
 import com.dshpocket.agent.core.ScreenGuard
 import com.dshpocket.agent.core.ToolRisk
 import com.dshpocket.agent.core.ApprovalNodeBinding
@@ -303,7 +305,12 @@ class OutpostAccessibilityService : AccessibilityService() {
         )
     }
 
-    fun tap(elementId: String, displayId: Int = Display.DEFAULT_DISPLAY, autonomous: Boolean = false): String {
+    fun tap(
+        elementId: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        autonomous: Boolean = false,
+        onNavigation: ((PlaybookObservation.Navigated) -> Unit)? = null,
+    ): String {
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         if (!autonomous && isStaleScreen(displayId, elementId)) return "STALE_SCREEN"
         val node = findElement(root, elementId) ?: return "STALE_ELEMENT"
@@ -316,13 +323,20 @@ class OutpostAccessibilityService : AccessibilityService() {
             tapActionRestriction(ctx, target)?.let { return it.code }
             if (cancelRequested) return "CANCELLED"
             // ACTION_CLICK failure must never turn unapproved navigation into a coordinate gesture.
-            return if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) "OK" else "TAP_APPROVAL"
+            val observation = tapObservation(onNavigation, node, target) { ctx }
+            if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) return "TAP_APPROVAL"
+            observation?.let { onNavigation?.invoke(it) }
+            return "OK"
         }
         if (target?.isPassword == true) return "PASSWORD_FIELD_BLOCKED"
         if (tapActionRestriction(paymentContext(root, "phone_tap"), target)?.tier == ActionSafetyPolicy.Tier.HARD_DENY) {
             return "PAYMENT_HARD_DENIED"
         }
+        val observation = tapObservation(onNavigation, node, target) {
+            autonomousContext(root, displayId, "phone_tap", elementId)
+        }
         if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            observation?.let { onNavigation?.invoke(it) }
             return "OK"
         }
         val bounds = Rect()
@@ -384,7 +398,13 @@ class OutpostAccessibilityService : AccessibilityService() {
         return status
     }
 
-    fun type(elementId: String?, text: String, displayId: Int = Display.DEFAULT_DISPLAY, autonomous: Boolean = false): String {
+    fun type(
+        elementId: String?,
+        text: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        autonomous: Boolean = false,
+        onNavigation: ((PlaybookObservation.Navigated) -> Unit)? = null,
+    ): String {
         if (text.length > MAX_TYPE_CHARS) return "TEXT_TOO_LONG"
         if (cancelRequested) return "CANCELLED"
         if (autonomous && elementId.isNullOrBlank()) return "TYPE_APPROVAL"
@@ -399,9 +419,13 @@ class OutpostAccessibilityService : AccessibilityService() {
             autonomousVeto(ctx.copy(arguments = mapOf("text" to text)), node)?.let { return it }
             if (cancelRequested) return "CANCELLED"
             // Write only to the verified node. Focus changes and fallback input can target other fields.
+            val observation = if (onNavigation == null) null else searchObservation(node) { ctx }
             val accepted = performSetText(node, text)
             return when {
-                accepted && matchText(node, text) == TextMatch.EXACT -> "OK"
+                accepted && matchText(node, text) == TextMatch.EXACT -> {
+                    observation?.let { onNavigation?.invoke(it) }
+                    "OK"
+                }
                 accepted -> "SET_TEXT_UNVERIFIED"
                 else -> "TYPE_APPROVAL"
             }
@@ -431,9 +455,13 @@ class OutpostAccessibilityService : AccessibilityService() {
         if (!node.isEnabled) return "ELEMENT_DISABLED"
         if (isPaymentTarget(root, node)) return "PAYMENT_HARD_DENIED"
 
+        val observation = if (onNavigation == null || elementId == null || subtreeEditable != null) null else {
+            searchObservation(node) { autonomousContext(root, displayId, "phone_type", elementId) }
+        }
         var actionAccepted = setTextOnNode(node, text)
         val firstAttempt = matchText(node, text)
         if (actionAccepted && firstAttempt == TextMatch.EXACT) {
+            observation?.let { onNavigation?.invoke(it) }
             Log.i("DshPhoneA11y", "type display=$displayId element=${elementId ?: "focused"} result=OK")
             return "OK"
         }
@@ -840,6 +868,38 @@ class OutpostAccessibilityService : AccessibilityService() {
         targetTextIsHint = textIsHint(node),
         targetBrowsingContent = isBrowsingContent(node),
     )
+
+    private fun tapObservation(
+        onNavigation: ((PlaybookObservation.Navigated) -> Unit)?,
+        node: AccessibilityNodeInfo,
+        target: AccessibilityNodeInfo?,
+        context: () -> ActionSafetyPolicy.ActionContext?,
+    ): PlaybookObservation.Navigated? = runCatching {
+        if (onNavigation == null || target == null || node.isEditable || node.isCheckable) return@runCatching null
+        val hint = PlaybookRunTracker.tapHint(node.text?.toString(), node.contentDescription?.toString())
+            ?: return@runCatching null
+        val ctx = context()?.copy(approvalMode = ActionSafetyPolicy.ApprovalMode.BALANCED) ?: return@runCatching null
+        val pkg = ctx.screenPackage ?: return@runCatching null
+        val label = ctx.forNode(node).copy(targetBrowsingContent = true)
+        if (ActionSafetyPolicy.evaluate(label).tier != ActionSafetyPolicy.Tier.AUTONOMOUS ||
+            tapActionRestriction(ctx, target) != null
+        ) return@runCatching null
+        PlaybookObservation.Navigated(pkg, hint)
+    }.getOrNull()
+
+    private fun searchObservation(
+        node: AccessibilityNodeInfo,
+        context: () -> ActionSafetyPolicy.ActionContext?,
+    ): PlaybookObservation.Navigated? = runCatching {
+        // A fixed sample tests the field's semantics independently of the user's input.
+        val ctx = context()?.copy(
+            approvalMode = ActionSafetyPolicy.ApprovalMode.BALANCED,
+            arguments = mapOf("text" to "search"),
+        ) ?: return@runCatching null
+        val pkg = ctx.screenPackage ?: return@runCatching null
+        if (ActionSafetyPolicy.evaluate(ctx.forNode(node)).tier != ActionSafetyPolicy.Tier.AUTONOMOUS) return@runCatching null
+        PlaybookObservation.Navigated(pkg, PlaybookRunTracker.Hint.SEARCH_FIELD)
+    }.getOrNull()
 
     private fun paymentContext(root: AccessibilityNodeInfo, toolName: String) = ActionSafetyPolicy.ActionContext(
         toolName = toolName,

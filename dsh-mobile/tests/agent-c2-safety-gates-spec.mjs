@@ -79,8 +79,12 @@ test('PhoneBridge, PhoneTools, and AgentService enforce C2 safety invariants and
     new URL('../android/app/src/main/java/com/dshpocket/agent/PhoneTools.kt', import.meta.url),
     'utf8',
   );
-  const phoneRiskMatches = tools.match(/override val risk = ToolRisk\.PHONE/g) || [];
-  assert.equal(phoneRiskMatches.length, 6, `expected all 6 action tools to keep ToolRisk.PHONE, got ${phoneRiskMatches.length}`);
+  const phoneActions = [
+    'phone_open', 'app_shortcut_open', 'phone_tap', 'phone_tap_xy', 'phone_type', 'phone_scroll', 'phone_key',
+  ];
+  for (const name of phoneActions) {
+    assert.match(tools, new RegExp(`override val risk = ToolRisk\\.PHONE\\s+override val spec = ToolSpec\\(\\s*name = "${name}"`), name);
+  }
   assert.match(tools, /private fun sleepCancellable\(/);
 
   const service = fs.readFileSync(

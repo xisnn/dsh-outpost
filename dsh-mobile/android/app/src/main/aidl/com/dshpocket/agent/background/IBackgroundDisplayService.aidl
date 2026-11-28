@@ -9,6 +9,7 @@ interface IBackgroundDisplayService {
     String info() = 4;
     void injectKey(int displayId, String key) = 5;
     void injectText(int displayId, String text) = 6;
+    void openShortcut(int displayId, String packageName, String uri) = 7;
 
     void destroy() = 16777114;
 }

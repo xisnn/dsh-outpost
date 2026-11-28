@@ -15,14 +15,14 @@ const tabs: SegmentOption<Tab>[] = [
 const playbookSourceLabels = { auto: '自动沉淀', user: '手动编辑' };
 const catalogSourceLabels = { builtin: '系统内置', learned: playbookSourceLabels.auto, user: playbookSourceLabels.user };
 const detailFields = [
-  { key: 'entryHints', label: '入口提示' },
-  { key: 'pitfalls', label: '常见陷阱' },
-  { key: 'shortcuts', label: '快捷路径' },
+  { key: 'entryHints', label: '入口提示', placeholder: '每行一项' },
+  { key: 'pitfalls', label: '常见陷阱', placeholder: '每行一项' },
+  { key: 'shortcuts', label: '快捷路径', placeholder: '每行一个 HTTPS 应用链接' },
 ] as const;
 const fields = [
-  { key: 'summary', label: '能力摘要' },
+  { key: 'summary', label: '能力摘要', placeholder: '填写这个应用的用途' },
   ...detailFields,
-  { key: 'keywords', label: '搜索关键词' },
+  { key: 'keywords', label: '搜索关键词', placeholder: '每行一项' },
 ] as const;
 
 type Field = typeof fields[number]['key'];
@@ -254,15 +254,17 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
           <View style={styles.card}>
             <Text style={styles.title}>{draft.appName}</Text>
             <Text selectable style={styles.meta}>{draft.packageName}</Text>
-            {fields.map(({ key, label }) => (
+            {fields.map(({ key, label, placeholder }) => (
               <View key={key} style={styles.field}>
                 <Text style={styles.label}>{label}</Text>
                 <TextInput
                   accessibilityLabel={label}
+                  autoCapitalize={key === 'shortcuts' ? 'none' : undefined}
+                  autoCorrect={key === 'shortcuts' ? false : undefined}
                   editable={!busy}
                   multiline
                   onChangeText={(value) => setDraft((current) => current && { ...current, [key]: value })}
-                  placeholder={key === 'summary' ? '填写这个应用的用途' : '每行一项'}
+                  placeholder={placeholder}
                   placeholderTextColor={tv.colors.textSecondary}
                   style={[styles.input, styles.multiline]}
                   value={draft[key]}
@@ -291,7 +293,8 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
               <Text style={book.pinned ? styles.highlight : styles.meta}>
                 {playbookSourceLabels[book.source]} · {book.pinned ? '已锁定' : '未锁定'}
               </Text>
-              {book.stale ? <Text style={styles.warning}>应用版本已变更，请核对手册。</Text> : null}
+              {book.appVersion ? <Text style={styles.meta}>手册记录版本 {book.appVersion}</Text> : null}
+              {book.stale ? <Text style={[styles.warning, styles.staleBadge]}>可能已过期</Text> : null}
               {book.summary ? <Text style={styles.body}>{book.summary}</Text> : null}
               {detailFields.map(({ key, label }) => {
                 const lines = book[key];
@@ -299,7 +302,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
                 return (
                   <View key={key} style={styles.field}>
                     <Text style={styles.label}>{label}</Text>
-                    <Text style={styles.body}>{lines.join('\n') || '暂无'}</Text>
+                    <Text selectable={key === 'shortcuts'} style={styles.body}>{lines.join('\n') || '暂无'}</Text>
                   </View>
                 );
               })}
@@ -345,6 +348,10 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
     body: { color: colors.text, fontSize: type.base, lineHeight: type.base * type.lineHeight },
     meta: { color: colors.textSecondary, fontSize: type.sm },
     warning: { color: colors.warning, fontSize: type.sm, fontWeight: weight.medium },
+    staleBadge: {
+      alignSelf: 'flex-start', backgroundColor: colors.warningWash, borderRadius: radius.sm,
+      paddingHorizontal: space.sm, paddingVertical: space.xs,
+    },
     highlight: { color: colors.accentBright, fontSize: type.sm, fontWeight: weight.medium },
     danger: { color: colors.danger, fontSize: type.sm, fontWeight: weight.medium },
     errorNotice: { color: colors.danger, paddingHorizontal: layout.screenPadding, paddingTop: space.sm },

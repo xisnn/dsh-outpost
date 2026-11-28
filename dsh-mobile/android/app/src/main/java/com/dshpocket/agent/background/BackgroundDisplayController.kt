@@ -20,6 +20,8 @@ import android.util.Base64
 import android.util.Log
 import com.dshpocket.BuildConfig
 import com.dshpocket.agent.PhoneBridge
+import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.AppShortcutPolicy
 import com.dshpocket.agent.background.adb.AdbClient
 import com.dshpocket.agent.background.adb.AdbKey
 import com.dshpocket.agent.background.adb.AdbMdnsDiscovery
@@ -182,7 +184,7 @@ class BackgroundDisplayController private constructor(
         .daemon(false)
         .processNameSuffix("background")
         .debuggable(BuildConfig.DEBUG)
-        .version(1)
+        .version(2)
 
     private val binderReceived = Shizuku.OnBinderReceivedListener {
         refreshShizukuStatus()
@@ -1417,6 +1419,22 @@ class BackgroundDisplayController private constructor(
         // check isNull so a successful launch is not reported as a failure.
         val message = if (status.isNull("error")) "" else status.optString("error", "")
         return if (message.isBlank()) "OK" else "OPEN_FAILED: $message"
+    }
+
+    internal fun openShortcut(packageName: String, validatedUri: String, expectedDisplayId: Int): String {
+        if (AppCatalog.isPaymentRestricted(packageName)) return "PAYMENT_HARD_DENIED"
+        if (PhoneBridge.isSensitivePackage(packageName)) return "SHORTCUT_SENSITIVE_PACKAGE"
+        if (!AppShortcutPolicy.isShellSafe(packageName, validatedUri)) return "SHORTCUT_REJECTED"
+        val remote = synchronized(lock) {
+            service.takeIf { expectedDisplayId > 0 && displayId == expectedDisplayId }
+        } ?: return "BACKGROUND_DISPLAY_LOST"
+        if (PhoneBridge.isCancelled()) return "CANCELLED"
+        return try {
+            remote.openShortcut(expectedDisplayId, packageName, validatedUri)
+            "OK"
+        } catch (_: Exception) {
+            if (PhoneBridge.runBackgroundLost()) "BACKGROUND_DISPLAY_LOST" else "SHORTCUT_UNRESOLVED"
+        }
     }
 
     private fun injectKeyForTool(key: String): String {

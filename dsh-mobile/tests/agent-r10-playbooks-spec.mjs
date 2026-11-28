@@ -110,7 +110,7 @@ test('learned manuals render their sources, hints, pitfalls and pin state in all
     const visible = text(tree);
     assert.match(visible, /本机文件\ntest\.files\n手动编辑 · 已锁定/);
     assert.match(visible, /本机笔记\ntest\.notes\n自动沉淀 · 未锁定[\s\S]*入口提示\n点底部笔记\n打开搜索\n常见陷阱\n先退出编辑状态/);
-    assert.match(visible, /应用版本已变更/);
+    assert.match(visible, /可能已过期/);
     assert.ok(visible.indexOf('本机文件') < visible.indexOf('本机笔记'));
   }
   h.unmount();
@@ -227,7 +227,7 @@ test('create, edit, lock, unlock and delete manuals through the actual screen an
   change(h.render(), '搜索关键词', '');
   press(h.render(), '保存手册');
   await nextTurn();
-  assert.match(text(h.render()), /已锁定\n查看路线换乘/);
+  assert.match(text(h.render()), /已锁定\n(?:手册记录版本[^\n]*\n)?查看路线换乘/);
   assert.equal(calls.at(-1)[1].summary, '查看路线换乘');
   assert.equal(calls.at(-1)[1].keywords.length, 0);
   assert.equal(Object.hasOwn(calls.at(-1)[1], 'pinned'), false);
@@ -306,23 +306,24 @@ test('PhoneOpenTool reads playbooks only on the successful phone_open path', () 
   assert.match(runtime, /val appPlaybooks by lazy\s*\{/);
   assert.match(runtime, /PhoneTools\(app,\s*::installedApps,\s*appPlaybooks\)\s*\{[^}]*\}\.all\(\)/);
   assert.match(tools, /PhoneOpenTool\(context,\s*handoff,\s*appPlaybooks\)/);
-  const open = tools.slice(tools.indexOf('private class PhoneOpenTool'), tools.indexOf('private class PhoneTapTool'));
+  const open = tools.slice(tools.indexOf('private class PhoneOpenTool'), tools.indexOf('internal class AppShortcutOpenTool'));
   assert.match(open, /name = "phone_open"[\s\S]*?"required" to listOf\("package"\)/);
-  const lookup = 'appPlaybooks.get(packageName)?.renderForPrompt()';
+  assert.doesNotMatch(open, /appPlaybooks\.(?:get|checkVersionStaleness)/);
+  assert.match(open, /PhoneOpenPolicy\.preLaunchRefusal[\s\S]+PhoneBridge\.openApp\(context, packageName\)[\s\S]+if \(result != "OK"\)[\s\S]+openedAppResult\(context, handoff, appPlaybooks, packageName\)/);
+  const result = tools.slice(tools.indexOf('private fun openedAppResult'), tools.indexOf('private class PhoneTapTool'));
   const gates = [
-    'PhoneOpenPolicy.preLaunchRefusal(', 'PhoneBridge.openApp(context, packageName)', 'if (result != "OK")',
-    'PhoneBridge.waitForPackage(packageName', 'if (screen.error != null)', 'if (screen.packageName != packageName)',
-    'if (screen.sensitive)', '!screen.locked', '!PhoneBridge.isCancelled()', '!AppCatalog.isPaymentRestricted(packageName)', lookup,
+    'PhoneBridge.waitForPackage(packageName', 'PhoneBridge.isCancelled()', 'screen.locked',
+    'AppCatalog::isPaymentRestricted', 'screen.sensitive', 'screen.error != null', 'screen.packageName != packageName',
+    'appPlaybooks.checkVersionStaleness(packageName', 'book?.renderForPrompt()', 'PhoneBridge.screenJson(screen)',
   ];
   let index = -1;
   for (const gate of gates) {
-    const next = open.indexOf(gate, index + 1);
-    assert.ok(next > index, `phone_open must encounter ${gate} in order`);
+    const next = result.indexOf(gate, index + 1);
+    assert.ok(next > index, `first-screen verification must encounter ${gate} in order`);
     index = next;
   }
-  assert.equal(open.indexOf(lookup), index, 'No eager lookup before the success path');
-  assert.match(open, /"OPENED \$packageName\\n" \+ PhoneBridge\.screenJson\(screen\)/);
-  assert.match(open, /if \(playbook\.isNullOrBlank\(\)\) screenContent else "\$screenContent\\n\\n\$playbook"/);
+  assert.match(result, /"OPENED \$packageName\\n" \+ PhoneBridge\.screenJson\(screen\)/);
+  assert.match(result, /if \(playbook\.isNullOrBlank\(\)\) screenContent else "\$screenContent\\n\\n\$playbook"/);
 });
 
 test('all tracked React Native Agent files stay isolated from dsh app state', () => {
