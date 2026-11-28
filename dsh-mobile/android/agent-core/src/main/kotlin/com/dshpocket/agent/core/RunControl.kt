@@ -7,6 +7,7 @@ package com.dshpocket.agent.core
  */
 fun interface RunControl {
     fun beforeStep(): Boolean
+    fun beforeTool(call: ToolCall): Boolean = beforeStep()
     fun isStopped(): Boolean = false
     fun stopReason(): String = "stopped-by-user"
 }

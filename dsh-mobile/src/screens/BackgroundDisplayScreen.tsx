@@ -78,13 +78,16 @@ export function BackgroundDisplayScreen() {
   const [error, setError] = useState<string | null>(null);
   // The 1s status poll carries its own error field; without a source tag it
   // also wipes whatever an action just reported.
-  const errorSource = useRef<'read' | 'action' | null>(null);
+  const errorSource = useRef<'read' | 'action' | 'pairing' | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const next = await agentClient.backgroundStatus();
       setStatus(next);
-      if (errorSource.current !== 'action') {
+      const pairingRecovered = errorSource.current === 'pairing' && !next.error &&
+        next.backend === 'builtin' && next.connected && next.displayId > 0;
+      const pendingActionError = errorSource.current === 'action' || errorSource.current === 'pairing';
+      if (pairingRecovered || !pendingActionError) {
         errorSource.current = next.error ? 'read' : null;
         setError(next.error ?? null);
       }
@@ -180,7 +183,7 @@ export function BackgroundDisplayScreen() {
   const pairWireless = useCallback(async () => {
     const cleaned = pairCode.replace(/\D+/g, '');
     if (cleaned.length !== 6) {
-      errorSource.current = 'action';
+      errorSource.current = 'pairing';
       setError('请输入系统无线调试弹窗里的 6 位数字配对码');
       return;
     }
@@ -198,11 +201,11 @@ export function BackgroundDisplayScreen() {
         setStatus(next);
       }
       if (next.error) {
-        errorSource.current = 'action';
+        errorSource.current = 'pairing';
         setError(next.error);
       }
     } catch (failure) {
-      errorSource.current = 'action';
+      errorSource.current = 'pairing';
       setError(failureText(failure));
     } finally {
       setBusy(false);

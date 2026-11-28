@@ -1012,6 +1012,9 @@ class AgentRuntime private constructor(context: Context) {
                         if (paymentVerdict?.tier == ActionSafetyPolicy.Tier.HARD_DENY) {
                             return@preApproval ToolOutput(ToolStatus.DENIED, "${paymentVerdict.code}: ${paymentVerdict.reason}")
                         }
+                        if (call.name in ON_DEMAND_DISPLAY_TOOLS && PhoneBridge.runBackgroundLost()) {
+                            return@preApproval ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST")
+                        }
                         val onDemandError = if (call.name in ON_DEMAND_DISPLAY_TOOLS &&
                             (backgroundExpected || BackgroundModeStore(app).enabled()) &&
                             !PhoneBridge.hasBackgroundDisplay()
@@ -1122,6 +1125,8 @@ class AgentRuntime private constructor(context: Context) {
                     mcpPromptBlock,
                 control = object : RunControl {
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
+                    override fun beforeTool(call: ToolCall): Boolean =
+                        this@AgentRuntime.beforeStep(reportBackgroundLoss = call.name in ON_DEMAND_DISPLAY_TOOLS)
                     override fun isStopped(): Boolean = this@AgentRuntime.isRunStopped()
                     override fun stopReason(): String = this@AgentRuntime.currentStopReason()
                 },
@@ -2266,7 +2271,7 @@ class AgentRuntime private constructor(context: Context) {
         return result
     }
 
-    private fun beforeStep(): Boolean {
+    private fun beforeStep(reportBackgroundLoss: Boolean = false): Boolean {
         var deadlineUpdate: StreamUpdate? = null
         lock.lock()
         try {
@@ -2284,6 +2289,8 @@ class AgentRuntime private constructor(context: Context) {
                 }
                 if (PhoneBridge.runBackgroundLost()) {
                     backgroundLost = true
+                    // Let an in-flight display tool return its pre-approval error before pausing.
+                    if (reportBackgroundLoss) return true
                     val rem = minOf(250L, RunDeadline.remainingMs(runStartedAt, now)).coerceAtLeast(1L)
                     controlChanged.await(rem, TimeUnit.MILLISECONDS)
                     continue

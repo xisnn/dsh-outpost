@@ -56,7 +56,7 @@ const EXPECTED = {
   'ActionSafetyPolicyTest.kt': 12,
   // C1 流式 UX：AgentLoopTest 新增 2 条流式 observer 契约（14 -> 16），
   // CloudModelClientTest 新增 5 条 Responses/Anthropic/Gemini 流式增量与失败闭环契约（13 -> 18）。
-  'AgentLoopTest.kt': 18,
+  'AgentLoopTest.kt': 19,
   'CloudModelClientTest.kt': 18,
   // C3 记忆与持久化深度，及 R9 Office 交付物持久化。
   'FileRunStoreTest.kt': 13,

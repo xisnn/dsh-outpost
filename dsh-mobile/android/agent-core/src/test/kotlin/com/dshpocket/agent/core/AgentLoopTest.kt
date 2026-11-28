@@ -526,6 +526,35 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `tool boundary can report a lost display before blocking the next model step`() {
+        val tool = PhoneVetoTool()
+        val gate = RecordingGate(ApprovalDecision.ALLOW_ONCE)
+        val expectedCall = ToolCall("c1", "phone_test")
+        val model = FakeModel(ModelReply.Calls(listOf(expectedCall)))
+        var modelSteps = 0
+        val result = AgentLoop(
+            model,
+            ActionExecutor(
+                ToolRegistry(listOf(tool)),
+                gate,
+                preApproval = { _, _ -> ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST") },
+            ),
+            MemoryRunStore(),
+            control = object : RunControl {
+                override fun beforeStep(): Boolean = ++modelSteps == 1
+                override fun beforeTool(call: ToolCall): Boolean = call == expectedCall
+            },
+        ).run(RunSpec("run-display-lost", "read the display", maxSteps = 3))
+
+        assertEquals(RunPhase.INTERRUPTED, result.phase)
+        assertEquals(1, model.requests.size)
+        assertEquals(ToolStatus.ERROR, result.toolResults.single().status)
+        assertEquals("BACKGROUND_DISPLAY_LOST", result.toolResults.single().content)
+        assertTrue(gate.requests.isEmpty())
+        assertFalse(tool.executed)
+    }
+
+    @Test
     fun `safety policy hard deny in agent loop refuses without approval or execution`() {
         val tool = PhoneVetoTool()
         val registry = ToolRegistry(listOf(tool))

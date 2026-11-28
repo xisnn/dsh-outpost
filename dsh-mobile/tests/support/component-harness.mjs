@@ -34,11 +34,11 @@ export function loadSource(file, modules = {}) {
 }
 const tokens = loadSource('design/tokens.ts');
 export function componentHarness(file, exported, initialProps, extraModules = {}) {
-  const slots = [], refs = [];
+  const slots = [], refs = [], effects = [];
   let cursor = 0, refCursor = 0, props = { ...initialProps }, tree;
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    useMemo: fn => fn(), useCallback: fn => fn, useEffect() {},
+    useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => effects.push(fn),
     memo: component => component,
     useRef(value) { const index = refCursor++; return refs[index] ??= { current: value }; },
     useState(initial) {
@@ -93,9 +93,9 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     if (node.type === 'Collapse' && !node.props.open) return [];
     return [node, ...node.children.flat(Infinity).flatMap(nodes)];
   }
-  const render = (patch = {}) => { props = { ...props, ...patch }; cursor = 0; refCursor = 0; tree = Component(props); return tree; };
+  const render = (patch = {}) => { props = { ...props, ...patch }; cursor = 0; refCursor = 0; effects.length = 0; tree = Component(props); return tree; };
   render();
-  return { render, theme, nodes: () => nodes(tree),
+  return { render, theme, effects, nodes: () => nodes(tree),
     find: predicate => nodes(tree).find(predicate),
     button: label => nodes(tree).find(node => node.props.accessibilityLabel === label),
     text: () => nodes(tree).filter(node => node.type === 'Text').map(node => node.children.filter(child => typeof child !== 'object').join('')).join('\n'),
