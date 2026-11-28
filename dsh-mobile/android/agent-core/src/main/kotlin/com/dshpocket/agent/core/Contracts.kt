@@ -126,6 +126,7 @@ data class ToolResult(
     val digest: String,
     val images: List<ModelImagePart> = emptyList(),
     val deliverable: OfficeDeliverable? = null,
+    val playbookObservation: PlaybookObservation? = null,
 )
 
 /** Deterministic canonical form for approval binding; not a general JSON encoder. */

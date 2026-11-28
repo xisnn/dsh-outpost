@@ -54,6 +54,8 @@ object ActionSafetyPolicy {
         val sensitiveScreenPackage: Boolean = false,
         val targetTextIsHint: Boolean = false,
         val targetBrowsingContent: Boolean = false,
+        val shortcutValidated: Boolean = false,
+        val targetInstalled: Boolean = false,
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -193,6 +195,24 @@ object ActionSafetyPolicy {
             text.none { it.isISOControl() }
     }
 
+    private fun shortcutOpen(ctx: ActionContext): Verdict {
+        val packages = listOfNotNull(ctx.arguments["package"] as? String, ctx.targetPackage, ctx.screenPackage)
+        val paymentSignals = ctx.semanticLabels() + listOfNotNull(
+            ctx.screenSensitiveReason, ctx.arguments["url"] as? String, ctx.arguments["query"] as? String,
+        )
+        if (packages.any { AppCatalog.isPaymentRestricted(it.trim()) } || paymentSignals.any(AppShortcutPolicy::isPaymentArgument)) {
+            return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment shortcut is hard-denied")
+        }
+        if (ctx.approvalMode == ApprovalMode.BALANCED && ctx.risk == ToolRisk.PHONE &&
+            ctx.shortcutValidated && ctx.targetInstalled && !ctx.sensitivePackage && !ctx.sensitiveScreenPackage &&
+            !ctx.screenSensitive && ctx.screenSensitiveReason == null && !ctx.targetPassword &&
+            ctx.arguments["requireApproval"] != true
+        ) {
+            return Verdict(Tier.AUTONOMOUS, "BALANCED_SHORTCUT_OPEN_AUTONOMOUS", "verified read-only shortcut for an installed app")
+        }
+        return Verdict(Tier.REQUIRE_APPROVAL, "SHORTCUT_OPEN_APPROVAL", "opening an app shortcut requires user approval")
+    }
+
     fun evaluate(ctx: ActionContext): Verdict {
         // Tier 1: payment hard-deny takes priority over every tool except user handoff.
         if (ctx.toolName != "phone_handoff") {
@@ -226,6 +246,11 @@ object ActionSafetyPolicy {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment link is hard-denied")
                 }
             }
+        }
+
+        // Shortcut opens must pass their own tier rules even if registered with a different risk.
+        if (ctx.toolName == "app_shortcut_open") {
+            return shortcutOpen(ctx)
         }
 
         // Tier 2 / 3: conservative autonomous whitelist vs fail-closed user approval.
