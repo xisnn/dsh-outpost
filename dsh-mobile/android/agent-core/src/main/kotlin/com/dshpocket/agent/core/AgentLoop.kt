@@ -14,6 +14,7 @@ class AgentLoop(
     private val contextBudget: ContextBudget = ContextBudget(),
     private val retryConfig: RetryConfig = RetryConfig(),
     private val collectionScreen: (() -> CollectionBudgetGuard.Screen?)? = null,
+    private val isCollectionApplication: (String) -> Boolean = { true },
 ) {
     fun run(spec: RunSpec): RunResult {
         require(spec.id.isNotBlank()) { "run id required" }
@@ -34,7 +35,7 @@ class AgentLoop(
         var visionFallbackApplied = false
         var emptyReplyNudgeApplied = false
         val availableToolNames = executor.registry.specs.map { it.name }
-        val collectionBudget = collectionScreen?.let { CollectionBudgetGuard(spec.goal, spec.maxSteps) }
+        val collectionBudget = collectionScreen?.let { CollectionBudgetGuard(spec.maxSteps, isCollectionApplication) }
         store.begin(spec)
         store.transition(spec.id, RunPhase.RUNNING)
 
@@ -65,7 +66,7 @@ class AgentLoop(
                 val requestMessages = if (collectionBudget?.wrapUpDue(step) == true) {
                     history.mapIndexed { index, message ->
                         if (index == 0 && message is AgentMessage.System) {
-                            message.copy(text = message.text + "\n\nThe collection wrap-up budget is active. Stop content browsing now. Read the saved notes, create the final document, and complete the requested export or sharing using the remaining steps.")
+                            message.copy(text = message.text + "\n\nThe collection wrap-up budget is active. Stop searching or browsing for material. Use the saved notes to finish the requested document, then export or share it and verify any recipient and delivery result.")
                         } else message
                     }
                 } else history
@@ -339,7 +340,7 @@ class AgentLoop(
                             store.toolStarted(spec.id, call.id, call.name, digest, mayHaveSideEffect)
                         }
                         val afterScreen = if (trackScreen) collectionScreen?.invoke() else null
-                        collectionBudget?.after(call, result.status, beforeScreen, afterScreen)
+                        collectionBudget?.after(call, result.status, beforeScreen, afterScreen, step)
                         if (result.status == ToolStatus.OK) {
                             result.deliverable?.let { store.recordDeliverable(spec.id, it) }
                         }

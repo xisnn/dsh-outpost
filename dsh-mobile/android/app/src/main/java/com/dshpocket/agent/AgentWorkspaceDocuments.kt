@@ -125,14 +125,13 @@ internal class AgentWorkspaceDocuments(
     fun open(path: String, promise: Promise) = choose(path, promise, Intent.ACTION_VIEW)
 
     fun outboundTools(): List<AgentTool> = listOf(
-        outboundTool("workspace_export_public", "Publish a workspace document to Download/Rurea for selection in other apps.") { document, _ ->
-            export(document)
-        },
-        outboundTool("phone_share_file", "Open Android file sharing. An optional targetPackage opens a receiver in that app. This does not confirm delivery.", targeted = true) { document, call ->
-            val target = call.arguments["targetPackage"]?.let {
-                require(it is String && PACKAGE_NAME.matches(it)) { "invalid targetPackage" }
-                it
+        outboundTool("workspace_export_public", "Publish a workspace document to Download/Rurea. Optionally identify the installed app where you will select it for delivery.") { document, target ->
+            if (target != null && context.packageManager.getLaunchIntentForPackage(target) == null) {
+                throw DocumentError("WORKSPACE_DOCUMENT_NO_TARGET", "Cannot open $target for file selection. Omit targetPackage to export only.")
             }
+            export(document).apply { if (target != null) put("targetPackage", target) }
+        },
+        outboundTool("phone_share_file", "Open Android file sharing. An optional targetPackage opens a receiver in that app. This does not confirm delivery.") { document, target ->
             launchAgentShare(document, target)
         },
     )
@@ -140,23 +139,26 @@ internal class AgentWorkspaceDocuments(
     private fun outboundTool(
         name: String,
         description: String,
-        targeted: Boolean = false,
-        operation: (Document, ToolCall) -> JSONObject,
+        operation: (Document, String?) -> JSONObject,
     ): AgentTool = object : AgentTool {
         override val risk = ToolRisk.WRITE
         override val spec = ToolSpec(name, description, mapOf(
             "type" to "object",
-            "properties" to buildMap {
-                put("path", mapOf("type" to "string", "description" to "Relative workspace .md, .txt, .docx, .xlsx, .pptx or .pdf path."))
-                if (targeted) put("targetPackage", mapOf("type" to "string", "description" to "Optional Android package, e.g. com.tencent.mm."))
-            },
+            "properties" to mapOf(
+                "path" to mapOf("type" to "string", "description" to "Relative workspace .md, .txt, .docx, .xlsx, .pptx or .pdf path."),
+                "targetPackage" to mapOf("type" to "string", "description" to "Optional Android package of the intended file receiver."),
+            ),
             "required" to listOf("path"),
             "additionalProperties" to false,
         ))
 
         override fun execute(call: ToolCall): ToolOutput = try {
             val path = call.arguments["path"] as? String ?: throw IllegalArgumentException("path must be a string")
-            val result = operation(resolveDocument(path, outbound = true), call)
+            val target = call.arguments["targetPackage"]?.let {
+                require(it is String && PACKAGE_NAME.matches(it)) { "invalid targetPackage" }
+                it
+            }
+            val result = operation(resolveDocument(path, outbound = true), target)
             ToolOutput(ToolStatus.OK, result.toString())
         } catch (error: DocumentError) {
             ToolOutput(ToolStatus.ERROR, "${error.code}: ${error.message}")

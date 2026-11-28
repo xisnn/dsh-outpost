@@ -163,10 +163,10 @@ class AgentRuntime private constructor(context: Context) {
                 "- phone_screenshot normally marks controls with their phone_screen element IDs and returns a SoM legend. Pass the exact ID to phone_tap or phone_type. For unmarked images, check phone_screen for IDs. Use phone_tap_xy only for canvas, games, or controls without an element ID. Set annotate=false to see the original image.\n" +
                 "- Read-only: phone_device_info (time/battery/network/reminders), phone_clipboard_read, memory_search.\n" +
                 "- Approval-gated: phone_clipboard_write, phone_open_url (safe web/mailto/geo links; payment schemes denied), phone_share, phone_remind (local notification reminder 5s..7d), memory_save.\n" +
-                "- For a cross-app collection, screen the list for substantive posts. Quickly skip ads, sales funnels, emotional filler, off-topic posts and near duplicates, and exclude them from useful counts. Collect more only while key questions remain unanswered. Stop once they are covered or two consecutive posts add almost nothing.\n" +
-                "- For image-heavy posts such as 小红书, use phone_screenshot on the working display to extract reading lists, timelines or data from images. After each useful post, use workspace_append to persist its source and findings in a .md or .txt notes file. Do not put discarded material in the notes.\n" +
-                "- Obey COLLECTION_* guard instructions immediately. In wrap-up, read the saved notes, create a structured .md or .docx and conclude with a 采集摘要 showing posts browsed, useful posts adopted, low-value posts skipped and whether a guard ended collection.\n" +
-                "- When asked to deliver a workspace document, use workspace_export_public for Download/Rurea or phone_share_file for Android file sharing. Both require approval. For WeChat use targetPackage=com.tencent.mm, verify the confirmation screen and request approval unless the exact sole File Transfer recipient is verified by Rurea with the user's opt-in. A share launch is not a delivery receipt."
+                "- Use the same workflow to research or compare in any app. Screen listings for relevant, substantive entries. Skip ads, sales funnels, filler, off-topic and duplicate entries. Browse more only while key questions remain open. Stop once they are covered or two consecutive entries add almost nothing.\n" +
+                "- Use phone_screenshot on the working display when useful facts appear in images, charts or other visual content. After each useful entry, use workspace_append to save its source and findings in .md or .txt notes.\n" +
+                "- Obey COLLECTION_* guard receipts. Read the saved notes and produce the requested or appropriate .md, .docx, .xlsx, .pptx or .pdf. Include a concise 采集摘要 with entries browsed, adopted, skipped and whether a guard ended browsing.\n" +
+                "- To deliver a document, use workspace_export_public for Download/Rurea or phone_share_file with targetPackage for any installed app that accepts the file type. For in-app file selection after export, pass its targetPackage to workspace_export_public and open that app only for delivery. Both outbound tools require approval. Verify the recipient and the result in the receiver. WeChat's exact File Transfer opt-in applies only when Rurea verifies the sole recipient and confirmation. A share launch is not a delivery receipt."
 
         private fun buildTimeAndWebPromptBlock(mode: WebSearchMode): String {
             val timeLabel = if (Build.VERSION.SDK_INT >= 26) {
@@ -406,7 +406,7 @@ class AgentRuntime private constructor(context: Context) {
         val shortcutTool = tool as? AppShortcutOpenTool
         val targetPkg = when {
             tool.spec.name == "phone_open" || shortcutTool != null -> call.arguments["package"] as? String
-            tool.spec.name == "phone_share_file" -> call.arguments["targetPackage"] as? String
+            tool.spec.name in setOf("phone_share_file", "workspace_export_public") -> call.arguments["targetPackage"] as? String
             else -> null
         }
         val targetInstalled = shortcutTool != null && targetPkg != null &&
@@ -1022,6 +1022,7 @@ class AgentRuntime private constructor(context: Context) {
                     }
                 }
             }
+            val collectionInfrastructure = if (phoneToolsConnected) PhoneBridge.collectionInfrastructurePackages(app) else emptySet()
             val runResult = AgentLoop(
                 trackedModel,
                 ActionExecutor(
@@ -1169,9 +1170,13 @@ class AgentRuntime private constructor(context: Context) {
                     val snapshot = OutpostAccessibilityService.instance?.snapshotSummary(PhoneBridge.currentDisplayId())
                     val pkg = snapshot?.packageName
                     if (snapshot != null && pkg != null && snapshot.error == null && !snapshot.locked) {
-                        CollectionBudgetGuard.Screen(pkg, OutpostAccessibilityService.fingerprintOf(snapshot))
+                        CollectionBudgetGuard.Screen(
+                            pkg, OutpostAccessibilityService.fingerprintOf(snapshot),
+                            OutpostAccessibilityService.collectionPageFingerprint(snapshot), snapshot.displayId,
+                        )
                     } else null
                 }) else null,
+                isCollectionApplication = { it !in collectionInfrastructure },
             ).run(
                 RunSpec(
                     id = id,
