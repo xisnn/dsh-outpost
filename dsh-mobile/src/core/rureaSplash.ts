@@ -24,7 +24,7 @@ export const RUREA_SPLASH_PALETTE = {
 } as const;
 
 export function resolveRureaSplashWhisper(ready: boolean): string {
-  return ready ? 'Rurea 已就绪 · 萤火与剑意连通' : '正在唤醒萤火与 Rurea…';
+  return ready ? '微光已至，随时出发' : '萤火轻燃中…';
 }
 
 export function shouldDismissRureaSplash(elapsedMs: number, ready: boolean): boolean {

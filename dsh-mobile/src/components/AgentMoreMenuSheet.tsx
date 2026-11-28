@@ -85,7 +85,7 @@ export function AgentMoreMenuSheet({
             <RureaLiveAvatar variant="compact" size={28} active={running} />
             <View style={styles.menuBrandTextWrap}>
               <Text style={styles.sheetTitle}>Rurea 工作台</Text>
-              <Text style={styles.sheetSub}>萤火剑意 · 随身执行与本机管家</Text>
+              <Text style={styles.sheetSub}>萤火微明 · 并肩随行</Text>
             </View>
           </View>
 
@@ -146,11 +146,11 @@ export function AgentMoreMenuSheet({
           <Pressable
             onPress={() => closeAnd(onOpenMemory)}
             accessibilityRole="button"
-            accessibilityLabel="打开管家记忆"
+            accessibilityLabel="打开 Rurea 记忆"
             style={styles.menuRow}
           >
             <View style={styles.menuMain}>
-              <Text style={styles.menuLabel}>管家记忆</Text>
+              <Text style={styles.menuLabel}>Rurea 记忆</Text>
               <Text style={styles.menuDesc}>查看与管理显式偏好、项目背景与事实笔记</Text>
             </View>
             <Text style={styles.menuArrow}>›</Text>

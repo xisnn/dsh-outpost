@@ -461,6 +461,8 @@ test('RureaLiveAvatar motion helpers, WebP assets, reduceMotion fallback, and we
   });
   const interactBtn = welcomeTap.button('与 Rurea 互动');
   assert.ok(interactBtn, 'AgentWelcomeCanvas must expose interactive avatar button');
+  assert.ok(welcomeTap.text().includes('Rurea'));
+  assert.ok(!welcomeTap.text().includes('本机手机与工作区智能管家'));
   interactBtn.props.onPress();
   welcomeTap.render();
   assert.ok(

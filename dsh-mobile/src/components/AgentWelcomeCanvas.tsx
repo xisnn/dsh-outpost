@@ -95,9 +95,6 @@ export function AgentWelcomeCanvas({
           </View>
         ) : null}
         <Text style={styles.title}>Rurea</Text>
-        <Text style={styles.subtitle}>
-          {'萤火剑意 · 本机手机与工作区智能管家\n每一步关键操作都经由你当面确认'}
-        </Text>
       </View>
 
       {!configured ? (
@@ -267,14 +264,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: 24,
       fontWeight: '600',
       letterSpacing: 1.6,
-    },
-    subtitle: {
-      color: C.textSecondary,
-      fontSize: tv.type.xs + 0.5,
-      lineHeight: (tv.type.xs + 0.5) * 1.5,
-      textAlign: 'center',
-      marginTop: 5,
-      maxWidth: 310,
     },
     onboardingCard: {
       padding: tv.space.lg,

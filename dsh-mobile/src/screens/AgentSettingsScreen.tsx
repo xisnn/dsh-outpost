@@ -1287,7 +1287,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             <View style={styles.card}>
               <Text style={styles.capTitle}>dsh 客户端（旧版）</Text>
               <Text style={styles.hint}>
-                Rurea 以本机手机管家为主。需要连接旧版 dsh 电脑工作区时从这里进入。
+                Rurea 默认直接在手机本地运行。需要连接旧版 dsh 电脑工作区时从这里进入。
               </Text>
               <View style={styles.refreshRow}>
                 <Pressable

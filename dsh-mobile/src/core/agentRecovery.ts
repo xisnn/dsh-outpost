@@ -728,7 +728,7 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
       category: 'runtime',
       tone: 'danger',
       title: '当前系统版本不支持本机 Agent',
-      hint: '本机手机管家需要 Android 8.0（API 26）及以上系统环境；可刷新检查设备能力。',
+      hint: 'Rurea 本机执行需要 Android 8.0（API 26）及以上系统环境；可刷新检查设备能力。',
       actions: [{ id: 'refresh_snapshot', label: '刷新状态', emphasis: 'primary' }],
     });
   }
@@ -737,7 +737,7 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
       category: 'runtime',
       tone: 'warning',
       title: '请先输入任务内容',
-      hint: '不能发送空白任务；请在下方输入框告诉管家你要做什么。',
+      hint: '不能发送空白任务；请在下方输入框告诉 Rurea 你想做什么。',
       actions: [{ id: 'refresh_snapshot', label: '刷新状态', emphasis: 'secondary' }],
     });
   }

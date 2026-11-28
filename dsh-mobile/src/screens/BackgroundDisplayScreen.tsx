@@ -1,10 +1,3 @@
-/**
- * 实验：后台虚拟屏（支持内置免 Shizuku 通道 + 外置 Shizuku 兼容）。
- *
- * 只负责展示/控制“副屏”这一层：内置无线调试配对与启动、Shizuku 权限、
- * 后台服务连接、displayId、打开设置/联系人、缩略帧。它不改变 P6 的主屏
- * Agent 路径；后台屏不可用时仍然可以使用前台聊天和审批。
- */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,17 +12,10 @@ import {
 
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
-import { SectionLabel } from '../components/ui';
 import { useTheme } from '../design/theme';
-import {
-  agentClient,
-  type BackgroundDisplayStatus,
-} from '../core/agent';
+import { agentClient, type BackgroundDisplayStatus } from '../core/agent';
 import { requestOrOpenNotificationPermission } from '../core/agentCapabilities';
-import {
-  canStopBackgroundDisplay,
-  isBackgroundFailureState,
-} from '../core/agentRecovery';
+import { canStopBackgroundDisplay, isBackgroundFailureState } from '../core/agentRecovery';
 
 const EMPTY: BackgroundDisplayStatus = {
   supported: false,
@@ -63,7 +49,6 @@ function parseOptionalPort(raw: string): number {
   const parsed = Number.parseInt(digits, 10);
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : -1;
 }
-
 export function BackgroundDisplayScreen() {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -76,8 +61,7 @@ export function BackgroundDisplayScreen() {
   const [pairPortInput, setPairPortInput] = useState('');
   const [connectPortInput, setConnectPortInput] = useState('');
   const [error, setError] = useState<string | null>(null);
-  // The 1s status poll carries its own error field; without a source tag it
-  // also wipes whatever an action just reported.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const errorSource = useRef<'read' | 'action' | 'pairing' | null>(null);
 
   const refresh = useCallback(async () => {
@@ -165,8 +149,7 @@ export function BackgroundDisplayScreen() {
     errorSource.current = null;
     setError(null);
     try {
-      const explicitPort = parseOptionalPort(connectPortInput);
-      const next = await agentClient.backgroundConnectBuiltin(explicitPort);
+      const next = await agentClient.backgroundConnectBuiltin(parseOptionalPort(connectPortInput));
       setStatus(next);
       if (next.error) {
         errorSource.current = 'action';
@@ -191,8 +174,7 @@ export function BackgroundDisplayScreen() {
     errorSource.current = null;
     setError(null);
     try {
-      const pairPort = parseOptionalPort(pairPortInput);
-      let next = await agentClient.backgroundPairWireless(cleaned, pairPort);
+      let next = await agentClient.backgroundPairWireless(cleaned, parseOptionalPort(pairPortInput));
       setStatus(next);
       setPairCode('');
       const connectPort = parseOptionalPort(connectPortInput);
@@ -280,8 +262,6 @@ export function BackgroundDisplayScreen() {
     try {
       await agentClient.setBackgroundAutoStart(next);
     } catch (failure) {
-      // Roll the switch back: leaving it on while the store rejected the write
-      // tells the user auto-start is armed when it is not.
       setAutoStart(!next);
       errorSource.current = 'action';
       setError(failureText(failure));
@@ -352,388 +332,252 @@ export function BackgroundDisplayScreen() {
   const connected = status.connected && status.displayId > 0;
   const usable = connected && status.permissionGranted;
   const needsAuthorize = status.shizukuRunning && !status.permissionGranted && status.backend !== 'builtin';
-  const startLabel = needsAuthorize ? '重新授权后台屏' : '启动后台屏';
+  const startLabel = needsAuthorize ? '重新授权后台虚拟屏' : '唤醒后台虚拟屏';
   const connecting = ['starting', 'binding', 'retrying'].includes(status.state);
   const canStop = canStopBackgroundDisplay(status);
   const canRetry = isBackgroundFailureState(status.state) && !status.connected;
   const stopLabel = status.connected ? '停止并释放' : '取消连接';
-
-  const backendLabel =
-    status.backend === 'builtin'
-      ? '内置免 Shizuku'
-      : status.backend === 'shizuku'
-        ? '外置 Shizuku'
-        : '未就绪';
-  const pairingPortLabel =
-    status.pairingPort && status.pairingPort > 0
-      ? `${status.pairingHost || '127.0.0.1'}:${status.pairingPort}`
-      : status.discovering
-        ? '正在扫描无线调试配对端口…'
-        : '未扫描';
-  const connectPortLabel =
-    status.connectPort && status.connectPort > 0
-      ? `${status.connectHost || '127.0.0.1'}:${status.connectPort}`
-      : '未检测到（可开启无线调试或手填端口）';
+  const backendLabel = status.backend === 'builtin'
+    ? '内置免 Shizuku'
+    : status.backend === 'shizuku' ? '外置 Shizuku' : '未就绪';
+  const pairingPortLabel = status.pairingPort && status.pairingPort > 0
+    ? `${status.pairingHost || '127.0.0.1'}:${status.pairingPort}`
+    : status.discovering ? '正在扫描无线调试配对端口…' : '未扫描';
+  const connectPortLabel = status.connectPort && status.connectPort > 0
+    ? `${status.connectHost || '127.0.0.1'}:${status.connectPort}`
+    : '未检测到（可开启无线调试或手填端口）';
   const keepaliveEnabled = status.tcpKeepaliveEnabled ?? true;
   const offlineReady = keepaliveEnabled && status.tcpKeepaliveActive === true;
-  const wifiLabel = offlineReady
-    ? '5G / 离线可用（本机 5555 保活已开启）'
-    : status.wifiConnected
-      ? '已连接 Wi-Fi（可直接无线调试）'
-      : '未连接 Wi-Fi';
   const showWifiWarning = !connected && status.wifiConnected === false && !offlineReady;
+  const needsAttention = Boolean(error || needsAuthorize);
+
+  const renderError = error ? (
+    <View style={styles.errorBox} accessibilityLiveRegion="polite">
+      <Text style={styles.error}>{error}</Text>
+      <Pressable
+        onPress={() => setAdvancedOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel="展开高级选项与诊断"
+        style={styles.errorAction}
+      >
+        <Text style={styles.errorActionText}>查看诊断与排障</Text>
+      </Pressable>
+    </View>
+  ) : null;
 
   return (
     <View style={styles.root}>
-      <Header title="后台屏（实验）" subtitle="免电脑通知栏配对 / 5G 离线保活" />
+      <Header title="后台虚拟屏" subtitle="免电脑无线配对 · 独立后台运行" />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.notice}>
-          首次使用内置副屏时，请连接 Wi-Fi，点击「通知栏配对 · 打开无线调试设置」，在通知栏输入系统的 6 位配对码。
-        </Text>
-
-        <View style={styles.card}>
-          <View style={styles.row}>
-            <Text style={styles.label}>自动启动</Text>
-            <Switch
-              value={autoStart}
-              onValueChange={(value) => void toggleAutoStart(value)}
-              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.accentDim }}
-              thumbColor={autoStart ? tv.colors.accent : tv.colors.textTertiary}
-              accessibilityLabel="自动启动后台屏"
-            />
-          </View>
-          <Text style={styles.hint}>
-            开启后，平时普通聊天不会启动副屏；只有当 Rurea 需要打开或操作手机应用时才按需唤醒副屏，并在聊天界面右上角弹出可隐藏、放大、缩小的悬浮小窗。
-          </Text>
-        </View>
-
-        <SectionLabel text="内置免 Shizuku 通道" />
-        <View style={styles.card}>
-          {showWifiWarning ? (
-            <View style={styles.wifiBanner}>
-              <Text style={styles.wifiBannerTitle}>当前未连接 Wi-Fi（纯移动数据）</Text>
-              <Text style={styles.wifiBannerBody}>
-                {keepaliveEnabled
-                  ? '请连接 Wi-Fi 或热点并开启「无线调试」。激活 5G 保活后，断开 Wi-Fi 也能启动副屏。'
-                  : '5G 保活已关闭。请连接 Wi-Fi 或热点并开启「无线调试」，也可使用 Shizuku。'}
-              </Text>
-              <View style={styles.builtinRow}>
-                <Pressable
-                  onPress={() => void openWifi()}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="去连接 Wi-Fi"
-                  style={[styles.primaryBtn, busy ? styles.muted : null]}
-                >
-                  <Text style={styles.primaryText}>去连接 Wi-Fi</Text>
-                </Pressable>
-              </View>
+        {!status.builtinPaired ? (
+          <View style={styles.card}>
+            <Text style={styles.eyebrow}>首次使用 · 只需配对一次</Text>
+            <Text style={styles.heroTitle}>免电脑通知栏配对</Text>
+            <Text style={styles.heroBody}>三步完成，之后无需电脑，也不用反复输入配对码。</Text>
+            <View style={styles.steps}>
+              <Step number="1" title="打开无线调试" body="点下方按钮进入系统设置。" styles={styles} />
+              <Step number="2" title="点「无线调试」文字进入二级页" body="点「使用配对码配对设备」，保持弹窗不关。" styles={styles} />
+              <Step number="3" title="不要切回 Rurea" body="直接下拉通知栏，填入 6 位码并点发送。" styles={styles} />
             </View>
-          ) : null}
-
-          <Row
-            styles={styles}
-            label="网络条件"
-            value={wifiLabel}
-            good={Boolean(status.wifiConnected || offlineReady)}
-          />
-          <Row
-            styles={styles}
-            label="本地配对"
-            value={status.builtinPaired ? '已完成（重启仍有效）' : '未配对（仅首次需输一次 6 位码）'}
-            good={Boolean(status.builtinPaired)}
-          />
-          <View style={styles.row}>
-            <Text style={[styles.label, styles.inputFlex]}>5G 离线副屏保活（本机 5555 端口）</Text>
-            <Switch
-              value={keepaliveEnabled}
-              disabled={!status.supported || savingKeepalive}
-              onValueChange={toggleTcpKeepalive}
-              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.accentDim }}
-              thumbColor={keepaliveEnabled ? tv.colors.accent : tv.colors.textTertiary}
-              accessibilityLabel="5G 离线副屏保活（本机 5555 端口）"
-            />
-          </View>
-          <Text style={styles.hint}>
-            开启后，离开 Wi-Fi 切到 5G 也能使用副屏。在公共 Wi-Fi 上，5555 端口可能被扫描，可随时关闭自动开启。
-          </Text>
-          {!keepaliveEnabled && status.tcpKeepaliveActive ? (
-            <Text style={styles.wifiBannerBody}>
-              已停止自动开启。当前周期已开启的端口会在重启手机或关闭无线调试后彻底关闭。
-            </Text>
-          ) : null}
-          <Row
-            styles={styles}
-            label="5G 保活端口"
-            value={status.tcpKeepaliveActive ? '仍在监听' : keepaliveEnabled ? '待激活' : '未检测到监听'}
-            good={offlineReady}
-          />
-          <Row
-            styles={styles}
-            label="配对服务"
-            value={pairingPortLabel}
-            good={Boolean(status.pairingPort && status.pairingPort > 0)}
-          />
-          <Row
-            styles={styles}
-            label="调试端口"
-            value={connectPortLabel}
-            good={Boolean(status.builtinAvailable)}
-          />
-
-          <View style={styles.builtinRow}>
             <Pressable
               onPress={() => void openWirelessSettings()}
               disabled={busy}
               accessibilityRole="button"
-              accessibilityLabel="通知栏配对并打开无线调试设置"
-              style={[
-                !status.builtinPaired && !showWifiWarning ? styles.primaryBtn : styles.secondaryBtn,
-                busy ? styles.muted : null,
-              ]}
+              accessibilityLabel="开始通知栏配对并打开无线调试"
+              style={[styles.primaryBtn, styles.fullButton, busy ? styles.muted : null]}
             >
-              <Text
-                style={
-                  !status.builtinPaired && !showWifiWarning
-                    ? styles.primaryText
-                    : styles.secondaryText
-                }
-              >
-                {status.builtinPaired ? '打开无线调试设置' : '通知栏配对 · 打开无线调试设置'}
-              </Text>
+              <Text style={styles.primaryText}>开始通知栏配对 · 打开无线调试</Text>
             </Pressable>
             {status.pairingGuideActive ? (
+              <Text style={styles.guideActiveHint}>配对通知已就绪。请留在系统配对弹窗，直接下拉通知栏输入。</Text>
+            ) : null}
+            {renderError}
+          </View>
+        ) : (
+          <View style={styles.card}>
+            <View style={styles.heroStatusRow}>
+              <View style={[styles.statusBadge, connected ? styles.successBadge : styles.brandBadge]}>
+                <View style={[styles.statusDot, { backgroundColor: connected ? tv.colors.success : tv.colors.brand }]} />
+                <Text style={[styles.statusBadgeText, { color: connected ? tv.colors.success : tv.colors.brand }]}>
+                  {connected
+                    ? `${backendLabel} · 运行中`
+                    : needsAuthorize ? '需要重新授权' : '已配对 · 待命中'}
+                </Text>
+              </View>
+              {offlineReady ? <Text style={styles.lightTag}>5G 保活已就绪</Text> : null}
+            </View>
+            <Text style={styles.heroTitle}>{connected ? '副屏此刻，清晰可见' : '随时唤醒你的第二块屏幕'}</Text>
+            <Text style={styles.heroBody}>
+              {connected ? '应用运行在独立后台屏，不占用当前聊天画面。' : '配对凭据已保存，轻点即可连接。'}
+            </Text>
+            {connected ? (
+              <>
+                <View style={styles.previewCard}>
+                  {frame ? (
+                    <Image
+                      source={{ uri: `data:image/png;base64,${frame}` }}
+                      style={styles.preview}
+                      resizeMode="contain"
+                      accessibilityLabel="后台虚拟屏实时预览"
+                    />
+                  ) : (
+                    <View style={styles.previewEmpty}>
+                      <ActivityIndicator color={tv.colors.brand} />
+                      <Text style={styles.previewEmptyText}>画面接入中…</Text>
+                    </View>
+                  )}
+                </View>
+                <View style={styles.controlRow}>
+                  <Pressable
+                    onPress={() => void launch('com.android.settings')}
+                    disabled={busy || !usable}
+                    accessibilityRole="button"
+                    accessibilityLabel="在副屏打开设置"
+                    style={[styles.secondaryBtn, busy || !usable ? styles.muted : null]}
+                  >
+                    <Text style={styles.secondaryText}>在副屏打开设置</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void launch('com.android.contacts')}
+                    disabled={busy || !usable}
+                    accessibilityRole="button"
+                    accessibilityLabel="在副屏打开联系人"
+                    style={[styles.secondaryBtn, busy || !usable ? styles.muted : null]}
+                  >
+                    <Text style={styles.secondaryText}>在副屏打开联系人</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void stop()}
+                    disabled={busy || !canStop}
+                    accessibilityRole="button"
+                    accessibilityLabel={stopLabel}
+                    style={[styles.dangerBtn, busy || !canStop ? styles.muted : null]}
+                  >
+                    <Text style={styles.dangerText}>{stopLabel}</Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : (
               <Pressable
-                onPress={() => void stopPairingGuide()}
+                onPress={() => void start()}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel="关闭配对通知"
-                style={[styles.secondaryBtn, busy ? styles.muted : null]}
+                accessibilityLabel={startLabel}
+                style={[styles.primaryBtn, styles.fullButton, busy ? styles.muted : null]}
               >
-                <Text style={styles.secondaryText}>关闭配对通知</Text>
+                <Text style={styles.primaryText}>{busy ? '正在唤醒…' : startLabel}</Text>
+              </Pressable>
+            )}
+            {connecting ? (
+              <View style={styles.progressRow}>
+                <ActivityIndicator size="small" color={tv.colors.brand} />
+                <Text style={styles.progressText}>{status.state === 'retrying' ? '连接已断开，正在自动重试…' : '正在启动后台守护服务…'}</Text>
+              </View>
+            ) : null}
+            {needsAuthorize ? <Text style={styles.error}>Shizuku 授权需要更新。请重新授权，或展开高级选项使用内置通道。</Text> : null}
+            {renderError}
+            {canRetry ? (
+              <Pressable onPress={() => void retry()} disabled={busy} accessibilityRole="button" accessibilityLabel="重试连接后台屏" style={[styles.secondaryBtn, styles.retryButton, busy ? styles.muted : null]}>
+                <Text style={styles.secondaryText}>重试连接</Text>
               </Pressable>
             ) : null}
           </View>
+        )}
 
-          {status.pairingGuideActive ? (
-            <Text style={styles.guideActiveHint}>
-              通知栏配对已开启：请在系统「无线调试 → 使用配对码配对设备」弹窗出现时，直接下拉通知栏点「填入 6 位配对码」（切勿关闭弹窗切回本页）。
-            </Text>
-          ) : null}
-
-          <Text style={styles.subLabel}>分屏 / 手动端口备用输入</Text>
-          <View style={styles.inputRow}>
-            <TextInput
-              value={pairCode}
-              onChangeText={setPairCode}
-              placeholder="6 位无线调试配对码"
-              placeholderTextColor={tv.colors.textFaint}
-              keyboardType="number-pad"
-              maxLength={6}
-              accessibilityLabel="无线调试 6 位配对码"
-              style={[styles.input, styles.inputFlex]}
-            />
-            <TextInput
-              value={pairPortInput}
-              onChangeText={setPairPortInput}
-              placeholder={
-                status.pairingPort && status.pairingPort > 0
-                  ? `端口 ${status.pairingPort}`
-                  : '配对端口（自动）'
-              }
-              placeholderTextColor={tv.colors.textFaint}
-              keyboardType="number-pad"
-              maxLength={5}
-              accessibilityLabel="无线调试配对端口"
-              style={[styles.input, styles.portInput]}
-            />
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>日常偏好</Text>
+          <View style={styles.preferenceRow}>
+            <View style={styles.preferenceText}>
+              <Text style={styles.preferenceTitle}>按需自动唤醒</Text>
+              <Text style={styles.preferenceBody}>纯聊天不启动副屏，仅在 Rurea 需要操作手机应用时拉起，并在聊天页右上角浮出小窗。</Text>
+            </View>
+            <Switch value={autoStart} disabled={busy} onValueChange={(value) => void toggleAutoStart(value)} trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }} thumbColor={autoStart ? tv.colors.brand : tv.colors.textTertiary} accessibilityLabel="按需自动唤醒后台虚拟屏" />
           </View>
-
-          <View style={styles.builtinRow}>
-            <Pressable
-              onPress={() => void pairWireless()}
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="完成无线调试配对"
-              style={[styles.secondaryBtn, busy ? styles.muted : null]}
-            >
-              <Text style={styles.secondaryText}>完成配对</Text>
-            </Pressable>
+          <View style={styles.divider} />
+          <View style={styles.preferenceRow}>
+            <View style={styles.preferenceText}>
+              <Text style={styles.preferenceTitle}>5G 离线保活（本机 5555 端口）</Text>
+              <Text style={styles.preferenceBody}>离开 Wi-Fi 也能使用副屏。公共 Wi-Fi 下端口可能被扫描，可随时关闭自动开启。</Text>
+            </View>
+            <Switch value={keepaliveEnabled} disabled={!status.supported || savingKeepalive} onValueChange={toggleTcpKeepalive} trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }} thumbColor={keepaliveEnabled ? tv.colors.brand : tv.colors.textTertiary} accessibilityLabel="5G 离线副屏保活（本机 5555 端口）" />
           </View>
-
-          <View style={styles.inputRow}>
-            <TextInput
-              value={connectPortInput}
-              onChangeText={setConnectPortInput}
-              placeholder={
-                status.connectPort && status.connectPort > 0
-                  ? `连接端口 ${status.connectPort}`
-                  : keepaliveEnabled ? '连接端口（自动 / 5555）' : '无线调试连接端口（自动）'
-              }
-              placeholderTextColor={tv.colors.textFaint}
-              keyboardType="number-pad"
-              maxLength={5}
-              accessibilityLabel="无线调试连接端口"
-              style={[styles.input, styles.inputFlex]}
-            />
-            <Pressable
-              onPress={() => void connectBuiltin()}
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="免 Shizuku 启动"
-              style={[styles.primaryBtn, busy ? styles.muted : null]}
-            >
-              <Text style={styles.primaryText}>{busy ? '连接中…' : '免 Shizuku 启动'}</Text>
-            </Pressable>
-          </View>
+          {!keepaliveEnabled && status.tcpKeepaliveActive ? <Text style={styles.portNotice}>已停止自动开启。旧端口会在重启手机或关闭无线调试后彻底关闭。</Text> : null}
         </View>
 
-        <SectionLabel text="状态" />
-        <View style={styles.card}>
-          <Row styles={styles} label="Android" value={status.supported ? '支持' : '需要 Android 12+'} />
-          <Row
-            styles={styles}
-            label="当前通道"
-            value={backendLabel}
-            good={status.backend !== undefined && status.backend !== 'none'}
-          />
-          <Row
-            styles={styles}
-            label="Shizuku"
-            value={!status.installed ? '未安装' : status.shizukuRunning ? '运行中' : '未运行'}
-            good={status.shizukuRunning}
-          />
-          <Row styles={styles} label="权限" value={status.permissionGranted ? '已授权' : '未授权'} good={status.permissionGranted} />
-          <Row styles={styles} label="后台服务" value={status.connected ? '已连接' : '未连接'} good={status.connected} />
-          <Row styles={styles} label="displayId" value={status.displayId > 0 ? String(status.displayId) : '—'} />
-          <Row styles={styles} label="画面" value={status.frameAvailable ? '有帧' : '暂无'} good={status.frameAvailable} />
-          <Text style={styles.state}>状态：{status.state}</Text>
-          {connecting ? (
-            <View style={styles.progressRow}>
-              <ActivityIndicator size="small" color={tv.colors.accent} />
-              <Text style={styles.progressText}>
-                {status.state === 'retrying' ? '后台屏连接已断开，正在自动重试…' : '正在启动后台屏守护服务…'}
-              </Text>
+        {showWifiWarning ? (
+          <View style={styles.wifiBanner}>
+            <Text style={styles.wifiBannerTitle}>当前仅使用移动数据</Text>
+            <Text style={styles.wifiBannerBody}>{keepaliveEnabled ? '请连接 Wi-Fi 或热点并开启无线调试，激活后断开 Wi-Fi 也能启动副屏。' : '5G 保活已关闭，请连接 Wi-Fi 或热点并开启无线调试。'}</Text>
+            <Pressable onPress={() => void openWifi()} disabled={busy} accessibilityRole="button" accessibilityLabel="去连接 Wi-Fi" style={[styles.secondaryBtn, styles.wifiButton, busy ? styles.muted : null]}>
+              <Text style={styles.secondaryText}>去连接 Wi-Fi</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={[styles.card, styles.advancedCard]}>
+          <Pressable onPress={() => setAdvancedOpen((open) => !open)} accessibilityRole="button" accessibilityLabel={advancedOpen ? '收起高级选项与诊断' : '展开高级选项与诊断'} accessibilityState={{ expanded: advancedOpen }} style={styles.advancedToggle}>
+            <View style={styles.advancedHeading}>
+              <Text style={styles.sectionTitle}>高级选项与诊断</Text>
+              <Text style={styles.advancedSubtitle}>{needsAttention ? '有需要处理的问题' : '手动配对、连接与底层状态'}</Text>
+            </View>
+            <Text style={[styles.chevron, advancedOpen ? styles.chevronOpen : null]}>⌄</Text>
+          </Pressable>
+          {advancedOpen ? (
+            <View style={styles.advancedContent}>
+              <Text style={styles.advancedSectionTitle}>手动配对与连接</Text>
+              <Text style={styles.hint}>分屏时可直接输入系统弹窗中的信息；通常优先使用通知栏配对。</Text>
+              <View style={styles.inputRow}>
+                <TextInput value={pairCode} onChangeText={setPairCode} placeholder="6 位配对码" placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={6} accessibilityLabel="无线调试 6 位配对码" style={[styles.input, styles.inputFlex]} />
+                <TextInput value={pairPortInput} onChangeText={setPairPortInput} placeholder={(status.pairingPort ?? -1) > 0 ? `端口 ${status.pairingPort}` : '配对端口（自动）'} placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={5} accessibilityLabel="无线调试配对端口" style={[styles.input, styles.portInput]} />
+              </View>
+              <View style={styles.advancedActions}>
+                <Pressable onPress={() => void pairWireless()} disabled={busy} accessibilityRole="button" accessibilityLabel="完成无线调试配对" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>完成配对</Text></Pressable>
+                <Pressable onPress={() => void openWirelessSettings()} disabled={busy} accessibilityRole="button" accessibilityLabel="打开无线调试设置" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>打开无线调试设置</Text></Pressable>
+                {status.pairingGuideActive ? <Pressable onPress={() => void stopPairingGuide()} disabled={busy} accessibilityRole="button" accessibilityLabel="关闭配对通知" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>关闭配对通知</Text></Pressable> : null}
+              </View>
+              <View style={styles.inputRow}>
+                <TextInput value={connectPortInput} onChangeText={setConnectPortInput} placeholder={(status.connectPort ?? -1) > 0 ? `连接端口 ${status.connectPort}` : keepaliveEnabled ? '连接端口（自动 / 5555）' : '无线调试连接端口（自动）'} placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={5} accessibilityLabel="无线调试连接端口" style={[styles.input, styles.inputFlex]} />
+                <Pressable onPress={() => void connectBuiltin()} disabled={busy} accessibilityRole="button" accessibilityLabel="使用指定端口连接后台虚拟屏" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>{busy ? '连接中…' : '自定义连接'}</Text></Pressable>
+              </View>
+              <Text style={styles.advancedSectionTitle}>底层诊断</Text>
+              <Row styles={styles} label="Android" value={status.supported ? '支持' : '需要 Android 12+'} />
+              <Row styles={styles} label="当前通道" value={backendLabel} good={status.backend !== 'none'} />
+              <Row styles={styles} label="Shizuku" value={!status.installed ? '未安装' : status.shizukuRunning ? '运行中' : '未运行'} good={status.shizukuRunning} />
+              <Row styles={styles} label="权限" value={status.permissionGranted ? '已授权' : '未授权'} good={status.permissionGranted} />
+              <Row styles={styles} label="后台服务" value={status.connected ? '已连接' : '未连接'} good={status.connected} />
+              <Row styles={styles} label="displayId" value={status.displayId > 0 ? String(status.displayId) : '—'} />
+              <Row styles={styles} label="画面" value={status.frameAvailable ? '有帧' : '暂无'} good={status.frameAvailable} />
+              <Row styles={styles} label="state" value={status.state} />
+              <Row styles={styles} label="配对服务" value={pairingPortLabel} />
+              <Row styles={styles} label="调试端口" value={connectPortLabel} good={status.builtinAvailable} />
+              <Row styles={styles} label="5G 保活端口" value={status.tcpKeepaliveActive ? '仍在监听' : keepaliveEnabled ? '待激活' : '未检测到监听'} good={offlineReady} />
+              <Text style={styles.advancedSectionTitle}>兼容与准备</Text>
+              {status.installed && !status.shizukuRunning ? <Pressable onPress={() => void openShizuku()} disabled={busy} accessibilityRole="button" accessibilityLabel="打开外置 Shizuku" style={[styles.secondaryBtn, styles.shizukuButton, busy ? styles.muted : null]}><Text style={styles.secondaryText}>打开外置 Shizuku</Text></Pressable> : null}
+              <Text style={styles.hint}>1. 首次激活先连接 Wi-Fi 或热点，使用通知栏完成一次配对。</Text>
+              <Text style={styles.hint}>2. Rurea 会完成配对并启动副屏。开启 5G 保活时，手机重启后需再连接一次 Wi-Fi 并开启无线调试以恢复保活。</Text>
+              <Text style={styles.hint}>3. 小米 / 澎湃 OS 请同时开启「USB 调试（安全设置）」，以允许副屏注入点击与输入。</Text>
+              <Text style={styles.hint}>后台屏未连接或授权失效时，聊天与常用功能照常可用，绝不会悄悄切回主屏抢占控制。</Text>
             </View>
           ) : null}
-          {needsAuthorize ? (
-            <Text style={styles.error}>
-              {status.state === 'permission_revoked'
-                ? 'Shizuku 授权已被撤销。重新授权后会自动重建后台屏，不会切回主屏。'
-                : '还没有 Shizuku 授权。点「重新授权后台屏」继续，或改用上方免 Shizuku 通道。'}
-            </Text>
-          ) : null}
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-        </View>
-
-        <SectionLabel text="控制" />
-        <View style={styles.actions}>
-          <Pressable
-            onPress={() => void start()}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel={startLabel}
-            style={[styles.primaryBtn, busy ? styles.muted : null]}
-          >
-            <Text style={styles.primaryText}>{busy ? '处理中…' : startLabel}</Text>
-          </Pressable>
-          {canRetry ? (
-            <Pressable
-              onPress={() => void retry()}
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="重试连接后台屏"
-              style={[styles.secondaryBtn, busy ? styles.muted : null]}
-            >
-              <Text style={styles.secondaryText}>重试连接</Text>
-            </Pressable>
-          ) : null}
-          {status.installed && !status.shizukuRunning ? (
-            <Pressable
-              onPress={() => void openShizuku()}
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="打开 Shizuku"
-              style={[styles.secondaryBtn, busy ? styles.muted : null]}
-            >
-              <Text style={styles.secondaryText}>打开 Shizuku</Text>
-            </Pressable>
-          ) : null}
-          <Pressable
-            onPress={() => void launch('com.android.settings')}
-            disabled={busy || !usable}
-            accessibilityRole="button"
-            accessibilityLabel="在后台屏打开设置"
-            style={[styles.secondaryBtn, busy || !usable ? styles.muted : null]}
-          >
-            <Text style={styles.secondaryText}>打开设置</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => void launch('com.android.contacts')}
-            disabled={busy || !usable}
-            accessibilityRole="button"
-            accessibilityLabel="在后台屏打开联系人"
-            style={[styles.secondaryBtn, busy || !usable ? styles.muted : null]}
-          >
-            <Text style={styles.secondaryText}>打开联系人</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => void stop()}
-            disabled={busy || !canStop}
-            accessibilityRole="button"
-            accessibilityLabel={stopLabel}
-            style={[styles.dangerBtn, busy || !canStop ? styles.muted : null]}
-          >
-            <Text style={styles.dangerText}>{stopLabel}</Text>
-          </Pressable>
-        </View>
-
-        <SectionLabel text="副屏预览" />
-        <View style={styles.previewCard}>
-          {frame ? (
-            <Image
-              source={{ uri: `data:image/png;base64,${frame}` }}
-              style={styles.preview}
-              resizeMode="contain"
-              accessibilityLabel="后台屏实时预览"
-            />
-          ) : (
-            <View style={styles.previewEmpty}>
-              {status.connected ? (
-                <ActivityIndicator color={tv.colors.accent} />
-              ) : (
-                <Text style={styles.previewEmptyText}>启动后显示副屏画面</Text>
-              )}
-            </View>
-          )}
-        </View>
-
-        <SectionLabel text="准备（全程免电脑）" />
-        <View style={styles.card}>
-          <Text style={styles.hint}>1. 首次激活先连接任意 Wi-Fi（或手机热点），点上方「通知栏配对 · 打开无线调试设置」。</Text>
-          <Text style={styles.hint}>2. 在系统「开发者选项 → 无线调试」开启开关并点「使用配对码配对设备」，保持弹窗不关，直接下拉通知栏填入 6 位配对码。</Text>
-          <Text style={styles.hint}>3. Rurea 会完成配对并启动副屏。开启 5G 保活时，手机重启后需再连接一次 Wi-Fi 并开启无线调试以恢复保活。</Text>
-          <Text style={styles.hint}>4. 小米 / 澎湃 OS 用户请同时开启开发者选项中的「USB 调试（安全设置）」，以允许副屏注入点击与输入。</Text>
-          <Text style={styles.hint}>
-            注意：后台屏未连接或授权失效时，前台管家与聊天功能照常可用，绝不会悄悄切回主屏抢占控制。
-          </Text>
         </View>
       </ScrollView>
     </View>
   );
 }
 
-function Row({
-  styles,
-  label,
-  value,
-  good,
-}: {
-  styles: ReturnType<typeof makeStyles>;
-  label: string;
-  value: string;
-  good?: boolean;
-}) {
+function Step({ number, title, body, styles }: { number: string; title: string; body: string; styles: ReturnType<typeof makeStyles> }) {
+  return (
+    <View style={styles.step}>
+      <View style={styles.stepNumber}><Text style={styles.stepNumberText}>{number}</Text></View>
+      <View style={styles.stepText}>
+        <Text style={styles.stepTitle}>{title}</Text>
+        <Text style={styles.stepBody}>{body}</Text>
+      </View>
+    </View>
+  );
+}
+
+function Row({ styles, label, value, good }: { styles: ReturnType<typeof makeStyles>; label: string; value: string; good?: boolean }) {
   return (
     <View style={styles.row}>
       <Text style={styles.label}>{label}</Text>
@@ -746,117 +590,75 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
-    content: { paddingBottom: tv.space.xxxl },
-    notice: {
-      color: C.textSecondary,
-      fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.6,
-      marginHorizontal: tv.layout.screenPadding,
-      marginTop: tv.space.md,
-      padding: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.accentWash,
-    },
-    card: {
-      marginHorizontal: tv.layout.screenPadding,
-      padding: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, gap: 12 },
+    content: { padding: tv.layout.screenPadding, paddingTop: tv.space.md, paddingBottom: tv.space.xxxl, gap: tv.space.lg },
+    card: { padding: tv.space.lg, borderRadius: tv.radius.xl, backgroundColor: C.surfaceElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: C.border },
+    eyebrow: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600', letterSpacing: 0.5 },
+    heroTitle: { color: C.text, fontSize: tv.type.xl, lineHeight: tv.type.xl * 1.4, fontWeight: '600', marginTop: tv.space.sm },
+    heroBody: { color: C.textSecondary, fontSize: tv.type.sm, lineHeight: tv.type.sm * 1.6, marginTop: tv.space.xs },
+    steps: { gap: tv.space.lg, marginTop: tv.space.xl, marginBottom: tv.space.xl },
+    step: { flexDirection: 'row', alignItems: 'flex-start', gap: tv.space.md },
+    stepNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: C.brandWash, alignItems: 'center', justifyContent: 'center' },
+    stepNumberText: { color: C.brand, fontSize: tv.type.sm, fontWeight: '700' },
+    stepText: { flex: 1 },
+    stepTitle: { color: C.text, fontSize: tv.type.base, fontWeight: '600', lineHeight: tv.type.base * 1.5 },
+    stepBody: { color: C.textSecondary, fontSize: tv.type.sm, lineHeight: tv.type.sm * 1.55, marginTop: 2 },
+    primaryBtn: { minHeight: 48, paddingHorizontal: 18, paddingVertical: 10, borderRadius: tv.radius.pill, backgroundColor: C.brand, alignItems: 'center', justifyContent: 'center' },
+    primaryText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600', textAlign: 'center' },
+    fullButton: { alignSelf: 'stretch' },
+    secondaryBtn: { minHeight: 42, paddingHorizontal: 14, paddingVertical: 9, borderRadius: tv.radius.pill, backgroundColor: C.fillControl, alignItems: 'center', justifyContent: 'center' },
+    secondaryText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500', textAlign: 'center' },
+    dangerBtn: { minHeight: 42, paddingHorizontal: 14, paddingVertical: 9, borderRadius: tv.radius.pill, backgroundColor: C.dangerWash, alignItems: 'center', justifyContent: 'center' },
+    dangerText: { color: C.danger, fontSize: tv.type.xs, fontWeight: '500' },
+    muted: { opacity: 0.45 },
+    heroStatusRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: tv.space.sm },
+    statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, paddingVertical: 6, borderRadius: tv.radius.pill },
+    successBadge: { backgroundColor: C.successWash },
+    brandBadge: { backgroundColor: C.brandWash },
+    statusDot: { width: 6, height: 6, borderRadius: 3 },
+    statusBadgeText: { fontSize: tv.type.xs, fontWeight: '600' },
+    lightTag: { color: C.textTertiary, fontSize: tv.type.xs, paddingHorizontal: 8, paddingVertical: 5 },
+    previewCard: { marginTop: tv.space.lg, borderRadius: tv.radius.lg, backgroundColor: C.bgOverlay, overflow: 'hidden' },
+    preview: { width: '100%', aspectRatio: 0.52, maxHeight: 430 },
+    previewEmpty: { height: 190, alignItems: 'center', justifyContent: 'center', gap: tv.space.sm },
+    previewEmptyText: { color: C.textTertiary, fontSize: tv.type.xs },
+    controlRow: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.sm, marginTop: tv.space.md },
+    progressRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.sm, marginTop: tv.space.md },
+    progressText: { color: C.textSecondary, fontSize: tv.type.xs, flex: 1 },
+    guideActiveHint: { color: C.brand, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.55, marginTop: tv.space.md },
+    errorBox: { marginTop: tv.space.md, padding: tv.space.md, borderRadius: tv.radius.md, backgroundColor: C.dangerWash },
+    error: { color: C.danger, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.55, marginTop: tv.space.sm },
+    errorAction: { marginTop: tv.space.sm, alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' },
+    errorActionText: { color: C.danger, fontSize: tv.type.xs, fontWeight: '600', textDecorationLine: 'underline' },
+    retryButton: { alignSelf: 'flex-start', marginTop: tv.space.md },
+    sectionTitle: { color: C.text, fontSize: tv.type.base, fontWeight: '600' },
+    preferenceRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.md },
+    preferenceText: { flex: 1 },
+    preferenceTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', lineHeight: tv.type.sm * 1.5 },
+    preferenceBody: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.65, marginTop: tv.space.xs },
+    divider: { height: StyleSheet.hairlineWidth, backgroundColor: C.border, marginVertical: tv.space.lg },
+    portNotice: { color: C.warning, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.55, marginTop: tv.space.sm },
+    wifiBanner: { padding: tv.space.lg, borderRadius: tv.radius.lg, backgroundColor: C.brandWash },
+    wifiBannerTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
+    wifiBannerBody: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.6, marginTop: tv.space.xs },
+    wifiButton: { alignSelf: 'flex-start', marginTop: tv.space.md },
+    advancedCard: { paddingVertical: tv.space.sm },
+    advancedToggle: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: tv.space.md, paddingVertical: tv.space.sm },
+    advancedHeading: { flex: 1 },
+    advancedSubtitle: { color: C.textTertiary, fontSize: tv.type.xs, marginTop: tv.space.xs },
+    chevron: { color: C.textTertiary, fontSize: tv.type.xl, lineHeight: tv.type.xl },
+    chevronOpen: { transform: [{ rotate: '180deg' }] },
+    advancedContent: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingTop: tv.space.md, paddingBottom: tv.space.sm },
+    advancedSectionTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', marginTop: tv.space.md, marginBottom: tv.space.sm },
+    hint: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.65, marginTop: tv.space.sm },
+    inputRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.sm, marginTop: tv.space.sm },
+    input: { minHeight: 44, paddingHorizontal: tv.space.md, borderRadius: tv.radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: C.borderStrong, backgroundColor: C.bg, color: C.text, fontSize: tv.type.xs },
+    inputFlex: { flex: 1 },
+    portInput: { width: 132 },
+    advancedActions: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.sm, marginTop: tv.space.sm },
+    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, gap: tv.space.md },
     label: { color: C.textTertiary, fontSize: tv.type.xs },
     value: { color: C.textSecondary, fontSize: tv.type.xs, textAlign: 'right', flexShrink: 1 },
     good: { color: C.success },
-    state: { color: C.textFaint, fontSize: tv.type.micro, marginTop: tv.space.sm },
-    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: tv.space.sm },
-    progressText: { color: C.textSecondary, fontSize: tv.type.xs, flex: 1 },
-    error: { color: C.danger, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: tv.space.sm },
-    wifiBanner: {
-      padding: tv.space.sm,
-      marginBottom: tv.space.sm,
-      borderRadius: tv.radius.sm,
-      backgroundColor: C.accentWash,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-    },
-    wifiBannerTitle: {
-      color: C.text,
-      fontSize: tv.type.xs,
-      fontWeight: '600',
-    },
-    wifiBannerBody: {
-      color: C.textSecondary,
-      fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.55,
-      marginTop: 4,
-    },
-    guideActiveHint: {
-      color: C.accent,
-      fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.5,
-      marginTop: tv.space.sm,
-    },
-    subLabel: {
-      color: C.textFaint,
-      fontSize: tv.type.micro,
-      marginTop: tv.space.md,
-    },
-    builtinRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: tv.space.sm },
-    inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: tv.space.sm },
-    input: {
-      minHeight: 42,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.sm,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-      backgroundColor: C.bg,
-      color: C.text,
-      fontSize: tv.type.xs,
-    },
-    inputFlex: { flex: 1 },
-    portInput: { width: 120 },
-    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginHorizontal: tv.layout.screenPadding },
-    primaryBtn: {
-      minHeight: 44,
-      paddingHorizontal: 16,
-      borderRadius: tv.radius.sm,
-      backgroundColor: C.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    primaryText: { color: C.onAccent, fontSize: tv.type.sm, fontWeight: '600' },
-    secondaryBtn: {
-      minHeight: 44,
-      paddingHorizontal: 14,
-      borderRadius: tv.radius.sm,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    secondaryText: { color: C.text, fontSize: tv.type.sm },
-    dangerBtn: {
-      minHeight: 44,
-      paddingHorizontal: 14,
-      borderRadius: tv.radius.sm,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.danger,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    dangerText: { color: C.danger, fontSize: tv.type.sm },
-    muted: { opacity: 0.5 },
-    previewCard: {
-      marginHorizontal: tv.layout.screenPadding,
-      borderRadius: tv.radius.md,
-      backgroundColor: '#000',
-      overflow: 'hidden',
-    },
-    preview: { width: '100%', height: 360 },
-    previewEmpty: { height: 220, alignItems: 'center', justifyContent: 'center' },
-    previewEmptyText: { color: '#777', fontSize: tv.type.xs },
-    hint: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.6, marginTop: 4 },
+    shizukuButton: { alignSelf: 'flex-start', marginBottom: tv.space.sm },
   });
 }

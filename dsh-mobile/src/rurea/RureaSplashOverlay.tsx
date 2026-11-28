@@ -300,7 +300,7 @@ export function RureaSplashOverlay({
             },
           ]}
         >
-          <Text style={styles.tagline}>萤火剑意 · 随身执行与本机管家</Text>
+          <Text style={styles.tagline}>萤火微明 · 并肩随行</Text>
           <View style={styles.pill}>
             <Animated.View
               style={[

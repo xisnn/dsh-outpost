@@ -49,7 +49,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
   };
   react.default = react;
   const theme = { ...tokens, colors: tokens.lightPalette };
-  const native = { ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Text', 'View'].map(name => [name, name])),
+  const native = { ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map(name => [name, name])),
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => false,
       addEventListener: () => ({ remove() {} }),
