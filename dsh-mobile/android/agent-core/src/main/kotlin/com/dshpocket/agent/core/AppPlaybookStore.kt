@@ -32,6 +32,35 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
         readBooks().books[packageName]
     }
 
+    // appVersion continues to describe the version whose instructions were verified.
+    @Suppress("UNUSED_PARAMETER")
+    fun markStale(packageName: String, observedVersion: String? = null): AppPlaybook? = synchronized(fileLock) {
+        AppPlaybookInput.requireAllowedPackage(packageName)
+        val current = readBooks()
+        val book = current.books[packageName] ?: return@synchronized null
+        markStale(current, book)
+    }
+
+    /** Return the current book, reflecting a version mismatch immediately when both versions are known. */
+    fun checkVersionStaleness(packageName: String, installedVersion: String?): AppPlaybook? = synchronized(fileLock) {
+        AppPlaybookInput.requireAllowedPackage(packageName)
+        val current = readBooks()
+        val book = current.books[packageName] ?: return@synchronized null
+        val installed = AppPlaybookInput.appVersion(installedVersion)
+        if (book.appVersion != null && installed != null && book.appVersion != installed) {
+            markStale(current, book)
+        } else {
+            book
+        }
+    }
+
+    private fun markStale(current: Books, book: AppPlaybook): AppPlaybook {
+        if (book.stale) return book
+        val updated = book.copy(stale = true)
+        writeBooks(current.catalogGeneration, current.books + (book.packageName to updated))
+        return updated
+    }
+
     fun searchCatalog(query: String?, installedApps: List<AppCatalog.InstalledApp>, limit: Int = AppCatalog.DEFAULT_LIMIT): List<AppCatalog.Match> {
         val (books, catalog) = synchronized(fileLock) {
             val state = readBooks()
@@ -73,6 +102,36 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
         ) { "EMPTY_PLAYBOOK: 请填写能力描述、关键词、入口路标或避坑笔记" }
         commit(current, current.books + (app.packageName to book))
         book
+    }
+
+    internal enum class RunUpdate { SAVED, MARKED_STALE }
+
+    internal fun applyRunEvidence(
+        app: AppCatalog.InstalledApp,
+        bookUpdatedAt: Long?,
+        hints: List<String>,
+        needsRecovery: Boolean,
+    ): RunUpdate? = synchronized(fileLock) {
+        val current = get(app.packageName)
+        // A manual edit or deletion during the run takes precedence over its evidence.
+        if (current?.updatedAt != bookUpdatedAt) return@synchronized null
+        val installed = AppPlaybookInput.appVersion(app.appVersion)
+        val changed = current == null || current.stale || needsRecovery ||
+            (installed != null && installed != current.appVersion) || !current.entryHints.containsAll(hints)
+        if (hints.isNotEmpty() && changed && current?.pinned != true) {
+            val patch = AppPlaybookPatch(
+                entryHints = hints,
+                pitfalls = if (needsRecovery) listOf("界面与手册不一致时，先重新确认当前控件") else null,
+            )
+            val identity = app.copy(label = current?.appName ?: app.label)
+            if (runCatching { save(identity, patch, AppPlaybook.Source.AUTO) }.isSuccess) return@synchronized RunUpdate.SAVED
+        }
+        if (needsRecovery && current?.stale == false) {
+            markStale(app.packageName, app.appVersion)
+            RunUpdate.MARKED_STALE
+        } else {
+            null
+        }
     }
 
     fun delete(packageName: String): Boolean = synchronized(fileLock) {
@@ -167,7 +226,7 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
             AppPlaybookInput.appVersion(json.required("appVersion").jsonPrimitive.contentOrNull),
             AppPlaybookInput.summary(json.string("summary")),
             AppPlaybookInput.notes(json.strings("entryHints")), AppPlaybookInput.notes(json.strings("pitfalls")),
-            AppPlaybookInput.shortcuts(json.strings("shortcuts")),
+            AppPlaybookInput.shortcuts(json.strings("shortcuts"), legacy = true),
             json.required("pinned").jsonPrimitive.boolean, json.required("stale").jsonPrimitive.boolean,
             AppPlaybook.Source.entries.first { it.wire == json.string("source") },
             json.required("updatedAt").jsonPrimitive.long,

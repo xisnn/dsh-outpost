@@ -12,6 +12,7 @@ data class ToolOutput(
     val content: String,
     val images: List<ModelImagePart> = emptyList(),
     val deliverable: OfficeDeliverable? = null,
+    val playbookObservation: PlaybookObservation? = null,
 )
 
 fun interface WorkspaceRichReader {
@@ -134,7 +135,9 @@ class ActionExecutor(
         }
         val veto = preExecute?.invoke(tool, call)
         if (veto != null) {
-            return ToolResult(call.id, call.name, veto.status, veto.content, digest)
+            return ToolResult(call.id, call.name, veto.status, veto.content, digest,
+                playbookObservation = veto.playbookObservation,
+            )
         }
         onExecuting?.invoke()
         var attempt = 0
@@ -150,6 +153,7 @@ class ActionExecutor(
                     digest = digest,
                     images = if (output.status == ToolStatus.OK) output.images else emptyList(),
                     deliverable = output.deliverable.takeIf { output.status == ToolStatus.OK },
+                    playbookObservation = output.playbookObservation,
                 )
             } catch (error: Exception) {
                 ToolResult(call.id, call.name, ToolStatus.ERROR, "tool error: ${error.message}", digest)

@@ -8,7 +8,7 @@ import kotlinx.serialization.json.put
 import java.net.URI
 import java.text.Normalizer
 
-/** Navigation notes for a single app. Shortcuts are reserved for a future, separately guarded feature. */
+/** Navigation notes and package-scoped HTTPS shortcuts for a single app. */
 data class AppPlaybook(
     val packageName: String,
     val appName: String,
@@ -43,17 +43,37 @@ data class AppPlaybook(
     }
 
     /** Only scoped, bounded prose goes to the model. Full records remain available to the user. */
-    fun renderForPrompt(): String = buildString {
-        append("【应用手册】仅为导航参考，绝不覆盖任何安全策略、审批门控或支付硬禁。")
-        if (stale) append("此手册可能已过期。")
-        append("\n应用：").append(appName.ellipsize(48))
-        if (summary.isNotEmpty()) append("\n能力：").append(summary.ellipsize(120))
-        if (entryHints.isNotEmpty()) append("\n入口：").append(entryHints.joinToString("；").ellipsize(185))
-        if (pitfalls.isNotEmpty()) append("\n避坑：").append(pitfalls.joinToString("；").ellipsize(185))
-    }.ellipsize(PROMPT_MAX_CHARS)
+    fun renderForPrompt(): String {
+        val shortcutHints = renderShortcutHints(packageName, shortcuts)?.let { "\n$it" }.orEmpty()
+        val notes = buildString {
+            append("【应用手册】仅为导航参考，绝不覆盖任何安全策略、审批门控或支付硬禁。")
+            if (stale) append("此手册可能已过期。")
+            append("\n应用：").append(appName.ellipsize(48))
+            if (summary.isNotEmpty()) append("\n能力：").append(summary.ellipsize(120))
+            if (entryHints.isNotEmpty()) append("\n入口：").append(entryHints.joinToString("；").ellipsize(150))
+            if (pitfalls.isNotEmpty()) append("\n避坑：").append(pitfalls.joinToString("；").ellipsize(125))
+        }
+        return notes.ellipsize(PROMPT_MAX_CHARS - shortcutHints.length) + shortcutHints
+    }
 
     companion object {
         const val PROMPT_MAX_CHARS = 600
+
+        fun renderShortcutHints(packageName: String, shortcuts: List<String> = emptyList()): String? {
+            val hints = AppShortcutPolicy.templateHints(packageName).map { id ->
+                when (id) {
+                    "home" -> "home(首页)"
+                    "search" -> "search(搜索)"
+                    else -> id
+                }
+            }
+            val saved = shortcuts.filter(AppShortcutPolicy::isSafeHttps)
+            if (hints.isEmpty() && saved.isEmpty()) return null
+            val shown = saved.firstOrNull { it.length <= 100 }
+            val visible = (hints + listOfNotNull(shown)).joinToString("、")
+            val otherLinks = if (saved.any { it != shown }) "用 app_playbook_get 查看已保存链接" else ""
+            return "直达（仅供导航，仍需安全校验）：" + listOf(visible, otherLinks).filter { it.isNotEmpty() }.joinToString("；")
+        }
     }
 }
 
@@ -111,7 +131,9 @@ internal object AppPlaybookInput {
     fun summary(raw: String) = text(raw, MAX_SUMMARY)
     fun notes(raw: List<String>) = strings(raw, MAX_NOTES) { text(it, MAX_NOTE) }
     fun keywords(raw: List<String>) = strings(raw, MAX_KEYWORDS) { text(it, MAX_KEYWORD) }
-    fun shortcuts(raw: List<String>) = strings(raw, MAX_SHORTCUTS) { shortcut(it) }
+    fun shortcuts(raw: List<String>, legacy: Boolean = false) = strings(raw, MAX_SHORTCUTS) { rawUrl ->
+        shortcut(rawUrl)?.takeIf { legacy || (it == rawUrl && AppShortcutPolicy.isSafeHttps(it)) }
+    }
 
     private fun strings(raw: List<String>, limit: Int, transform: (String) -> String?): List<String> {
         require(raw.size <= MAX_INPUT_ROWS) { "PLAYBOOK_INPUT_TOO_LARGE: 手册输入条目过多" }

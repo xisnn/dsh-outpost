@@ -159,7 +159,7 @@ class AppCatalogAndPlaybookTest {
 
     @Test fun `only nonpayment HTTPS shortcuts survive filtering`() {
         val store = AppPlaybookStore(temp.root)
-        val safe = "https://example.test/guides"
+        val safe = "https://example.org/guides"
         val applied = store.save(rednote, AppPlaybookPatch(summary = "Guides", shortcuts = listOf(
             "alipays://pay", "WEIXIN://open", "intent://guides", "javascript:alert(1)", "file:///docs",
             "http://example.test/guides", "https://paypal.com/action", "https://example.test/%63heckout",

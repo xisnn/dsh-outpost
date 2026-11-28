@@ -94,6 +94,8 @@ const EXPECTED = {
   'AppCatalogAndPlaybookTest.kt': 13,
   'SomOverlayPlannerTest.kt': 6,
   'BalancedPhoneAutonomyTest.kt': 8,
+  'AppShortcutPolicyTest.kt': 13,
+  'PlaybookRunTrackerTest.kt': 8,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 
