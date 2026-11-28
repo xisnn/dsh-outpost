@@ -21,6 +21,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { evaluateResult } from '../scripts/run-rurea-acceptance.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mobileDir = path.resolve(here, '..');
@@ -167,6 +168,25 @@ test('run-rurea-acceptance --dry-run locks isolated package for b2, c1c2c4, and 
     assert.notEqual(err.status, 0);
   }
   assert.equal(failed, true, 'expected unknown suite to exit non-zero');
+});
+
+test('B2 requires successful receipts for all gestures even when the model declares completion', () => {
+  const report = {
+    phase: 'completed',
+    text: 'ACCEPTANCE_DONE',
+    events: [
+      { tool: 'phone_open', status: 'ERROR' },
+      { tool: 'phone_open', status: 'OK' },
+      { tool: 'phone_screen', status: 'OK' },
+      { tool: 'phone_scroll', status: 'ERROR', detail: 'NO_SCROLLABLE' },
+      { tool: 'phone_tap', status: 'OK' },
+      { tool: 'phone_key', status: 'OK' },
+    ],
+  };
+  assert.equal(evaluateResult('b2', [report]).allOk, false);
+  assert.deepEqual(evaluateResult('b2', [report]).missingTools, ['phone_scroll', 'phone_type']);
+  report.events.push({ tool: 'phone_scroll', status: 'OK' }, { tool: 'phone_type', status: 'OK' });
+  assert.equal(evaluateResult('b2', [report]).allOk, true);
 });
 
 test('B4 workflow and runbook isolate verification app, drop secrets, and list explicit BLOCKED items', () => {

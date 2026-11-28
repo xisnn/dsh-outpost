@@ -1,32 +1,41 @@
 // Rurea B1 acceptance entry — bundled ONLY into the isolated verification app
 // via -PDSH_TEST_ENTRY_FILE (compile-time isolation; never the production entry).
-// Drives a REAL agent Run against a loopback reactive stub model on the Shizuku
+// Drives a real agent run against a loopback model on the built-in or Shizuku
 // secondary display, auto-approves non-blocked phone actions, and reports the
 // per-tool execution results so gesture EXECUTION (not just decision logic) is
 // verified in a normal process where the accessibility service is bound.
 import 'react-native-gesture-handler';
 import React, { useEffect, useState } from 'react';
 import { AppRegistry, Text, View } from 'react-native';
-import { agentClient, isApprovalAllowBlocked } from '../core/agent';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { agentClient, isApprovalAllowBlocked, type BackgroundDisplayStatus } from '../core/agent';
+import { MotionProvider } from '../design/motion';
+import { ThemeProvider } from '../design/theme';
+import { NavHost } from '../nav/NavHost';
+import { BackgroundDisplayScreen } from '../screens/BackgroundDisplayScreen';
 
 const HOST = '127.0.0.1:8787'; // loopback (agent allows HTTP only here); use `adb reverse tcp:8787 tcp:8787` to forward to the host stub
 const GOAL = 'Rurea acceptance: open contacts, read screen, type, tap, scroll, home';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function waitDisplay(timeoutMs = 20000): Promise<number> {
+async function waitDisplay(timeoutMs = 240000): Promise<BackgroundDisplayStatus> {
   await agentClient.setBackgroundAutoStart(true);
-  await agentClient.backgroundStart();
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const st = await agentClient.backgroundStatus();
-    if (st.connected && st.permissionGranted && st.displayId > 0) return st.displayId;
+  let status = await agentClient.backgroundStart();
+  while (!displayReady(status) && Date.now() < deadline) {
     await sleep(400);
+    status = await agentClient.backgroundStatus();
   }
-  return -1;
+  return status;
 }
 
-async function runAcceptance(): Promise<Record<string, unknown>> {
+function displayReady(status: BackgroundDisplayStatus) {
+  return status.connected && status.permissionGranted && status.displayId > 0 && status.frameAvailable;
+}
+
+async function runAcceptance(onDisplayReady: () => void): Promise<Record<string, unknown>> {
   const summary: Record<string, unknown> = { goal: GOAL };
   try {
     await agentClient.saveModelSettings(
@@ -35,13 +44,15 @@ async function runAcceptance(): Promise<Record<string, unknown>> {
       'rurea-acceptance-stub',
       'stub-key',
     );
-    const displayId = await waitDisplay();
-    summary.displayId = displayId;
-    if (displayId <= 0) {
+    const background = await waitDisplay();
+    summary.displayId = background.displayId;
+    summary.background = background;
+    if (!displayReady(background)) {
       summary.phase = 'failed';
       summary.error = 'BACKGROUND_DISPLAY_NOT_READY';
       return summary;
     }
+    onDisplayReady();
     // Phone tools register only when PhoneBridge.isConnected() (a11y service
     // instance bound). Wait for the async bind before starting the Run, else
     // the registry omits phone_* and every call returns "unknown tool".
@@ -105,11 +116,11 @@ async function runAcceptance(): Promise<Record<string, unknown>> {
 }
 
 function AcceptanceApp() {
-  const [status, setStatus] = useState('starting');
+  const [status, setStatus] = useState<string | null>(null);
   useEffect(() => {
     let done = false;
     (async () => {
-      const summary = await runAcceptance();
+      const summary = await runAcceptance(() => { if (!done) setStatus('Running B2…'); });
       const line = `RUREA_ACCEPTANCE ${JSON.stringify(summary)}`;
       console.log(line);
       try {
@@ -125,6 +136,19 @@ function AcceptanceApp() {
       done = true;
     };
   }, []);
+  if (status === null) {
+    return (
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaProvider>
+          <ThemeProvider>
+            <MotionProvider>
+              <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <BackgroundDisplayScreen />} />
+            </MotionProvider>
+          </ThemeProvider>
+        </SafeAreaProvider>
+      </GestureHandlerRootView>
+    );
+  }
   return (
     <View style={{ flex: 1, padding: 24, backgroundColor: '#0b1f3a' }}>
       <Text style={{ color: '#d4af37', fontSize: 18 }}>Rurea acceptance</Text>
