@@ -63,7 +63,7 @@ test('live target metadata feeds both policy checks and autonomy stays on the ve
     'targetResolved = !elementId.isNullOrBlank() && el != null',
     'targetClassName = el?.className', 'targetHintText = el?.hintText', 'targetResourceId = el?.resourceId',
     'targetClickable = el?.clickable == true', 'targetEditable = el?.editable == true',
-    'targetPassword = el?.isPassword == true', 'screenSensitive = snap?.sensitive == true',
+    'targetPassword = el?.isPassword == true', 'else snap?.sensitive == true',
     'screenSensitiveReason = snap?.sensitiveReason', 'sensitiveScreenPackage = PhoneBridge.isSensitivePackage(snap?.packageName)',
   ]) assert.ok(context.includes(field), field);
   assert.match(runtime, /preExecute = [\s\S]*?evaluateActionSafety\(tool, call\)[\s\S]*?Tier\.HARD_DENY/);
@@ -71,14 +71,14 @@ test('live target metadata feeds both policy checks and autonomy stays on the ve
   const tools = android('PhoneTools');
   for (const method of ['executeTap', 'executeType']) {
     assert.ok(tools.includes(`${method}(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)`));
-    assert.match(tools, new RegExp(`private fun ${method}[^\\n]*\\n\\s*guard\\(handoff\\)`));
+    assert.match(tools, new RegExp(`private fun ${method}[^\\n]*\\n\\s*val before = PhoneBridge\\.stableSnapshot\\(\\)\\s+guard\\(handoff, before\\)`));
   }
   const service = android('OutpostAccessibilityService');
-  const tap = section(service, 'fun tap(elementId:', 'fun resolveDisplaySize');
+  const tap = section(service, 'fun tap(', 'fun resolveDisplaySize');
   const restrictedTap = section(tap, 'if (autonomous) {', 'if (target != null');
   assert.match(restrictedTap, /autonomousVeto[\s\S]*tapActionRestriction[\s\S]*ACTION_CLICK/);
   assert.doesNotMatch(restrictedTap, /dispatchGesture/);
-  const type = section(service, 'fun type(elementId:', '// P6-next candidate 1: pure gate');
+  const type = section(service, 'fun type(', '// P6-next candidate 1: pure gate');
   const restrictedType = type.slice(type.indexOf('if (autonomous) {'));
   assert.match(restrictedType, /autonomousVeto[\s\S]*performSetText\(node, text\)/);
   assert.doesNotMatch(restrictedType, /pasteText|backgroundText|customInputFallback|ACTION_CLICK/);

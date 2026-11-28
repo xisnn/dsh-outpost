@@ -202,6 +202,9 @@ export function formatTimelineEvent(
   if (event.type === 'tool_started') {
     return { label: `调用 ${toolName}`, tone: 'pending' };
   }
+  if (event.type === 'playbook_lifecycle') {
+    return { label: detail, tone: 'ok' };
+  }
   if (event.type === 'approval_expired') {
     return { label: `${toolName} · 审批超时已自动拒绝`, tone: 'warning' };
   }

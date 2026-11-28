@@ -185,6 +185,7 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   phone_screenshot: { title: '截取当前屏幕', icon: '▣', category: 'phone' },
   phone_apps: { title: '查看已安装应用', icon: '⊞', category: 'phone' },
   phone_open: { title: '打开应用', icon: '↗', category: 'phone' },
+  app_shortcut_open: { title: '打开应用快捷路径', icon: '↗', category: 'phone' },
   phone_tap: { title: '点击屏幕元素', icon: '◉', category: 'phone' },
   phone_tap_xy: { title: '坐标点击屏幕', icon: '⊕', category: 'phone' },
   phone_type: { title: '输入文本', icon: '✎', category: 'phone' },

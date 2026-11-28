@@ -5,8 +5,12 @@ import android.util.Base64
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AgentTool
 import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.AppPlaybook
 import com.dshpocket.agent.core.AppPlaybookStore
+import com.dshpocket.agent.core.AppShortcutPolicy
 import com.dshpocket.agent.core.ModelImagePart
+import com.dshpocket.agent.core.PlaybookObservation
+import com.dshpocket.agent.core.PlaybookRunTracker
 import com.dshpocket.agent.core.PhoneCoordinatePolicy
 import com.dshpocket.agent.core.PhoneOpenPolicy
 import com.dshpocket.agent.core.ToolCall
@@ -32,6 +36,7 @@ class PhoneTools(
         PhoneScreenshotTool(context, handoff),
         PhoneAppsTool(installedApps, appPlaybooks),
         PhoneOpenTool(context, handoff, appPlaybooks),
+        AppShortcutOpenTool(context, handoff, appPlaybooks),
         PhoneTapTool(handoff),
         PhoneTapXyTool(context, handoff),
         PhoneTypeTool(handoff),
@@ -41,8 +46,7 @@ class PhoneTools(
     )
 }
 
-private fun guard(handoff: HandoffGate): ToolOutput? {
-    val screen = PhoneBridge.stableSnapshot()
+private fun guard(handoff: HandoffGate, screen: PhoneSnapshot = PhoneBridge.stableSnapshot()): ToolOutput? {
     if (screen.error != null) return ToolOutput(ToolStatus.ERROR, screen.error)
     if (ActionSafetyPolicy.isPaymentPackage(screen.packageName)) {
         return ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED: payment or banking app is hard-denied")
@@ -62,9 +66,20 @@ private fun guard(handoff: HandoffGate): ToolOutput? {
     return null
 }
 
-private fun screenOutput(prefix: String, allowEmptyWindowOnDisplayId: Int? = null): ToolOutput {
+private fun screenOutput(
+    prefix: String,
+    allowEmptyWindowOnDisplayId: Int? = null,
+    navigation: PlaybookObservation.Navigated? = null,
+): ToolOutput {
     val screen = PhoneBridge.stableSnapshot()
-    if (screen.error == null) return ToolOutput(ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen))
+    if (screen.error == null) return ToolOutput(
+        ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen),
+        playbookObservation = navigation?.takeIf {
+            it.packageName == screen.packageName && !screen.locked && !screen.sensitive &&
+                !PhoneBridge.isCancelled() && !PhoneBridge.isSensitivePackage(it.packageName) &&
+                !AppCatalog.isPaymentRestricted(it.packageName)
+        },
+    )
     if (allowEmptyWindowOnDisplayId != null && screen.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW") {
         val empty = PhoneSnapshot(
             screenId = 0,
@@ -237,8 +252,12 @@ private class PhoneOpenTool(
         if (before.error != null && !emptyBackgroundWindow) {
             return ToolOutput(ToolStatus.ERROR, before.error)
         }
-        if (before.error == null && before.locked) {
+        if (before.locked || PhoneBridge.isDeviceLocked(context)) {
             return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
+        }
+        if (before.packageName?.let(AppCatalog::isPaymentRestricted) == true) return paymentDenied()
+        if (openScreenSensitive(context, before)) {
+            return sensitiveOpen(handoff, "SENSITIVE_SCREEN", before.sensitiveReason ?: "当前页面需要接管")
         }
         val packageName = stringArgument(call, "package")
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_PACKAGE")
@@ -260,45 +279,135 @@ private class PhoneOpenTool(
             }
             return ToolOutput(ToolStatus.ERROR, preLaunch)
         }
+        if (AppCatalog.isPaymentRestricted(packageName)) return paymentDenied()
         val result = PhoneBridge.openApp(context, packageName)
-        if (result != "OK") return ToolOutput(ToolStatus.ERROR, result)
-        if (PhoneBridge.isSensitivePackage(packageName)) {
-            if (!sleepCancellable(500)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
-            val resumed = handoff.await("打开的是系统或安全设置，需要你接管手机")
-            return ToolOutput(
-                ToolStatus.DENIED,
-                "OPENED_SENSITIVE: $packageName; system or security settings" +
-                    if (resumed) " (handoff resumed)" else " (handoff stopped)",
-            )
-        }
-        // The launch command returns before the target activity is drawn. Wait
-        // for the requested package instead of returning the previous app.
-        val screen = PhoneBridge.waitForPackage(packageName, attempts = 20, delayMs = 250)
-        if (screen.error != null) return ToolOutput(ToolStatus.ERROR, screen.error)
-        if (screen.packageName != packageName) {
-            return ToolOutput(
-                ToolStatus.ERROR,
-                "OPEN_TIMEOUT: $packageName did not become foreground\n" + PhoneBridge.screenJson(screen),
-            )
-        }
-        if (screen.sensitive) {
-            val reason = screen.sensitiveReason ?: "sensitive screen"
-            val resumed = handoff.await("打开后进入敏感页面，需要你接管：$reason")
-            return ToolOutput(
-                ToolStatus.DENIED,
-                "OPENED_SENSITIVE: $packageName; $reason" +
-                    if (resumed) " (handoff resumed)" else " (handoff stopped)",
-            )
-        }
-        val screenContent = "OPENED $packageName\n" + PhoneBridge.screenJson(screen)
-        val playbook = if (!screen.locked && !PhoneBridge.isCancelled() && !AppCatalog.isPaymentRestricted(packageName)) {
-            runCatching { appPlaybooks.get(packageName)?.renderForPrompt() }.getOrNull()
-        } else {
-            null
-        }
-        val content = if (playbook.isNullOrBlank()) screenContent else "$screenContent\n\n$playbook"
-        return ToolOutput(ToolStatus.OK, content)
+        if (result != "OK") return navigationError(packageName, result)
+        return openedAppResult(context, handoff, appPlaybooks, packageName)
     }
+}
+
+internal class AppShortcutOpenTool(
+    private val context: Context,
+    private val handoff: HandoffGate,
+    private val appPlaybooks: AppPlaybookStore,
+) : AgentTool {
+    override val risk = ToolRisk.PHONE
+    override val spec = ToolSpec(
+        name = "app_shortcut_open",
+        description = "Open a verified read-only shortcut in a specific installed app. Use either a listed shortcutId " +
+            "and optional short query, or an allowed HTTPS url. If unresolved, use phone_open then phone_screenshot.",
+        parameters = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "package" to mapOf("type" to "string"),
+                "shortcutId" to mapOf("type" to "string"),
+                "query" to mapOf("type" to "string", "maxLength" to 80),
+                "url" to mapOf("type" to "string"),
+            ),
+            "required" to listOf("package"),
+            "additionalProperties" to false,
+        ),
+    )
+
+    fun validate(call: ToolCall, packageName: String): AppShortcutPolicy.Validated? {
+        if (listOf("shortcutId", "query", "url").any { it in call.arguments && call.arguments[it] !is String }) return null
+        val shortcutId = call.arguments["shortcutId"] as? String
+        val query = call.arguments["query"] as? String
+        val url = call.arguments["url"] as? String
+        val builtIn = AppShortcutPolicy.validate(packageName, shortcutId, query, url)
+        if (builtIn != null || url == null || shortcutId != null || query != null || !AppShortcutPolicy.isSafeHttps(url)) {
+            return builtIn
+        }
+        val saved = runCatching { appPlaybooks.get(packageName)?.shortcuts }.getOrNull().orEmpty()
+        return AppShortcutPolicy.validate(packageName, url = url, savedShortcuts = saved)
+    }
+
+    override fun execute(call: ToolCall): ToolOutput {
+        val packageName = stringArgument(call, "package") ?: return ToolOutput(ToolStatus.ERROR, "INVALID_PACKAGE")
+        val payment = ActionSafetyPolicy.evaluate(ActionSafetyPolicy.ActionContext(spec.name, risk, call.arguments))
+        if (payment.tier == ActionSafetyPolicy.Tier.HARD_DENY) return paymentDenied()
+        if (PhoneBridge.isSensitivePackage(packageName)) {
+            return sensitiveOpen(handoff, "SHORTCUT_SENSITIVE_PACKAGE", "打开的是系统或安全设置")
+        }
+        if (PhoneBridge.installedTarget(context, packageName) == null) return ToolOutput(ToolStatus.ERROR, "APP_NOT_INSTALLED")
+        val shortcut = validate(call, packageName) ?: return ToolOutput(ToolStatus.DENIED, "SHORTCUT_REJECTED: use a verified read-only app link")
+        if (PhoneBridge.isDeviceLocked(context)) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
+        val before = PhoneBridge.stableSnapshot()
+        if (before.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
+        if (before.packageName?.let(AppCatalog::isPaymentRestricted) == true) return paymentDenied()
+        if (openScreenSensitive(context, before)) {
+            return sensitiveOpen(handoff, "SENSITIVE_SCREEN", before.sensitiveReason ?: "当前页面需要接管")
+        }
+        val emptyDisplay = before.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW" && before.displayId > 0
+        if (before.error != null && !emptyDisplay) return ToolOutput(ToolStatus.ERROR, before.error)
+        val launch = PhoneBridge.openShortcut(context, shortcut, before.displayId)
+        if (launch == "PAYMENT_HARD_DENIED") return paymentDenied()
+        if (launch == "SHORTCUT_UNRESOLVED") {
+            return navigationError(packageName, launch, "use phone_open and phone_screenshot to browse the app")
+        }
+        if (launch != "OK") return ToolOutput(ToolStatus.ERROR, launch)
+        // A same-package Intent can be delivered to the currently visible activity.
+        // Give it time to update before reading the target screen.
+        if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
+        val shortcutHint = when (shortcut.shortcutId) {
+            "home" -> PlaybookRunTracker.Hint.SHORTCUT_HOME
+            "search" -> PlaybookRunTracker.Hint.SHORTCUT_SEARCH
+            else -> PlaybookRunTracker.Hint.SHORTCUT_LINK
+        }
+        return openedAppResult(context, handoff, appPlaybooks, packageName, shortcutFrom = before, shortcutHint = shortcutHint)
+    }
+}
+
+// The accessibility service masks Outpost itself. Leaving its own app is allowed,
+// subject to the lock and password checks, and never exposes its content.
+internal fun openScreenSensitive(context: Context, screen: PhoneSnapshot): Boolean =
+    screen.sensitive && (screen.packageName != context.packageName || screen.elements.any { it.isPassword })
+
+private fun paymentDenied() = ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED: payment or banking action is hard-denied")
+
+private fun sensitiveOpen(handoff: HandoffGate, code: String, reason: String): ToolOutput {
+    val resumed = handoff.await("需要你接管手机：$reason")
+    return ToolOutput(ToolStatus.DENIED, "$code: $reason" + if (resumed) " (handoff resumed)" else " (handoff stopped)")
+}
+
+private fun navigationError(packageName: String?, code: String, detail: String? = null) = ToolOutput(
+    ToolStatus.ERROR, detail?.let { "$code: $it" } ?: code,
+    playbookObservation = PlaybookRunTracker.navigationFailure(packageName, code),
+)
+
+private fun openedAppResult(
+    context: Context,
+    handoff: HandoffGate,
+    appPlaybooks: AppPlaybookStore,
+    packageName: String,
+    shortcutFrom: PhoneSnapshot? = null,
+    shortcutHint: PlaybookRunTracker.Hint? = null,
+): ToolOutput {
+    val screen = PhoneBridge.waitForPackage(packageName, attempts = 20, delayMs = 250)
+    if (PhoneBridge.isCancelled()) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
+    if (shortcutFrom != null && shortcutFrom.displayId != screen.displayId) return ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST")
+    if (screen.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
+    if (screen.packageName?.let(AppCatalog::isPaymentRestricted) == true) return paymentDenied()
+    if (screen.sensitive && screen.packageName != context.packageName) {
+        return sensitiveOpen(handoff, "OPENED_SENSITIVE", screen.sensitiveReason ?: "打开后进入敏感页面")
+    }
+    if (screen.error != null && screen.error != "ACCESSIBILITY_NO_ACTIVE_WINDOW") {
+        return ToolOutput(ToolStatus.ERROR, screen.error)
+    }
+    if (screen.packageName != packageName || screen.error != null) {
+        return navigationError(packageName, "OPEN_TIMEOUT", "$packageName did not become foreground")
+    }
+    val target = PhoneBridge.installedTarget(context, packageName)
+    val book = runCatching { appPlaybooks.checkVersionStaleness(packageName, target?.app?.appVersion) }.getOrNull()
+    val playbook = book?.renderForPrompt() ?: AppPlaybook.renderShortcutHints(packageName)
+    val screenContent = "OPENED $packageName\n" + PhoneBridge.screenJson(screen)
+    val content = if (playbook.isNullOrBlank()) screenContent else "$screenContent\n\n$playbook"
+    val usedShortcut = shortcutFrom != null && (shortcutFrom.packageName != packageName ||
+        OutpostAccessibilityService.fingerprintOf(shortcutFrom) != OutpostAccessibilityService.fingerprintOf(screen))
+    val observation = target?.takeIf { it.thirdParty }?.let {
+        PlaybookObservation.Opened(it.app, book?.updatedAt, shortcutHint.takeIf { usedShortcut })
+    }
+    return ToolOutput(ToolStatus.OK, content, playbookObservation = observation)
 }
 
 private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
@@ -322,16 +431,19 @@ private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
         executeTap(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)
 
     private fun executeTap(call: ToolCall, autonomous: Boolean): ToolOutput {
-        guard(handoff)?.let { return it }
+        val before = PhoneBridge.stableSnapshot()
+        guard(handoff, before)?.let { return it }
         val element = stringArgument(call, "element")
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_ELEMENT")
-        val result = OutpostAccessibilityService.instance?.tap(element, PhoneBridge.currentDisplayId(), autonomous)
-            ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
+        var navigation: PlaybookObservation.Navigated? = null
+        val result = OutpostAccessibilityService.instance?.tap(element, PhoneBridge.currentDisplayId(), autonomous) {
+            navigation = it.takeIf { it.packageName == before.packageName }
+        } ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         if (result == "PAYMENT_HARD_DENIED" || result == "PASSWORD_FIELD_BLOCKED") return ToolOutput(ToolStatus.DENIED, result)
         if (result == "TAP_APPROVAL") return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
-        if (result != "OK" && result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
+        if (result != "OK" && result != "OK_GESTURE") return navigationError(before.packageName, result)
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
-        return screenOutput("TAPPED $element ($result)")
+        return screenOutput("TAPPED $element ($result)", navigation = navigation)
     }
 }
 
@@ -357,11 +469,14 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
         executeType(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)
 
     private fun executeType(call: ToolCall, autonomous: Boolean): ToolOutput {
-        guard(handoff)?.let { return it }
+        val before = PhoneBridge.stableSnapshot()
+        guard(handoff, before)?.let { return it }
         val text = call.arguments["text"] as? String ?: return ToolOutput(ToolStatus.ERROR, "INVALID_TEXT")
         val element = stringArgument(call, "element")
-        val result = OutpostAccessibilityService.instance?.type(element, text, PhoneBridge.currentDisplayId(), autonomous)
-            ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
+        var navigation: PlaybookObservation.Navigated? = null
+        val result = OutpostAccessibilityService.instance?.type(element, text, PhoneBridge.currentDisplayId(), autonomous) {
+            navigation = it.takeIf { it.packageName == before.packageName }
+        } ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         if (result == "PAYMENT_HARD_DENIED") return ToolOutput(ToolStatus.DENIED, result)
         if (result == "PASSWORD_FIELD_BLOCKED") {
             val resumed = handoff.await("需要你接管手机：密码输入框")
@@ -372,9 +487,9 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
             )
         }
         if (result == "TYPE_APPROVAL") return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
-        if (result != "OK") return ToolOutput(ToolStatus.ERROR, result)
+        if (result != "OK") return navigationError(before.packageName, result)
         if (!sleepCancellable(250)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
-        return screenOutput("TYPED${element?.let { " $it" } ?: ""}")
+        return screenOutput("TYPED${element?.let { " $it" } ?: ""}", navigation = navigation)
     }
 }
 

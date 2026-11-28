@@ -1,9 +1,12 @@
 package com.dshpocket.agent
 
 import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
@@ -11,6 +14,8 @@ import android.util.Log
 import android.view.Display
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.AppShortcutPolicy
 import com.dshpocket.agent.core.ScreenGuard
 import org.json.JSONArray
 import org.json.JSONObject
@@ -427,6 +432,56 @@ object PhoneBridge {
             "OK"
         } catch (error: Exception) {
             "OPEN_FAILED: ${error.message}"
+        }
+    }
+
+    internal data class InstalledTarget(val app: AppCatalog.InstalledApp, val thirdParty: Boolean)
+
+    @Suppress("DEPRECATION")
+    internal fun installedTarget(context: Context, packageName: String): InstalledTarget? = runCatching {
+        val manager = context.packageManager
+        val info = manager.getPackageInfo(packageName, 0)
+        val application = requireNotNull(info.applicationInfo)
+        if (!application.enabled || packageName == context.packageName) return@runCatching null
+        // Learning must not use arbitrary app labels as navigation prose.
+        val label = AppCatalog.builtinEntries[packageName]?.label ?: packageName
+        InstalledTarget(AppCatalog.InstalledApp(packageName, label, info.versionName),
+            thirdParty = application.flags and ApplicationInfo.FLAG_SYSTEM == 0,
+        )
+    }.getOrNull()
+
+    fun isDeviceLocked(context: Context): Boolean =
+        context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
+
+    @Suppress("DEPRECATION")
+    fun openShortcut(context: Context, shortcut: AppShortcutPolicy.Validated, displayId: Int): String {
+        val packageName = shortcut.packageName
+        val validatedUri = shortcut.uri
+        if (AppCatalog.isPaymentRestricted(packageName)) return "PAYMENT_HARD_DENIED"
+        if (isSensitivePackage(packageName) || packageName == context.packageName) return "SHORTCUT_SENSITIVE_PACKAGE"
+        if (!AppShortcutPolicy.isShellSafe(packageName, validatedUri)) return "SHORTCUT_REJECTED"
+        if (isCancelled()) return "CANCELLED"
+        if (isDeviceLocked(context)) return "SCREEN_LOCKED"
+        if (displayId < 0 || currentDisplayId() != displayId) return "BACKGROUND_DISPLAY_LOST"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(validatedUri))
+            .setPackage(packageName)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = runCatching {
+            context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+        }.getOrNull()
+        if (activity?.packageName != packageName || !activity.exported || !activity.enabled) return "SHORTCUT_UNRESOLVED"
+        if (isCancelled()) return "CANCELLED"
+        if (isDeviceLocked(context)) return "SCREEN_LOCKED"
+        if (currentDisplayId() != displayId) return "BACKGROUND_DISPLAY_LOST"
+        if (displayId > Display.DEFAULT_DISPLAY) {
+            return BackgroundDisplayController.get(context).openShortcut(packageName, validatedUri, displayId)
+        }
+        return try {
+            context.startActivity(intent)
+            "OK"
+        } catch (_: Exception) {
+            "SHORTCUT_UNRESOLVED"
         }
     }
 

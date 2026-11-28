@@ -13,8 +13,12 @@ import android.os.Process
 import android.os.RemoteException
 import android.util.Log
 import android.view.Surface
+import com.dshpocket.agent.PhoneBridge
+import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.AppShortcutPolicy
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs inside Shizuku's UserService process with shell identity.
@@ -93,6 +97,30 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         } catch (error: Throwable) {
             Log.e(TAG, "launchComponent failed", error)
             throw RemoteException("launchComponent: $error")
+        }
+    }
+
+    override fun openShortcut(displayId: Int, packageName: String, validatedUri: String) {
+        if (AppCatalog.isPaymentRestricted(packageName) || PhoneBridge.isSensitivePackage(packageName) ||
+            !AppShortcutPolicy.isShellSafe(packageName, validatedUri)
+        ) throw RemoteException("SHORTCUT_REJECTED")
+        synchronized(displays) {
+            if (!displays.containsKey(displayId)) throw RemoteException("BACKGROUND_DISPLAY_LOST")
+        }
+        // One literal argument per value. No shell interprets the URI or the package.
+        val process = ProcessBuilder(
+            "/system/bin/am", "start", "--display", displayId.toString(),
+            "-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE",
+            "-d", validatedUri, "-p", packageName,
+        ).redirectErrorStream(true).start()
+        try {
+            if (!process.waitFor(8, TimeUnit.SECONDS)) throw RemoteException("SHORTCUT_UNRESOLVED")
+            val failed = process.inputStream.bufferedReader().useLines { lines ->
+                lines.any { it.startsWith("Error", ignoreCase = true) || it.startsWith("Exception") }
+            }
+            if (process.exitValue() != 0 || failed) throw RemoteException("SHORTCUT_UNRESOLVED")
+        } finally {
+            process.destroy()
         }
     }
 
