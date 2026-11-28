@@ -192,7 +192,7 @@ class OfficeEditAndPdfToolsTest {
         val tool = DocCreatePdfTool(workspace, testRenderer)
         val delivery = tool.execute(call(tool, "path" to "reports/版式", "title" to "中文报告", "author" to "作者",
             "subtitle" to "副标题", "pageSize" to "Letter", "header" to "页眉", "footer" to "页脚", "blocks" to listOf(
-                op("heading", "level" to 2, "text" to "小节"),
+                op("heading", "text" to "小节"),
                 op("paragraph", "runs" to listOf(mapOf("text" to "加粗", "bold" to true))),
                 op("bullet_list", "items" to listOf("项目")), op("numbered_list", "items" to listOf("第一项")),
                 op("quote", "text" to "引文"), op("table", "headers" to listOf("状态"), "rows" to List(60) { listOf("完成 $it") }),

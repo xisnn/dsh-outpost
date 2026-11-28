@@ -60,6 +60,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
       absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
     },
     Platform: { OS: 'android', select: values => values.android ?? values.default },
+    StatusBar: { currentHeight: 24 },
     Easing: { linear: x => x, inOut: fn => fn, out: fn => fn, in: fn => fn, sin: x => x, cubic: x => x },
     Animated: {
       Value: class {

@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
@@ -119,6 +120,7 @@ object OfficeFiles {
         workspace: Workspace,
         requestedPath: String,
         extension: String,
+        link: (Path, Path) -> Path = Files::createLink,
         write: (OutputStream) -> DocumentSummary,
     ): ToolOutput = synchronized(workspace) {
         val parts = outputParts(requestedPath, extension)
@@ -132,7 +134,14 @@ object OfficeFiles {
             require(checkedPath(workspace, parts) == path) { "workspace changed while creating document" }
             try {
                 // Publish complete bytes in one operation that fails if the destination exists.
-                Files.createLink(path, temporary)
+                try {
+                    link(path, temporary)
+                } catch (error: FileSystemException) {
+                    if (error is FileAlreadyExistsException) throw error
+                    // Some Android app sandboxes deny hard links. Both paths are in the
+                    // same directory and workspace writers share this lock.
+                    Files.move(temporary, path)
+                }
             } catch (_: FileAlreadyExistsException) {
                 throw IllegalArgumentException("destination already exists; choose another path")
             }
