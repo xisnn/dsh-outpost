@@ -44,6 +44,9 @@ class PhoneTools(
 private fun guard(handoff: HandoffGate): ToolOutput? {
     val screen = PhoneBridge.stableSnapshot()
     if (screen.error != null) return ToolOutput(ToolStatus.ERROR, screen.error)
+    if (ActionSafetyPolicy.isPaymentPackage(screen.packageName)) {
+        return ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED: payment or banking app is hard-denied")
+    }
     if (screen.locked) {
         return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone before using phone tools")
     }
@@ -302,7 +305,7 @@ private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
     override val risk = ToolRisk.PHONE
     override val spec = ToolSpec(
         name = "phone_tap",
-        description = "Tap the exact element ID shown by phone_screen or the phone_screenshot SoM legend. Requires user approval; payment actions are hard-denied.",
+        description = "Tap the exact element ID shown by phone_screen or the phone_screenshot SoM legend. Balanced mode can tap verified in-app browsing controls autonomously. Other taps require approval, and payment actions are hard-denied.",
         parameters = mapOf(
             "type" to "object",
             "properties" to mapOf("element" to mapOf("type" to "string")),
@@ -310,12 +313,18 @@ private class PhoneTapTool(private val handoff: HandoffGate) : AgentTool {
         ),
     )
 
-    override fun execute(call: ToolCall): ToolOutput {
+    override fun execute(call: ToolCall): ToolOutput = executeTap(call, autonomous = false)
+
+    override fun execute(call: ToolCall, verdict: ActionSafetyPolicy.Verdict): ToolOutput =
+        executeTap(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)
+
+    private fun executeTap(call: ToolCall, autonomous: Boolean): ToolOutput {
         guard(handoff)?.let { return it }
         val element = stringArgument(call, "element")
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_ELEMENT")
-        val result = OutpostAccessibilityService.instance?.tap(element, PhoneBridge.currentDisplayId())
+        val result = OutpostAccessibilityService.instance?.tap(element, PhoneBridge.currentDisplayId(), autonomous)
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
+        if (result == "PAYMENT_HARD_DENIED") return ToolOutput(ToolStatus.DENIED, result)
         if (result != "OK" && result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("TAPPED $element ($result)")
@@ -326,7 +335,7 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
     override val risk = ToolRisk.PHONE
     override val spec = ToolSpec(
         name = "phone_type",
-        description = "Set text in an editable element from phone_screen or the phone_screenshot SoM legend. Omit the ID to use the focused field with approval. Requires user approval; payment fields and screens are hard-denied.",
+        description = "Set text in an editable element from phone_screen or the phone_screenshot SoM legend. Balanced mode can enter a short single-line query in a verified search box by ID. Other input, including the focused-field shortcut without an ID, requires approval. Payment text and screens are hard-denied.",
         parameters = mapOf(
             "type" to "object",
             "properties" to mapOf(
@@ -337,12 +346,18 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
         ),
     )
 
-    override fun execute(call: ToolCall): ToolOutput {
+    override fun execute(call: ToolCall): ToolOutput = executeType(call, autonomous = false)
+
+    override fun execute(call: ToolCall, verdict: ActionSafetyPolicy.Verdict): ToolOutput =
+        executeType(call, autonomous = verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)
+
+    private fun executeType(call: ToolCall, autonomous: Boolean): ToolOutput {
         guard(handoff)?.let { return it }
         val text = call.arguments["text"] as? String ?: return ToolOutput(ToolStatus.ERROR, "INVALID_TEXT")
         val element = stringArgument(call, "element")
-        val result = OutpostAccessibilityService.instance?.type(element, text, PhoneBridge.currentDisplayId())
+        val result = OutpostAccessibilityService.instance?.type(element, text, PhoneBridge.currentDisplayId(), autonomous)
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
+        if (result == "PAYMENT_HARD_DENIED") return ToolOutput(ToolStatus.DENIED, result)
         if (result == "PASSWORD_FIELD_BLOCKED") {
             val resumed = handoff.await("需要你接管手机：密码输入框")
             return ToolOutput(

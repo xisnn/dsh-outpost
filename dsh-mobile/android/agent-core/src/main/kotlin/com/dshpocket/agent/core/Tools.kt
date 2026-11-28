@@ -22,6 +22,9 @@ interface AgentTool {
     val spec: ToolSpec
     val risk: ToolRisk
     fun execute(call: ToolCall): ToolOutput
+
+    /** Tools may narrow execution when the policy allowed the call without approval. */
+    fun execute(call: ToolCall, verdict: ActionSafetyPolicy.Verdict): ToolOutput = execute(call)
 }
 
 class ToolRegistry(tools: List<AgentTool>) {
@@ -138,7 +141,7 @@ class ActionExecutor(
         val maxAttempts = if (tool.risk == ToolRisk.READ) 1 + maxReadToolRetries.coerceAtLeast(0) else 1
         while (true) {
             val attemptResult = try {
-                val output = tool.execute(call)
+                val output = tool.execute(call, verdict)
                 ToolResult(
                     callId = call.id,
                     name = call.name,

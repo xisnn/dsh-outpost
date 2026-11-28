@@ -55,8 +55,9 @@ test('AgentRuntime wires ActionSafetyPolicy, bounded TTL/RunDeadline waits, and 
     new URL('../android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt', import.meta.url),
     'utf8',
   );
-  assert.match(runtime, /ActionSafetyPolicy\.evaluate\(buildSafetyContext\(tool, call\)\)/);
-  assert.match(runtime, /ActionSafetyPolicy\.Tier\.HARD_DENY/);
+  assert.match(runtime, /val ctx = buildSafetyContext\(tool, call\)\s+val verdict = ActionSafetyPolicy\.evaluate\(ctx\)/);
+  assert.match(runtime, /preExecute = [\s\S]*?evaluateActionSafety\(tool, call\)[\s\S]*?ActionSafetyPolicy\.Tier\.HARD_DENY/);
+  assert.match(runtime, /safetyPolicy = [\s\S]*?evaluateActionSafety\(tool, call\)/);
   assert.match(runtime, /approvalChanged\.await\(waitMs, TimeUnit\.MILLISECONDS\)/);
   assert.match(runtime, /approval_expired/);
   assert.match(runtime, /RunDeadline\.remainingMs\(runStartedAt, now\)/);
