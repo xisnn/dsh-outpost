@@ -56,9 +56,9 @@ object AppShortcutPolicy {
         """(?i)(?:\b(?:sk[-_][a-z0-9_-]{8,}|AIza[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}|github_pat_[a-z0-9_]{8,}|xox[abpors]-[a-z0-9_-]{8,}|AKIA[a-z0-9]{16}|eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]+)\b|(?<![0-9])(?:[0-9][ -]?){12,18}[0-9](?![0-9]))""",
     )
 
-    private data class Routes(val home: String, val searchPrefix: String, val readOnlyLink: Regex) {
+    private data class Routes(val home: String, val searchPrefix: String, val readOnlyLink: Regex? = null) {
         fun matches(uri: String): Boolean {
-            if (uri == home || uri == home.removeSuffix("/") || readOnlyLink.matches(uri)) return true
+            if (uri == home || uri == home.removeSuffix("/") || readOnlyLink?.matches(uri) == true) return true
             if (!uri.startsWith(searchPrefix)) return false
             val encoded = uri.removePrefix(searchPrefix)
             val query = decodeComponent(encoded) ?: return false
@@ -71,6 +71,10 @@ object AppShortcutPolicy {
             home = "https://www.bilibili.com/",
             searchPrefix = "https://search.bilibili.com/all?keyword=",
             readOnlyLink = Regex("https://www\\.bilibili\\.com/video/(?:BV[A-Za-z0-9]{10}|av[0-9]{1,12})/?"),
+        ),
+        "com.zhihu.android" to Routes(
+            home = "https://www.zhihu.com/",
+            searchPrefix = "https://www.zhihu.com/search?q=",
         ),
         "com.google.android.youtube" to Routes(
             home = "https://www.youtube.com/",

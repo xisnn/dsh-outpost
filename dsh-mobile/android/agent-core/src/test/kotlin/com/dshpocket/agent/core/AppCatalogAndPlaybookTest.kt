@@ -38,6 +38,9 @@ class AppCatalogAndPlaybookTest {
         val ctrip = AppCatalog.InstalledApp("ctrip.android.view", "携程旅行")
         assertEquals(rail.packageName, store.searchCatalog("高铁", apps + ctrip, 1).single().packageName)
         assertEquals(rail.packageName, store.searchCatalog("TRAIN timetable", apps, 1).single().packageName)
+        val zhihu = AppCatalog.InstalledApp("com.zhihu.android", "知乎")
+        val catalog = store.searchCatalog("知乎", apps + zhihu, 1).single().toJson()
+        assertEquals("[\"home\",\"search\"]", catalog["shortcutIds"].toString())
         assertTrue(store.searchCatalog("支付宝", apps).isEmpty())
     }
 

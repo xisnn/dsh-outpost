@@ -100,7 +100,7 @@ test('shortcut launch stays bound to the validated Android package and display',
 test('verified first screens load version-aware hints and only completed runs distill tool receipts', () => {
   const tools = android('PhoneTools');
   assert.match(tools, /openedAppResult\(context, handoff, appPlaybooks, packageName, shortcutFrom = before, shortcutHint = shortcutHint\)/);
-  assert.match(tools, /fun openedAppResult[\s\S]+waitForPackage\(packageName[\s\S]+screen\.sensitive[\s\S]+screen\.packageName != packageName[\s\S]+checkVersionStaleness\(packageName, target\?\.app\?\.appVersion\)[\s\S]+book\?\.renderForPrompt\(\)/);
+  assert.match(tools, /fun openedAppResult[\s\S]+waitForPackage\(packageName, previousFingerprint = previousFingerprint[\s\S]+openScreenSensitive\(context, screen\)[\s\S]+screen\.packageName != packageName[\s\S]+fingerprintOf\(screen\) == previousFingerprint[\s\S]+checkVersionStaleness\(packageName, target\?\.app\?\.appVersion\)[\s\S]+book\?\.renderForPrompt\(\)/);
   const runtime = android('AgentRuntime');
   assert.match(runtime, /override fun onToolFinished[^\n]+\n\s*toolLoopRunning = false\s+playbookRunTracker\.record\(result\)/);
   assert.match(runtime, /if \(runResult\.phase == RunPhase\.COMPLETED && !isRunStopped\(\) && !PhoneBridge\.isCancelled\(\)\) \{\s+val learned = playbookRunTracker\.finish/);

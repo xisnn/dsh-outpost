@@ -307,12 +307,23 @@ object PhoneBridge {
      * command succeeded. Wait briefly for the requested package to become the
      * active window; callers can turn a timeout into a model-visible error.
      */
-    fun waitForPackage(packageName: String, attempts: Int = 20, delayMs: Long = 250): PhoneSnapshot {
+    fun waitForPackage(
+        packageName: String,
+        attempts: Int = 20,
+        delayMs: Long = 250,
+        previousFingerprint: String? = null,
+        ownPackage: String? = null,
+    ): PhoneSnapshot {
         if (isCancelled()) return cancelledSnapshot()
         var last = snapshot()
         repeat(attempts.coerceAtLeast(0)) {
             if (isCancelled()) return cancelledSnapshot()
-            if (last.error == null && last.packageName == packageName) return last
+            if (last.locked || (last.sensitive && (last.packageName != ownPackage || last.elements.any { it.isPassword })) ||
+                last.packageName?.let(AppCatalog::isPaymentRestricted) == true
+            ) return last
+            if (last.error == null && last.packageName == packageName &&
+                (previousFingerprint == null || OutpostAccessibilityService.fingerprintOf(last) != previousFingerprint)
+            ) return last
             if (!sleepCancellable(delayMs)) return cancelledSnapshot()
             last = snapshot()
         }

@@ -69,8 +69,9 @@ class PlaybookRunTrackerTest {
         assertEquals("2.0", refreshed.appVersion)
         assertEquals(manual.shortcuts, refreshed.shortcuts)
         assertEquals(manual.summary, refreshed.summary)
-        assertEquals(listOf("旧版路线入口", PlaybookRunTracker.Hint.DISCOVER.note, PlaybookRunTracker.Hint.SEARCH_FIELD.note), refreshed.entryHints)
-        assertTrue(refreshed.pitfalls.any { "重新确认" in it })
+        assertEquals(listOf(PlaybookRunTracker.Hint.DISCOVER.note, PlaybookRunTracker.Hint.SEARCH_FIELD.note, "旧版路线入口"), refreshed.entryHints)
+        assertTrue(refreshed.renderForPrompt().contains("入口：${PlaybookRunTracker.Hint.DISCOVER.note}"))
+        assertTrue(refreshed.pitfalls.first().contains("重新确认"))
     }
 
     @Test fun `fixed hints never copy IDs coordinates query terms credentials or result prose`() {
@@ -137,6 +138,8 @@ class PlaybookRunTrackerTest {
         val file = File(temp.root, "app-playbooks.json")
         file.writeText(file.readText().replace(manual.shortcuts!!.single(), oldUrl))
         assertEquals(listOf(oldUrl), store.get(pkg)?.shortcuts)
+        val edit = store.save(app, AppPlaybookPatch(summary = "Updated guide", shortcuts = listOf(oldUrl)), AppPlaybook.Source.USER)
+        assertEquals(listOf(oldUrl), edit.shortcuts)
         val modelOutput = AppPlaybookGetTool(store).execute(ToolCall("get", "app_playbook_get", mapOf("package" to pkg)))
         assertFalse(modelOutput.content.contains(oldUrl))
         val shortUrl = "https://example.org/" + "a".repeat(78)

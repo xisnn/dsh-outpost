@@ -220,7 +220,12 @@ private class PhoneAppsTool(
             if (match.keywords.isNotEmpty()) append("\t标签 ").append(match.keywords.joinToString("、"))
             if (match.hasPlaybook) append("\t[已建手册]")
         }
-        if (match?.paymentRestricted == true || AppCatalog.isPaymentRestricted(packageName)) append("\t[支付受限]")
+        if (match?.paymentRestricted == true || AppCatalog.isPaymentRestricted(packageName)) {
+            append("\t[支付受限]")
+        } else {
+            val shortcutIds = AppShortcutPolicy.templateHints(packageName)
+            if (shortcutIds.isNotEmpty()) append("\t直达 ").append(shortcutIds.joinToString("、"))
+        }
     }
 }
 
@@ -305,6 +310,7 @@ internal class AppShortcutOpenTool(
                 "url" to mapOf("type" to "string"),
             ),
             "required" to listOf("package"),
+            "oneOf" to listOf(mapOf("required" to listOf("shortcutId")), mapOf("required" to listOf("url"))),
             "additionalProperties" to false,
         ),
     )
@@ -383,12 +389,14 @@ private fun openedAppResult(
     shortcutFrom: PhoneSnapshot? = null,
     shortcutHint: PlaybookRunTracker.Hint? = null,
 ): ToolOutput {
-    val screen = PhoneBridge.waitForPackage(packageName, attempts = 20, delayMs = 250)
+    val previousFingerprint = shortcutFrom?.takeIf { it.packageName == packageName }
+        ?.let(OutpostAccessibilityService::fingerprintOf)
+    val screen = PhoneBridge.waitForPackage(packageName, previousFingerprint = previousFingerprint, ownPackage = context.packageName)
     if (PhoneBridge.isCancelled()) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
     if (shortcutFrom != null && shortcutFrom.displayId != screen.displayId) return ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST")
     if (screen.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
     if (screen.packageName?.let(AppCatalog::isPaymentRestricted) == true) return paymentDenied()
-    if (screen.sensitive && screen.packageName != context.packageName) {
+    if (openScreenSensitive(context, screen)) {
         return sensitiveOpen(handoff, "OPENED_SENSITIVE", screen.sensitiveReason ?: "打开后进入敏感页面")
     }
     if (screen.error != null && screen.error != "ACCESSIBILITY_NO_ACTIVE_WINDOW") {
@@ -397,15 +405,16 @@ private fun openedAppResult(
     if (screen.packageName != packageName || screen.error != null) {
         return navigationError(packageName, "OPEN_TIMEOUT", "$packageName did not become foreground")
     }
+    if (previousFingerprint != null && OutpostAccessibilityService.fingerprintOf(screen) == previousFingerprint) {
+        return navigationError(packageName, "SHORTCUT_UNRESOLVED", "target screen did not change; use phone_open and phone_screenshot")
+    }
     val target = PhoneBridge.installedTarget(context, packageName)
     val book = runCatching { appPlaybooks.checkVersionStaleness(packageName, target?.app?.appVersion) }.getOrNull()
     val playbook = book?.renderForPrompt() ?: AppPlaybook.renderShortcutHints(packageName)
     val screenContent = "OPENED $packageName\n" + PhoneBridge.screenJson(screen)
     val content = if (playbook.isNullOrBlank()) screenContent else "$screenContent\n\n$playbook"
-    val usedShortcut = shortcutFrom != null && (shortcutFrom.packageName != packageName ||
-        OutpostAccessibilityService.fingerprintOf(shortcutFrom) != OutpostAccessibilityService.fingerprintOf(screen))
     val observation = target?.takeIf { it.thirdParty }?.let {
-        PlaybookObservation.Opened(it.app, book?.updatedAt, shortcutHint.takeIf { usedShortcut })
+        PlaybookObservation.Opened(it.app, book?.updatedAt, shortcutHint)
     }
     return ToolOutput(ToolStatus.OK, content, playbookObservation = observation)
 }
