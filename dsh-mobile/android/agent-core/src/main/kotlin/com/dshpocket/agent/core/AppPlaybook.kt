@@ -24,7 +24,7 @@ data class AppPlaybook(
     val keywords: List<String> = emptyList(),
 ) {
     enum class Source(val wire: String) {
-        AUTO("auto"), USER("user"),
+        BUILTIN("builtin"), AUTO("auto"), USER("user"),
     }
 
     fun toJson() = buildJsonObject {

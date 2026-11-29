@@ -1421,6 +1421,29 @@ class BackgroundDisplayController private constructor(
         return if (message.isBlank()) "OK" else "OPEN_FAILED: $message"
     }
 
+    internal fun hasLearningDisplay(expectedDisplayId: Int): Boolean = synchronized(lock) {
+        expectedDisplayId > 0 && displayId == expectedDisplayId && service != null && state == "running"
+    }
+
+    internal fun navigateLearningDisplay(expectedDisplayId: Int, packageName: String? = null): String {
+        val remote = synchronized(lock) {
+            service.takeIf { hasLearningDisplay(expectedDisplayId) }
+        } ?: return "BACKGROUND_DISPLAY_LOST"
+        if (PhoneBridge.isCancelled()) return "CANCELLED"
+        return try {
+            if (packageName == null) {
+                remote.injectKey(expectedDisplayId, "back")
+            } else {
+                val component = react.packageManager.getLaunchIntentForPackage(packageName)?.component
+                    ?.takeIf { it.packageName == packageName } ?: return "APP_NOT_LAUNCHABLE"
+                remote.launchComponent(expectedDisplayId, component.flattenToString())
+            }
+            "OK"
+        } catch (_: Exception) {
+            if (hasLearningDisplay(expectedDisplayId)) "EXPLORE_NAVIGATION_FAILED" else "BACKGROUND_DISPLAY_LOST"
+        }
+    }
+
     internal fun openShortcut(packageName: String, validatedUri: String, expectedDisplayId: Int): String {
         if (AppCatalog.isPaymentRestricted(packageName)) return "PAYMENT_HARD_DENIED"
         if (PhoneBridge.isSensitivePackage(packageName)) return "SHORTCUT_SENSITIVE_PACKAGE"

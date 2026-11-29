@@ -233,7 +233,7 @@ object AppCatalog {
             val builtin = builtinEntries[app.packageName]
             val custom = customEntries[app.packageName]
             val book = playbooks[app.packageName]
-            val keywords = (custom?.keywords.orEmpty() + builtin?.keywords.orEmpty()).distinct()
+            val keywords = (custom?.keywords.orEmpty() + book?.keywords.orEmpty() + builtin?.keywords.orEmpty()).distinct()
             val category = custom?.category?.takeIf { it.isNotEmpty() } ?: builtin?.category.orEmpty()
             val summary = custom?.summary?.ifBlank { null } ?: book?.summary?.ifBlank { null } ?: builtin?.summary.orEmpty()
             val score = tokens.sumOf { token ->
@@ -248,7 +248,11 @@ object AppCatalog {
             if (tokens.isNotEmpty() && score == 0) return@mapNotNull null
             val restricted = isPaymentRestricted(app.packageName) || custom?.paymentRestricted == true
             val source = custom?.source ?: book?.let {
-                if (it.source == AppPlaybook.Source.USER) Source.USER else Source.LEARNED
+                when (it.source) {
+                    AppPlaybook.Source.BUILTIN -> Source.BUILTIN
+                    AppPlaybook.Source.USER -> Source.USER
+                    AppPlaybook.Source.AUTO -> Source.LEARNED
+                }
             } ?: builtin?.source
             score to Match(
                 app.packageName, app.label.ifBlank { builtin?.label ?: app.packageName },

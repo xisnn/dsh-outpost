@@ -81,6 +81,7 @@ function playbooksHarness(bridge, initial = {}) {
     return loadSource(screen, {
       react, 'react-native': native,
       '../components/Header': { Header: 'Header' },
+      '../components/AppPlaybookIcon': { AppPlaybookIcon: 'AppPlaybookIcon' },
       '../components/MotionPressable': { MotionPressable: 'Pressable' },
       '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
       '../design/theme': { useTheme: () => ({ ...theme }) },
@@ -103,14 +104,13 @@ test('learned manuals render their sources, hints, pitfalls and pin state in all
     h.theme.colors = colors;
     const tree = h.render();
     assert.equal(tree.props.style.backgroundColor, colors.bg);
-    assert.ok(nodes(tree).some((node) => node.props.style?.backgroundColor === colors.bgRaised));
+    assert.ok(nodes(tree).some((node) => [node.props.style].flat().some((style) => style?.backgroundColor === colors.bgRaised)));
     const tabs = control(tree, '应用手册视图', 'SlideSegmented');
-    assert.equal(tabs.options.map(({ label }) => label).join(' / '), '已学手册 / 应用能力地图');
+    assert.equal(tabs.options.map(({ label }) => label).join(' / '), '已学手册 / 导入 / 探索应用');
     assert.equal(tabs.value, 'playbooks');
     const visible = text(tree);
-    assert.match(visible, /本机文件\ntest\.files\n手动编辑 · 已锁定/);
-    assert.match(visible, /本机笔记\ntest\.notes\n自动沉淀 · 未锁定[\s\S]*入口提示\n点底部笔记\n打开搜索\n常见陷阱\n先退出编辑状态/);
-    assert.match(visible, /可能已过期/);
+    assert.match(visible, /本机文件\ntest\.files\n已锁定\n手动编辑/);
+    assert.match(visible, /本机笔记\ntest\.notes\n已过期\n自动沉淀[\s\S]*入口提示\n点底部笔记\n打开搜索\n常见陷阱\n先退出编辑状态/);
     assert.ok(visible.indexOf('本机文件') < visible.indexOf('本机笔记'));
   }
   h.unmount();
@@ -140,9 +140,9 @@ test('the catalog searches installed apps through native and blocks creation on 
   h.render();
   await nextTurn();
   let tree = h.render();
-  assert.match(text(tree), /本机地图\ntest\.map\n出行与地图 · 系统内置\n查公交与路线\n公交 · 路线/);
-  assert.match(text(tree), /本机银行[\s\S]*支付限制 · 无法创建手册/);
-  assert.ok(!nodes(tree).some((node) => node.type === 'Pressable' && node.props.accessibilityLabel.includes('本机银行')));
+  assert.match(text(tree), /本机地图\ntest\.map\n未学习\n查公交与路线\n公交 · 路线/);
+  assert.match(text(tree), /本机银行[\s\S]*支付禁用/);
+  assert.equal(control(tree, '选择 本机银行', 'Pressable').disabled, true);
   assert.deepEqual(queries, [null]);
 
   change(tree, '搜索已安装应用', '旧查询');
@@ -192,7 +192,8 @@ test('create, edit, lock, unlock and delete manuals through the actual screen an
   press(h.render(), '查找应用并新建手册');
   h.render();
   await nextTurn();
-  press(h.render(), '新建手册 本机地图');
+  press(h.render(), '选择 本机地图');
+  press(h.render(), '手动编辑 本机地图');
   assert.match(text(h.render()), /本机地图\ntest\.map/);
   change(h.render(), '入口提示', ' 首页 → 路线 \n\n 切换公交 ');
   change(h.render(), '常见陷阱', '避免误点打车');
@@ -215,7 +216,7 @@ test('create, edit, lock, unlock and delete manuals through the actual screen an
     packageName: mapApp.packageName, summary: '', entryHints: ['首页 → 路线', '切换公交'],
     pitfalls: ['避免误点打车'], shortcuts: ['首页 → 地点'], keywords: ['交通'],
   }]);
-  assert.match(text(h.render()), /手动编辑 · 未锁定[\s\S]*切换公交/);
+  assert.match(text(h.render()), /已学会\n手动编辑[\s\S]*切换公交/);
 
   press(h.render(), '锁定手册 本机地图');
   await nextTurn();
@@ -227,14 +228,14 @@ test('create, edit, lock, unlock and delete manuals through the actual screen an
   change(h.render(), '搜索关键词', '');
   press(h.render(), '保存手册');
   await nextTurn();
-  assert.match(text(h.render()), /已锁定\n(?:手册记录版本[^\n]*\n)?查看路线换乘/);
+  assert.match(text(h.render()), /已锁定\n手动编辑\n(?:手册记录版本[^\n]*\n)?查看路线换乘/);
   assert.equal(calls.at(-1)[1].summary, '查看路线换乘');
   assert.equal(calls.at(-1)[1].keywords.length, 0);
   assert.equal(Object.hasOwn(calls.at(-1)[1], 'pinned'), false);
 
   press(h.render(), '解除锁定 本机地图');
   await nextTurn();
-  assert.match(text(h.render()), /未锁定/);
+  assert.match(text(h.render()), /已学会/);
   assert.deepEqual(calls.at(-1), ['pin', mapApp.packageName, false]);
   press(h.render(), '锁定手册 本机地图');
   await nextTurn();
@@ -299,6 +300,92 @@ test('the workbench menu opens the playbook route in the standalone and legacy s
   assert.match(readMobile('src/App.tsx'), /case 'AgentPlaybooks':[\s\S]*?return <AgentPlaybooksScreen active=\{active\} \/>/);
 });
 
+test('learning picker filters installed entries, confirms one app, and shows progress, stop and the refreshed book', async () => {
+  const seed = { ...learnedBook, packageName: 'test.seed', appName: '预置应用', stale: false, source: 'builtin', updatedAt: 0 };
+  const seedApp = { ...mapApp, packageName: seed.packageName, label: seed.appName, hasPlaybook: true };
+  const knownApp = { ...mapApp, packageName: pinnedBook.packageName, label: pinnedBook.appName, hasPlaybook: true };
+  const newBook = { ...learnedBook, packageName: mapApp.packageName, appName: mapApp.label, stale: false, updatedAt: 50 };
+  let books = [seed, pinnedBook];
+  let state = null;
+  const calls = [];
+  const starting = { id: 'r12-run', packageName: mapApp.packageName, appName: mapApp.label, phase: 'exploring', step: 4, maxSteps: 10, error: null };
+  const h = playbooksHarness({
+    listAppPlaybooks: async () => books,
+    listAppCatalog: async () => [mapApp, bankApp, seedApp, knownApp],
+    appPlaybookLearningStatus: async () => state,
+    startAppPlaybookLearning: async (pkg) => { calls.push(['start', pkg]); state = starting; return state; },
+    stopAppPlaybookLearning: async (id) => { calls.push(['stop', id]); state = { ...starting, phase: 'stopped' }; return state; },
+  });
+  try {
+    await nextTurn();
+    assert.match(text(h.render()), /预置应用\ntest\.seed\n系统预置/);
+    control(h.render(), '应用手册视图', 'SlideSegmented').onChange('catalog');
+    h.render();
+    await nextTurn();
+    control(h.render(), '筛选应用学习状态', 'SlideSegmented').onChange('known');
+    assert.match(text(h.render()), /本机文件/);
+    assert.doesNotMatch(text(h.render()), /本机地图|本机银行|预置应用/);
+    control(h.render(), '筛选应用学习状态', 'SlideSegmented').onChange('unlearned');
+    assert.match(text(h.render()), /本机地图[\s\S]*预置应用/);
+    assert.doesNotMatch(text(h.render()), /本机文件|本机银行/);
+    press(h.render(), '选择 预置应用');
+    assert.match(text(h.render()), /只读踩点约 6～10 步，不点赞不发消息不付费/);
+    press(h.render(), '选择 本机地图');
+    assert.equal(nodes(h.render()).filter((node) => node.props.accessibilityLabel?.startsWith('在副屏自主学习 ')).length, 1);
+    assert.deepEqual(calls, []);
+    press(h.render(), '在副屏自主学习 本机地图');
+    await nextTurn();
+    assert.match(text(h.render()), /只读探索中 · 4\/10/);
+    assert.equal(control(h.render(), '在副屏自主学习 本机地图', 'Pressable').disabled, true);
+    press(h.render(), '停止学习');
+    await nextTurn();
+    assert.match(text(h.render()), /学习已停止/);
+    assert.deepEqual(calls, [['start', mapApp.packageName], ['stop', starting.id]]);
+
+    press(h.render(), '在副屏自主学习 本机地图');
+    await nextTurn();
+    h.render();
+    await nextTurn();
+    books = [...books, newBook];
+    state = { ...starting, phase: 'completed', step: 9 };
+    await new Promise((resolve) => setTimeout(resolve, 330));
+    h.render();
+    await nextTurn();
+    const tree = h.render();
+    assert.equal(control(tree, '应用手册视图', 'SlideSegmented').value, 'playbooks');
+    assert.match(text(tree), /本机地图\ntest\.map\n已学会/);
+    assert.ok(text(tree).indexOf('本机地图') < text(tree).indexOf('本机文件'));
+    assert.ok(nodes(tree).some((node) => node.type === 'AppPlaybookIcon' && node.props.packageName === newBook.packageName));
+  } finally {
+    h.unmount();
+  }
+});
+
+test('app icon resolves a cached file URI and falls back for missing or unreadable images', async () => {
+  const requests = [];
+  const h = hookHarness((react) => loadSource('components/AppPlaybookIcon.tsx', {
+    react,
+    'react-native': { Image: 'Image', View: 'View', Text: 'Text', StyleSheet: { create: (styles) => styles } },
+    '../core/agent': { agentClient: { getAppPlaybookIcon: async (pkg) => {
+      requests.push(pkg);
+      return pkg === 'dev.icon' ? 'file:///data/user/0/com.dshpocket/cache/app-icons/dev.icon-1.png' : null;
+    } } },
+    '../design/theme': { useTheme: () => ({ colors: tokens.warmPalette }) },
+  }).AppPlaybookIcon, { packageName: 'dev.icon', label: '测试' });
+  assert.equal(h.render().props.testID, 'app-playbook-icon-fallback');
+  await nextTurn();
+  const icon = h.render();
+  assert.equal(icon.type, 'Image');
+  assert.match(icon.props.source.uri, /^file:\/\/\/.*app-icons\/dev\.icon-1\.png$/);
+  icon.props.onError();
+  assert.equal(text(h.render()), '测');
+  h.render({ packageName: 'dev.missing', label: '🧭地图' });
+  await nextTurn();
+  assert.equal(text(h.render()), '🧭');
+  assert.deepEqual(requests, ['dev.icon', 'dev.missing']);
+  h.unmount();
+});
+
 test('PhoneOpenTool reads playbooks only on the successful phone_open path', () => {
   const nativePath = 'android/app/src/main/java/com/dshpocket/agent';
   const runtime = readMobile(`${nativePath}/AgentRuntime.kt`);
@@ -314,7 +401,7 @@ test('PhoneOpenTool reads playbooks only on the successful phone_open path', () 
   const gates = [
     'PhoneBridge.waitForPackage(packageName', 'PhoneBridge.isCancelled()', 'screen.locked',
     'AppCatalog::isPaymentRestricted', 'openScreenSensitive(context, screen)', 'screen.error != null', 'screen.packageName != packageName',
-    'appPlaybooks.checkVersionStaleness(packageName', 'book?.renderForPrompt()', 'PhoneBridge.screenJson(screen)',
+    'appPlaybooks::getInstalled', 'book?.renderForPrompt()', 'PhoneBridge.screenJson(screen)',
   ];
   let index = -1;
   for (const gate of gates) {

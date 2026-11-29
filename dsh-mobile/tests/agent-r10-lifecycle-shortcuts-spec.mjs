@@ -55,13 +55,14 @@ test('stale state and version are visible and HTTPS shortcuts can be edited or r
       }),
     },
     '../components/Header': { Header: 'Header' },
+    '../components/AppPlaybookIcon': { AppPlaybookIcon: 'AppPlaybookIcon' },
     '../components/MotionPressable': { MotionPressable: 'Pressable' },
     '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
     '../design/theme': { useTheme: () => ({ ...theme, colors: theme.lightPalette }) },
   }).AgentPlaybooksScreen);
   await turn();
   const original = harness.render();
-  assert.match(visibleText(original), /手册记录版本 1\.2\n可能已过期/);
+  assert.match(visibleText(original), /手册记录版本 1\.2\n已过期/);
   assert.ok(visibleText(original).includes(`${first}\n${second}`));
   labeled(original, '编辑手册 出行').onPress();
   const input = labeled(harness.render(), '快捷路径');
@@ -72,8 +73,8 @@ test('stale state and version are visible and HTTPS shortcuts can be edited or r
   await turn();
   assert.deepEqual(Array.from(patches[0].shortcuts), [second, replacement]);
   const edited = visibleText(harness.render());
-  assert.match(edited, /已锁定\n手册记录版本 2\.0/);
-  assert.doesNotMatch(edited, /可能已过期/);
+  assert.match(edited, /已锁定\n手动编辑\n手册记录版本 2\.0/);
+  assert.doesNotMatch(edited, /已过期/);
   assert.ok(edited.includes(`${second}\n${replacement}`));
   assert.ok(!edited.includes(first));
   labeled(harness.render(), '编辑手册 出行').onPress();
@@ -100,7 +101,7 @@ test('shortcut launch stays bound to the validated Android package and display',
 test('verified first screens load version-aware hints and only completed runs distill tool receipts', () => {
   const tools = android('PhoneTools');
   assert.match(tools, /openedAppResult\(context, handoff, appPlaybooks, packageName, shortcutFrom = before, shortcutHint = shortcutHint\)/);
-  assert.match(tools, /fun openedAppResult[\s\S]+waitForPackage\(packageName, previousFingerprint = previousFingerprint[\s\S]+openScreenSensitive\(context, screen\)[\s\S]+screen\.packageName != packageName[\s\S]+fingerprintOf\(screen\) == previousFingerprint[\s\S]+checkVersionStaleness\(packageName, target\?\.app\?\.appVersion\)[\s\S]+book\?\.renderForPrompt\(\)/);
+  assert.match(tools, /fun openedAppResult[\s\S]+waitForPackage\(packageName, previousFingerprint = previousFingerprint[\s\S]+openScreenSensitive\(context, screen\)[\s\S]+screen\.packageName != packageName[\s\S]+fingerprintOf\(screen\) == previousFingerprint[\s\S]+appPlaybooks::getInstalled[\s\S]+book\?\.renderForPrompt\(\)/);
   const runtime = android('AgentRuntime');
   assert.match(runtime, /override fun onToolFinished[^\n]+\n\s*toolLoopRunning = false\s+playbookRunTracker\.record\(result\)/);
   assert.match(runtime, /if \(runResult\.phase == RunPhase\.COMPLETED && !isRunStopped\(\) && !PhoneBridge\.isCancelled\(\)\) \{\s+val learned = playbookRunTracker\.finish/);

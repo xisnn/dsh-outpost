@@ -54,7 +54,7 @@ class PlaybookRunTrackerTest {
     }
 
     @Test fun `new navigation after mismatches refreshes a stale book with verified hints`() {
-        store.save(app.copy(appVersion = "1.0"), manual, AppPlaybook.Source.USER)
+        store.save(app.copy(appVersion = "1.0"), manual, AppPlaybook.Source.AUTO)
         val stale = store.checkVersionStaleness(pkg, app.appVersion)!!
         val tracker = tracker(stale)
         tracker.hint(PlaybookRunTracker.Hint.HOME)

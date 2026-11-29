@@ -593,6 +593,26 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun getAppPlaybookIcon(packageName: String, promise: Promise) {
+        probeExecutor.execute { promise.resolve(AppIconCache.get(react, packageName)) }
+    }
+
+    @ReactMethod
+    fun startAppPlaybookLearning(packageName: String, promise: Promise) = completeAppPlaybookRequest(promise) {
+        Arguments.makeNativeMap(startAppPlaybookLearning(packageName))
+    }
+
+    @ReactMethod
+    fun appPlaybookLearningStatus(promise: Promise) = completeAppPlaybookRequest(promise) {
+        appPlaybookLearningStatus()?.let(Arguments::makeNativeMap)
+    }
+
+    @ReactMethod
+    fun stopAppPlaybookLearning(id: String, promise: Promise) = completeAppPlaybookRequest(promise) {
+        stopAppPlaybookLearning(id)?.let(Arguments::makeNativeMap)
+    }
+
+    @ReactMethod
     fun saveAppPlaybook(payload: ReadableMap, promise: Promise) = completeAppPlaybookRequest(promise) {
         val fields = payload.toHashMap()
         val packageName = fields["packageName"] as? String ?: throw IllegalArgumentException("INVALID_PACKAGE")
