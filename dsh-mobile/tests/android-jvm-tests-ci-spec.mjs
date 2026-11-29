@@ -99,6 +99,7 @@ const EXPECTED = {
   'CollectionBudgetGuardTest.kt': 13,
   'WorkspaceOutboundTest.kt': 4,
   'AppPlaybookExploreTest.kt': 6,
+  'QuickPassTest.kt': 8,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 
