@@ -221,23 +221,28 @@ class OutpostAccessibilityService : AccessibilityService() {
 
     private val screenCounter = AtomicInteger(0)
     private val capturedDisplaySizes = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, Int>>()
+    private var quickPass: QuickPassAccessibility? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        quickPass?.clear()
+        quickPass = QuickPassAccessibility(this)
         instance = this
         Log.i("DshPhoneA11y", "service connected")
         PhoneBridge.notifyCapabilitiesChanged("accessibility_connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // State is read on demand by the agent; event streams are not logged.
+        quickPass?.onWindowEvent(event)
     }
 
     override fun onInterrupt() {
-        // No queued accessibility work to cancel.
+        quickPass?.clear()
     }
 
     override fun onDestroy() {
+        quickPass?.clear()
+        quickPass = null
         if (instance === this) instance = null
         Log.i("DshPhoneA11y", "service destroyed")
         PhoneBridge.notifyCapabilitiesChanged("accessibility_disconnected")

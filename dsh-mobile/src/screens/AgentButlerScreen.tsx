@@ -1834,6 +1834,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         onOpenWorkspace={() => nav.push('AgentWorkspace')}
         onOpenMemory={() => nav.push('AgentMemory')}
         onOpenPlaybooks={() => nav.push('AgentPlaybooks')}
+        onOpenQuickPass={() => nav.push('QuickPass')}
         onOpenHistory={() => nav.push('AgentHistory')}
         onOpenBackground={() => nav.push('BackgroundDisplay')}
         onClearThread={clearThread}

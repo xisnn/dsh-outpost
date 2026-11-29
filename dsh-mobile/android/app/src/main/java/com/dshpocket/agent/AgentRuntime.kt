@@ -259,6 +259,7 @@ class AgentRuntime private constructor(context: Context) {
     private var handoffResume: Boolean? = null
     private var paused = false
     private var stopped = false
+    private var quickPassRunBackground: Boolean? = null
     private var stopReason: String = "stopped-by-user"
     private var backgroundLost = false
     private var finalText: String? = null
@@ -699,6 +700,21 @@ class AgentRuntime private constructor(context: Context) {
         return id
     }
 
+    private fun updateQuickPassRunLocked() {
+        val background = quickPassRunBackground
+        val displayId = when {
+            !active || stopped || paused || background == null -> null
+            !background -> android.view.Display.DEFAULT_DISPLAY
+            else -> PhoneBridge.shareDisplayId().takeIf { it > android.view.Display.DEFAULT_DISPLAY }
+        }
+        AndroidQuickPass.bindTask(displayId)
+    }
+
+    private fun bindQuickPassRun(background: Boolean?) = lock.withLock {
+        quickPassRunBackground = background
+        updateQuickPassRunLocked()
+    }
+
     private fun executeRun(
         id: String,
         model: ModelClient,
@@ -794,6 +810,7 @@ class AgentRuntime private constructor(context: Context) {
                 // tool call so ordinary chat turns never spin up the virtual display.
                 PhoneBridge.beginRun(PhoneBridge.hasBackgroundDisplay())
             }
+            bindQuickPassRun(backgroundExpected || PhoneBridge.hasBackgroundDisplay() || BackgroundModeStore(app).enabled())
             val phoneCapabilityPromptBlock = if (phoneToolsConnected) {
                 "\n\nLive device capability status for this turn: Accessibility screen-control service IS CONNECTED right now, " +
                     "and screen-control tools (phone_screen, phone_screenshot, phone_apps, phone_open, app_shortcut_open, phone_tap, phone_tap_xy, phone_type, phone_scroll, phone_key) ARE available. " +
@@ -1065,6 +1082,7 @@ class AgentRuntime private constructor(context: Context) {
                             val status = BackgroundDisplayController.get(app)
                                 .startAndWait(8_000, requestPermission = false)
                             PhoneBridge.beginRun(true)
+                            bindQuickPassRun(true)
                             var wakeUpdate: StreamUpdate? = null
                             lock.lock()
                             try {
@@ -1085,6 +1103,7 @@ class AgentRuntime private constructor(context: Context) {
                         } else {
                             if (call.name in ON_DEMAND_DISPLAY_TOOLS && PhoneBridge.hasBackgroundDisplay()) {
                                 PhoneBridge.beginRun(true)
+                                bindQuickPassRun(true)
                             }
                             null
                         }
@@ -1207,6 +1226,7 @@ class AgentRuntime private constructor(context: Context) {
                     synthesizeOnStepLimit = recordThread,
                 ),
             )
+            bindQuickPassRun(null)
             result = runResult
             if (runResult.phase == RunPhase.COMPLETED && !isRunStopped() && !PhoneBridge.isCancelled()) {
                 val learned = playbookRunTracker.finish(runResult.phase, appPlaybooks)
@@ -1257,6 +1277,7 @@ class AgentRuntime private constructor(context: Context) {
         } catch (error: Exception) {
             finishWithFailure(id, "agent-error: ${error.message}")
         } finally {
+            bindQuickPassRun(null)
             networkInFlight = false
             toolLoopRunning = false
             activeMcpClients = emptyList()
@@ -1901,6 +1922,7 @@ class AgentRuntime private constructor(context: Context) {
         val learning = playbookLearning ?: return@withLock null
         if (learning.id == id && learning.active) {
             learning.cancelled = true
+            AndroidQuickPass.bindTask(null)
             learning.phase = "stopping"
             learning.model.cancelInFlight()
         }
@@ -1917,6 +1939,10 @@ class AgentRuntime private constructor(context: Context) {
             if (!status.optBoolean("connected") || !status.optBoolean("permissionGranted") ||
                 !controller.hasLearningDisplay(displayId)
             ) return@runCatching "BACKGROUND_NOT_READY"
+            lock.withLock {
+                if (learning.cancelled) return@runCatching "CANCELLED"
+                AndroidQuickPass.bindTask(displayId, packageName)
+            }
             OutpostAccessibilityService.instance?.cancelRequested = false
             val phone = PlaybookLearningPhone(controller, displayId, packageName) { learning.cancelled }
             val phoneTools = PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments) { false }.all()
@@ -1949,6 +1975,7 @@ class AgentRuntime private constructor(context: Context) {
             failure.message?.takeIf { it == "BACKGROUND_DISPLAY_LOST" || it == "CANCELLED" } ?: "EXPLORE_FAILED"
         }
         lock.withLock {
+            AndroidQuickPass.bindTask(null)
             learning.phase = when {
                 output == "SAVED" -> "completed"
                 learning.cancelled || output == "CANCELLED" -> "stopped"
@@ -2147,6 +2174,7 @@ class AgentRuntime private constructor(context: Context) {
         try {
             if (!active) return error("NO_ACTIVE_RUN")
             paused = true
+            updateQuickPassRunLocked()
         } finally {
             lock.unlock()
         }
@@ -2158,6 +2186,7 @@ class AgentRuntime private constructor(context: Context) {
         try {
             if (!active) return error("NO_ACTIVE_RUN")
             paused = false
+            updateQuickPassRunLocked()
             controlChanged.signalAll()
         } finally {
             lock.unlock()
@@ -2169,6 +2198,7 @@ class AgentRuntime private constructor(context: Context) {
         stopReason = reason
         queue.clear()
         stopped = true
+        updateQuickPassRunLocked()
         // P6-next #25: timely cancellation using live network/tool flight state.
         val cancelAction = InterruptPolicy.decision(true, networkInFlight, toolLoopRunning)
         if (cancelAction == InterruptPolicy.Action.ABORT_IN_FLIGHT) {
@@ -2428,6 +2458,7 @@ class AgentRuntime private constructor(context: Context) {
                 }
                 if (PhoneBridge.runBackgroundLost()) {
                     backgroundLost = true
+                    updateQuickPassRunLocked()
                     // Let an in-flight display tool return its pre-approval error before pausing.
                     if (reportBackgroundLoss) return true
                     val rem = minOf(250L, RunDeadline.remainingMs(runStartedAt, now)).coerceAtLeast(1L)
@@ -2435,6 +2466,7 @@ class AgentRuntime private constructor(context: Context) {
                     continue
                 }
                 backgroundLost = false
+                updateQuickPassRunLocked()
                 return true
             }
             return false
@@ -2473,6 +2505,7 @@ class AgentRuntime private constructor(context: Context) {
     }
 
     private fun finishWithFailure(id: String, message: String) {
+        bindQuickPassRun(null)
         val update: StreamUpdate?
         lock.lock()
         try {

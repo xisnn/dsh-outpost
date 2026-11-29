@@ -71,6 +71,10 @@ function renderScreen(screen: Screen, active: boolean) {
       const { AgentPlaybooksScreen } = require('../screens/AgentPlaybooksScreen') as typeof import('../screens/AgentPlaybooksScreen');
       return <AgentPlaybooksScreen active={active} />;
     }
+    case 'QuickPass': {
+      const { QuickPassScreen } = require('../screens/QuickPassScreen') as typeof import('../screens/QuickPassScreen');
+      return <QuickPassScreen active={active} />;
+    }
     case 'AgentHistory':
       return <AgentHistoryScreen active={active} />;
     case 'AgentNodes':

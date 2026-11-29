@@ -30,6 +30,9 @@ import com.dshpocket.agent.core.AppPlaybookPatch
 import com.dshpocket.agent.core.CloudModelClient
 import com.dshpocket.agent.core.ModelReply
 import com.dshpocket.agent.core.ModelRequest
+import com.dshpocket.agent.core.QuickPassRule
+import com.dshpocket.agent.core.QuickPassScope
+import com.dshpocket.agent.core.QuickPassStore
 import com.dshpocket.agent.core.WebSearchClient
 import com.dshpocket.agent.core.WebSearchMode
 import com.dshpocket.agent.core.WebSearchProvider
@@ -37,6 +40,7 @@ import com.dshpocket.agent.core.WebUrlPolicy
 import com.dshpocket.agent.core.mcpEndpointAllowed
 import com.dshpocket.agent.core.modelBaseUrlAllowed
 import org.json.JSONObject
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -67,6 +71,14 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     private val capabilityEmitRunnable = Runnable { emitCapabilitiesNow() }
+    private val quickPassListener: () -> Unit = {
+        streamMain.post {
+            if (react.hasActiveReactInstance()) runCatching {
+                react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                    .emit("agentQuickPassChanged", null)
+            }
+        }
+    }
     private val capabilityListener: (String) -> Unit = { reason ->
         streamMain.post { emitCapabilitiesNow() }
         if (reason == "activity_resume" || reason == "window_focus") {
@@ -78,6 +90,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     override fun initialize() {
         super.initialize()
         PhoneBridge.addCapabilityListener(capabilityListener)
+        AndroidQuickPass.addListener(quickPassListener)
     }
 
     /** Daemon, so a pending background-display wait can never hold the process open. */
@@ -586,6 +599,88 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     fun listAppCatalog(query: String?, promise: Promise) = completeAppPlaybookRequest(promise) {
         Arguments.makeNativeArray(listAppCatalog(query).map { it.toReactFields() })
     }
+
+    @ReactMethod
+    fun getQuickPass(promise: Promise) = quickPassRequest(promise) {
+        val config = config()
+        val activity = activity(AndroidQuickPass.day())
+        val permanent = protectedPackages()
+        Arguments.makeNativeMap(mapOf(
+            "enabled" to config.enabled,
+            "scope" to config.scope.name,
+            "templates" to QuickPassRule.templates.map { it.copy(enabled = it.id !in config.disabledTemplates).toQuickPassFields() },
+            "customRules" to config.customRules.map { it.toQuickPassFields() },
+            "excludedPackages" to (config.excludedPackages - permanent).sorted(),
+            "protectedPackages" to permanent.sorted(),
+            "todayCount" to activity.todayCount,
+            "recent" to activity.recent.map { item ->
+                mapOf("timeMs" to item.timeMs.toDouble(), "packageName" to item.packageName, "appName" to item.appName,
+                    "ruleId" to item.ruleId, "ruleName" to item.ruleName, "text" to item.text)
+            },
+            "accessibilityConnected" to PhoneBridge.isConnected(),
+        ))
+    }
+
+    @ReactMethod
+    fun updateQuickPass(enabled: Boolean, scope: String, promise: Promise) = quickPassRequest(promise, changed = true) {
+        update(enabled, QuickPassScope.valueOf(scope))
+        true
+    }
+
+    @ReactMethod
+    fun upsertQuickPassRule(json: String, promise: Promise) = quickPassRequest(promise, changed = true) {
+        require(json.length < 8_192) { "规则长度超出上限" }
+        upsert(QuickPassStore.decodeRule(json, UUID.randomUUID().toString()))
+        true
+    }
+
+    @ReactMethod
+    fun setQuickPassRuleEnabled(id: String, enabled: Boolean, promise: Promise) = quickPassRequest(promise, changed = true) {
+        setRuleEnabled(id, enabled)
+        true
+    }
+
+    @ReactMethod
+    fun deleteQuickPassRule(id: String, promise: Promise) = quickPassRequest(promise, changed = true) {
+        removeRule(id)
+        true
+    }
+
+    @ReactMethod
+    fun setQuickPassExcluded(packageName: String, excluded: Boolean, promise: Promise) = quickPassRequest(promise, changed = true) {
+        setExcluded(packageName, excluded)
+        true
+    }
+
+    @ReactMethod
+    fun exportQuickPassRules(promise: Promise) = quickPassRequest(promise) { exportRules() }
+
+    @ReactMethod
+    fun validateQuickPassRules(json: String, promise: Promise) = quickPassRequest(promise) { validateImport(json) }
+
+    @ReactMethod
+    fun importQuickPassRules(json: String, promise: Promise) = quickPassRequest(promise, changed = true) { importRules(json) }
+
+    @ReactMethod
+    fun clearQuickPassLog(promise: Promise) = quickPassRequest(promise, changed = true) {
+        clearActivity()
+        true
+    }
+
+    private inline fun quickPassRequest(promise: Promise, changed: Boolean = false, action: QuickPassStore.() -> Any) {
+        try {
+            val result = AndroidQuickPass.store(react).action()
+            promise.resolve(result)
+            if (changed) AndroidQuickPass.changed()
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    private fun QuickPassRule.toQuickPassFields(): Map<String, Any?> = mapOf(
+        "id" to id, "name" to name, "enabled" to enabled, "text" to text,
+        "resourceId" to resourceId, "context" to context, "packageName" to packageName, "cooldownMs" to cooldownMs.toInt(),
+    )
 
     @ReactMethod
     fun listAppPlaybooks(promise: Promise) = completeAppPlaybookRequest(promise) {
@@ -1646,6 +1741,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     override fun invalidate() {
         PhoneBridge.removeCapabilityListener(capabilityListener)
+        AndroidQuickPass.removeListener(quickPassListener)
         streamMain.removeCallbacks(capabilityEmitRunnable)
         detachStreamListener()
         // Interrupts an in-flight startAndWait, which treats interruption as "stop

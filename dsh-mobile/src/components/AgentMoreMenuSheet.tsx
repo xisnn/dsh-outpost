@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { MotionModal as Modal } from './MotionModal';
@@ -8,6 +8,7 @@ import { SlideSegmented } from './SlideSegmented';
 import { type AgentButlerStyles } from './AgentButlerStyles';
 import { type BackgroundDisplayStatus, type AgentSnapshot } from '../core/agent';
 import { type ThemeMode } from '../design/tokens';
+import { quickPassClient, quickPassSummary, type QuickPassState } from '../core/quickPass';
 
 export function AgentMoreMenuSheet({
   visible,
@@ -28,6 +29,7 @@ export function AgentMoreMenuSheet({
   onOpenWorkspace,
   onOpenMemory,
   onOpenPlaybooks,
+  onOpenQuickPass,
   onOpenHistory,
   onOpenBackground,
   onClearThread,
@@ -55,10 +57,24 @@ export function AgentMoreMenuSheet({
   onOpenWorkspace: () => void;
   onOpenMemory: () => void;
   onOpenPlaybooks: () => void;
+  onOpenQuickPass: () => void;
   onOpenHistory: () => void;
   onOpenBackground: () => void;
   onClearThread: () => void;
 }) {
+  const [quickPass, setQuickPass] = useState<QuickPassState | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    let current = true;
+    const refresh = () => void quickPassClient.get().then(
+      (state) => { if (current) setQuickPass(state); },
+      () => { if (current) setQuickPass(null); },
+    );
+    refresh();
+    const unsubscribe = quickPassClient.subscribe(refresh);
+    return () => { current = false; unsubscribe(); };
+  }, [visible]);
+
   const closeAnd = (action: () => void) => {
     onClose();
     action();
@@ -165,6 +181,19 @@ export function AgentMoreMenuSheet({
             <View style={styles.menuMain}>
               <Text style={styles.menuLabel}>应用手册</Text>
               <Text style={styles.menuDesc}>管理已学手册，查找本机应用能力</Text>
+            </View>
+            <Text style={styles.menuArrow}>›</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenQuickPass)}
+            accessibilityRole="button"
+            accessibilityLabel="打开快捷通过"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>快捷通过</Text>
+              <Text style={styles.menuDesc}>{quickPassSummary(quickPass)}</Text>
             </View>
             <Text style={styles.menuArrow}>›</Text>
           </Pressable>
