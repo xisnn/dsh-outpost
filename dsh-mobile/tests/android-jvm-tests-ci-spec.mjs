@@ -98,6 +98,7 @@ const EXPECTED = {
   'PlaybookRunTrackerTest.kt': 8,
   'CollectionBudgetGuardTest.kt': 13,
   'WorkspaceOutboundTest.kt': 4,
+  'AppPlaybookExploreTest.kt': 6,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

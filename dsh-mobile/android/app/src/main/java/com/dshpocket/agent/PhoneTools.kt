@@ -410,7 +410,7 @@ private fun openedAppResult(
         return navigationError(packageName, "SHORTCUT_UNRESOLVED", "target screen did not change; use phone_open and phone_screenshot")
     }
     val target = PhoneBridge.installedTarget(context, packageName)
-    val book = runCatching { appPlaybooks.checkVersionStaleness(packageName, target?.app?.appVersion) }.getOrNull()
+    val book = runCatching { target?.app?.let(appPlaybooks::getInstalled) ?: appPlaybooks.get(packageName) }.getOrNull()
     val playbook = book?.renderForPrompt() ?: listOfNotNull(
         AppPlaybook.renderShortcutHints(packageName),
         AppPlaybook.COLLECTION_HINTS,

@@ -443,7 +443,7 @@ export interface AgentAppPlaybook {
   keywords: string[];
   pinned: boolean;
   stale: boolean;
-  source: 'auto' | 'user';
+  source: 'builtin' | 'auto' | 'user';
   updatedAt: number;
 }
 
@@ -454,6 +454,16 @@ export interface AgentAppPlaybookInput {
   pitfalls?: string[];
   keywords?: string[];
   shortcuts?: string[];
+}
+
+export interface AgentAppPlaybookLearning {
+  id: string;
+  packageName: string;
+  appName: string;
+  phase: 'connecting' | 'exploring' | 'saving' | 'stopping' | 'stopped' | 'completed' | 'failed';
+  step: number;
+  maxSteps: number;
+  error: string | null;
 }
 
 export interface AgentSessionSummary {
@@ -606,6 +616,10 @@ interface NativeAgent {
   deleteMemory(id: string): Promise<boolean>;
   listAppCatalog(query: string | null): Promise<AgentAppCatalogRow[]>;
   listAppPlaybooks(): Promise<AgentAppPlaybook[]>;
+  getAppPlaybookIcon(packageName: string): Promise<string | null>;
+  startAppPlaybookLearning(packageName: string): Promise<AgentAppPlaybookLearning>;
+  appPlaybookLearningStatus(): Promise<AgentAppPlaybookLearning | null>;
+  stopAppPlaybookLearning(id: string): Promise<AgentAppPlaybookLearning | null>;
   saveAppPlaybook(payload: AgentAppPlaybookInput): Promise<AgentAppPlaybook>;
   deleteAppPlaybook(packageName: string): Promise<boolean>;
   setAppPlaybookPinned(packageName: string, pinned: boolean): Promise<AgentAppPlaybook>;
@@ -817,6 +831,10 @@ export const agentClient = {
   deleteMemory: async (id: string) => native().deleteMemory(id),
   listAppCatalog: async (query: string | null = null) => native().listAppCatalog(query),
   listAppPlaybooks: async () => native().listAppPlaybooks(),
+  getAppPlaybookIcon: async (packageName: string) => native().getAppPlaybookIcon(packageName),
+  startAppPlaybookLearning: async (packageName: string) => native().startAppPlaybookLearning(packageName),
+  appPlaybookLearningStatus: async () => native().appPlaybookLearningStatus(),
+  stopAppPlaybookLearning: async (id: string) => native().stopAppPlaybookLearning(id),
   saveAppPlaybook: async (payload: AgentAppPlaybookInput) => native().saveAppPlaybook(payload),
   deleteAppPlaybook: async (packageName: string) => native().deleteAppPlaybook(packageName),
   setAppPlaybookPinned: async (packageName: string, pinned: boolean) =>

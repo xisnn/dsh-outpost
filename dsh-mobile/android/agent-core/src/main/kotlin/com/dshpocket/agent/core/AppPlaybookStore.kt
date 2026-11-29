@@ -21,8 +21,17 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
     private val booksFile = File(directory, "app-playbooks.json")
     private val catalogFile = File(directory, "app-catalog-custom.json")
 
-    fun list(): List<AppPlaybook> = synchronized(fileLock) {
-        readBooks().books.values.sortedWith(
+    fun list(installedApps: List<AppCatalog.InstalledApp> = emptyList()): List<AppPlaybook> = synchronized(fileLock) {
+        val current = readBooks()
+        val versions = installedApps.associate { it.packageName to it.appVersion }
+        val books = current.books.mapValues { (pkg, book) ->
+            val installedVersion = AppPlaybookInput.appVersion(versions[pkg])
+            if (book.appVersion != null && installedVersion != null && book.appVersion != installedVersion) {
+                book.copy(stale = true)
+            } else book
+        }
+        if (books != current.books) writeBooks(current.catalogGeneration, books)
+        effectiveBooks(installedApps, books).values.sortedWith(
             compareByDescending<AppPlaybook> { it.pinned }.thenByDescending { it.updatedAt }.thenBy { it.packageName },
         )
     }
@@ -31,6 +40,12 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
         AppPlaybookInput.requireAllowedPackage(packageName)
         readBooks().books[packageName]
     }
+
+    fun getInstalled(app: AppCatalog.InstalledApp): AppPlaybook? =
+        checkVersionStaleness(app.packageName, app.appVersion) ?: AppPlaybookSeeds.forInstalled(app)
+
+    private fun effectiveBooks(installedApps: List<AppCatalog.InstalledApp>, saved: Map<String, AppPlaybook>) =
+        installedApps.mapNotNull(AppPlaybookSeeds::forInstalled).associateBy(AppPlaybook::packageName) + saved
 
     // appVersion continues to describe the version whose instructions were verified.
     @Suppress("UNUSED_PARAMETER")
@@ -64,19 +79,25 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
     fun searchCatalog(query: String?, installedApps: List<AppCatalog.InstalledApp>, limit: Int = AppCatalog.DEFAULT_LIMIT): List<AppCatalog.Match> {
         val (books, catalog) = synchronized(fileLock) {
             val state = readBooks()
-            state.books to readCatalog(state)
+            effectiveBooks(installedApps, state.books) to readCatalog(state)
         }
         return AppCatalog.searchCatalog(query, installedApps, catalog, books, limit)
     }
 
     fun save(app: AppCatalog.InstalledApp, patch: AppPlaybookPatch, source: AppPlaybook.Source): AppPlaybook = synchronized(fileLock) {
         AppPlaybookInput.requireAllowedPackage(app.packageName)
+        require(source != AppPlaybook.Source.BUILTIN)
         val current = readBooks()
-        val old = current.books[app.packageName]
+        val saved = current.books[app.packageName]
+        val seed = AppPlaybookSeeds.forInstalled(app)
+        val old = saved ?: seed.takeIf { source == AppPlaybook.Source.USER }
         if (source == AppPlaybook.Source.AUTO && old?.pinned == true) {
             throw AppPlaybookDenied("PLAYBOOK_PINNED: 此手册已锁定，请在应用手册页手动修改或解锁")
         }
-        require(old != null || current.books.size < MAX_BOOKS) { "PLAYBOOK_CAPACITY: 手册已达 $MAX_BOOKS 份，请先删除旧手册" }
+        if (source == AppPlaybook.Source.AUTO && saved?.source == AppPlaybook.Source.USER) {
+            throw AppPlaybookDenied("PLAYBOOK_USER_OWNED: 请先移除手动编辑的手册，再重新学习")
+        }
+        require(saved != null || current.books.size < MAX_BOOKS) { "PLAYBOOK_CAPACITY: 手册已达 $MAX_BOOKS 份，请先删除旧手册" }
         val summary = patch.summary?.let(AppPlaybookInput::summary) ?: old?.summary.orEmpty()
         val entryHints = patch.entryHints?.let(AppPlaybookInput::notes)
         val pitfalls = patch.pitfalls?.let(AppPlaybookInput::notes)
@@ -91,7 +112,7 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
             summary = summary,
             entryHints = merge(old?.entryHints.orEmpty(), entryHints, source, AppPlaybookInput.MAX_NOTES),
             pitfalls = merge(old?.pitfalls.orEmpty(), pitfalls, source, AppPlaybookInput.MAX_NOTES),
-            shortcuts = shortcuts ?: old?.shortcuts.orEmpty(),
+            shortcuts = shortcuts ?: (old ?: seed)?.shortcuts.orEmpty(),
             pinned = old?.pinned ?: false,
             stale = false,
             source = source,
@@ -147,13 +168,23 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
         true
     }
 
-    fun setPinned(packageName: String, pinned: Boolean): AppPlaybook = synchronized(fileLock) {
+    fun setPinned(packageName: String, pinned: Boolean, installed: AppCatalog.InstalledApp? = null): AppPlaybook = synchronized(fileLock) {
         AppPlaybookInput.requireAllowedPackage(packageName)
         val current = readBooks()
-        val old = requireNotNull(current.books[packageName]) { "PLAYBOOK_NOT_FOUND: 找不到此应用的手册" }
+        val saved = current.books[packageName]
+        val seed = installed?.takeIf { it.packageName == packageName }?.let(AppPlaybookSeeds::forInstalled)
+        val old = requireNotNull(saved ?: seed) { "PLAYBOOK_NOT_FOUND: 找不到此应用的手册" }
         if (old.pinned == pinned) return@synchronized old
-        val updated = old.copy(pinned = pinned, updatedAt = clock())
-        writeBooks(current.catalogGeneration, current.books + (packageName to updated))
+        val updated = old.copy(
+            pinned = pinned, updatedAt = clock(),
+            source = if (saved == null) AppPlaybook.Source.USER else old.source,
+        )
+        if (saved == null) {
+            require(current.books.size < MAX_BOOKS) { "PLAYBOOK_CAPACITY: 手册已满" }
+            commit(current, current.books + (packageName to updated))
+        } else {
+            writeBooks(current.catalogGeneration, current.books + (packageName to updated))
+        }
         updated
     }
 

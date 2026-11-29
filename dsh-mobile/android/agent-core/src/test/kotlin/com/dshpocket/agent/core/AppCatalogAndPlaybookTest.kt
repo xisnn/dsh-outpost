@@ -227,6 +227,12 @@ class AppCatalogAndPlaybookTest {
         assertEquals(USER, manual.source)
         assertEquals(AppCatalog.Source.USER, store.searchCatalog("旅行笔记", listOf(rednote)).single().source)
         store.setPinned(rednote.packageName, false)
+        val userOwned = assertThrows(AppPlaybookDenied::class.java) {
+            store.save(rednote, AppPlaybookPatch(summary = "After unlock"), AUTO)
+        }
+        assertTrue(userOwned.message!!.contains("PLAYBOOK_USER_OWNED"))
+        assertEquals(USER, store.get(rednote.packageName)?.source)
+        assertTrue(store.delete(rednote.packageName))
         assertEquals(AUTO, store.save(rednote, AppPlaybookPatch(summary = "After unlock"), AUTO).source)
     }
 

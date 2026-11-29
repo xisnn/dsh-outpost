@@ -2,18 +2,47 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Header } from '../components/Header';
+import { AppPlaybookIcon } from '../components/AppPlaybookIcon';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { SlideSegmented, type SegmentOption } from '../components/SlideSegmented';
-import { agentClient, type AgentAppCatalogRow, type AgentAppPlaybook } from '../core/agent';
+import { agentClient, type AgentAppCatalogRow, type AgentAppPlaybook, type AgentAppPlaybookLearning } from '../core/agent';
 import { useTheme } from '../design/theme';
 
 type Tab = 'playbooks' | 'catalog';
 const tabs: SegmentOption<Tab>[] = [
   { value: 'playbooks', label: '已学手册' },
-  { value: 'catalog', label: '应用能力地图' },
+  { value: 'catalog', label: '导入 / 探索应用' },
 ];
-const playbookSourceLabels = { auto: '自动沉淀', user: '手动编辑' };
-const catalogSourceLabels = { builtin: '系统内置', learned: playbookSourceLabels.auto, user: playbookSourceLabels.user };
+type Filter = 'all' | 'unlearned' | 'known';
+const filters: SegmentOption<Filter>[] = [
+  { value: 'all', label: '全部' },
+  { value: 'unlearned', label: '未学习' },
+  { value: 'known', label: '已掌握' },
+];
+const playbookSourceLabels = { builtin: '系统预置', auto: '自动沉淀', user: '手动编辑' };
+const phaseLabels: Record<AgentAppPlaybookLearning['phase'], string> = {
+  connecting: '连接后台虚拟屏', exploring: '只读探索中', saving: '正在整理手册',
+  stopping: '正在停止', stopped: '学习已停止', completed: '手册已学会', failed: '学习未完成',
+};
+const isLearning = (state: AgentAppPlaybookLearning | null) => state != null &&
+  ['connecting', 'exploring', 'saving', 'stopping'].includes(state.phase);
+const learningErrors: Record<string, string> = {
+  BACKGROUND_NOT_READY: '请在设置的「后台虚拟屏」中完成连接，并开启无障碍控制后重试。',
+  BACKGROUND_DISPLAY_LOST: '后台虚拟屏已断开。请在「后台虚拟屏」重新连接后重试。',
+  MODEL_NOT_CONFIGURED: '请先在模型设置中配置并选用可用模型。',
+  PLAYBOOK_PINNED: '此手册已锁定。请先在已学手册中解除锁定。',
+  PLAYBOOK_USER_OWNED: '此手册由你编辑。请先移除手动手册，再重新学习。',
+  PLAYBOOK_LEARNING_BUSY: '有任务正在运行。请在当前任务结束后再学习。',
+  EXPLORE_SAVE_REQUIRED: '本次步数已用完，模型未保存手册。',
+  PAYMENT_HARD_DENIED: '支付和银行应用无法创建手册。',
+  APP_NOT_INSTALLED: '此应用已不在本机应用列表中。',
+};
+function statusLabel(book?: AgentAppPlaybook) {
+  if (book?.pinned) return '已锁定';
+  if (book?.stale) return '已过期';
+  if (book?.source === 'builtin') return '系统预置';
+  return book ? '已学会' : '未学习';
+}
 const detailFields = [
   { key: 'entryHints', label: '入口提示', placeholder: '每行一项' },
   { key: 'pitfalls', label: '常见陷阱', placeholder: '每行一项' },
@@ -55,6 +84,11 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
   const [books, setBooks] = useState<AgentAppPlaybook[] | null>(null);
   const [catalog, setCatalog] = useState<{ query: string | null; revision: number; rows: AgentAppCatalogRow[] } | null>(null);
   const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [selectedPackage, setSelectedPackage] = useState<string | null>(null);
+  const [learning, setLearning] = useState<AgentAppPlaybookLearning | null>(null);
+  const [learnedPackage, setLearnedPackage] = useState<string | null>(null);
+  const completedRun = useRef<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [playbookError, setPlaybookError] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -65,6 +99,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
   const mounted = useRef(true);
   const query = search.trim() || null;
   const visibleApps = catalog?.query === query && catalog.revision === revision ? catalog.rows : null;
+  const learningActive = isLearning(learning);
 
   useEffect(() => {
     mounted.current = true;
@@ -100,10 +135,44 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
     };
   }, [active, tab, query, revision]);
 
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      try {
+        const state = await agentClient.appPlaybookLearningStatus();
+        if (!current) return;
+        setLearning(state);
+        if (state?.phase === 'completed' && completedRun.current !== state.id) {
+          completedRun.current = state.id;
+          setLearnedPackage(state.packageName);
+          setSelectedPackage(null);
+          setTab('playbooks');
+          setRevision((previous) => previous + 1);
+        }
+        if (isLearning(state)) timer = setTimeout(read, 300);
+      } catch (failure) {
+        if (current && learningActive) {
+          setActionError(errorMessage(failure));
+          timer = setTimeout(read, 1000);
+        }
+      }
+    };
+    void read();
+    return () => { current = false; if (timer !== undefined) clearTimeout(timer); };
+  }, [active, learning?.id, learningActive]);
+
   const sortedBooks = useMemo(() => [...(books ?? [])].sort((first, second) =>
+    Number(second.packageName === learnedPackage) - Number(first.packageName === learnedPackage) ||
     Number(second.pinned) - Number(first.pinned) || second.updatedAt - first.updatedAt,
-  ), [books]);
+  ), [books, learnedPackage]);
   const byPackage = useMemo(() => new Map(sortedBooks.map((book) => [book.packageName, book])), [sortedBooks]);
+  const filteredApps = visibleApps?.filter((app) => {
+    const book = byPackage.get(app.packageName);
+    const known = book != null && !book.stale && book.source !== 'builtin';
+    return filter === 'all' || (!app.paymentRestricted && (filter === 'known' ? known : !known));
+  });
   const refresh = () => setRevision((previous) => previous + 1);
 
   const selectTab = (next: Tab) => {
@@ -111,7 +180,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
     setTab(next);
   };
 
-  const mutate = async <T,>(operation: () => Promise<T>, apply: (value: T) => void) => {
+  const mutate = async <T,>(operation: () => Promise<T>, apply: (value: T) => void, refreshAfter = true) => {
     if (saving.current || !mounted.current) return;
     saving.current = true;
     setBusy(true);
@@ -120,10 +189,13 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
       const result = await operation();
       if (mounted.current) {
         apply(result);
-        refresh();
+        if (refreshAfter) refresh();
       }
     } catch (failure) {
-      if (mounted.current) setActionError(errorMessage(failure));
+      if (mounted.current) {
+        const message = errorMessage(failure);
+        setActionError(learningErrors[message] ?? message);
+      }
     } finally {
       saving.current = false;
       if (mounted.current) setBusy(false);
@@ -154,6 +226,19 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
         summary: '', entryHints: '', pitfalls: '', shortcuts: '', keywords: '',
       });
     }
+  };
+
+  const startLearning = (app: AgentAppCatalogRow) => {
+    if (app.packageName !== selectedPackage || learningActive || app.paymentRestricted) return;
+    void mutate(() => agentClient.startAppPlaybookLearning(app.packageName), (state) => {
+      setLearnedPackage(null);
+      setLearning(state);
+    }, false);
+  };
+
+  const stopLearning = () => {
+    if (!learning || !learningActive || learning.phase === 'stopping') return;
+    void mutate(() => agentClient.stopAppPlaybookLearning(learning.id), setLearning, false);
   };
 
   const save = () => {
@@ -189,15 +274,17 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
     ]);
   };
 
-  const action = (label: string, onPress: () => void, options?: { name?: string; danger?: boolean }) => (
+  const action = (label: string, onPress: () => void, options?: {
+    name?: string; danger?: boolean; primary?: boolean; disabled?: boolean;
+  }) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={options?.name ? `${label} ${options.name}` : label}
-      disabled={busy}
+      disabled={busy || options?.disabled === true}
       onPress={onPress}
-      style={[styles.button, busy && styles.disabled]}
+      style={[styles.button, options?.primary && styles.primary, (busy || options?.disabled) && styles.disabled]}
     >
-      <Text style={options?.danger ? styles.danger : styles.buttonText}>{label}</Text>
+      <Text style={options?.primary ? styles.primaryText : options?.danger ? styles.danger : styles.buttonText}>{label}</Text>
     </Pressable>
   );
 
@@ -212,21 +299,51 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
     <ActivityIndicator accessibilityLabel="正在加载" color={tv.colors.accent} />
   ) : null;
 
-  const renderCatalogRow = ({ item: app }: { item: AgentAppCatalogRow }) => (
-    <View style={styles.card}>
-      <Text style={styles.title}>{app.label}</Text>
-      <Text selectable style={styles.meta}>{app.packageName}</Text>
-      <Text style={styles.meta}>
-        {[app.category, app.source ? catalogSourceLabels[app.source] : '本机应用'].filter(Boolean).join(' · ')}
-      </Text>
-      <Text style={styles.body}>{app.summary}</Text>
-      {app.keywords.length > 0 ? <Text style={styles.meta}>{app.keywords.join(' · ')}</Text> : null}
-      {app.paymentRestricted ? (
-        <Text style={styles.warning}>支付限制 · 无法创建手册</Text>
-      ) : action(byPackage.has(app.packageName) ? '编辑手册' : app.hasPlaybook ? '查看手册' : '新建手册',
-        () => openCatalogBook(app), { name: app.label })}
+  const appHeader = (packageName: string, name: string, badge?: string) => (
+    <View style={styles.appHeader}>
+      <AppPlaybookIcon packageName={packageName} label={name} />
+      <View style={styles.appIdentity}>
+        <Text style={styles.title}>{name}</Text>
+        <Text selectable style={styles.meta}>{packageName}</Text>
+      </View>
+      {badge ? <Text style={styles.badge}>{badge}</Text> : null}
     </View>
   );
+
+  const renderCatalogRow = ({ item: app }: { item: AgentAppCatalogRow }) => {
+    const selected = selectedPackage === app.packageName;
+    const book = byPackage.get(app.packageName);
+    const learningBlocked = book?.pinned || book?.source === 'user';
+    return (
+      <View style={[styles.card, selected && styles.selected]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={(selected ? '收起 ' : '选择 ') + app.label}
+          accessibilityState={{ selected, disabled: app.paymentRestricted }}
+          disabled={app.paymentRestricted}
+          onPress={() => { setActionError(null); setSelectedPackage(selected ? null : app.packageName); }}
+        >
+          {appHeader(app.packageName, app.label, app.paymentRestricted ? '支付禁用' : statusLabel(book))}
+        </Pressable>
+        {app.summary !== '未建档' ? <Text style={styles.body}>{app.summary}</Text> : null}
+        {app.keywords.length > 0 ? <Text style={styles.meta}>{app.keywords.join(' · ')}</Text> : null}
+        {selected ? (
+          <View style={styles.field}>
+            <Text style={styles.meta}>
+              {book?.pinned ? '请先在已学手册中解除锁定。' : learningBlocked ?
+                '此手册由你编辑。移除后可重新学习。' : '只读踩点约 6～10 步，不点赞不发消息不付费。'}
+            </Text>
+            <View style={styles.actions}>
+              {!learningBlocked ? action('在副屏自主学习', () => startLearning(app), {
+                name: app.label, primary: true, disabled: learningActive,
+              }) : null}
+              {action('手动编辑', () => openCatalogBook(app), { name: app.label })}
+            </View>
+          </View>
+        ) : null}
+      </View>
+    );
+  };
 
   return (
     <View style={styles.root}>
@@ -234,7 +351,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
       {!draft ? (
         <View style={styles.controls}>
           <SlideSegmented options={tabs} value={tab} onChange={selectTab} accessibilityLabel="应用手册视图" />
-          {tab === 'catalog' ? (
+          {tab === 'catalog' ? <>
             <TextInput
               accessibilityLabel="搜索已安装应用"
               autoCapitalize="none"
@@ -243,17 +360,30 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
               placeholderTextColor={tv.colors.textSecondary}
               style={styles.input}
               value={search}
-              onChangeText={setSearch}
+              onChangeText={(value) => { setSearch(value); setSelectedPackage(null); }}
             />
-          ) : null}
+            <SlideSegmented options={filters} value={filter} accessibilityLabel="筛选应用学习状态"
+              onChange={(value) => { setFilter(value); setSelectedPackage(null); }} />
+          </> : null}
         </View>
       ) : null}
       {actionError ? <Text accessibilityRole="alert" style={styles.errorNotice}>{actionError}</Text> : null}
+      {learning && learning.phase !== 'completed' ? (
+        <View style={[styles.card, styles.progress]}>
+          {appHeader(learning.packageName, learning.appName)}
+          <Text accessibilityLiveRegion="polite" style={styles.highlight}>
+            {phaseLabels[learning.phase]}{learning.step > 0 ? ' · ' + learning.step + '/' + learning.maxSteps : ''}
+          </Text>
+          {learning.error ? <Text accessibilityRole="alert" style={styles.danger}>
+            {learningErrors[learning.error] ?? '模型或后台虚拟屏出现问题，请检查连接后重试。'}
+          </Text> : null}
+          {learningActive ? action('停止学习', stopLearning, { danger: true, disabled: learning.phase === 'stopping' }) : null}
+        </View>
+      ) : null}
       {draft ? (
         <ScrollView key="editor" contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.card}>
-            <Text style={styles.title}>{draft.appName}</Text>
-            <Text selectable style={styles.meta}>{draft.packageName}</Text>
+            {appHeader(draft.packageName, draft.appName)}
             {fields.map(({ key, label, placeholder }) => (
               <View key={key} style={styles.field}>
                 <Text style={styles.label}>{label}</Text>
@@ -287,14 +417,11 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
             </View>
           ) : null}
           {sortedBooks.map((book) => (
-            <View key={book.packageName} style={styles.card}>
-              <Text style={styles.title}>{book.appName}</Text>
-              <Text selectable style={styles.meta}>{book.packageName}</Text>
-              <Text style={book.pinned ? styles.highlight : styles.meta}>
-                {playbookSourceLabels[book.source]} · {book.pinned ? '已锁定' : '未锁定'}
-              </Text>
+            <View key={book.packageName} style={[styles.card, book.packageName === learnedPackage && styles.selected]}>
+              {appHeader(book.packageName, book.appName, statusLabel(book))}
+              {book.source !== 'builtin' ? <Text style={styles.meta}>{playbookSourceLabels[book.source]}</Text> : null}
               {book.appVersion ? <Text style={styles.meta}>手册记录版本 {book.appVersion}</Text> : null}
-              {book.stale ? <Text style={[styles.warning, styles.staleBadge]}>可能已过期</Text> : null}
+              {book.stale && book.pinned ? <Text style={styles.warning}>已过期</Text> : null}
               {book.summary ? <Text style={styles.body}>{book.summary}</Text> : null}
               {detailFields.map(({ key, label }) => {
                 const lines = book[key];
@@ -309,14 +436,14 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
               <View style={styles.actions}>
                 {action('编辑手册', () => editBook(book), { name: book.appName })}
                 {action(book.pinned ? '解除锁定' : '锁定手册', () => togglePin(book), { name: book.appName })}
-                {action('删除手册', () => confirmDelete(book), { name: book.appName, danger: true })}
+                {book.source !== 'builtin' ? action('删除手册', () => confirmDelete(book), { name: book.appName, danger: true }) : null}
               </View>
             </View>
           ))}
         </ScrollView>
       ) : (
         <FlatList
-          data={visibleApps}
+          data={filteredApps ?? []}
           keyExtractor={(app) => app.packageName}
           renderItem={renderCatalogRow}
           keyboardShouldPersistTaps="handled"
@@ -324,7 +451,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
           ListHeaderComponent={listStatus}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
           ListEmptyComponent={!loading && !loadError ? (
-            <Text style={styles.meta}>{query ? '没有匹配的已安装应用' : '没有可用的已安装应用'}</Text>
+            <Text style={styles.meta}>{query || filter !== 'all' ? '没有匹配的已安装应用' : '没有可用的已安装应用'}</Text>
           ) : null}
         />
       )}
@@ -341,17 +468,21 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
     separator: { height: space.md },
     card: {
       backgroundColor: colors.bgRaised, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
-      borderRadius: radius.lg, padding: space.lg, gap: space.sm,
+      borderRadius: radius.xl, padding: space.lg, gap: space.sm,
+    },
+    selected: { borderColor: colors.accent, borderWidth: 1 },
+    progress: { marginHorizontal: layout.screenPadding, marginTop: space.md, borderColor: colors.accent },
+    appHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+    appIdentity: { flex: 1 },
+    badge: {
+      color: colors.accentBright, backgroundColor: colors.fillControl, fontSize: type.sm, fontWeight: weight.medium,
+      borderRadius: radius.md, overflow: 'hidden', paddingHorizontal: space.sm, paddingVertical: space.xs,
     },
     title: { color: colors.text, fontSize: type.lg, fontWeight: weight.semibold },
     label: { color: colors.text, fontSize: type.sm, fontWeight: weight.semibold },
     body: { color: colors.text, fontSize: type.base, lineHeight: type.base * type.lineHeight },
     meta: { color: colors.textSecondary, fontSize: type.sm },
     warning: { color: colors.warning, fontSize: type.sm, fontWeight: weight.medium },
-    staleBadge: {
-      alignSelf: 'flex-start', backgroundColor: colors.warningWash, borderRadius: radius.sm,
-      paddingHorizontal: space.sm, paddingVertical: space.xs,
-    },
     highlight: { color: colors.accentBright, fontSize: type.sm, fontWeight: weight.medium },
     danger: { color: colors.danger, fontSize: type.sm, fontWeight: weight.medium },
     errorNotice: { color: colors.danger, paddingHorizontal: layout.screenPadding, paddingTop: space.sm },
@@ -368,6 +499,8 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
       backgroundColor: colors.bgCard, borderRadius: radius.md,
     },
     buttonText: { color: colors.accentBright, fontSize: type.sm, fontWeight: weight.semibold },
+    primary: { backgroundColor: colors.accent },
+    primaryText: { color: colors.onAccent, fontSize: type.sm, fontWeight: weight.semibold },
     disabled: { opacity: 0.5 },
   });
 }

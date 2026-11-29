@@ -58,6 +58,9 @@ object ActionSafetyPolicy {
         val targetInstalled: Boolean = false,
         val allowWeChatFileTransfer: Boolean = false,
         val weChatFileTransfer: WeChatFileTransfer.Confirmation? = null,
+        val explorePackage: String? = null,
+        val targetCheckable: Boolean = false,
+        val screenVerified: Boolean = false,
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -136,6 +139,28 @@ object ActionSafetyPolicy {
 
     fun createsWorkspaceDocument(toolName: String): Boolean = toolName in OFFICE_CREATE_TOOLS || toolName in DOCUMENT_VERSION_TOOLS
     private val NAV_KEYS = setOf("back", "home", "recents")
+    val EXPLORE_READ_ONLY_TOOLS = setOf(
+        "phone_open", "phone_screen", "phone_screenshot", "phone_tap", "phone_scroll", "phone_key",
+        "app_playbook_get", "app_playbook_save",
+    )
+    const val EXPLORE_WRITE_DENIED = "EXPLORE_WRITE_DENIED"
+    private val exploreWriteLabels = BALANCED_TAP_RISK_KEYWORDS + listOf(
+        "赞", "喜欢", "加购", "加入购物车", "购买", "付款", "充值", "删除", "卸载", "退出", "授权",
+        "同意", "允许", "拒绝", "提交", "呼叫", "外发", "发布", "回复", "私信", "转发", "写笔记", "发动态",
+        "写评论", "写评价", "通知权限", "对话", "去使用", "领券", "添加", "邀请", "修改", "订单", "确认",
+        "不允许", "不同意", "取消关注", "一键三连", "投币", "打赏", "兑换", "启用", "关闭权限", "去设置",
+        "buy", "purchase", "recharge", "delete", "uninstall", "submit", "authorize", "deny", "reply",
+        "send", "publish", "share", "post", "cart", "opt in", "opt out", "add", "invite", "join", "review",
+        "thumb up", "thumbs up", "thumbup", "upvote", "downvote", "star", "collect", "bookmark", "compose", "vote",
+    )
+    private val exploreNavigationLabels = Regex(
+        "^(?:首页|主页|发现|探索|推荐|热门|热榜|频道|分区|分类|列表|详情|全部|图文|视频|同城|附近|搜索|" +
+            "返回|上一页|下一页|展开|收起|跳过(?:广告)?|关闭(?:广告|弹窗|提示)?|稍后再说|" +
+            "home|discover|explore|recommendations|recommended|trending|categories|category|channels|details|" +
+            "browse|all|videos|nearby|search|back|next page|previous page|expand|collapse|skip|skip ad|close|dismiss)$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val exploreNavigationIds = Regex("^(?:nav|tab|navigation|bottom nav) (.+)$")
     private val BALANCED_LOCAL_TOOLS = setOf("workspace_write", "workspace_append", "phone_clipboard_write", "phone_remind", "memory_save")
     const val WECHAT_FILE_TRANSFER_AUTONOMOUS = "WECHAT_FILE_TRANSFER_AUTONOMOUS"
 
@@ -165,6 +190,44 @@ object ActionSafetyPolicy {
 
     private fun matchesWord(value: String, keywords: List<String>): Boolean =
         keywords.any { SensitiveWordMatch.matchesExactWord(value, it) }
+
+    fun exploreDenied(reason: String) = Verdict(Tier.HARD_DENY, EXPLORE_WRITE_DENIED, reason)
+
+    fun exploreTargetHasWriteSignal(ctx: ActionContext): Boolean = ctx.semanticLabels().any {
+        val label = normalizeTarget(it)
+        matchesWord(label, exploreWriteLabels) || isPaymentText(label) || isOutwardText(label)
+    }
+
+    private fun explore(ctx: ActionContext, packageName: String): Verdict {
+        val requestedPackage = ctx.arguments["package"] as? String
+        val back = ctx.toolName == "phone_key" && ctx.arguments["key"] == "back"
+        if (AppCatalog.isPaymentRestricted(packageName) ||
+            (requestedPackage != null && AppCatalog.isPaymentRestricted(requestedPackage))
+        ) return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app is hard-denied")
+        if (ctx.toolName !in EXPLORE_READ_ONLY_TOOLS) return exploreDenied("tool is outside read-only exploration")
+        val packageTool = ctx.toolName in setOf("phone_open", "app_playbook_get", "app_playbook_save")
+        if (packageTool && requestedPackage != packageName) return exploreDenied("only the selected package is allowed")
+        if (!packageTool && !back && (ctx.screenPackage != packageName || !ctx.screenVerified)) {
+            return exploreDenied("only the verified target app window may be inspected or navigated")
+        }
+        if (ctx.toolName == "phone_key" && !back) return exploreDenied("only Back is allowed")
+        if (!packageTool && !back && (ctx.screenSensitive || ctx.sensitiveScreenPackage || ctx.screenSensitiveReason != null)) {
+            return exploreDenied("sensitive screens cannot be inspected or navigated")
+        }
+        if (ctx.toolName == "phone_tap") {
+            val labels = listOfNotNull(ctx.targetText, ctx.targetDescription, ctx.targetHintText)
+            val resourceLabel = ctx.targetResourceId?.let { exploreNavigationIds.matchEntire(normalizeTarget(it).lowercase()) }
+                ?.groupValues?.get(1)
+            val navigation = (labels + listOfNotNull(resourceLabel)).any { exploreNavigationLabels.matches(it.trim()) }
+            if (exploreTargetHasWriteSignal(ctx) || !ctx.targetResolved || !ctx.targetClickable || ctx.targetCheckable ||
+                ctx.targetPassword || ctx.targetEditable || ctx.arguments["requireApproval"] == true || !navigation
+            ) return exploreDenied("only a verified read-only navigation control may be tapped")
+        }
+        if (ctx.toolName == "phone_scroll" && ctx.arguments["direction"] !in setOf("up", "down", "left", "right")) {
+            return exploreDenied("invalid exploration scroll direction")
+        }
+        return Verdict(Tier.AUTONOMOUS, "EXPLORE_READ_ONLY", "verified single-app read-only exploration")
+    }
 
     private fun isSearchInputTarget(ctx: ActionContext): Boolean {
         val signals = listOfNotNull(
@@ -217,6 +280,7 @@ object ActionSafetyPolicy {
     }
 
     fun evaluate(ctx: ActionContext): Verdict {
+        ctx.explorePackage?.let { return explore(ctx, it) }
         // Tier 1: payment hard-deny takes priority over every tool except user handoff.
         if (ctx.toolName != "phone_handoff") {
             if (isPaymentPackage(ctx.targetPackage) || isPaymentPackage(ctx.screenPackage)) {
