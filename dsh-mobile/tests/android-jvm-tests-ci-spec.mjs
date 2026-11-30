@@ -103,6 +103,7 @@ const EXPECTED = {
   'MediaPipelineTest.kt': 6,
   'PhoneGestureTest.kt': 3,
   'PipelineActionSafetyTest.kt': 4,
+  'AgentTouchFeedbackTest.kt': 2,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

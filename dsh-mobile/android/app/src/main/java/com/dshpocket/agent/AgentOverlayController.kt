@@ -24,6 +24,7 @@ import android.widget.TextView
 import com.dshpocket.MainActivity
 import com.dshpocket.R
 import com.dshpocket.agent.background.BackgroundDisplayController
+import com.dshpocket.agent.core.AgentTouchEvent
 import com.dshpocket.runtime.RuntimeSupervisor
 import org.json.JSONObject
 
@@ -62,6 +63,40 @@ class AgentOverlayController(
     private var lastSignature = ""
     private var renderedApprovalCallId: String? = null
     private var renderedApprovalDigest: String? = null
+    private var touchView: View? = null
+
+    init {
+        activeTouchSink = { event -> showTouch(event) }
+    }
+
+    private fun showTouch(event: AgentTouchEvent) {
+        if (!android.provider.Settings.canDrawOverlays(app)) return
+        main.post {
+            touchView?.let { runCatching { windowManager.removeView(it) } }
+            val metrics = app.resources.displayMetrics
+            val size = (28 * metrics.density).toInt()
+            val view = View(app).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0x22756497)
+                    setStroke((1.5f * metrics.density).toInt(), 0xAA756497.toInt())
+                }
+            }
+            val params = WindowManager.LayoutParams(size, size,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
+            params.x = (event.x * metrics.widthPixels - size / 2).toInt()
+            params.y = (event.y * metrics.heightPixels - size / 2).toInt()
+            params.gravity = Gravity.TOP or Gravity.START
+            runCatching {
+                windowManager.addView(view, params)
+                touchView = view
+                view.animate().scaleX(2.1f).scaleY(2.1f).alpha(0f).setDuration(if (event.kind.name == "LONG_PRESS") 800 else 550)
+                    .withEndAction { if (touchView == view) { touchView = null; runCatching { windowManager.removeView(view) } } }.start()
+            }
+        }
+    }
 
     private data class OverlayPalette(
         val key: String,
@@ -117,6 +152,7 @@ class AgentOverlayController(
 
     fun destroy() {
         destroyed = true
+        activeTouchSink = null
         started = false
         main.removeCallbacks(tick)
         removeCard()
@@ -722,6 +758,13 @@ class AgentOverlayController(
                 .putString(KEY_THEME_MODE, normalized)
                 .apply()
         }
+
+        @JvmStatic fun showTouchFeedback(event: AgentTouchEvent) {
+            // Native main-screen firefly feedback is installed with the controller.
+            activeTouchSink?.invoke(event)
+        }
+
+        @Volatile private var activeTouchSink: ((AgentTouchEvent) -> Unit)? = null
 
         fun resolveThemeMode(context: Context): String {
             val stored = context.applicationContext

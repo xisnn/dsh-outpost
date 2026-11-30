@@ -60,6 +60,9 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
       absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
     },
     Platform: { OS: 'android', select: values => values.android ?? values.default },
+    NativeEventEmitter: class { addListener() { return { remove() {} }; } },
+    NativeModules: {},
+    PanResponder: { create: config => ({ panHandlers: config }) },
     StatusBar: { currentHeight: 24 },
     Easing: { linear: x => x, inOut: fn => fn, out: fn => fn, in: fn => fn, sin: x => x, cubic: x => x },
     Animated: {
@@ -77,6 +80,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
       loop: () => ({ start: () => undefined, stop: () => undefined }),
     },
     useWindowDimensions: () => ({ width: 360, height: 800 }),
+    setInterval: () => 0,
   };
   const modules = { react, 'react-native': native, '../design/theme': { useTheme: () => theme },
     '../design/useReduceMotion': { useReduceMotion: () => false },

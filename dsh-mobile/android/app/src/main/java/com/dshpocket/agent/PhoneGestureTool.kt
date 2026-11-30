@@ -8,6 +8,8 @@ import com.dshpocket.agent.core.ToolOutput
 import com.dshpocket.agent.core.ToolRisk
 import com.dshpocket.agent.core.ToolSpec
 import com.dshpocket.agent.core.ToolStatus
+import com.dshpocket.agent.core.AgentTouchTelemetry
+import com.dshpocket.agent.core.TouchFeedbackKind
 
 internal class PhoneGestureTool(private val screenOutput: (String) -> ToolOutput) : AgentTool {
     private var prepared: Pair<ToolCall, OutpostAccessibilityService.GestureBinding>? = null
@@ -55,6 +57,17 @@ internal class PhoneGestureTool(private val screenOutput: (String) -> ToolOutput
         failure(current)?.let { return it }
         if (current != bound) return ToolOutput(ToolStatus.ERROR, "STALE_SCREEN")
         val result = PhoneBridge.gesture(current.displayId, checkNotNull(current.touch))
+        if (result == "OK_GESTURE") {
+            val touch = checkNotNull(current.touch)
+            val service = OutpostAccessibilityService.instance
+            service?.resolveDisplaySize(current.displayId)?.let { (width, height) ->
+                AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(
+                    if (touch.longPress) TouchFeedbackKind.LONG_PRESS else TouchFeedbackKind.DRAG,
+                    current.displayId, touch.start.x, touch.start.y, width, height,
+                    toX = touch.end.x, toY = touch.end.y,
+                    label = if (touch.longPress) "长按" else "拖拽"))
+            }
+        }
         return if (result == "OK_GESTURE") screenOutput(result) else ToolOutput(ToolStatus.ERROR, result)
     }
 }

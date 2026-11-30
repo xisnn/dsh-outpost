@@ -560,11 +560,14 @@ test('AgentFloatingPip switches between compact, expanded, and hidden modes and 
 
   // Restore operating compact mode and test zoom/hide/stop controls.
   h.render({ model: compactModel });
+  h.render({ model: { ...compactModel, visible: false, connected: false, displayId: -1 } });
+  h.render({ model: compactModel });
 
   // Zoom in (放大) -> expanded
-  const zoomInBtn = h.button('放大副屏小窗');
+  const zoomInBtn = h.button('点击放大副屏画面，长按拖动');
   assert.ok(zoomInBtn);
-  zoomInBtn.props.onPress();
+  zoomInBtn.props.onPanResponderGrant({ nativeEvent: { pageX: 1, pageY: 1 } });
+  zoomInBtn.props.onPanResponderRelease();
   assert.deepEqual(modeHistory, ['expanded']);
 
   // Hide (隐藏) -> hidden
@@ -582,9 +585,10 @@ test('AgentFloatingPip switches between compact, expanded, and hidden modes and 
   h.render({ model: expandedModel });
   assert.match(h.text(), /副屏 #7/);
   assert.match(h.text(), /设置/);
-  const zoomOutBtn = h.button('缩小副屏小窗');
+  const zoomOutBtn = h.button('点击缩小副屏画面，长按拖动');
   assert.ok(zoomOutBtn);
-  zoomOutBtn.props.onPress();
+  zoomOutBtn.props.onPanResponderGrant({ nativeEvent: { pageX: 1, pageY: 1 } });
+  zoomOutBtn.props.onPanResponderRelease();
   assert.equal(modeHistory[modeHistory.length - 1], 'compact');
 
   const settingsBtn = h.button('进入副屏详细设置');

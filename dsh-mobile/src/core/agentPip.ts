@@ -17,6 +17,41 @@ export interface AgentPipDimensions {
   viewportHeight: number;
 }
 
+export interface PipRect { x: number; y: number; width: number; height: number }
+export interface PipViewport { width: number; height: number; top: number; bottom: number; left?: number; right?: number }
+export interface PipPlacement { rect: PipRect; limited: boolean }
+
+export const MIN_PIP_WIDTH = 96;
+export function clampPipRect(rect: PipRect, viewport: PipViewport): PipRect {
+  const maxX = Math.max(viewport.left ?? 0, viewport.width - (viewport.right ?? 0) - rect.width);
+  const maxY = Math.max(viewport.top, viewport.height - viewport.bottom - rect.height);
+  return { ...rect, x: Math.min(maxX, Math.max(viewport.left ?? 0, rect.x)), y: Math.min(maxY, Math.max(viewport.top, rect.y)) };
+}
+
+export function dragPip(rect: PipRect, dx: number, dy: number, viewport: PipViewport): PipRect {
+  return clampPipRect({ ...rect, x: rect.x + dx, y: rect.y + dy }, viewport);
+}
+
+export function resizePip(rect: PipRect, corner: 'bottomLeft' | 'topRight', dx: number, dy: number, aspectRatio: number, viewport: PipViewport): PipPlacement {
+  const ratio = clampPipAspectRatio(aspectRatio);
+  const maxWidth = Math.max(MIN_PIP_WIDTH, Math.min(viewport.width * .76, (viewport.height - viewport.top - viewport.bottom) * .68 / ratio));
+  const anchorX = corner === 'bottomLeft' ? rect.x + rect.width : rect.x;
+  const horizontalRoom = corner === 'bottomLeft' ? anchorX - (viewport.left ?? 0) : viewport.width - (viewport.right ?? 0) - anchorX;
+  const rawWidth = corner === 'bottomLeft' ? rect.width - dx : rect.width + dx;
+  const width = Math.min(maxWidth, horizontalRoom, Math.max(MIN_PIP_WIDTH, rawWidth));
+  const height = width * ratio;
+  const resized = corner === 'bottomLeft'
+    ? { x: rect.x + rect.width - width, y: rect.y, width, height }
+    : { x: rect.x, y: rect.y + rect.height - height, width, height };
+  const clamped = clampPipRect(resized, viewport);
+  return { rect: clamped, limited: width !== rawWidth || clamped.x !== resized.x || clamped.y !== resized.y };
+}
+
+export function defaultPipRect(dimensions: AgentPipDimensions, viewport: PipViewport): PipRect {
+  return clampPipRect({ x: viewport.width - dimensions.cardWidth - 12, y: viewport.top + 10,
+    width: dimensions.cardWidth, height: dimensions.viewportHeight }, viewport);
+}
+
 export interface AgentPipViewModel {
   visible: boolean;
   connecting: boolean;

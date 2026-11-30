@@ -44,6 +44,7 @@ import { useNav } from '../nav/NavHost';
 import { useTheme } from '../design/theme';
 import { type ThemeMode } from '../design/tokens';
 import { useReduceMotion } from '../design/useReduceMotion';
+import { haptic } from '../design/haptics';
 import {
   agentClient,
   type AgentApproval,
@@ -88,6 +89,7 @@ import {
   framePollIntervalForPip,
   resolveAgentPipViewModel,
   type AgentPipSizeMode,
+  type PipRect,
 } from '../core/agentPip';
 import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
 
@@ -185,6 +187,24 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [backgroundBusy, setBackgroundBusy] = useState(false);
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
   const [pipMode, setPipMode] = useState<AgentPipSizeMode>('compact');
+  const [pipRect, setPipRect] = useState<PipRect | null>(null);
+  const pipStorageKey = '{{SECRET_on6pwu1a}}';
+  useEffect(() => {
+    AsyncStorage.getItem(pipStorageKey).then(raw => { if (raw) setPipRect(JSON.parse(raw) as PipRect); }).catch(() => undefined);
+  }, []);
+  const changePipRect = useCallback((next: PipRect) => {
+    setPipRect(next);
+    AsyncStorage.setItem(pipStorageKey, JSON.stringify(next)).catch(() => undefined);
+  }, []);
+  const previousApproval = useRef<string | null>(null);
+  const previousPhase = useRef<string | null>(null);
+  useEffect(() => {
+    const approvalId = snapshot?.pendingApproval?.callId ?? null;
+    if (approvalId && approvalId !== previousApproval.current) haptic('confirm');
+    if (snapshot?.phase === 'completed' && previousPhase.current !== 'completed') haptic('confirm');
+    previousApproval.current = approvalId;
+    previousPhase.current = snapshot?.phase ?? null;
+  }, [snapshot?.pendingApproval?.callId, snapshot?.phase]);
   const prevBgConnectedRef = useRef(false);
   const snapshotReadId = useRef(0);
   const threadReadId = useRef(0);
@@ -1610,9 +1630,12 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           model={pipModel}
           frame={backgroundFrame}
           busy={backgroundBusy}
-          onChangeMode={setPipMode}
           onOpenSettings={() => nav.push('BackgroundDisplay')}
           onStop={() => void stopBackground()}
+          rect={pipRect}
+          onChangeRect={changePipRect}
+          viewport={{ width: windowDims.width, height: windowDims.height, top: insets.top + 8, bottom: composerHeight + insets.bottom + 8 }}
+          onChangeMode={setPipMode}
         />
 
         <JumpToBottomFab

@@ -6,7 +6,7 @@
 // verified in a normal process where the accessibility service is bound.
 import 'react-native-gesture-handler';
 import React, { useEffect, useState } from 'react';
-import { AppRegistry, Text, View } from 'react-native';
+import { AppRegistry, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { agentClient, isApprovalAllowBlocked, type BackgroundDisplayStatus } from '../core/agent';
@@ -136,24 +136,16 @@ function AcceptanceApp() {
       done = true;
     };
   }, []);
-  if (status === null) {
-    return (
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <SafeAreaProvider>
-          <ThemeProvider>
-            <MotionProvider>
-              <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <BackgroundDisplayScreen />} />
-            </MotionProvider>
-          </ThemeProvider>
-        </SafeAreaProvider>
-      </GestureHandlerRootView>
-    );
-  }
   return (
-    <View style={{ flex: 1, padding: 24, backgroundColor: '#0b1f3a' }}>
-      <Text style={{ color: '#d4af37', fontSize: 18 }}>Rurea acceptance</Text>
-      <Text style={{ color: '#fff', marginTop: 12 }}>{status}</Text>
-    </View>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <MotionProvider>
+            <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status ?? ''}</Text></>} />
+          </MotionProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

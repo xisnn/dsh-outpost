@@ -17,7 +17,18 @@ import com.dshpocket.agent.core.ToolCall
 import com.dshpocket.agent.core.ToolOutput
 import com.dshpocket.agent.core.ToolRisk
 import com.dshpocket.agent.core.ToolSpec
+import com.dshpocket.agent.core.AgentTouchTelemetry
+import com.dshpocket.agent.core.TouchFeedbackKind
 import com.dshpocket.agent.core.ToolStatus
+
+private fun recordElementTouch(element: String, displayId: Int) {
+    val snapshot = PhoneBridge.stableSnapshot()
+    val bounds = snapshot.elements.firstOrNull { it.id == element }?.bounds ?: return
+    val service = OutpostAccessibilityService.instance ?: return
+    val (width, height) = service.resolveDisplaySize(displayId) ?: return
+    AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.TAP, displayId,
+        bounds.exactCenterX(), bounds.exactCenterY(), width, height, label = "点击"))
+}
 
 fun interface HandoffGate {
     /** Blocks until the user resumes or stops; true means resume. */
@@ -469,6 +480,7 @@ private class PhoneTapTool(
             return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
         }
         if (result != "OK" && result != "OK_GESTURE") return navigationError(before.packageName, result)
+        recordElementTouch(element, displayId = PhoneBridge.currentDisplayId())
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("TAPPED $element ($result)", navigation = navigation)
     }
@@ -541,6 +553,13 @@ private class PhoneScrollTool(private val handoff: HandoffGate) : AgentTool {
         val result = OutpostAccessibilityService.instance?.scroll(direction, PhoneBridge.currentDisplayId())
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         if (result != "OK") return ToolOutput(ToolStatus.ERROR, result)
+        val displayId = PhoneBridge.currentDisplayId()
+        OutpostAccessibilityService.instance?.resolveDisplaySize(displayId)?.let { (width, height) ->
+            AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.SCROLL, displayId,
+                width * .5f, height * .45f, width, height,
+                toX = width * (if (direction == "left") .25f else if (direction == "right") .75f else .5f),
+                toY = height * (if (direction == "up") .7f else if (direction == "down") .2f else .45f), label = "滚动"))
+        }
         if (!sleepCancellable(300)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("SCROLLED $direction")
     }
@@ -732,6 +751,9 @@ private class PhoneTapXyTool(
         val result = OutpostAccessibilityService.instance?.tapCoordinates(point.displayX, point.displayY, displayId)
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         if (result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
+        val (width, height) = PhoneBridge.resolveDisplayDimensions(context, displayId) ?: (1 to 1)
+        AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.TAP, displayId,
+            point.displayX, point.displayY, width, height, label = reason))
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         val allowEmptyDisplayId = if (PhoneBridge.isBackground() && displayId > 0) displayId else null
         return screenOutput(

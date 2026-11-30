@@ -185,6 +185,8 @@ export function ChatComposer({
           style={[styles.send, brandSend ? styles.sendBrand : null, !canSend ? styles.sendDisabled : null]}
           accessibilityRole="button"
           accessibilityLabel="发送消息"
+          feedback="button"
+          haptic="tap"
           accessibilityHint={running ? queueOnly ? '排到当前任务之后执行' : mode === 'steer' ? '将这条消息插话到当前轮' : '将这条消息排到下一轮' : undefined}
           accessibilityState={{ disabled: !canSend, busy: sending }}
         >
