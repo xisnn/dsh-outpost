@@ -1343,6 +1343,7 @@ class BackgroundDisplayController private constructor(
                 launcher = { packageName -> launchForTool(packageName) },
                 keyHandler = { key -> injectKeyForTool(key) },
                 textHandler = { text -> injectTextForTool(text) },
+                gestureHandler = { expectedId, touch -> injectGestureForTool(expectedId, touch) },
             )
             true
         }
@@ -1489,6 +1490,19 @@ class BackgroundDisplayController private constructor(
             "OK"
         } catch (error: Throwable) {
             "TEXT_FAILED: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    private fun injectGestureForTool(expectedId: Int, touch: com.dshpocket.agent.core.TouchGesture): String {
+        val remote = synchronized(lock) { service.takeIf { displayId == expectedId && expectedId > 0 } }
+            ?: return "BACKGROUND_DISPLAY_LOST"
+        return try {
+            remote.injectGesture(expectedId, touch.start.x.toInt(), touch.start.y.toInt(),
+                touch.end.x.toInt(), touch.end.y.toInt(), touch.durationMs, touch.longPress)
+            if (PhoneBridge.currentDisplayId() == expectedId) "OK_GESTURE" else "BACKGROUND_DISPLAY_LOST"
+        } catch (error: Exception) {
+            if (PhoneBridge.currentDisplayId() != expectedId) "BACKGROUND_DISPLAY_LOST"
+            else "GESTURE_FAILED: ${error.message}"
         }
     }
 

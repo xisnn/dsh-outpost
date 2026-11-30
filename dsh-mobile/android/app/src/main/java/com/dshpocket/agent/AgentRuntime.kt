@@ -148,6 +148,8 @@ class AgentRuntime private constructor(context: Context) {
             "app_shortcut_open",
             "phone_tap",
             "phone_tap_xy",
+            "phone_gesture",
+            "phone_wait_for",
             "phone_type",
             "phone_scroll",
             "phone_key",
@@ -169,7 +171,9 @@ class AgentRuntime private constructor(context: Context) {
                 "- Use the same workflow to research or compare in any app. Screen listings for relevant, substantive entries. Skip ads, sales funnels, filler, off-topic and duplicate entries. Browse more only while key questions remain open. Stop once they are covered or two consecutive entries add almost nothing.\n" +
                 "- Use phone_screenshot on the working display when useful facts appear in images, charts or other visual content. After each useful entry, use workspace_append to save its source and findings in .md or .txt notes.\n" +
                 "- Obey COLLECTION_* guard receipts. Read the saved notes and produce the requested or appropriate .md, .docx, .xlsx, .pptx or .pdf. Include a concise 采集摘要 with entries browsed, adopted, skipped and whether a guard ended browsing.\n" +
-                "- To deliver a document, use workspace_export_public for Download/Rurea or phone_share_file with targetPackage for any installed app that accepts the file type. For in-app file selection after export, pass its targetPackage to workspace_export_public and open that app only for delivery. Both outbound tools require approval. Verify the recipient and the result in the receiver. WeChat's exact File Transfer opt-in applies only when Rurea verifies the sole recipient and confirmation. A share launch is not a delivery receipt."
+                "- To deliver a document, use workspace_export_public for Download/Rurea or phone_share_file with targetPackage for any installed app that accepts the file type. For in-app file selection after export, pass its targetPackage to workspace_export_public and open that app only for delivery. Both outbound tools require approval. Verify the recipient and the result in the receiver. WeChat's exact File Transfer opt-in applies only when Rurea verifies the sole recipient and confirmation. A share launch is not a delivery receipt.\n" +
+                "- For cross-app work, use workspace_export_media to put workspace media in public Android media folders or phone_share_file to open an explicit receiver with a file. For long-press or drag, observe the current screen then use phone_gesture. Capture sinceEpochMs with phone_device_info or media_latest_output before starting an external export. Use one phone_wait_for call for the expected output or progress change. Use media_latest_output to verify the output and optionally import it into the workspace before sending it to the next app. Check the new output and exact target.\n" +
+                "- On any publishing platform (including Douyin, Xiaohongshu, Bilibili, Weibo and Kuaishou), default to a verified local Save draft action and stop there. Use phone_handoff if there is no clear local draft action. Only attempt public posting if the user explicitly asked to publish, and always let the user approve the exact Publish/Post/Send button in person. Never bypass its approval with a gesture, coordinates or another route."
 
         private fun buildTimeAndWebPromptBlock(mode: WebSearchMode): String {
             val timeLabel = if (Build.VERSION.SDK_INT >= 26) {
@@ -196,6 +200,7 @@ class AgentRuntime private constructor(context: Context) {
         StorageMigrator.migrateIfNeeded(app.filesDir.toPath())
     private val workspace = Workspace(File(app.filesDir, "agent-workspace").toPath())
     private val workspaceDocuments = AgentWorkspaceDocuments(app, workspace)
+    private val workspaceMedia = WorkspaceMedia(app, workspace, ::isRunStopped)
     private val attachmentStore = AgentAttachmentStore(app, workspace)
     private val attachmentLifecycle = Any()
     private val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath())
@@ -420,7 +425,14 @@ class AgentRuntime private constructor(context: Context) {
         val displayId = if (isPhone) PhoneBridge.currentDisplayId() else 0
         val snap = if (isPhone) OutpostAccessibilityService.instance?.snapshotSummary(displayId) else null
         val elementId = call.arguments["element"] as? String
-        val el = if (!elementId.isNullOrBlank()) snap?.elements?.firstOrNull { it.id == elementId } else null
+        val el = if (tool.spec.name == "phone_tap_xy") {
+            phoneCoordinatePoint(app, call, displayId).getOrNull()?.let { point ->
+                val hits = snap?.elements.orEmpty().filter { it.bounds.contains(point.displayX.toInt(), point.displayY.toInt()) }
+                fun labels(element: PhoneElement) = listOf(element.text, element.description, element.hintText, element.resourceId.substringAfterLast('/'))
+                hits.firstOrNull { labels(it).any(ActionSafetyPolicy::isPaymentText) }
+                    ?: hits.firstOrNull { labels(it).any(ActionSafetyPolicy::isPublicationLabel) }
+            }
+        } else if (!elementId.isNullOrBlank()) snap?.elements?.firstOrNull { it.id == elementId } else null
         val shortcutTool = tool as? AppShortcutOpenTool
         val targetPkg = when {
             tool.spec.name == "phone_open" || shortcutTool != null -> call.arguments["package"] as? String
@@ -465,6 +477,8 @@ class AgentRuntime private constructor(context: Context) {
             sensitiveScreenPackage = PhoneBridge.isSensitivePackage(snap?.packageName),
             targetTextIsHint = el?.textIsHint == true,
             targetBrowsingContent = el?.browsingContent == true,
+            screenVerified = snap != null && snap.error == null && !snap.locked && !snap.truncated && el != null &&
+                !ScreenGuard.isStaleForElement(OutpostAccessibilityService.fingerprintOf(snap), el.id),
             shortcutValidated = shortcutValidated,
             targetInstalled = targetInstalled,
             allowWeChatFileTransfer = weChatConfirmation != null && settings.allowsWeChatFileTransfer(),
@@ -473,16 +487,17 @@ class AgentRuntime private constructor(context: Context) {
     }
 
     private fun evaluateActionSafety(tool: AgentTool, call: ToolCall): ActionSafetyPolicy.Verdict {
+        if (tool is PhoneGestureTool) tool.verdict(call)?.let { return it }
         val ctx = buildSafetyContext(tool, call)
         val verdict = ActionSafetyPolicy.evaluate(ctx)
-        if (ctx.toolName == "phone_tap" && ctx.approvalMode == ActionSafetyPolicy.ApprovalMode.BALANCED &&
+        if (ctx.toolName == "phone_tap" &&
             ctx.targetResolved && verdict.tier != ActionSafetyPolicy.Tier.HARD_DENY &&
             verdict.code != ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS
         ) {
             val restriction = OutpostAccessibilityService.instance?.tapActionRestriction(
                 ctx, call.arguments["element"] as String, PhoneBridge.currentDisplayId(),
             )
-            if (restriction?.tier == ActionSafetyPolicy.Tier.HARD_DENY ||
+            if (restriction?.tier == ActionSafetyPolicy.Tier.HARD_DENY || restriction?.code == "OUTWARD_ACTION_APPROVAL" ||
                 (restriction != null && verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)
             ) return restriction
         }
@@ -790,6 +805,7 @@ class AgentRuntime private constructor(context: Context) {
             )
             toolList += localUtilityTools.all()
             toolList += workspaceDocuments.outboundTools()
+            toolList += workspaceMedia.tools()
             toolList += AppCatalogSearchTool(appPlaybooks, ::installedApps)
             toolList += AppPlaybookGetTool(appPlaybooks, ::installedApps)
             toolList += AppPlaybookSaveTool(appPlaybooks, ::installedApps)
@@ -805,6 +821,7 @@ class AgentRuntime private constructor(context: Context) {
             val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && PhoneBridge.isConnected()
             if (phoneToolsConnected) {
                 toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments) { reason -> awaitHandoff(reason) }.all()
+                toolList += PhoneWaitTool(workspaceMedia, ::isRunStopped)
                 // Bind to the background display immediately only if it is already
                 // active; otherwise wake and bind it lazily on the first screen-control
                 // tool call so ordinary chat turns never spin up the virtual display.
@@ -813,7 +830,7 @@ class AgentRuntime private constructor(context: Context) {
             bindQuickPassRun(backgroundExpected || PhoneBridge.hasBackgroundDisplay() || BackgroundModeStore(app).enabled())
             val phoneCapabilityPromptBlock = if (phoneToolsConnected) {
                 "\n\nLive device capability status for this turn: Accessibility screen-control service IS CONNECTED right now, " +
-                    "and screen-control tools (phone_screen, phone_screenshot, phone_apps, phone_open, app_shortcut_open, phone_tap, phone_tap_xy, phone_type, phone_scroll, phone_key) ARE available. " +
+                    "and screen-control tools (phone_screen, phone_screenshot, phone_apps, phone_open, app_shortcut_open, phone_tap, phone_tap_xy, phone_gesture, phone_type, phone_scroll, phone_key, phone_wait_for) ARE available. " +
                     "Use phone_screen + phone_tap/phone_type as the default loop. Reserve phone_screenshot + phone_tap_xy(x, y, reason) only when a Canvas, game, or custom-drawn control has no usable element id in phone_screen. " +
                     "When you call phone_open/phone_screen/phone_screenshot/phone_tap/phone_tap_xy/phone_type/phone_scroll/phone_key or app_shortcut_open, Rurea automatically wakes and uses the isolated background virtual display (副屏) on demand so the user's main chat screen is not interrupted. " +
                     "Only call phone_* tools when the user's task actually needs to inspect or operate apps; do not call them for ordinary chat. " +
@@ -1109,6 +1126,8 @@ class AgentRuntime private constructor(context: Context) {
                         }
                         if (onDemandError != null) {
                             onDemandError
+                        } else if (tool is PhoneGestureTool) {
+                            tool.prepare(call)
                         } else if (tool.spec.name == "phone_key" &&
                             PhoneBridge.isUnsupportedBackgroundKey(
                                 call.arguments["key"] as? String,
@@ -2300,6 +2319,7 @@ class AgentRuntime private constructor(context: Context) {
                 .put("digest", request.digest)
                 .put("expiresAt", (approvalIssuedAt ?: 0L) + ApprovalTtl.DEFAULT_TTL_MS)
                 .put("reason", request.reason)
+                .put("code", request.code ?: JSONObject.NULL)
                 .put("arguments", JSONObject(request.call.arguments))
                 .put("risk", request.risk.name.lowercase())
                 .put(

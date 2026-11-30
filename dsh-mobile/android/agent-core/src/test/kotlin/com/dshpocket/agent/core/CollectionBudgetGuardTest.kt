@@ -202,6 +202,47 @@ class CollectionBudgetGuardTest {
         assertEquals(1, expired.browsingActions)
     }
 
+    @Test
+    fun verifiedMediaMilestonesPermitReceiverEditingWithPageAndRunLimitsStillInPlace() {
+        val guard = CollectionBudgetGuard(48)
+        val studio = screen("studio", "dev.rurea.studiofixture")
+        val receiver = screen("composer", "dev.rurea.publishfixture")
+        repeat(30) { index ->
+            action(guard, tap, listing, listing, status = ToolStatus.ERROR)
+            append(guard, "note " + index)
+        }
+        val wait = ToolCall("wait", "phone_wait_for", mapOf("expectNewMedia" to true))
+        guard.after(wait, ToolStatus.OK, studio, studio, 19, """{"code":"TEXT_FOUND"}""")
+        assertEquals("COLLECTION_BROWSING_ACTION_LIMIT", guard.before(tap, 20, studio)?.code)
+        val output = """{"code":"NEW_MEDIA","media":{"uri":"content://media/external/video/media/52"}}"""
+        guard.after(wait, ToolStatus.OK, studio, studio, 20, output)
+        action(guard, tap, studio, studio, 21)
+        val share = ToolCall("deliver", "phone_share_file", mapOf("path" to "edited.mp4", "targetPackage" to receiver.packageName))
+        action(guard, share, studio, receiver, 22)
+        action(guard, type, receiver, receiver, 27)
+        action(guard, tap, receiver, receiver, 28)
+        repeat(2) { action(guard, scroll, receiver, receiver, 29) }
+        assertEquals("COLLECTION_SCROLL_STALLED", guard.before(scroll, 30, receiver)?.code)
+        assertNull(guard.before(ToolCall("handoff", "phone_handoff"), 30, receiver))
+        assertEquals("COLLECTION_BROWSING_ACTION_LIMIT", guard.before(tap, 31, receiver.copy(displayId = 4))?.code)
+        guard.after(wait, ToolStatus.OK, receiver, receiver, 46, output)
+        assertTrue(guard.wrapUpDue(46))
+    }
+
+    @Test
+    fun publicMediaExportAllowsOneSelectedReceiverNearWrapUp() {
+        val guard = CollectionBudgetGuard(32)
+        action(guard, scroll, detail, detail, 27)
+        assertTrue(guard.wrapUpDue(28))
+        guard.after(ToolCall("export", "workspace_export_media"), ToolStatus.OK, detail, detail, 28,
+            """{"code":"MEDIA_EXPORTED","uri":"content://media/external_primary/video/media/19"}""")
+        assertFalse(guard.wrapUpDue(29))
+        val receiver = screen("picker", "dev.example.receiver")
+        action(guard, open(receiver.packageName), detail, receiver, 29)
+        action(guard, type, receiver, receiver, 30)
+        assertEquals("COLLECTION_WRAP_UP_RESERVED", guard.before(open("dev.example.other"), 31, receiver)?.code)
+    }
+
     private fun screen(fingerprint: String, pkg: String = "dev.sample.catalog") = CollectionBudgetGuard.Screen(pkg, fingerprint)
 
     private fun open(pkg: String) = ToolCall("open", "phone_open", mapOf("package" to pkg))

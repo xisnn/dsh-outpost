@@ -10,6 +10,7 @@ interface IBackgroundDisplayService {
     void injectKey(int displayId, String key) = 5;
     void injectText(int displayId, String text) = 6;
     void openShortcut(int displayId, String packageName, String uri) = 7;
+    void injectGesture(int displayId, int x, int y, int toX, int toY, int durationMs, boolean longPress) = 8;
 
     void destroy() = 16777114;
 }

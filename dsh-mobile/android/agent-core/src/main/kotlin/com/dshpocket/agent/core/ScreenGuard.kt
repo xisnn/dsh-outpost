@@ -82,6 +82,9 @@ object ScreenGuard {
             current.markedIds?.contains(elementId) == false || shown.markedIds?.contains(elementId) == false
     }
 
+    fun isStaleForGesture(fingerprint: String, ids: Set<String>): Boolean =
+        modelVisible?.fingerprint != fingerprint || isStale(fingerprint) || ids.any { isStaleForElement(fingerprint, it) }
+
     /**
      * Screen-staleness decision used by the accessibility service before an action.
      * [snapshotError] is true when the live snapshot could not be captured;

@@ -17,6 +17,8 @@ import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppShortcutPolicy
 import com.dshpocket.agent.core.ScreenGuard
+import com.dshpocket.agent.core.PhoneGesture
+import com.dshpocket.agent.core.TouchGesture
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArraySet
@@ -56,6 +58,9 @@ object PhoneBridge {
 
     @Volatile
     private var backgroundTextHandler: ((String) -> String)? = null
+
+    @Volatile
+    private var backgroundGestureHandler: ((Int, TouchGesture) -> String)? = null
 
     @Volatile
     private var runActive = false
@@ -161,11 +166,13 @@ object PhoneBridge {
         launcher: (String) -> String,
         keyHandler: (String) -> String,
         textHandler: (String) -> String,
+        gestureHandler: (Int, TouchGesture) -> String,
     ) {
         activeDisplayId = displayId
         backgroundLauncher = launcher
         backgroundKeyHandler = keyHandler
         backgroundTextHandler = textHandler
+        backgroundGestureHandler = gestureHandler
     }
 
     fun clearBackgroundDisplay() {
@@ -173,6 +180,7 @@ object PhoneBridge {
         backgroundLauncher = null
         backgroundKeyHandler = null
         backgroundTextHandler = null
+        backgroundGestureHandler = null
         clearLastShot()
     }
 
@@ -181,6 +189,13 @@ object PhoneBridge {
 
     fun backgroundText(text: String): String =
         backgroundTextHandler?.invoke(text) ?: "BACKGROUND_TEXT_UNAVAILABLE"
+
+    internal fun gesture(displayId: Int, touch: TouchGesture): String {
+        if (isCancelled()) return "CANCELLED"
+        if (!PhoneGesture.displayIsCurrent(displayId, currentDisplayId(), isBackground())) return "BACKGROUND_DISPLAY_LOST"
+        return if (displayId > 0) backgroundGestureHandler?.invoke(displayId, touch) ?: "BACKGROUND_DISPLAY_LOST"
+        else OutpostAccessibilityService.instance?.dispatchTouchGesture(touch) ?: "ACCESSIBILITY_NOT_CONNECTED"
+    }
 
     private val SENSITIVE_PACKAGES = setOf(
         "com.android.settings",

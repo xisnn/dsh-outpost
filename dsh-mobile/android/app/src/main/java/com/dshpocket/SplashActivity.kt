@@ -28,8 +28,9 @@ class SplashActivity : AppCompatActivity() {
         finish()
     }
 
-    override fun onNewIntent(intent: Intent) {
+    override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        if (intent == null) return
         setIntent(intent)
         // Forward every delivery, not just the latest intent when a splash timer expires.
         forwardToMain(intent)

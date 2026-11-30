@@ -47,6 +47,7 @@ data class ApprovalRequest(
     val risk: ToolRisk,
     val digest: String,
     val reason: String,
+    val code: String? = null,
 )
 
 enum class ApprovalDecision {
@@ -123,6 +124,7 @@ class ActionExecutor(
                             risk = tool.risk,
                             digest = digest,
                             reason = verdict.reason,
+                            code = verdict.code,
                         ),
                     )
                 } catch (error: Exception) {

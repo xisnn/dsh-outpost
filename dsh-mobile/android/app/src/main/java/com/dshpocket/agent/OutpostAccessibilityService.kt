@@ -23,7 +23,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.PlaybookObservation
 import com.dshpocket.agent.core.PlaybookRunTracker
+import com.dshpocket.agent.core.PhoneGesture
 import com.dshpocket.agent.core.ScreenGuard
+import com.dshpocket.agent.core.TouchGesture
 import com.dshpocket.agent.core.ToolRisk
 import com.dshpocket.agent.core.ApprovalNodeBinding
 import com.dshpocket.agent.core.SensitiveWordMatch
@@ -412,15 +414,70 @@ class OutpostAccessibilityService : AccessibilityService() {
         return capturedDisplaySizes[displayId]
     }
 
-    fun tapCoordinates(x: Float, y: Float, displayId: Int = Display.DEFAULT_DISPLAY): String {
+    internal data class GestureBinding(
+        val displayId: Int,
+        val fingerprint: String? = null,
+        val touch: TouchGesture? = null,
+        val verdict: ActionSafetyPolicy.Verdict? = null,
+        val error: String? = null,
+    )
+
+    internal fun gestureBinding(request: PhoneGesture, displayId: Int): GestureBinding {
+        fun failed(code: String) = GestureBinding(displayId, error = code)
+        if (cancelRequested) return failed("CANCELLED")
+        if (!PhoneGesture.displayIsCurrent(displayId, PhoneBridge.currentDisplayId(), PhoneBridge.isBackground())) {
+            return failed("BACKGROUND_DISPLAY_LOST")
+        }
+        val screen = snapshotSummary(displayId) ?: return failed("STALE_SCREEN")
+        val ctx = ActionSafetyPolicy.ActionContext("phone_gesture", ToolRisk.PHONE,
+            screenPackage = screen.packageName, screenSensitive = screen.sensitive,
+            screenSensitiveReason = screen.sensitiveReason, sensitiveScreenPackage = PhoneBridge.isSensitivePackage(screen.packageName))
+        var verdict = ActionSafetyPolicy.evaluate(ctx)
+        if (verdict.tier == ActionSafetyPolicy.Tier.HARD_DENY) return GestureBinding(displayId, verdict = verdict)
+        if (screen.error != null || screen.packageName == null) return failed("STALE_SCREEN")
+        val fingerprint = fingerprintOf(screen)
+        if (ScreenGuard.isStaleForGesture(fingerprint, request.ids)) return failed("STALE_SCREEN")
+        if (screen.truncated) return failed("GESTURE_SCREEN_UNVERIFIED")
+        val (width, height) = resolveDisplaySize(displayId) ?: return failed("DISPLAY_SIZE_UNAVAILABLE")
+        val point = try {
+            request.resolve(width, height) { id ->
+                screen.elements.firstOrNull { it.id == id && it.enabled }?.bounds?.let {
+                    com.dshpocket.agent.core.GesturePoint(it.exactCenterX(), it.exactCenterY())
+                }
+            }
+        } catch (error: IllegalArgumentException) {
+            return failed(error.message ?: "INVALID_GESTURE")
+        }
+        for (element in screen.elements) {
+            val bounds = element.bounds
+            if (!point.crosses(bounds.left, bounds.top, bounds.right, bounds.bottom)) continue
+            val target = ActionSafetyPolicy.evaluate(ctx.copy(targetText = element.text, targetDescription = element.description,
+                targetHintText = element.hintText, targetResourceId = element.resourceId, targetPassword = element.isPassword))
+            if (target.tier == ActionSafetyPolicy.Tier.HARD_DENY) return GestureBinding(displayId, verdict = target)
+            if (target.code == "OUTWARD_ACTION_APPROVAL") verdict = target
+        }
+        return GestureBinding(displayId, fingerprint, point, verdict)
+    }
+
+    internal fun dispatchTouchGesture(touch: TouchGesture): String =
+        dispatchTouch(touch.start.x, touch.start.y, touch.end.x, touch.end.y, touch.durationMs.toLong(), Display.DEFAULT_DISPLAY)
+
+    fun tapCoordinates(x: Float, y: Float, displayId: Int = Display.DEFAULT_DISPLAY): String =
+        dispatchTouch(x, y, x, y, 60, displayId)
+
+    private fun dispatchTouch(x: Float, y: Float, toX: Float, toY: Float, durationMs: Long, displayId: Int): String {
         if (cancelRequested) return "CANCELLED"
         if (displayId < 0) return "BACKGROUND_DISPLAY_LOST"
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard?.isKeyguardLocked == true) return "SCREEN_LOCKED"
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .setDisplayId(displayId)
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+        val path = Path().apply {
+            moveTo(x, y)
+            if (x != toX || y != toY) lineTo(toX, toY)
+        }
+        val builder = GestureDescription.Builder()
+        if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(displayId)
+        else if (displayId != Display.DEFAULT_DISPLAY) return "BACKGROUND_GESTURE_UNAVAILABLE"
+        val gesture = builder.addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
         val latch = CountDownLatch(1)
         var status = "GESTURE_FAILED"
@@ -440,7 +497,11 @@ class OutpostAccessibilityService : AccessibilityService() {
             null,
         )
         if (!dispatched) return "GESTURE_FAILED"
-        if (!latch.await(1_500L, TimeUnit.MILLISECONDS)) return "GESTURE_TIMEOUT"
+        val deadline = android.os.SystemClock.elapsedRealtime() + durationMs + 1_500L
+        while (!latch.await(50, TimeUnit.MILLISECONDS)) {
+            if (cancelRequested) return "CANCELLED"
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) return "GESTURE_TIMEOUT"
+        }
         return status
     }
 
@@ -928,6 +989,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             approvalMode = AgentSettingsStore(this).approvalMode(),
             screenSensitive = screen.sensitive,
             sensitiveScreenPackage = PhoneBridge.isSensitivePackage(screen.packageName),
+            screenVerified = !screen.truncated,
         )
     }
 

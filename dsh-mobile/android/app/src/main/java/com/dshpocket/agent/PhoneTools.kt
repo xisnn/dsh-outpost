@@ -40,6 +40,7 @@ internal class PhoneTools(
         AppShortcutOpenTool(context, handoff, appPlaybooks),
         PhoneTapTool(handoff, documents),
         PhoneTapXyTool(context, handoff),
+        PhoneGestureTool { result -> screenOutput(result) },
         PhoneTypeTool(handoff),
         PhoneScrollTool(handoff),
         PhoneKeyTool(handoff),
@@ -723,23 +724,11 @@ private class PhoneTapXyTool(
         if (screen.error != null && !(PhoneBridge.isBackground() && screen.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW")) {
             return ToolOutput(ToolStatus.ERROR, screen.error)
         }
-        val dispDims = PhoneBridge.resolveDisplayDimensions(context, displayId)
-            ?: return ToolOutput(ToolStatus.ERROR, "DISPLAY_SIZE_UNAVAILABLE")
-        val shotDims = PhoneBridge.recentScreenshotDimensions(displayId)
-        val rawX = call.arguments["x"] as? Number
-        val rawY = call.arguments["y"] as? Number
-        val point = PhoneCoordinatePolicy.resolveDisplayPoint(
-            rawX = rawX,
-            rawY = rawY,
-            explicitWidth = call.arguments["width"] as? Number,
-            explicitHeight = call.arguments["height"] as? Number,
-            screenshotWidth = shotDims?.first ?: 0,
-            screenshotHeight = shotDims?.second ?: 0,
-            displayWidth = dispDims.first,
-            displayHeight = dispDims.second,
-        ).getOrElse { err ->
+        val point = phoneCoordinatePoint(context, call, displayId).getOrElse { err ->
             return ToolOutput(ToolStatus.ERROR, err.message ?: "INVALID_COORDINATES")
         }
+        val rawX = (call.arguments["x"] as Number).toInt()
+        val rawY = (call.arguments["y"] as Number).toInt()
         val result = OutpostAccessibilityService.instance?.tapCoordinates(point.displayX, point.displayY, displayId)
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         if (result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
@@ -747,8 +736,25 @@ private class PhoneTapXyTool(
         val allowEmptyDisplayId = if (PhoneBridge.isBackground() && displayId > 0) displayId else null
         return screenOutput(
             "TAPPED_XY (${point.displayX.toInt()}, ${point.displayY.toInt()}) " +
-                "[from (${rawX!!.toInt()}, ${rawY!!.toInt()}) in ${point.refWidth}x${point.refHeight}] ($result)",
+                "[from ($rawX, $rawY) in ${point.refWidth}x${point.refHeight}] ($result)",
             allowEmptyWindowOnDisplayId = allowEmptyDisplayId,
         )
     }
+
+}
+
+internal fun phoneCoordinatePoint(context: Context, call: ToolCall, displayId: Int): Result<PhoneCoordinatePolicy.ResolvedPoint> {
+    val (width, height) = PhoneBridge.resolveDisplayDimensions(context, displayId)
+        ?: return Result.failure(IllegalArgumentException("DISPLAY_SIZE_UNAVAILABLE"))
+    val shot = PhoneBridge.recentScreenshotDimensions(displayId)
+    return PhoneCoordinatePolicy.resolveDisplayPoint(
+        rawX = call.arguments["x"] as? Number,
+        rawY = call.arguments["y"] as? Number,
+        explicitWidth = call.arguments["width"] as? Number,
+        explicitHeight = call.arguments["height"] as? Number,
+        screenshotWidth = shot?.first ?: 0,
+        screenshotHeight = shot?.second ?: 0,
+        displayWidth = width,
+        displayHeight = height,
+    )
 }

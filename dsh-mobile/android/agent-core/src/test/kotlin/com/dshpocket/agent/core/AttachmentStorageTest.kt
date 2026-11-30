@@ -9,6 +9,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileSystemException
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -25,13 +28,37 @@ class AttachmentStorageTest {
 
     private data class Attachment(val id: String, val original: File, val workspacePath: String)
 
-    private fun stage(session: File, name: String, text: String): Attachment = copies.stageBatch(session) { newId ->
+    private fun stage(session: File, name: String, text: String, storage: AttachmentWorkspaceCopies = copies): Attachment = storage.stageBatch(session) { newId ->
         val id = newId()
         val original = File(session, "${id}_$name").apply { writeText(text) }
-        Attachment(id, original, copies.upload(session, id, name, original))
+        Attachment(id, original, storage.upload(session, id, name, original))
     }
 
     private fun workspaceFile(path: String): File = workspace.resolve(path).toFile()
+
+    @Test
+    fun `attachments stage when the filesystem disallows hard links`() {
+        val storage = AttachmentWorkspaceCopies(workspace, attachments) { destination, _ ->
+            throw FileSystemException(destination.toString(), null, "Operation not permitted")
+        }
+        val session = File(attachments, "session")
+        val owned = stage(session, "video.mp4", "attachment bytes", storage)
+        val replaced = stage(session, "video.mp4", "same bytes", storage)
+        val upload = workspaceFile(owned.workspacePath)
+        val replacement = workspaceFile(replaced.workspacePath).toPath()
+        assertEquals("uploads/video.mp4", owned.workspacePath)
+        assertTrue(owned.workspacePath != replaced.workspacePath)
+        assertEquals("attachment bytes", upload.readText())
+        val identityAvailable = Files.readAttributes(upload.toPath(), BasicFileAttributes::class.java).fileKey() != null
+        StorageMigrator.atomicWriteBytes(replacement, "same bytes".toByteArray())
+
+        AttachmentWorkspaceCopies(workspace, attachments).deleteSessionAttachments(session, emptySet(), emptySet())
+
+        assertEquals(!identityAvailable, upload.exists())
+        assertEquals("same bytes", Files.readString(replacement))
+        assertFalse(owned.original.exists())
+        assertFalse(replaced.original.exists())
+    }
 
     @Test
     fun `discard removes owned upload, generated mirror and local copies after reopening`() {
