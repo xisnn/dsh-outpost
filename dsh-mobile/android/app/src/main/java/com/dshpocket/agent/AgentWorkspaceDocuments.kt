@@ -407,12 +407,29 @@ internal class AgentWorkspaceDocuments(
             if (PhoneBridge.shareDisplayId() != displayId) throw shareDisplayUnavailable()
             if (displayId != Display.DEFAULT_DISPLAY) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-                    context.getSystemService(DisplayManager::class.java)?.getDisplay(displayId) == null ||
-                    context.getSystemService(ActivityManager::class.java)
-                        ?.isActivityStartAllowedOnDisplay(context, displayId, launch) != true
+                    context.getSystemService(DisplayManager::class.java)?.getDisplay(displayId) == null
                 ) throw shareDisplayUnavailable()
-                PhoneBridge.beginRun(true)
-                context.startActivity(launch, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+                val directAllowed = context.getSystemService(ActivityManager::class.java)
+                    ?.isActivityStartAllowedOnDisplay(context, displayId, launch) == true
+                if (directAllowed) {
+                    PhoneBridge.beginRun(true)
+                    context.startActivity(launch, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+                } else if (targetPackage != null) {
+                    // Android 12 shell-owned virtual displays with FLAG_OWN_CONTENT_ONLY reject app-UID
+                    // cross-display startActivity; grant read URI permission explicitly to targetPackage
+                    // and launch onto the exact virtual display through the shell display owner.
+                    val shareUri = receiver.clipData?.getItemAt(0)?.uri ?: throw shareDisplayUnavailable()
+                    val shareAction = receiver.action ?: Intent.ACTION_SEND
+                    context.grantUriPermission(targetPackage, shareUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    PhoneBridge.beginRun(true)
+                    val routed = PhoneBridge.backgroundShare(displayId, targetPackage, shareAction, shareUri.toString(), document.mime)
+                    if (routed != "OK") {
+                        runCatching { context.revokeUriPermission(targetPackage, shareUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        throw shareDisplayUnavailable()
+                    }
+                } else {
+                    throw shareDisplayUnavailable()
+                }
             } else {
                 context.startActivity(launch)
             }

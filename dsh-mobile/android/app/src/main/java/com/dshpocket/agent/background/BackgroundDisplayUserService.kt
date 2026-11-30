@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -217,6 +218,58 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         if (process.exitValue() != 0) throw RemoteException("display-targeted input failed")
     }
 
+    override fun launchShare(displayId: Int, packageName: String, action: String, uri: String, mime: String) {
+        if (displayId <= 0 || synchronized(displays) { !displays.containsKey(displayId) }) {
+            throw RemoteException("BACKGROUND_DISPLAY_LOST")
+        }
+        if (!PACKAGE_NAME_REGEX.matches(packageName) ||
+            AppCatalog.isPaymentRestricted(packageName) ||
+            PhoneBridge.isSensitivePackage(packageName) ||
+            (action != Intent.ACTION_SEND && action != Intent.ACTION_VIEW) ||
+            !uri.startsWith("content://") || uri.length > 2048 ||
+            uri.any { it.isWhitespace() || it.isISOControl() } ||
+            !MIME_TYPE_REGEX.matches(mime)
+        ) {
+            throw RemoteException("SHARE_REJECTED")
+        }
+        // One literal argument per value; no shell interprets the URI or MIME type.
+        val command = buildList {
+            add("/system/bin/am")
+            add("start")
+            add("--display")
+            add(displayId.toString())
+            add("-a")
+            add(action)
+            if (action == Intent.ACTION_SEND) {
+                add("-t")
+                add(mime)
+                add("--eu")
+                add(Intent.EXTRA_STREAM)
+                add(uri)
+            } else {
+                add("-d")
+                add(uri)
+                add("-t")
+                add(mime)
+            }
+            add("-p")
+            add(packageName)
+            add("--activity-multiple-task")
+        }
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+        try {
+            if (!process.waitFor(8, TimeUnit.SECONDS)) throw RemoteException("SHARE_TIMEOUT")
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            val failed = output.lineSequence().any {
+                it.startsWith("Error", ignoreCase = true) || it.startsWith("Exception")
+            }
+            Log.i(TAG, "launchShare display=$displayId pkg=$packageName action=$action code=${process.exitValue()} output=$output")
+            if (process.exitValue() != 0 || failed) throw RemoteException("SHARE_FAILED: $output")
+        } finally {
+            process.destroy()
+        }
+    }
+
     override fun releaseDisplay(displayId: Int) {
         val display = synchronized(displays) { displays.remove(displayId) }
         if (display != null) {
@@ -333,6 +386,8 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         const val TAG = "DshBackgroundDisplay"
         const val SHELL_PACKAGE = "com.android.shell"
         const val SHELL_UID = 2000
+        val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+        val MIME_TYPE_REGEX = Regex("^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$")
         const val FLAG_PUBLIC = 1 shl 0
         const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
         const val FLAG_SUPPORTS_TOUCH = 1 shl 6

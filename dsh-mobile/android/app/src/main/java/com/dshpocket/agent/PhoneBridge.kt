@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
@@ -61,6 +62,9 @@ object PhoneBridge {
 
     @Volatile
     private var backgroundGestureHandler: ((Int, TouchGesture) -> String)? = null
+
+    @Volatile
+    private var backgroundShareHandler: ((Int, String, String, String, String) -> String)? = null
 
     @Volatile
     private var runActive = false
@@ -167,12 +171,14 @@ object PhoneBridge {
         keyHandler: (String) -> String,
         textHandler: (String) -> String,
         gestureHandler: (Int, TouchGesture) -> String,
+        shareHandler: ((Int, String, String, String, String) -> String)? = null,
     ) {
         activeDisplayId = displayId
         backgroundLauncher = launcher
         backgroundKeyHandler = keyHandler
         backgroundTextHandler = textHandler
         backgroundGestureHandler = gestureHandler
+        backgroundShareHandler = shareHandler
     }
 
     fun clearBackgroundDisplay() {
@@ -181,7 +187,21 @@ object PhoneBridge {
         backgroundKeyHandler = null
         backgroundTextHandler = null
         backgroundGestureHandler = null
+        backgroundShareHandler = null
         clearLastShot()
+    }
+
+    internal fun backgroundShare(
+        displayId: Int,
+        targetPackage: String,
+        action: String,
+        uri: String,
+        mime: String,
+    ): String {
+        if (isCancelled()) return "CANCELLED"
+        if (displayId <= Display.DEFAULT_DISPLAY || displayId != activeDisplayId) return "BACKGROUND_DISPLAY_LOST"
+        return backgroundShareHandler?.invoke(displayId, targetPackage, action, uri, mime)
+            ?: "SHARE_BACKGROUND_DISPLAY_UNAVAILABLE"
     }
 
     fun backgroundKey(key: String): String =
@@ -230,6 +250,16 @@ object PhoneBridge {
     }
 
     fun isConnected(): Boolean = OutpostAccessibilityService.instance != null
+
+    fun awaitConnected(timeoutMs: Long): Boolean {
+        if (isConnected()) return true
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(50)
+            if (isConnected()) return true
+        }
+        return isConnected()
+    }
 
     fun isEnabled(context: Context): Boolean = OutpostAccessibilityService.isEnabled(context)
 

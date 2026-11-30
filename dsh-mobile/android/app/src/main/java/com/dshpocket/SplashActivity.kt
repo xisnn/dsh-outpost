@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.widget.Toast
 import android.widget.ImageView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -22,7 +24,12 @@ class SplashActivity : AppCompatActivity() {
         handler.removeCallbacks(openMain)
         val next = Intent(this, MainActivity::class.java)
         ShareInbox.forwardGrants(source, next)
-        startActivity(next)
+        try {
+            startActivity(next)
+        } catch (error: SecurityException) {
+            Log.w("RureaSplash", "URI grant handoff rejected; continuing without forwarded grant", error)
+            Toast.makeText(this, "Share import failed. Please select the file again.", Toast.LENGTH_LONG).show()
+        }
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
         finish()

@@ -818,7 +818,10 @@ class AgentRuntime private constructor(context: Context) {
                 toolList += WebFetchTool(webTransport)
             }
             val timeAndWebPromptBlock = buildTimeAndWebPromptBlock(searchCfg.mode)
-            val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && PhoneBridge.isConnected()
+            // vivo may report the enabled service before onServiceConnected reaches this process.
+            // Wait briefly instead of removing phone tools for the entire run; every phone tool
+            // still checks the live service and fails closed when binding never completes.
+            val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && PhoneBridge.awaitConnected(1500)
             if (phoneToolsConnected) {
                 toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments) { reason -> awaitHandoff(reason) }.all()
                 toolList += PhoneWaitTool(workspaceMedia, ::isRunStopped)
