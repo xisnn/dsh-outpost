@@ -197,6 +197,26 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         }
     }
 
+    override fun injectGesture(displayId: Int, x: Int, y: Int, toX: Int, toY: Int, durationMs: Int, longPress: Boolean) {
+        val display = synchronized(displays) { displays[displayId]?.display }
+        if (displayId <= 0 || display == null || !display.isValid) throw RemoteException("unknown virtual display")
+        val size = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(size)
+        if (x !in 0 until size.x || toX !in 0 until size.x || y !in 0 until size.y || toY !in 0 until size.y ||
+            (if (longPress) durationMs !in 400..2000 || x != toX || y != toY
+            else durationMs !in 250..1500 || x == toX && y == toY)
+        ) throw RemoteException("invalid gesture")
+        val process = ProcessBuilder("/system/bin/input", "touchscreen", "-d", displayId.toString(), "swipe",
+            x.toString(), y.toString(), toX.toString(), toY.toString(), durationMs.toString())
+            .redirectErrorStream(true).start()
+        if (!process.waitFor(durationMs + 1_500L, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            throw RemoteException("gesture timed out")
+        }
+        if (process.exitValue() != 0) throw RemoteException("display-targeted input failed")
+    }
+
     override fun releaseDisplay(displayId: Int) {
         val display = synchronized(displays) { displays.remove(displayId) }
         if (display != null) {

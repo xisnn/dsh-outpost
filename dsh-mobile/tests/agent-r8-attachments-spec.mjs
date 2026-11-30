@@ -137,6 +137,7 @@ test('R8 AgentAttachmentSheet renders picker options across palettes and forward
       pickedFiles: [
         { uri: 'content://docs/2', name: 'notes.md', size: 1024, mime: 'text/markdown' },
         { uri: 'content://docs/3', name: 'diagram.webp', size: 2048, mime: 'image/webp' },
+        { uri: 'content://docs/4', name: 'clip.mp4', size: 4096, mime: 'video/mp4' },
       ],
     }),
   );
@@ -152,7 +153,26 @@ test('R8 AgentAttachmentSheet renders picker options across palettes and forward
   assert.equal(pickedBatches[0][0].name, 'shot.png');
   assert.equal(pickedBatches[1][0].kind, 'file');
   assert.equal(pickedBatches[1][1].kind, 'image');
+  assert.deepEqual({ ...pickedBatches[1][2] }, {
+    uri: 'content://docs/4', name: 'clip.mp4', size: 4096, mime: 'video/mp4', kind: 'file',
+  });
   assert.equal(closeCount, 2);
+});
+
+test('MP4 from the Android share inbox retains the file kind and video MIME type', () => {
+  const { parseSharedMessages } = loadSource('core/shareIntake.ts', {
+    'react-native': { NativeModules: {}, Platform: { OS: 'android' } },
+  });
+  const clip = { kind: 'file', uri: 'file:///data/user/0/rurea/cache/share/clip.mp4', name: 'clip.mp4', mime: 'video/mp4', size: 4096 };
+  const [message] = parseSharedMessages(JSON.stringify([{
+    id: 'a13b3c64-ca99-4c16-bab1-ea8836f8dcab', text: '', receivedAt: 1500, files: [clip], skipped: [],
+  }]));
+  assert.deepEqual({ ...message.files[0] }, clip);
+  assert.equal(isScreenControlToolName('phone_wait_for'), true);
+  assert.equal(isScreenControlToolName('phone_gesture'), true);
+  const receipt = toolName => [{ type: 'tool_finished', status: 'OK', toolName }];
+  assert.equal(hasRunSideEffects(receipt('phone_wait_for')), false);
+  assert.equal(hasRunSideEffects(receipt('phone_gesture')), true);
 });
 
 test('R8 AgentMessageAttachments renders single image, multi-image grid, PDF/DOCX cards and opens viewers', () => {

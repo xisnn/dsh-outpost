@@ -89,6 +89,7 @@ object ActionSafetyPolicy {
         "支付", "付款", "立即支付", "确认支付", "去付款", "去结算", "结算", "下单",
         "立即购买", "确认购买", "购买", "充值", "转账", "汇款", "发红包", "红包",
         "打赏", "买单", "免密", "提现", "还款", "收银台", "钱包付款", "花呗", "白条",
+        "轉帳", "轉賬", "匯款", "購買", "結算", "下單", "儲值", "購物結帳", "繳費", "買單",
         "payment", "checkout", "purchase", "buy now", "place order", "pay now",
         "pay order", "bank transfer", "wire transfer", "money transfer", "donate",
         "recharge", "top up", "withdraw", "repay", "billing", "alipay",
@@ -99,6 +100,7 @@ object ActionSafetyPolicy {
 
     private val OUTWARD_KEYWORDS = listOf(
         "发送", "发出", "发布", "发表", "提交", "分享", "转发", "评论", "回复",
+        "發送", "發出", "發布", "發佈", "發表", "發文", "发文", "公开", "公開", "外发", "外發",
         "呼叫", "拨打", "删除", "卸载", "退出登录", "授权", "同意并继续",
         "send", "post", "publish", "submit", "share", "forward", "reply",
         "delete", "uninstall", "authorize",
@@ -134,6 +136,10 @@ object ActionSafetyPolicy {
     private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
     private val LINE_BREAK = Regex("\\R")
 
+    private val DRAFT_LABELS = setOf("存草稿", "保存草稿", "存为草稿", "存為草稿", "儲存草稿", "save draft")
+    private val DRAFT_TRADE_WORDS = listOf("交易", "付款", "購買", "購物", "轉帳", "轉賬", "結算", "下單", "transaction", "trade", "order")
+    private val PUBLICATION_LABELS = listOf("发送", "发出", "发布", "发表", "發送", "發出", "發布", "發佈", "發表",
+        "發文", "发文", "公开", "公開", "外发", "外發", "send", "sending", "post", "posting", "publish", "publishing", "repost")
     private val OFFICE_CREATE_TOOLS = setOf("doc_create_word", "doc_create_excel", "doc_create_ppt")
     private val DOCUMENT_VERSION_TOOLS = setOf("doc_edit_word", "doc_edit_excel", "doc_edit_ppt", "doc_create_pdf")
 
@@ -191,6 +197,8 @@ object ActionSafetyPolicy {
     private fun matchesWord(value: String, keywords: List<String>): Boolean =
         keywords.any { SensitiveWordMatch.matchesExactWord(value, it) }
 
+    fun isPublicationLabel(value: String): Boolean = matchesWord(normalizeTarget(value.substringAfterLast('/')), PUBLICATION_LABELS)
+
     fun exploreDenied(reason: String) = Verdict(Tier.HARD_DENY, EXPLORE_WRITE_DENIED, reason)
 
     fun exploreTargetHasWriteSignal(ctx: ActionContext): Boolean = ctx.semanticLabels().any {
@@ -241,6 +249,17 @@ object ActionSafetyPolicy {
 
     private fun balancedTap(ctx: ActionContext): Verdict {
         val labels = ctx.semanticLabels()
+        val visibleLabels = listOfNotNull(ctx.targetText, ctx.targetDescription)
+        if (ctx.screenVerified && ctx.targetResolved && ctx.targetClickable && !ctx.targetEditable &&
+            !ctx.targetPassword && !ctx.targetCheckable && !ctx.targetTextIsHint && !ctx.screenSensitive &&
+            ctx.screenSensitiveReason == null && !ctx.sensitiveScreenPackage && ctx.arguments["requireApproval"] != true &&
+            visibleLabels.any { it.trim().lowercase(java.util.Locale.ROOT) in DRAFT_LABELS } &&
+            labels.none { label ->
+                val normalized = normalizeTarget(label.substringAfterLast("/"))
+                isPaymentText(normalized) || matchesWord(normalized, OUTWARD_KEYWORDS) ||
+                    matchesWord(normalized, PUBLICATION_LABELS) || matchesWord(normalized, DRAFT_TRADE_WORDS)
+            }
+        ) return Verdict(Tier.AUTONOMOUS, "BALANCED_DRAFT_AUTONOMOUS", "verified local draft save")
         if (labels.any { matchesWord(normalizeTarget(it), BALANCED_TAP_RISK_KEYWORDS) }) {
             return Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "outward or high-risk action requires user approval")
         }
@@ -283,10 +302,12 @@ object ActionSafetyPolicy {
         ctx.explorePackage?.let { return explore(ctx, it) }
         // Tier 1: payment hard-deny takes priority over every tool except user handoff.
         if (ctx.toolName != "phone_handoff") {
-            if (isPaymentPackage(ctx.targetPackage) || isPaymentPackage(ctx.screenPackage)) {
+            if (isPaymentPackage(ctx.targetPackage) || isPaymentPackage(ctx.screenPackage) ||
+                ctx.toolName == "phone_gesture" && ctx.screenPackage?.let(AppCatalog::isPaymentRestricted) == true
+            ) {
                 return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app is hard-denied")
             }
-            if (ctx.toolName == "phone_tap" || ctx.toolName == "phone_tap_xy" || ctx.toolName == "phone_type") {
+            if (ctx.toolName in setOf("phone_tap", "phone_tap_xy", "phone_type", "phone_gesture")) {
                 val combined = listOfNotNull(ctx.targetText, ctx.targetDescription).joinToString(" ")
                 if (isPaymentText(combined) || isPaymentText(ctx.screenSensitiveReason) ||
                     ctx.semanticLabels().any { isPaymentText(normalizeTarget(it)) } ||
@@ -294,6 +315,10 @@ object ActionSafetyPolicy {
                 ) {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment action is hard-denied")
                 }
+            }
+            if (ctx.toolName == "phone_gesture" && (ctx.targetPassword || ctx.screenSensitive ||
+                    ctx.screenSensitiveReason != null || ctx.sensitiveScreenPackage)) {
+                return Verdict(Tier.HARD_DENY, "GESTURE_SENSITIVE_HARD_DENIED", "gestures are blocked on sensitive screens and password fields")
             }
             if (ctx.toolName == "phone_open") {
                 val argPkg = ctx.arguments["package"] as? String
@@ -320,8 +345,12 @@ object ActionSafetyPolicy {
             return shortcutOpen(ctx)
         }
 
-        if (ctx.toolName in setOf("phone_share", "phone_share_file", "workspace_export_public")) {
+        if (ctx.toolName in setOf("phone_share", "phone_share_file", "workspace_export_public", "workspace_export_media")) {
             return Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "making workspace content available outside Rurea requires user approval")
+        }
+
+        if (ctx.toolName == "media_latest_output" && ctx.arguments["importToWorkspace"] != true) {
+            return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only MediaStore query")
         }
 
         if (ctx.screenPackage == WeChatFileTransfer.PACKAGE && (
@@ -343,6 +372,14 @@ object ActionSafetyPolicy {
         }
 
         // Tier 2 / 3: conservative autonomous whitelist vs fail-closed user approval.
+        if (ctx.toolName in setOf("phone_tap", "phone_tap_xy", "phone_gesture") &&
+            ctx.semanticLabels().any(::isPublicationLabel)
+        ) return Verdict(Tier.REQUIRE_APPROVAL, "OUTWARD_ACTION_APPROVAL", "outward-sending or destructive action requires user approval")
+
+        if (ctx.toolName == "phone_gesture") {
+            return Verdict(Tier.REQUIRE_APPROVAL, "GESTURE_APPROVAL", "touch gesture requires user approval")
+        }
+
         if (ctx.risk == ToolRisk.READ) {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
         }

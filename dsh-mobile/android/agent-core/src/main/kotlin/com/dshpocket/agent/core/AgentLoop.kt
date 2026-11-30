@@ -340,7 +340,7 @@ class AgentLoop(
                             store.toolStarted(spec.id, call.id, call.name, digest, mayHaveSideEffect)
                         }
                         val afterScreen = if (trackScreen) collectionScreen?.invoke() else null
-                        collectionBudget?.after(call, result.status, beforeScreen, afterScreen, step)
+                        collectionBudget?.after(call, result.status, beforeScreen, afterScreen, step, result.content)
                         if (result.status == ToolStatus.OK) {
                             result.deliverable?.let { store.recordDeliverable(spec.id, it) }
                         }

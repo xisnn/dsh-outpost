@@ -71,6 +71,7 @@ const READ_ONLY_TOOLS = new Set([
   'workspace_list',
   'phone_screen',
   'phone_screenshot',
+  'phone_wait_for',
   'phone_apps',
   'phone_device_info',
   'phone_clipboard_read',

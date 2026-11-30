@@ -27,6 +27,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import com.dshpocket.SplashActivity
 import com.dshpocket.agent.core.OfficeFiles
+import com.dshpocket.agent.core.MediaPipeline
 import com.dshpocket.agent.core.AgentTool
 import com.dshpocket.agent.core.PptOutlineExtractor
 import com.dshpocket.agent.core.Workspace
@@ -131,7 +132,7 @@ internal class AgentWorkspaceDocuments(
             }
             export(document).apply { if (target != null) put("targetPackage", target) }
         },
-        outboundTool("phone_share_file", "Open Android file sharing. An optional targetPackage opens a receiver in that app. This does not confirm delivery.") { document, target ->
+        outboundTool("phone_share_file", "Share a workspace document, video, image or audio file. An optional targetPackage opens a receiver in that app. This does not confirm delivery.") { document, target ->
             launchAgentShare(document, target)
         },
     )
@@ -145,7 +146,8 @@ internal class AgentWorkspaceDocuments(
         override val spec = ToolSpec(name, description, mapOf(
             "type" to "object",
             "properties" to mapOf(
-                "path" to mapOf("type" to "string", "description" to "Relative workspace .md, .txt, .docx, .xlsx, .pptx or .pdf path."),
+                "path" to mapOf("type" to "string", "description" to if (name == "phone_share_file")
+                    "Relative workspace document, video, image or audio path." else "Relative workspace .md, .txt, .docx, .xlsx, .pptx or .pdf path."),
                 "targetPackage" to mapOf("type" to "string", "description" to "Optional Android package of the intended file receiver."),
             ),
             "required" to listOf("path"),
@@ -158,7 +160,8 @@ internal class AgentWorkspaceDocuments(
                 require(it is String && PACKAGE_NAME.matches(it)) { "invalid targetPackage" }
                 it
             }
-            val result = operation(resolveDocument(path, outbound = true), target)
+            val document = resolveDocument(path, outbound = true, allowMedia = name == "phone_share_file")
+            val result = operation(document, target)
             ToolOutput(ToolStatus.OK, result.toString())
         } catch (error: DocumentError) {
             ToolOutput(ToolStatus.ERROR, "${error.code}: ${error.message}")
@@ -208,15 +211,20 @@ internal class AgentWorkspaceDocuments(
         }
     }
 
-    private fun resolveDocument(relativePath: String, outbound: Boolean = false): Document {
+    private fun resolveDocument(relativePath: String, outbound: Boolean = false, allowMedia: Boolean = false): Document {
+        val mediaMime = MediaPipeline.mime(relativePath).takeIf { allowMedia }
         val source = try {
-            if (outbound) OfficeFiles.resolveOutbound(workspace, relativePath) else OfficeFiles.resolve(workspace, relativePath)
+            when {
+                mediaMime != null -> MediaPipeline.source(workspace, relativePath)
+                outbound -> OfficeFiles.resolveOutbound(workspace, relativePath)
+                else -> OfficeFiles.resolve(workspace, relativePath)
+            }
         } catch (error: IllegalArgumentException) {
             throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "工作区文档不存在或路径无效", error)
         }
         val name = source.fileName.toString()
         val extension = name.substringAfterLast('.').lowercase(Locale.ROOT)
-        val mime = when (extension) {
+        val mime = mediaMime ?: when (extension) {
             "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -236,7 +244,7 @@ internal class AgentWorkspaceDocuments(
         return Document(source, stem.trim().ifBlank { "document" }, extension, mime)
     }
 
-    private fun copy(source: Path, output: OutputStream): Long {
+    private fun copy(source: Path, output: OutputStream, limit: Long = OfficeFiles.MAX_FILE_BYTES): Long {
         val channel = Files.newByteChannel(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
         Channels.newInputStream(channel).use { input ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -245,7 +253,7 @@ internal class AgentWorkspaceDocuments(
                 val count = input.read(buffer)
                 if (count == -1) break
                 total += count
-                if (total > OfficeFiles.MAX_FILE_BYTES) tooLarge()
+                if (total > limit) tooLarge()
                 output.write(buffer, 0, count)
             }
             if (total == 0L) throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "工作区文档为空")
@@ -386,10 +394,13 @@ internal class AgentWorkspaceDocuments(
         val file = stage(document)
         try {
             val send = documentIntent(document, file, Intent.ACTION_SEND).setPackage(targetPackage)
-            val handlerExists = context.packageManager.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
-                .any { it.activityInfo.packageName != context.packageName && it.activityInfo.exported }
-            if (!handlerExists) throw shareHandlerUnavailable(targetPackage)
-            val launch = if (targetPackage != null) send else chooser(send)
+            val receiver = when {
+                shareHandlerExists(send) -> send
+                targetPackage != null -> documentIntent(document, file, Intent.ACTION_VIEW).setPackage(targetPackage)
+                    .takeIf(::shareHandlerExists) ?: throw shareHandlerUnavailable(targetPackage)
+                else -> throw shareHandlerUnavailable(targetPackage)
+            }
+            val launch = if (targetPackage != null) receiver else chooser(receiver)
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             // Task reuse can bring an earlier file receiver forward without delivering this URI.
             if (targetPackage != null) launch.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
@@ -405,7 +416,7 @@ internal class AgentWorkspaceDocuments(
             } else {
                 context.startActivity(launch)
             }
-            if (targetPackage == WeChatFileTransfer.PACKAGE) synchronized(this) {
+            if (targetPackage == WeChatFileTransfer.PACKAGE && MediaPipeline.mime(document.name) == null) synchronized(this) {
                 pendingWeChatFile = PendingWeChatFile(document.name, displayId, SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(2))
             }
             return JSONObject()
@@ -413,6 +424,7 @@ internal class AgentWorkspaceDocuments(
                 .put("name", document.name)
                 .put("sizeBytes", file.length())
                 .put("displayId", displayId)
+                .put("intentAction", receiver.action)
                 .put("targetPackage", targetPackage ?: JSONObject.NULL)
         } catch (error: Exception) {
             discard(file)
@@ -424,14 +436,18 @@ internal class AgentWorkspaceDocuments(
         }
     }
 
+    private fun shareHandlerExists(intent: Intent): Boolean = context.packageManager
+        .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        .any { it.activityInfo.packageName != context.packageName && it.activityInfo.exported }
+
     private fun shareHandlerUnavailable(targetPackage: String?) = DocumentError(
         "WORKSPACE_DOCUMENT_NO_HANDLER",
-        "${targetPackage ?: "没有应用"} 未提供此文件类型的分享接收页。可先用 workspace_export_public 导出，再在目标 App 内选择文件。",
+        "${targetPackage ?: "没有应用"} 未提供此文件类型的分享接收页。可先用 workspace_export_media 或 workspace_export_public 导出，再在目标 App 内选择文件。",
     )
 
     private fun shareDisplayUnavailable() = DocumentError(
         "SHARE_BACKGROUND_DISPLAY_UNAVAILABLE",
-        "系统未允许在当前副屏打开分享。可先用 workspace_export_public 导出，再在目标 App 内选择文件。",
+        "系统未允许在当前副屏打开分享。可先用 workspace_export_media 或 workspace_export_public 导出，再在目标 App 内选择文件。",
     )
 
     private fun chooser(intent: Intent): Intent {
@@ -454,7 +470,8 @@ internal class AgentWorkspaceDocuments(
         val directory = Files.createTempDirectory(root.toPath(), "document-").toFile()
         val file = File(directory, document.name)
         try {
-            file.outputStream().use { copy(document.source, it) }
+            val limit = if (MediaPipeline.mime(document.name) != null) MediaPipeline.MAX_BYTES else OfficeFiles.MAX_FILE_BYTES
+            file.outputStream().use { copy(document.source, it, limit) }
             return file
         } catch (error: Exception) {
             discard(file)

@@ -76,6 +76,8 @@ const SCREEN_CONTROL_TOOL_NAMES = new Set([
   'phone_screenshot',
   'phone_tap',
   'phone_tap_xy',
+  'phone_gesture',
+  'phone_wait_for',
   'phone_type',
   'phone_scroll',
   'phone_key',

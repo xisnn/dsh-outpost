@@ -424,6 +424,8 @@ test('Rurea brand icons, Android SplashActivity theme, and RN splash overlay ass
   assert.match(splashAct, /setImageResource\(R\.drawable\.splash\)/);
   assert.match(splashAct, /FIT_CENTER/);
   assert.match(splashAct, /ShareInbox\.isShare/);
+  assert.match(splashAct, /override fun onNewIntent\(intent: Intent\?\)/);
+  assert.match(splashAct, /if \(intent == null\) return/);
 
   const rureaApp = readRel('../src/rurea/RureaApp.tsx');
   assert.match(rureaApp, /RureaSplashOverlay/);

@@ -3,11 +3,13 @@ package com.dshpocket.agent.core
 import java.io.File
 import java.io.InputStream
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -16,6 +18,7 @@ import java.util.UUID
 class AttachmentWorkspaceCopies(
     private val workspace: Workspace,
     private val attachmentsRoot: File,
+    private val publishLink: (Path, Path) -> Unit = { destination, anchor -> Files.createLink(destination, anchor) },
 ) {
     fun <T> stageBatch(sessionDir: File, stage: (newId: () -> String) -> T): T {
         require(!Files.isSymbolicLink(sessionDir.toPath())) { "INVALID_ATTACHMENT_SESSION_DIRECTORY" }
@@ -139,7 +142,7 @@ class AttachmentWorkspaceCopies(
         name.isNotBlank() && name !in listOf(".", "..") && name.none { it in "/\\:\r\n" }
 
     private data class Fingerprint(val size: Long, val hash: String)
-    private data class Record(val name: String, val fingerprint: Fingerprint)
+    private data class Record(val name: String, val fingerprint: Fingerprint, val copyIdentity: String? = null)
 
     private fun writeAnchor(owner: Path, input: InputStream): Fingerprint = input.use { source ->
         val digest = MessageDigest.getInstance("SHA-256")
@@ -152,35 +155,69 @@ class AttachmentWorkspaceCopies(
     private fun publish(owner: Path, name: String, fingerprint: Fingerprint): Boolean {
         val destination = uploadPath(name)
         // The anchor and its record precede publication so a successful link always has provenance.
-        StorageMigrator.atomicWriteBytes(
-            owner.resolve(RECORD),
-            "${fingerprint.size}\n${fingerprint.hash}\n$name".toByteArray(Charsets.UTF_8),
-        )
+        writeRecord(owner, Record(name, fingerprint))
         return try {
-            // An exclusive link publishes complete bytes and keeps a private identity reference.
-            Files.createLink(destination, owner.resolve(ANCHOR))
+            publishLink(destination, owner.resolve(ANCHOR))
             true
         } catch (_: FileAlreadyExistsException) {
             false
+        } catch (_: FileSystemException) {
+            publishCopy(owner, destination, fingerprint)
+        } catch (_: UnsupportedOperationException) {
+            publishCopy(owner, destination, fingerprint)
         }
+    }
+
+    private fun publishCopy(owner: Path, destination: Path, fingerprint: Fingerprint): Boolean {
+        val staged = owner.resolve("publish.tmp")
+        try {
+            // Android may prohibit hard links in app data. Write the complete
+            // copy and record its identity before moving it under uploads/.
+            Files.copy(owner.resolve(ANCHOR), staged)
+            writeRecord(owner, Record(destination.fileName.toString(), fingerprint, fileIdentity(staged) ?: UNKNOWN_IDENTITY))
+            Files.move(staged, destination)
+            return true
+        } catch (_: FileAlreadyExistsException) {
+            return false
+        } finally {
+            Files.deleteIfExists(staged)
+        }
+    }
+
+    private fun writeRecord(owner: Path, record: Record) {
+        val lines = listOfNotNull(record.fingerprint.size.toString(), record.fingerprint.hash, record.name, record.copyIdentity)
+        StorageMigrator.atomicWriteBytes(owner.resolve(RECORD), lines.joinToString("\n").toByteArray(Charsets.UTF_8))
     }
 
     private fun readRecord(owner: Path): Record? {
         val record = owner.resolve(RECORD)
         if (!Files.isRegularFile(record, NOFOLLOW_LINKS)) return null
         val parts = runCatching { Files.readAllLines(record, Charsets.UTF_8) }.getOrNull() ?: return null
-        if (parts.size != 3 || !HASH.matches(parts[1]) || !isUploadName(parts[2])) return null
+        if (parts.size !in 3..4 || !HASH.matches(parts[1]) || !isUploadName(parts[2])) return null
         val size = parts[0].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        return Record(parts[2], Fingerprint(size, parts[1]))
+        val identity = parts.getOrNull(3)
+        if (identity != null && identity != UNKNOWN_IDENTITY && !HASH.matches(identity)) return null
+        return Record(parts[2], Fingerprint(size, parts[1]), identity)
     }
 
     private fun stillOwned(owner: Path, record: Record): Boolean = runCatching {
         val target = uploadPath(record.name)
         val anchor = owner.resolve(ANCHOR)
-        Files.isRegularFile(target, NOFOLLOW_LINKS) && Files.isRegularFile(anchor, NOFOLLOW_LINKS) &&
-            Files.isSameFile(anchor, target) && Files.size(anchor) == record.fingerprint.size &&
-            hash(anchor) == record.fingerprint.hash
+        val matchesIdentity = if (record.copyIdentity == null) {
+            Files.isRegularFile(anchor, NOFOLLOW_LINKS) && Files.isSameFile(anchor, target)
+        } else {
+            fileIdentity(target) == record.copyIdentity
+        }
+        Files.isRegularFile(target, NOFOLLOW_LINKS) && matchesIdentity &&
+            Files.size(target) == record.fingerprint.size && hash(target) == record.fingerprint.hash
     }.getOrDefault(false)
+
+    private fun fileIdentity(file: Path): String? {
+        val attrs = Files.readAttributes(file, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        val key = attrs.fileKey() ?: return null
+        val identity = "$key\n${attrs.creationTime()}\n${attrs.lastModifiedTime()}"
+        return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8)).toHex()
+    }
 
     private fun hash(file: Path): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -203,5 +240,6 @@ class AttachmentWorkspaceCopies(
         private const val OWNERS_DIR = ".workspace-copies"
         private const val RECORD = "record"
         private const val ANCHOR = "original"
+        private const val UNKNOWN_IDENTITY = "unverified-copy"
     }
 }

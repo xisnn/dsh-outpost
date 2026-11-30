@@ -116,6 +116,7 @@ export interface AgentApproval {
   digest: string;
   expiresAt?: number;
   reason: string;
+  code?: string;
   arguments: Record<string, unknown>;
   risk: AgentApprovalRisk;
   /** Live per-snapshot state; the top-level backgroundLost is step-boundary only. */
