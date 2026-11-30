@@ -1462,34 +1462,6 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             </View>
           ) : null}
 
-          {pending ? (
-            <AgentApprovalPrompt
-              key={`${pending.callId}:${pending.digest}:${pending.expiresAt}`}
-              pending={pending}
-              active={visible}
-              busy={busy}
-              backgroundBusy={backgroundBusy}
-              onDecide={decide}
-              onRetryBackground={retryBackground}
-            />
-          ) : null}
-
-          {handoff ? (
-            <View style={[styles.systemCard, styles.attentionCard]}>
-              <Text style={styles.systemTitle}>需要你接管手机</Text>
-              <Text style={styles.systemText}>{handoff.reason}</Text>
-              <Text style={styles.systemHint}>模型已暂停，不会执行后续手机动作。</Text>
-              <View style={styles.actions}>
-                <Pressable onPress={() => void resumeHandoff()} disabled={busy} style={styles.brandBtn}>
-                  <Text style={styles.brandBtnText}>已接管，继续</Text>
-                </Pressable>
-                <Pressable onPress={() => void stop()} disabled={busy} style={styles.dangerBtn}>
-                  <Text style={styles.dangerText}>停止</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : null}
-
           {snapshot?.compactionNotice ? (
             <View style={styles.usagePillWrap}>
               <View style={styles.runtimeNoticePill}>
@@ -1539,6 +1511,34 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             running={running}
             onOpenAccessibility={showTimelineA11yNotice || events.length > 0 ? () => void openAccessibility() : undefined}
           />
+
+          {pending ? (
+            <AgentApprovalPrompt
+              key={`${pending.callId}:${pending.digest}:${pending.expiresAt}`}
+              pending={pending}
+              active={visible}
+              busy={busy}
+              backgroundBusy={backgroundBusy}
+              onDecide={decide}
+              onRetryBackground={retryBackground}
+            />
+          ) : null}
+
+          {handoff ? (
+            <View style={[styles.systemCard, styles.attentionCard]}>
+              <Text style={styles.systemTitle}>需要你接管手机</Text>
+              <Text style={styles.systemText}>{handoff.reason}</Text>
+              <Text style={styles.systemHint}>模型已暂停，不会执行后续手机动作。</Text>
+              <View style={styles.actions}>
+                <Pressable onPress={() => void resumeHandoff()} disabled={busy} style={styles.brandBtn}>
+                  <Text style={styles.brandBtnText}>已接管，继续</Text>
+                </Pressable>
+                <Pressable onPress={() => void stop()} disabled={busy} style={styles.dangerBtn}>
+                  <Text style={styles.dangerText}>停止</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
 
           {!running && formatTokenUsage(snapshot?.usage) ? (
             <View style={styles.usagePillWrap}>

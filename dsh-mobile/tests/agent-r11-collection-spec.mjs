@@ -78,3 +78,35 @@ test('outbound tools use MediaStore and a display-scoped FileProvider grant', ()
   assert.match(native, /if \(targetPackage != null\) launch\.addFlags\(Intent\.FLAG_ACTIVITY_MULTIPLE_TASK\)/);
   assert.match(native, /setPackage\(targetPackage\)[\s\S]+isActivityStartAllowedOnDisplay[\s\S]+setLaunchDisplayId\(displayId\)/);
 });
+
+test('a delayed vivo accessibility bind does not remove phone tools for an entire run', () => {
+  const runtime = read('android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt');
+  const bridge = read('android/app/src/main/java/com/dshpocket/agent/PhoneBridge.kt');
+  assert.match(runtime, /PhoneBridge\.awaitConnected\(1500\)/);
+  assert.match(bridge, /fun awaitConnected\(timeoutMs: Long\)[\s\S]+Thread\.sleep\(50\)[\s\S]+return isConnected\(\)/);
+  assert.match(bridge, /val service = OutpostAccessibilityService\.instance[\s\S]+ACCESSIBILITY_NOT_CONNECTED/);
+});
+
+test('vivo URI grant handoff failure cannot crash the launcher', () => {
+  const splash = read('android/app/src/main/java/com/dshpocket/SplashActivity.kt');
+  assert.match(splash, /ShareInbox\.forwardGrants\(source, next\)/);
+  assert.match(splash, /try \{[\s\S]+startActivity\(next\)[\s\S]+catch \(error: SecurityException\)/);
+  assert.match(splash, /continuing without forwarded grant/);
+});
+
+test('Android 12 virtual display share falls back to explicit URI grant through shell display owner', () => {
+  const docs = read('android/app/src/main/java/com/dshpocket/agent/AgentWorkspaceDocuments.kt');
+  const service = read('android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayUserService.kt');
+  assert.match(docs, /grantUriPermission\(targetPackage, shareUri, Intent\.FLAG_GRANT_READ_URI_PERMISSION\)/);
+  assert.match(docs, /PhoneBridge\.backgroundShare\(displayId, targetPackage, shareAction, shareUri\.toString\(\), document\.mime\)/);
+  assert.match(docs, /revokeUriPermission\(targetPackage, shareUri, Intent\.FLAG_GRANT_READ_URI_PERMISSION\)/);
+  assert.match(service, /override fun launchShare[\s\S]+AppCatalog\.isPaymentRestricted\(packageName\)[\s\S]+PhoneBridge\.isSensitivePackage\(packageName\)/);
+  assert.match(service, /ProcessBuilder\(command\)/);
+});
+
+test('AgentButlerScreen renders approval and handoff cards after timeline so scrollToEnd keeps them visible', () => {
+  const screen = read('src/screens/AgentButlerScreen.tsx');
+  const timelineIdx = screen.indexOf('<AgentExecutionTimeline');
+  const approvalIdx = screen.indexOf('<AgentApprovalPrompt');
+  assert.ok(timelineIdx > 0 && approvalIdx > timelineIdx, 'AgentApprovalPrompt should render below AgentExecutionTimeline');
+});

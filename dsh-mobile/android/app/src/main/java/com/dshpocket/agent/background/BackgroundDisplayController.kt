@@ -184,7 +184,7 @@ class BackgroundDisplayController private constructor(
         .daemon(false)
         .processNameSuffix("background")
         .debuggable(BuildConfig.DEBUG)
-        .version(2)
+        .version(3)
 
     private val binderReceived = Shizuku.OnBinderReceivedListener {
         refreshShizukuStatus()
@@ -1344,6 +1344,7 @@ class BackgroundDisplayController private constructor(
                 keyHandler = { key -> injectKeyForTool(key) },
                 textHandler = { text -> injectTextForTool(text) },
                 gestureHandler = { expectedId, touch -> injectGestureForTool(expectedId, touch) },
+                shareHandler = { expectedId, pkg, action, uri, mime -> launchShareForTool(expectedId, pkg, action, uri, mime) },
             )
             true
         }
@@ -1503,6 +1504,26 @@ class BackgroundDisplayController private constructor(
         } catch (error: Exception) {
             if (PhoneBridge.currentDisplayId() != expectedId) "BACKGROUND_DISPLAY_LOST"
             else "GESTURE_FAILED: ${error.message}"
+        }
+    }
+
+    private fun launchShareForTool(
+        expectedId: Int,
+        packageName: String,
+        action: String,
+        uri: String,
+        mime: String,
+    ): String {
+        if (AppCatalog.isPaymentRestricted(packageName)) return "PAYMENT_HARD_DENIED"
+        if (PhoneBridge.isSensitivePackage(packageName)) return "SHARE_SENSITIVE_PACKAGE"
+        val remote = synchronized(lock) { service.takeIf { displayId == expectedId && expectedId > 0 } }
+            ?: return "BACKGROUND_DISPLAY_LOST"
+        if (PhoneBridge.isCancelled()) return "CANCELLED"
+        return try {
+            remote.launchShare(expectedId, packageName, action, uri, mime)
+            "OK"
+        } catch (_: Exception) {
+            if (PhoneBridge.runBackgroundLost()) "BACKGROUND_DISPLAY_LOST" else "SHARE_BACKGROUND_DISPLAY_UNAVAILABLE"
         }
     }
 
