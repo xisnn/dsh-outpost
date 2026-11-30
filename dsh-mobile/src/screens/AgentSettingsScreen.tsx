@@ -21,6 +21,7 @@ import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { haptic, loadHapticPreference, setHapticEnabled } from '../design/haptics';
 import { SlideSegmented } from '../components/SlideSegmented';
 import { SectionLabel } from '../components/ui';
 import { useTheme } from '../design/theme';
@@ -118,6 +119,8 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
+
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
   // 联网搜索设置（独立 Keystore 凭据）
@@ -155,6 +158,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
         agentClient.listModelProfiles().catch(() => null),
         agentClient.getWebSearchSettings().catch(() => null),
       ]);
+      loadHapticPreference().then(setHapticsEnabled).catch(() => undefined);
       setAllowWeChatFileTransfer(settings.allowWeChatFileTransfer === true);
       if (searchCfg) {
         setWebMode(searchCfg.mode);
@@ -986,6 +990,18 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             accessibilityLabel="选择应用外观主题"
           />
           <Text style={styles.hint}>暖白采用宣纸微粉底色与紫藤墨调，与 Rurea 开屏视觉同源，长时间阅读更柔和。</Text>
+        </View>
+
+        <SectionLabel text="交互手感" />
+        <View style={styles.card}>
+          <View style={styles.approvalHead}>
+            <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
+            <Switch value={hapticsEnabled} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
+              onValueChange={next => { setHapticsEnabled(next); haptic('tick'); void setHapticEnabled(next); }}
+              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
+              thumbColor={hapticsEnabled ? tv.colors.brand : tv.colors.textTertiary} />
+          </View>
+          <Text style={styles.hint}>开关、按钮、审批与副屏拖动采用分级触感。关闭后不影响视觉反馈。</Text>
         </View>
 
         <SectionLabel text="自主决策与审批策略" />

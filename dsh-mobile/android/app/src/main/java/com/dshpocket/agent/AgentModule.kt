@@ -16,6 +16,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
@@ -46,6 +47,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** P6-0 thin bridge: the native runtime owns the run; RN reads snapshots and decides approvals. */
 class AgentModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
+    init {
+        AgentTouchFeedbackBridge.attach(react)
+        react.addLifecycleEventListener(object : LifecycleEventListener {
+            override fun onHostResume() { AgentTouchFeedbackBridge.setActive(true) }
+            override fun onHostPause() { AgentTouchFeedbackBridge.setActive(false) }
+            override fun onHostDestroy() { AgentTouchFeedbackBridge.setActive(false) }
+        })
+    }
     companion object {
         private const val STREAM_EVENT_NAME = "agentStream"
         private const val CAPABILITIES_EVENT_NAME = "agentCapabilitiesChanged"
@@ -1820,7 +1829,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
 class AgentPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-        listOf(AgentModule(reactContext))
+        listOf(AgentModule(reactContext), HapticFeedbackModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()

@@ -12,6 +12,8 @@ import {
 
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { AgentTouchFeedbackOverlay } from '../components/AgentTouchFeedbackOverlay';
+import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
 import { useTheme } from '../design/theme';
 import { agentClient, type BackgroundDisplayStatus } from '../core/agent';
 import { requestOrOpenNotificationPermission } from '../core/agentCapabilities';
@@ -50,6 +52,7 @@ function parseOptionalPort(raw: string): number {
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : -1;
 }
 export function BackgroundDisplayScreen() {
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [status, setStatus] = useState<BackgroundDisplayStatus>(EMPTY);
@@ -329,6 +332,7 @@ export function BackgroundDisplayScreen() {
     }
   }, []);
 
+  const touchEvents = useAgentTouchFeedback(status.displayId);
   const connected = status.connected && status.displayId > 0;
   const usable = connected && status.permissionGranted;
   const needsAuthorize = status.shizukuRunning && !status.permissionGranted && status.backend !== 'builtin';
@@ -412,7 +416,7 @@ export function BackgroundDisplayScreen() {
             </Text>
             {connected ? (
               <>
-                <View style={styles.previewCard}>
+                <View style={styles.previewCard} onLayout={event => setPreviewSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
                   {frame ? (
                     <Image
                       source={{ uri: `data:image/png;base64,${frame}` }}
@@ -426,6 +430,7 @@ export function BackgroundDisplayScreen() {
                       <Text style={styles.previewEmptyText}>画面接入中…</Text>
                     </View>
                   )}
+                  <AgentTouchFeedbackOverlay events={touchEvents} width={previewSize.width} height={previewSize.height} />
                 </View>
                 <View style={styles.controlRow}>
                   <Pressable

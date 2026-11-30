@@ -21,6 +21,7 @@ import {
 } from 'react-native';
 
 import { MOTION, useMotionPreference } from '../design/motion';
+import { haptic } from '../design/haptics';
 import { useTheme } from '../design/theme';
 
 export interface SegmentOption<T extends string> {
@@ -140,7 +141,7 @@ export function SlideSegmented<T extends string>({
     settle(target);
 
     const next = options[target];
-    if (next && next.value !== value) onChange(next.value);
+    if (next && next.value !== value) { haptic('tick'); onChange(next.value); }
   };
 
   const translateX = slide.interpolate({
@@ -174,7 +175,7 @@ export function SlideSegmented<T extends string>({
         if (!delta) return;
         const next = Math.max(0, Math.min(count - 1, index + delta));
         const opt = options[next];
-        if (opt && opt.value !== value) onChange(opt.value);
+        if (opt && opt.value !== value) { haptic('tick'); onChange(opt.value); }
       }}
     >
       {tabW > 0 ? (

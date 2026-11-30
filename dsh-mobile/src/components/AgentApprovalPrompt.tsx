@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { AgentApprovalCard } from './AgentApprovalCard';
+import { haptic } from '../design/haptics';
 import {
   APPROVAL_BACKGROUND_LOST_TEXT,
   isApprovalAllowBlocked,
@@ -59,8 +60,8 @@ export function AgentApprovalPrompt({
       countdownText={formatApprovalCountdown(pending, approvalNow)}
       expiredWarningText="审批已超时失效，本次操作不会执行。"
       backgroundBlockedText={`${APPROVAL_BACKGROUND_LOST_TEXT}先重试后台屏，或拒绝这次操作。`}
-      onAllow={() => void onDecide(pending, true)}
-      onReject={() => void onDecide(pending, false)}
+      onAllow={() => { haptic('tap'); void onDecide(pending, true); }}
+      onReject={() => { haptic('reject'); void onDecide(pending, false); }}
       onRetryBackground={allowBlocked ? () => void onRetryBackground() : undefined}
     />
   );

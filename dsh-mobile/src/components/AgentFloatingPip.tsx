@@ -5,13 +5,14 @@
  * - 隐藏态化为与 Rurea 顶栏视觉一致的贴边书签胶囊（紫藤左折角 + 光晕状态点 + 萤火微金活跃徽标）。
  * - 平时纯聊天完全隐藏；仅当 Agent 按需唤醒副屏或副屏处于活动连接时浮出。
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   StyleSheet,
   Text,
   View,
+  PanResponder,
 } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
@@ -21,7 +22,16 @@ import {
   nextPipModeOnToggleZoom,
   type AgentPipSizeMode,
   type AgentPipViewModel,
+  type PipRect,
+  type PipViewport,
+  clampPipRect,
+  dragPip,
+  resizePip,
+  defaultPipRect,
 } from '../core/agentPip';
+import { AgentTouchFeedbackOverlay } from './AgentTouchFeedbackOverlay';
+import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
+import { haptic } from '../design/haptics';
 
 export interface AgentFloatingPipProps {
   model: AgentPipViewModel;
@@ -30,6 +40,9 @@ export interface AgentFloatingPipProps {
   onChangeMode: (nextMode: AgentPipSizeMode) => void;
   onOpenSettings: () => void;
   onStop: () => void;
+  viewport?: PipViewport;
+  rect?: PipRect | null;
+  onChangeRect?: (rect: PipRect) => void;
 }
 
 function CloseGlyph({
@@ -181,10 +194,80 @@ export function AgentFloatingPip({
   onChangeMode,
   onOpenSettings,
   onStop,
+  viewport,
+  rect: savedRect,
+  onChangeRect,
 }: AgentFloatingPipProps) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [frameAspect, setFrameAspect] = useState<number | null>(null);
+  const touchEvents = useAgentTouchFeedback(model.displayId);
+  const [moving, setMoving] = useState(false);
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gesture = useRef({ active: false, moved: false, startX: 0, startY: 0, corner: 'topRight' as 'bottomLeft' | 'topRight', rect: savedRect ?? { x: 0, y: 0, width: 0, height: 0 } });
+  const bounds = viewport ?? { width: 390, height: 844, top: 0, bottom: 100 };
+  const liveDimensions = {
+    ...model.dimensions,
+    viewportHeight: Math.round(model.dimensions.cardWidth * (frameAspect ?? clampPipAspectRatio())),
+  };
+  const rect = savedRect && savedRect.width > 0 ? clampPipRect(savedRect, bounds) : defaultPipRect(liveDimensions, bounds);
+  const latest = useRef({ rect, bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode });
+  latest.current = { rect, bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode };
+  const movePan = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: event => {
+      gesture.current.active = false;
+      gesture.current.moved = false;
+      const startX = event.nativeEvent.pageX;
+      const startY = event.nativeEvent.pageY;
+      longPressTimer.current = setTimeout(() => {
+        gesture.current = { active: true, moved: false, startX, startY, corner: 'topRight', rect: latest.current.rect };
+        setMoving(true);
+        haptic('longPress');
+      }, 220);
+    },
+    onPanResponderMove: event => {
+      if (!gesture.current.active) return;
+      gesture.current.moved = true;
+      const current = gesture.current;
+      latest.current.onChangeRect?.(dragPip(current.rect, event.nativeEvent.pageX - current.startX, event.nativeEvent.pageY - current.startY, latest.current.bounds));
+    },
+    onPanResponderRelease: () => {
+      const wasMoving = gesture.current.active;
+      if (longPressTimer.current) clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+      gesture.current.active = false;
+      setMoving(false);
+      if (!wasMoving && !gesture.current.moved) {
+        const next = nextPipModeOnToggleZoom(latest.current.mode);
+        const current = latest.current.rect;
+        if (current.width > 0) {
+          const width = next === 'expanded' ? 232 : 118;
+          latest.current.onChangeRect?.(clampPipRect({ ...current, width, height: width * current.height / current.width }, latest.current.bounds));
+        }
+        latest.current.onChangeMode(next);
+      }
+    },
+    onPanResponderTerminate: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); gesture.current.active = false; setMoving(false); },
+  })).current;
+  const createResizePan = (corner: 'bottomLeft' | 'topRight') => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: event => {
+      gesture.current = { active: true, moved: false, startX: event.nativeEvent.pageX, startY: event.nativeEvent.pageY, corner, rect: latest.current.rect };
+    },
+    onPanResponderMove: event => {
+      const current = gesture.current;
+      const result = resizePip(current.rect, current.corner, event.nativeEvent.pageX - current.startX, event.nativeEvent.pageY - current.startY,
+        clampPipAspectRatio(latest.current.frameAspect), latest.current.bounds);
+      latest.current.onChangeRect?.(result.rect);
+      if (result.limited && !gesture.current.moved) haptic('tick');
+      gesture.current.moved = result.limited;
+    },
+    onPanResponderRelease: () => { gesture.current.active = false; },
+  });
+  const resizePans = useRef({ bottomLeft: createResizePan('bottomLeft'), topRight: createResizePan('topRight') }).current;
 
   if (!model.visible) {
     return null;
@@ -237,20 +320,15 @@ export function AgentFloatingPip({
   const isExpanded = model.mode === 'expanded';
   const cornerRadius = isExpanded ? 22 : 18;
   const inset = isExpanded ? 10 : 7;
-  const { viewportWidth, viewportHeight } = model.dimensions;
-  const liveHeight = frameAspect
-    ? Math.round(viewportWidth * frameAspect)
-    : viewportHeight;
-
   return (
-    <View style={styles.floatingAnchor} pointerEvents="box-none">
+    <View style={[styles.floatingAnchor, { top: rect.y, left: rect.x, right: undefined }, moving ? { opacity: 0.9 } : null]} pointerEvents="box-none">
       {/* 外层纯粹负责圆角柔和浮影（零padding、零外框线） */}
       <View
         style={[
           styles.pipShadowWrap,
           {
-            width: viewportWidth,
-            height: liveHeight,
+            width: rect.width,
+            height: rect.height,
             borderRadius: cornerRadius,
           },
         ]}
@@ -262,12 +340,8 @@ export function AgentFloatingPip({
             { borderRadius: cornerRadius },
           ]}
         >
-          <Pressable
-            onPress={() => onChangeMode(nextPipModeOnToggleZoom(model.mode))}
-            accessibilityRole="button"
-            accessibilityLabel={isExpanded ? '点击缩小副屏画面' : '点击放大副屏画面'}
-            style={styles.viewportFill}
-          >
+          <View {...movePan.panHandlers} style={styles.viewportFill} accessibilityRole="button"
+            accessibilityLabel={isExpanded ? '点击缩小副屏画面，长按拖动' : '点击放大副屏画面，长按拖动'}>
             {frame ? (
               <Image
                 source={{ uri: `data:image/png;base64,${frame}` }}
@@ -277,8 +351,9 @@ export function AgentFloatingPip({
                 onLoad={(event) => {
                   const src = event?.nativeEvent?.source;
                   if (src && src.width > 0 && src.height > 0) {
-                    const nextRatio = Math.round(clampPipAspectRatio(src.height / src.width) * 100) / 100;
+                    const nextRatio = clampPipAspectRatio(src.height / src.width);
                     setFrameAspect((prev) => (prev === nextRatio ? prev : nextRatio));
+                    if (!savedRect && onChangeRect) onChangeRect(defaultPipRect({ ...model.dimensions, viewportHeight: model.dimensions.cardWidth * nextRatio }, bounds));
                   }
                 }}
               />
@@ -290,7 +365,8 @@ export function AgentFloatingPip({
                 </Text>
               </View>
             )}
-          </Pressable>
+          <AgentTouchFeedbackOverlay events={touchEvents} width={rect.width} height={rect.height} />
+          </View>
 
           {/* 放大态顶部居中的紫藤微调握持条 */}
           {isExpanded ? <View style={styles.topGrabber} pointerEvents="none" /> : null}
@@ -326,33 +402,13 @@ export function AgentFloatingPip({
               styles.cornerGlassCapsule,
               {
                 top: inset,
-                right: inset,
+                right: inset + 30,
                 paddingHorizontal: isExpanded ? 4 : 3,
                 paddingVertical: isExpanded ? 3 : 2,
                 gap: isExpanded ? 4 : 2,
               },
             ]}
           >
-            <Pressable
-              onPress={() => onChangeMode(nextPipModeOnToggleZoom(model.mode))}
-              accessibilityRole="button"
-              accessibilityLabel={isExpanded ? '缩小副屏小窗' : '放大副屏小窗'}
-              hitSlop={6}
-              style={[
-                styles.capsuleIconBtn,
-                {
-                  width: isExpanded ? 24 : 20,
-                  height: isExpanded ? 22 : 18,
-                },
-              ]}
-            >
-              <ZoomGlyph
-                expanded={isExpanded}
-                size={isExpanded ? 13 : 10}
-                color={glyphColor}
-              />
-            </Pressable>
-            <View style={styles.capsuleDivider} />
             <Pressable
               onPress={() => onChangeMode('hidden')}
               accessibilityRole="button"
@@ -369,6 +425,8 @@ export function AgentFloatingPip({
               <HideGlyph width={isExpanded ? 10 : 8} color={glyphColor} />
             </Pressable>
           </View>
+          <View accessibilityLabel="左下角缩放副屏" {...resizePans.bottomLeft.panHandlers} hitSlop={12} style={[styles.resizeHandle, { left: -4, bottom: -4, borderLeftWidth: 2, borderBottomWidth: 2 }]} />
+          <View accessibilityLabel="右上角缩放副屏" {...resizePans.topRight.panHandlers} hitSlop={12} style={[styles.resizeHandle, { right: -4, top: -4, borderRightWidth: 2, borderTopWidth: 2 }]} />
 
           {/* 左下角：仅 Agent 操作副屏时显示半透明状态微胶囊，平时 100% 干净无字 */}
           {model.isAgentOperating ? (
@@ -542,6 +600,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       height: 3,
       borderRadius: 1.5,
       backgroundColor: C.accentDim,
+    },
+    resizeHandle: {
+      position: 'absolute', width: 24, height: 24, borderColor: tv.colors.brand,
+      borderRadius: 8, backgroundColor: 'transparent', zIndex: 40,
     },
     cornerCloseBtn: {
       position: 'absolute',
