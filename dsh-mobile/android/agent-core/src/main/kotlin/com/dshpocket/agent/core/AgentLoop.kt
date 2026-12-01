@@ -16,7 +16,7 @@ class AgentLoop(
     private val collectionScreen: (() -> CollectionBudgetGuard.Screen?)? = null,
     private val isCollectionApplication: (String) -> Boolean = { true },
 ) {
-    fun run(spec: RunSpec): RunResult {
+    fun run(spec: RunSpec, navigationBudget: CollectionBudgetGuard? = null): RunResult {
         require(spec.id.isNotBlank()) { "run id required" }
         require(spec.goal.isNotBlank()) { "goal required" }
         require(spec.maxSteps > 0) { "maxSteps must be positive" }
@@ -35,7 +35,7 @@ class AgentLoop(
         var visionFallbackApplied = false
         var emptyReplyNudgeApplied = false
         val availableToolNames = executor.registry.specs.map { it.name }
-        val collectionBudget = collectionScreen?.let { CollectionBudgetGuard(spec.maxSteps, isCollectionApplication) }
+        val collectionBudget = navigationBudget ?: collectionScreen?.let { CollectionBudgetGuard(spec.maxSteps, isCollectionApplication) }
         store.begin(spec)
         store.transition(spec.id, RunPhase.RUNNING)
 
@@ -77,6 +77,11 @@ class AgentLoop(
             var reply: ModelReply
             var attempt = 0
             while (true) {
+                val steers = control.claimSteers()
+                if (steers.isNotEmpty()) {
+                    messages.addAll(steers.map { AgentMessage.User(it) })
+                    request = buildRequest(ContextCompactor.compactForRequest(messages, contextBudget).first)
+                }
                 reply = try {
                     if (model is StreamingModelClient) {
                         model.complete(request, { observer.onText(it) }, { observer.onThinking(it) })
@@ -96,18 +101,13 @@ class AgentLoop(
                             compactionCount = compactionCount,
                         )
                     }
-                    persistCheckpointIfStarted(
-                        spec,
-                        step - 1,
-                        completedStepSummaries,
-                        totalInputTokens,
-                        totalOutputTokens,
-                        compactionCount,
-                    )
+                    if (control.directionChanged()) continue
+                    persistCheckpointIfStarted(spec, step - 1, completedStepSummaries, totalInputTokens, totalOutputTokens, compactionCount)
                     store.transition(spec.id, RunPhase.FAILED, "model-error")
                     return RunResult(spec.id, RunPhase.FAILED, null, "model-error: ${error.message}", messages.toList(), toolResults.toList())
                 }
-                if (reply is ModelReply.Failure && control.isStopped()) {
+                if (!control.isStopped() && control.directionChanged()) continue
+                if (control.isStopped()) {
                     return interrupted(
                         spec,
                         messages,
@@ -256,6 +256,13 @@ class AgentLoop(
                                 outputTokens = totalOutputTokens,
                                 compactionCount = compactionCount,
                             )
+                        }
+                        if (control.directionChanged()) {
+                            val skipped = ToolResult(call.id, call.name, ToolStatus.DENIED, "skipped_for_new_message", digestArguments(call.arguments))
+                            toolResults += skipped
+                            messages += AgentMessage.Tool(call.id, call.name, skipped.content)
+                            store.toolFinished(spec.id, call.id, skipped.status.name)
+                            continue
                         }
                         val tool = executor.registry.find(call.name)
                         val digest = digestArguments(call.arguments)
@@ -471,6 +478,7 @@ class AgentLoop(
         var remaining = totalMs
         while (remaining > 0L) {
             if (control.isStopped()) return false
+            if (control.directionChanged()) return true
             val slice = minOf(remaining, 50L)
             try {
                 Thread.sleep(slice)

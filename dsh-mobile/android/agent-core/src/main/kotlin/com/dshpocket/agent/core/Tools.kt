@@ -103,7 +103,7 @@ class ActionExecutor(
     fun requiresApproval(tool: AgentTool, call: ToolCall): Boolean =
         evaluateSafety(tool, call).tier == ActionSafetyPolicy.Tier.REQUIRE_APPROVAL
 
-    fun execute(runId: String, call: ToolCall, onExecuting: (() -> Unit)? = null): ToolResult {
+    fun execute(runId: String, call: ToolCall, batchGuard: (() -> String?)? = null, onExecuting: (() -> Unit)? = null): ToolResult {
         val tool = registry.find(call.name)
             ?: return ToolResult(call.id, call.name, ToolStatus.ERROR, "unknown tool: ${call.name}", digestArguments(call.arguments))
         val digest = digestArguments(call.arguments)
@@ -115,6 +115,7 @@ class ActionExecutor(
                 return ToolResult(call.id, call.name, ToolStatus.DENIED, "${verdict.code}: ${verdict.reason}", digest)
             }
             ActionSafetyPolicy.Tier.REQUIRE_APPROVAL -> {
+                if (batchGuard != null) return ToolResult(call.id, call.name, ToolStatus.DENIED, "APPROVAL_REQUIRED: " + verdict.code, digest)
                 val decision = try {
                     approvals.decide(
                         ApprovalRequest(
@@ -142,9 +143,18 @@ class ActionExecutor(
                 playbookObservation = veto.playbookObservation,
             )
         }
+        if (batchGuard != null) {
+            val fresh = evaluateSafety(tool, call)
+            val code = when (fresh.tier) {
+                ActionSafetyPolicy.Tier.HARD_DENY -> fresh.code
+                ActionSafetyPolicy.Tier.REQUIRE_APPROVAL -> "APPROVAL_REQUIRED"
+                else -> batchGuard()
+            }
+            if (code != null) return ToolResult(call.id, call.name, ToolStatus.DENIED, code, digest)
+        }
         onExecuting?.invoke()
         var attempt = 0
-        val maxAttempts = if (tool.risk == ToolRisk.READ) 1 + maxReadToolRetries.coerceAtLeast(0) else 1
+        val maxAttempts = if (batchGuard == null && tool.risk == ToolRisk.READ) 1 + maxReadToolRetries.coerceAtLeast(0) else 1
         while (true) {
             val attemptResult = try {
                 val output = tool.execute(call, verdict)

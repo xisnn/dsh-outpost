@@ -8,6 +8,8 @@ package com.dshpocket.agent.core
 fun interface RunControl {
     fun beforeStep(): Boolean
     fun beforeTool(call: ToolCall): Boolean = beforeStep()
+    fun claimSteers(): List<String> = emptyList()
+    fun directionChanged(): Boolean = false
     fun isStopped(): Boolean = false
     fun stopReason(): String = "stopped-by-user"
 }

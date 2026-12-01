@@ -19,6 +19,7 @@ data class AgentThreadMessage(
     val attachments: List<AgentAttachmentMeta> = emptyList(),
     val deliverables: List<OfficeDeliverable> = emptyList(),
     val runId: String? = null,
+    val steerStatus: String? = null,
 )
 
 internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONArray().apply {
@@ -76,6 +77,7 @@ class AgentThreadStore(context: Context) {
         attachments: List<AgentAttachmentMeta> = emptyList(),
         deliverables: List<OfficeDeliverable> = emptyList(),
         runId: String? = null,
+        steerStatus: String? = null,
     ) {
         if (role != "user" && role != "assistant") return
         val clean = text.trim()
@@ -95,7 +97,7 @@ class AgentThreadStore(context: Context) {
                 target.title = titleSource.take(AUTO_TITLE_MAX_CHARS)
             }
         }
-        target.messages += AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId)
+        target.messages += AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus)
         trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
@@ -446,6 +448,7 @@ class AgentThreadStore(context: Context) {
     private fun JSONObject.putDeliveryFields(item: AgentThreadMessage): JSONObject = apply {
         if (item.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(item.deliverables))
         item.runId?.let { put("runId", it) }
+        item.steerStatus?.let { put("steerStatus", it) }
     }
 
     private fun parseDeliverables(array: JSONArray?): List<OfficeDeliverable> = buildList {
@@ -469,7 +472,7 @@ class AgentThreadStore(context: Context) {
             if ((role == "user" || role == "assistant") &&
                 (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty())
             ) {
-                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId)
+                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String)
             }
         }
         return rows

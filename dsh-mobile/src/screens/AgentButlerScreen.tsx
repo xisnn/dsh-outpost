@@ -397,6 +397,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       setSnapshot((prev) => applyStreamEvent(prev, event));
       if (event.threadChanged) {
         void refreshThread();
+        void refresh();
         void refreshSessions();
       } else if (isTerminalAgentPhase(event.phase)) {
         void refresh();
@@ -549,7 +550,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, []);
 
   const submitGoal = useCallback(
-    (rawGoal: string, clearMatchingDraft: boolean, attachmentsToSend: readonly AgentAttachment[] = []) => {
+    (rawGoal: string, clearMatchingDraft: boolean, attachmentsToSend: readonly AgentAttachment[] = [], steerRunId?: string) => {
       const text = rawGoal.trim();
       if ((!text && attachmentsToSend.length === 0) || busy || stagingBusy) return;
       if (storageStatus?.downgradeBlocked) {
@@ -574,7 +575,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           const nextSnapshot =
             attachmentsToSend.length > 0
               ? await agentClient.startCloudWithAttachments(text, attachmentsToSend)
-              : await agentClient.startCloud(text);
+              : steerRunId ? await agentClient.steer(text, steerRunId) : await agentClient.startCloud(text);
           setSnapshot(nextSnapshot);
           if (clearMatchingDraft) {
             setDraft((current) => (current.trim() === text ? '' : current));
@@ -607,10 +608,10 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     ],
   );
 
-  const send = useCallback(() => {
+  const send = useCallback((mode: 'queue' | 'steer') => {
     setSlashTrayOpen(false);
-    submitGoal(draft, true, stagedAttachments);
-  }, [draft, stagedAttachments, submitGoal]);
+    submitGoal(draft, true, stagedAttachments, mode === 'steer' ? snapshot?.runId ?? undefined : undefined);
+  }, [draft, stagedAttachments, submitGoal, snapshot?.runId]);
 
   const stop = useCallback(() => {
     if (busy || phaseRef.current === 'stopping') return;
@@ -1432,6 +1433,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             onPreviewDeliverable={setPreviewDeliverable}
           />
 
+          {snapshot?.pendingSteers?.map(message => (
+            <View key={message.id} style={styles.userRow}>
+              <Pressable accessibilityLabel="长按撤回插话" onLongPress={() => {
+                void agentClient.withdrawSteer(message.id).then(setSnapshot).catch(failure => reportError('action', failure));
+              }} style={styles.userBubble}><Text style={styles.userText}>{message.text}</Text></Pressable>
+              <Text style={styles.bubbleSaveText}>已收到，下一步调整当前任务</Text>
+            </View>
+          ))}
+
           {memoryToast ? (
             <View style={styles.systemCard}>
               <View style={styles.memoryToastRow}>
@@ -1806,7 +1816,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           uploading={stagingBusy}
           running={running}
           maxLength={MAX_DRAFT}
-          queueOnly
+          queueOnly={stagedAttachments.length > 0}
+          defaultMode="steer"
           attachmentsEnabled
           brandSend
           enabled={consent === true}
@@ -1924,7 +1935,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           onChangeText={handleDraftChange}
           onAddAttachment={() => setAttachSheetOpen(true)}
           onRemoveAttachment={handleRemoveAttachment}
-          onSend={() => send()}
+          onSend={send}
           onStop={() => void stop()}
         />
 

@@ -18,7 +18,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-internal class PhoneWaitTool(private val media: WorkspaceMedia, private val cancelled: () -> Boolean) : AgentTool {
+internal class PhoneWaitTool(private val media: WorkspaceMedia, private val cancelled: () -> Boolean,
+    private val eventWait: ((ToolCall) -> ToolOutput)? = null) : AgentTool {
     override val risk = ToolRisk.READ
     override val spec = ToolSpec("phone_wait_for", "Wait locally until any selected screen or new-media condition is met. " +
         "Use a baseline captured before the external operation. Media is confirmed in two successive observations.", mapOf(
@@ -35,7 +36,9 @@ internal class PhoneWaitTool(private val media: WorkspaceMedia, private val canc
         ),
     ))
 
-    override fun execute(call: ToolCall): ToolOutput = try {
+    override fun execute(call: ToolCall): ToolOutput = if ("wait_stable" in call.arguments && eventWait != null) eventWait.invoke(call) else legacyWait(call)
+
+    private fun legacyWait(call: ToolCall): ToolOutput = try {
         val args = call.arguments
         val timeout = (args["timeoutSeconds"] as? Number)?.toDouble()
         require(timeout != null && timeout in 3.0..60.0 && timeout % 1 == 0.0) { "timeoutSeconds must be an integer in 3..60" }

@@ -7,6 +7,11 @@ include ':agent-core'
 include ':adb-pairing'
 includeBuild('../node_modules/@react-native/gradle-plugin')
 
+if (providers.gradleProperty('DSH_R19_FIXTURE').isPresent()) {
+    include ':r19-fixture'
+    project(':r19-fixture').projectDir = file('../tests/acceptance/r19-fixture')
+}
+
 if (providers.gradleProperty('DSH_R18_FIXTURE').isPresent()) {
     include ':r18-fixture'
     project(':r18-fixture').projectDir = file('../tests/acceptance/r18-fixture')
