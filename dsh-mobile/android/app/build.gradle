@@ -59,6 +59,9 @@ react {
         if (project.hasProperty('DSH_TEST_METRO_CONFIG')) {
             bundleConfig = file(project.property('DSH_TEST_METRO_CONFIG'))
         }
+        // Isolated verification APKs must be self-contained: bundle the JS
+        // even for the debug variant so acceptance never depends on Metro.
+        debuggableVariants = []
     }
     // Rurea agent-first production entry (A2 decoupling). Independent of the
     // isolated-test mechanism above; the default dsh build (index.js) is unchanged.

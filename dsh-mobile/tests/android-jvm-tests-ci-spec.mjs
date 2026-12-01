@@ -111,6 +111,10 @@ const EXPECTED = {
   'ElementRelocatorTest.kt': 5,
   'TapFallbackDecisionTest.kt': 3,
   'FullAccessModeTest.kt': 7,
+  // R17：真·副屏人工接管状态机（21）/ 主屏溢出拉回策略（13）/ 系统弹窗让位守卫（8）。
+  'VirtualDisplayTakeoverTest.kt': 21,
+  'MainScreenSpillPolicyTest.kt': 13,
+  'DisplayDialogGuardTest.kt': 8,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

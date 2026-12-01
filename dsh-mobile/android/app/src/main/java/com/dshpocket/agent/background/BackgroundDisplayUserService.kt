@@ -3,6 +3,7 @@ package com.dshpocket.agent.background
 import android.app.Application
 import android.app.Instrumentation
 import android.content.AttributionSource
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -300,6 +301,115 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         }
     }
 
+    // ---- R17.1 cross-display task queries & moves (shell identity) ----
+
+    private val taskManager: Any? by lazy {
+        runCatching {
+            Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+        }.getOrNull()
+    }
+
+    private fun taskInfoField(name: String): Field? =
+        runCatching { Class.forName("android.app.TaskInfo").getField(name) }.getOrNull()
+
+    /** IActivityTaskManager.getTasks; API 33+ has a displayId overload. */
+    private fun allTasks(): List<Any> {
+        val manager = taskManager ?: return emptyList()
+        val methods = manager.javaClass.methods.filter { it.name == "getTasks" }
+        val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
+        val tasks = runCatching {
+            if (withDisplay != null) {
+                withDisplay.invoke(manager, MAX_TASKS, false, false, DISPLAY_INVALID)
+            } else {
+                methods.firstOrNull { it.parameterTypes.size == 3 }?.invoke(manager, MAX_TASKS, false, false)
+            } as? List<*>
+        }.getOrNull() ?: return emptyList()
+        return tasks.filterNotNull()
+    }
+
+    private fun tasksOn(displayId: Int): List<Any> {
+        val displayField = taskInfoField("displayId") ?: return emptyList()
+        return allTasks().filter { runCatching { displayField.getInt(it) == displayId }.getOrDefault(false) }
+    }
+
+    private fun taskById(taskId: Int): Any? {
+        val idField = taskInfoField("taskId") ?: return null
+        return allTasks().firstOrNull { runCatching { idField.getInt(it) == taskId }.getOrDefault(false) }
+    }
+
+    override fun topTaskId(displayId: Int): Int = try {
+        val idField = taskInfoField("taskId")
+        if (idField == null) -1 else tasksOn(displayId).firstOrNull()?.let { idField.getInt(it) } ?: -1
+    } catch (error: Throwable) {
+        Log.w(TAG, "topTaskId failed", error)
+        -1
+    }
+
+    override fun packageOfTask(taskId: Int): String? = try {
+        taskById(taskId)?.let { task ->
+            listOf("topActivity", "baseActivity").firstNotNullOfOrNull { name ->
+                runCatching { (taskInfoField(name)?.get(task) as? ComponentName)?.packageName }.getOrNull()
+            }
+        }
+    } catch (error: Throwable) {
+        Log.w(TAG, "packageOfTask failed", error)
+        null
+    }
+
+    override fun displayOfTask(taskId: Int): Int = try {
+        taskById(taskId)?.let { taskInfoField("displayId")?.getInt(it) } ?: -1
+    } catch (error: Throwable) {
+        Log.w(TAG, "displayOfTask failed", error)
+        -1
+    }
+
+    /**
+     * Move a root task between the main display and OUR virtual displays only.
+     * Prefers IActivityTaskManager.moveRootTaskToDisplay (the call behind
+     * 'am display move-stack'); falls back to the same am command with one
+     * literal argument per value. Unsupported ROMs return "UNSUPPORTED"
+     * instead of crashing so the takeover UI can degrade explicitly.
+     */
+    override fun moveTaskToDisplay(taskId: Int, targetDisplayId: Int): String {
+        Log.i(TAG, "moveTaskToDisplay($taskId, $targetDisplayId) enter")
+        if (taskId <= 0) return "REJECTED: invalid task"
+        if (targetDisplayId != 0) {
+            synchronized(displays) {
+                if (!displays.containsKey(targetDisplayId)) return "REJECTED: unknown target display"
+            }
+        }
+        return try {
+            if (taskById(taskId) == null) return "TASK_GONE"
+            val manager = taskManager
+            val reflectionError: Throwable? = if (manager == null) {
+                IllegalStateException("ActivityTaskManager unavailable")
+            } else {
+                runCatching {
+                    manager.javaClass.getMethod("moveRootTaskToDisplay", Int::class.java, Int::class.java)
+                        .invoke(manager, taskId, targetDisplayId)
+                }.exceptionOrNull()
+            }
+            if (reflectionError != null) {
+                Log.w(TAG, "moveRootTaskToDisplay unavailable, falling back to am", reflectionError)
+                val process = ProcessBuilder(
+                    "/system/bin/am", "display", "move-stack", taskId.toString(), targetDisplayId.toString(),
+                ).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val exit = process.waitFor()
+                if (exit != 0 || output.contains("Error", ignoreCase = true) || output.contains("Exception")) {
+                    val unsupported = reflectionError is NoSuchMethodException ||
+                        output.contains("Unknown command", ignoreCase = true) ||
+                        output.contains("unknown", ignoreCase = true)
+                    return if (unsupported) "UNSUPPORTED" else "FAILED: " + output.trim().take(200)
+                }
+            }
+            if (displayOfTask(taskId) == targetDisplayId) "OK" else "FAILED: task did not land on target display"
+        } catch (error: Throwable) {
+            Log.e(TAG, "moveTaskToDisplay failed", error)
+            "FAILED: " + (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
     override fun info(): String {
         val ids = synchronized(displays) { displays.keys.toList() }
         return "pid=${Process.myPid()}, uid=${Process.myUid()}, displays=$ids"
@@ -408,6 +518,8 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         const val TAG = "DshBackgroundDisplay"
         const val SHELL_PACKAGE = "com.android.shell"
         const val SHELL_UID = 2000
+        const val MAX_TASKS = 64
+        const val DISPLAY_INVALID = -1
         val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
         val MIME_TYPE_REGEX = Regex("^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$")
         const val FLAG_PUBLIC = 1 shl 0

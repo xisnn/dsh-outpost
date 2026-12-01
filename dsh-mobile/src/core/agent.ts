@@ -131,6 +131,20 @@ export function isApprovalAllowBlocked(approval: AgentApproval | null | undefine
 
 export interface AgentHandoff {
   reason: string;
+  /** R17: true when the run uses the built-in secondary display. */
+  background?: boolean;
+  /** R17 takeover stage: waiting (offer move-to-main) or handed_over (user on main). */
+  stage?: 'waiting' | 'handed_over';
+  taskId?: number;
+  packageName?: string | null;
+  inBackgroundDisplay?: boolean;
+  moveSupported?: boolean;
+  problem?:
+    | 'MOVE_TO_MAIN_UNSUPPORTED'
+    | 'MOVE_TO_MAIN_FAILED'
+    | 'MOVE_BACK_FAILED'
+    | 'TASK_GONE'
+    | null;
 }
 
 export interface AgentRecovery {
@@ -549,6 +563,44 @@ export interface BackgroundShizukuOpenResult {
   installed: boolean;
 }
 
+/** R17.2: result of preparing a jump into a sensitive system authorization entry. */
+export interface SystemAuthPreparation {
+  action: 'proceed' | 'released' | 'blocked';
+  displayIdBefore: number;
+  displayIdAfter: number;
+  running: boolean;
+  hint: string;
+}
+
+/** R17: live location of a task (displayId 0 = main display). */
+export interface BackgroundTaskInfo {
+  taskId: number;
+  displayId: number;
+  packageName: string | null;
+  backgroundDisplayId: number;
+  topBackgroundTaskId: number;
+}
+
+export interface BackgroundSpillDecision {
+  verdict: 'PULL_BACK' | 'LEAVE_FOR_USER' | 'IGNORE';
+  taskId: number;
+  package: string | null;
+  at: number;
+  moveResult?: string;
+  displayAfter?: number;
+}
+
+export interface BackgroundSpillStatus {
+  lastDecision: BackgroundSpillDecision | null;
+  recentDecisions?: BackgroundSpillDecision[];
+  systemDialogOnBackground: {
+    package: string;
+    taskId: number;
+    displayId: number;
+    at: number;
+  } | null;
+}
+
 export type AgentProtocol =
   | 'OPENAI_COMPAT'
   | 'OPENAI_RESPONSES'
@@ -592,6 +644,15 @@ interface NativeAgent {
   resume(): Promise<string>;
   stop(): Promise<string>;
   resumeHandoff(): Promise<string>;
+  handoffTakeOver(): Promise<string>;
+  handoffHandBack(): Promise<string>;
+  handoffFinishedMyself(): Promise<string>;
+  handoffSkip(): Promise<string>;
+  handoffResetDisplay(): Promise<string>;
+  handoffPauseToMain(): Promise<string>;
+  prepareSystemAuthorization(): Promise<string>;
+  backgroundTaskInfo(taskId: number): Promise<string>;
+  backgroundSpillStatus(): Promise<string>;
   dismissRecovery(): Promise<string>;
   acknowledgeRun(runId: string): Promise<string>;
   history(): Promise<string>;
@@ -799,6 +860,18 @@ export const agentClient = {
   resume: async () => parse(await native().resume()),
   stop: async () => parse(await native().stop()),
   resumeHandoff: async () => parse(await native().resumeHandoff()),
+  handoffTakeOver: async () => parse(await native().handoffTakeOver()),
+  handoffHandBack: async () => parse(await native().handoffHandBack()),
+  handoffFinishedMyself: async () => parse(await native().handoffFinishedMyself()),
+  handoffSkip: async () => parse(await native().handoffSkip()),
+  handoffResetDisplay: async () => parse(await native().handoffResetDisplay()),
+  handoffPauseToMain: async () => parse(await native().handoffPauseToMain()),
+  prepareSystemAuthorization: async () =>
+    JSON.parse(await native().prepareSystemAuthorization()) as SystemAuthPreparation,
+  backgroundTaskInfo: async (taskId: number) =>
+    JSON.parse(await native().backgroundTaskInfo(taskId)) as BackgroundTaskInfo,
+  backgroundSpillStatus: async () =>
+    JSON.parse(await native().backgroundSpillStatus()) as BackgroundSpillStatus,
   dismissRecovery: async () => parse(await native().dismissRecovery()),
   acknowledgeRun: async (runId: string) => parse(await native().acknowledgeRun(runId)),
   history: async () => JSON.parse(await native().history()) as AgentHistoryItem[],

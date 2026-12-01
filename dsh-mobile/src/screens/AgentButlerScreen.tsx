@@ -120,6 +120,12 @@ import {
 const CONSENT_KEY = 'agent_consent_v1';
 const MAX_DRAFT = 4000;
 const MAX_STAGED_ATTACHMENTS = 6;
+const HANDOFF_PROBLEM_HINTS: Record<string, string> = {
+  MOVE_TO_MAIN_UNSUPPORTED: '此系统不支持跨屏搬运：可「暂停副屏去主屏处理」或「重置副屏」。',
+  MOVE_TO_MAIN_FAILED: '搬到主屏失败：可重试「我来处理」或「重置副屏」。',
+  MOVE_BACK_FAILED: '搬回副屏失败：可重试「处理好了」或点「我自己做完了」。',
+  TASK_GONE: '目标任务已不在：可直接继续或重置副屏。',
+};
 const isAppForeground = () => AppState.currentState === 'active';
 
 const QUICK_THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
@@ -650,6 +656,34 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     }
   }, [clearError, refreshThread, reportError]);
 
+  const handoffAction = useCallback(
+    async (action: 'takeOver' | 'handBack' | 'finishedMyself' | 'skip' | 'resetDisplay' | 'pauseToMain') => {
+      setBusy(true);
+      clearError();
+      try {
+        const next =
+          action === 'takeOver'
+            ? await agentClient.handoffTakeOver()
+            : action === 'handBack'
+              ? await agentClient.handoffHandBack()
+              : action === 'finishedMyself'
+                ? await agentClient.handoffFinishedMyself()
+                : action === 'skip'
+                  ? await agentClient.handoffSkip()
+                  : action === 'resetDisplay'
+                    ? await agentClient.handoffResetDisplay()
+                    : await agentClient.handoffPauseToMain();
+        setSnapshot(next);
+        await refreshThread();
+      } catch (failure) {
+        reportError('action', failure);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [clearError, refreshThread, reportError],
+  );
+
   const dismissRecovery = useCallback(async () => {
     setBusy(true);
     clearError();
@@ -868,6 +902,11 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const openAccessibility = useCallback(async () => {
     clearError();
     try {
+      const prep = await agentClient.prepareSystemAuthorization().catch(() => null);
+      if (prep?.action === 'blocked') {
+        reportError('action', new Error(prep.hint || '请先停止当前任务，再进行系统授权/更新'));
+        return;
+      }
       await agentClient.openAccessibilitySettings();
     } catch (failure) {
       reportError('action', failure);
@@ -964,6 +1003,9 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, [clearError, compacting, downgradeBlocked, refresh, refreshThread, reportError, running, sessionBusy]);
 
   const handoff = snapshot?.pendingHandoff ?? null;
+  const handoffBackground = handoff?.background === true;
+  const handoffHandedOver = handoffBackground && handoff?.stage === 'handed_over';
+  const handoffProblem = handoff?.problem ?? null;
   const recovery = snapshot?.recovery ?? null;
   const queue = snapshot?.queue ?? [];
   const events = snapshot?.events ?? [];
@@ -1546,13 +1588,88 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
 
           {handoff ? (
             <View style={[styles.systemCard, styles.attentionCard]}>
-              <Text style={styles.systemTitle}>需要你接管手机</Text>
+              <Text style={styles.systemTitle}>
+                {handoffHandedOver ? '目标 App 已搬到主屏' : '需要你接管手机'}
+              </Text>
               <Text style={styles.systemText}>{handoff.reason}</Text>
-              <Text style={styles.systemHint}>模型已暂停，不会执行后续手机动作。</Text>
+              {handoffProblem && HANDOFF_PROBLEM_HINTS[handoffProblem] ? (
+                <Text style={styles.systemHint}>{HANDOFF_PROBLEM_HINTS[handoffProblem]}</Text>
+              ) : null}
+              <Text style={styles.systemHint}>
+                {handoffHandedOver
+                  ? '请在主屏亲自操作目标 App；完成后点「处理好了」搬回副屏续跑。此期间不会误判副屏丢失。'
+                  : handoffBackground
+                    ? '模型已暂停。点「我来处理」把副屏任务搬到主屏亲自操作。'
+                    : '模型已暂停，不会执行后续手机动作。'}
+              </Text>
               <View style={styles.actions}>
-                <Pressable onPress={() => void resumeHandoff()} disabled={busy} style={styles.brandBtn}>
-                  <Text style={styles.brandBtnText}>已接管，继续</Text>
-                </Pressable>
+                {handoffHandedOver ? (
+                  <>
+                    <Pressable
+                      onPress={() => void handoffAction('handBack')}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel="处理好了，搬回副屏续跑"
+                      style={styles.brandBtn}
+                    >
+                      <Text style={styles.brandBtnText}>处理好了</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void handoffAction('finishedMyself')}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel="我自己做完了"
+                      style={styles.secondaryBtn}
+                    >
+                      <Text style={styles.secondaryText}>我自己做完了</Text>
+                    </Pressable>
+                  </>
+                ) : handoffBackground ? (
+                  <>
+                    <Pressable
+                      onPress={() => void handoffAction('takeOver')}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel="我来处理，搬到主屏"
+                      style={styles.brandBtn}
+                    >
+                      <Text style={styles.brandBtnText}>我来处理</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void handoffAction('skip')}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel="跳过本次接管"
+                      style={styles.secondaryBtn}
+                    >
+                      <Text style={styles.secondaryText}>跳过</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void handoffAction('resetDisplay')}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel="重置副屏"
+                      style={styles.secondaryBtn}
+                    >
+                      <Text style={styles.secondaryText}>重置副屏</Text>
+                    </Pressable>
+                    {handoff.moveSupported === false || handoffProblem === 'MOVE_TO_MAIN_UNSUPPORTED' ? (
+                      <Pressable
+                        onPress={() => void handoffAction('pauseToMain')}
+                        disabled={busy}
+                        accessibilityRole="button"
+                        accessibilityLabel="暂停副屏去主屏处理"
+                        style={styles.secondaryBtn}
+                      >
+                        <Text style={styles.secondaryText}>暂停副屏去主屏</Text>
+                      </Pressable>
+                    ) : null}
+                  </>
+                ) : (
+                  <Pressable onPress={() => void resumeHandoff()} disabled={busy} style={styles.brandBtn}>
+                    <Text style={styles.brandBtnText}>已接管，继续</Text>
+                  </Pressable>
+                )}
                 <Pressable onPress={() => void stop()} disabled={busy} style={styles.dangerBtn}>
                   <Text style={styles.dangerText}>停止</Text>
                 </Pressable>
