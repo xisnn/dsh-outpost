@@ -56,12 +56,25 @@ const SUITES = {
     reportsPerStage: 3,
     defaultTimeoutMs: 435000,
   },
+  r17: {
+    name: 'r17',
+    entryFile: '../../src/acceptance/r17-entry.tsx',
+    stubScript: 'tests/acceptance/r17-stub-server.mjs',
+    needsAccessibility: true,
+    stages: 1,
+    reportsPerStage: 10,
+    defaultTimeoutMs: 600000,
+    variant: 'debug',
+  },
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mobileDir = path.resolve(here, '..');
 const androidDir = path.join(mobileDir, 'android');
-const apkPath = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
+const apkPathFor = (variant) =>
+  variant === 'debug'
+    ? path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
+    : path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
 
 function parseArgs(argv) {
   const opts = {
@@ -160,7 +173,7 @@ function detectSingleSerial(adbCmd) {
   return online[0];
 }
 
-function buildIsolatedApk(entryFile, abi, javaHome) {
+function buildIsolatedApk(entryFile, abi, javaHome, variant = 'release') {
   const isWin = process.platform === 'win32';
   const gradlew = path.join(androidDir, isWin ? 'gradlew.bat' : 'gradlew');
   if (!isWin) {
@@ -171,7 +184,7 @@ function buildIsolatedApk(entryFile, abi, javaHome) {
   const args = [
     '--no-daemon',
     '--console=plain',
-    ':app:assembleRelease',
+    variant === 'debug' ? ':app:assembleDebug' : ':app:assembleRelease',
     `-PDSH_TEST_APPLICATION_ID=${ISOLATED_APP_ID}`,
     '-PDSH_ALLOW_DEBUG_RELEASE_SIGNING=true',
     `-PDSH_TEST_ENTRY_FILE=${entryFile}`,
@@ -180,7 +193,7 @@ function buildIsolatedApk(entryFile, abi, javaHome) {
   const env = javaHome ? { ...process.env, JAVA_HOME: javaHome } : process.env;
   const cmd = isWin ? 'cmd.exe' : gradlew;
   const argv = isWin ? ['/d', '/s', '/c', gradlew, ...args] : args;
-  console.log(`[runner] building ${ISOLATED_APP_ID} (${abi}) entry=${entryFile}`);
+  console.log(`[runner] building ${ISOLATED_APP_ID} (${abi}) entry=${entryFile} variant=${variant}`);
   execFileSync(cmd, argv, {
     cwd: androidDir,
     env,
@@ -188,15 +201,16 @@ function buildIsolatedApk(entryFile, abi, javaHome) {
     timeout: 900000,
     windowsHide: true,
   });
-  if (!existsSync(apkPath)) {
-    throw new Error(`Expected built APK missing at ${apkPath}`);
+  const builtApk = apkPathFor(variant);
+  if (!existsSync(builtApk)) {
+    throw new Error(`Expected built APK missing at ${builtApk}`);
   }
 }
 
-function startStubServer(stubRelPath, port) {
+function startStubServer(stubRelPath, port, extraArgs = []) {
   const fullPath = path.join(mobileDir, stubRelPath);
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [fullPath, String(port)], {
+    const child = spawn(process.execPath, [fullPath, String(port), ...extraArgs], {
       cwd: mobileDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -278,6 +292,45 @@ function appendService(existing, component) {
 
 export function evaluateResult(suiteName, data) {
   const list = Array.isArray(data) ? data : Array.isArray(data?.reports) ? data.reports : [];
+  if (suiteName === 'r17') {
+    const markers = Object.fromEntries(
+      list.filter((r) => r?.kind === 'marker').map((r) => [r.name, r]),
+    );
+    const runs = list.filter((r) => r?.goal);
+    const byGoal = (frag) => runs.find((r) => String(r.goal).includes(frag));
+    const done = (r) => r?.phase === 'completed' && r?.text === 'ACCEPTANCE_DONE';
+    const takeover = byGoal('takeover acceptance');
+    const skip = byGoal('skip acceptance');
+    const reset = byGoal('reset acceptance');
+    const spill = byGoal('spill acceptance');
+    const waiting = markers.takeover_waiting;
+    const handedOver = markers.takeover_handed_over;
+    const handedBack = markers.takeover_handed_back;
+    const guard = markers.guard_released;
+    const pull = markers.spill_pull_back;
+    const leave = markers.spill_leave_for_user;
+    const checks = [
+      ['takeover run completed', done(takeover)],
+      ['waiting card exposes background takeover state', waiting?.stage === 'waiting' && waiting?.background === true && Number(waiting?.taskId) > 0],
+      ['handOver moved the task to the main display', Number(handedOver?.taskDisplay) === 0 && handedOver?.stage === 'handed_over'],
+      ['handBack moved the task back to the virtual display', Number(handedBack?.taskDisplay) > 0],
+      ['handoff result reports HANDED_BACK to the model', (takeover?.events ?? []).some((e) => e.tool === 'phone_handoff' && e.status === 'OK' && String(e.fullDetail ?? e.detail ?? '').includes('搬回副屏'))],
+      ['skip run completed without deadlock', done(skip)],
+      ['reset run completed without deadlock', done(reset)],
+      ['idle display released before system authorization', guard?.action === 'released' && Number(guard?.displayIdBefore) > 0 && Number(guard?.displayIdAfter) <= 0],
+      ['ordinary main-screen spill pulled back', pull?.verdict === 'PULL_BACK' && Number(pull?.displayAfter) > 0],
+      ['system chooser left on main for the user', leave?.verdict === 'LEAVE_FOR_USER'],
+      ['spill run completed', done(spill)],
+    ];
+    return {
+      suite: 'r17',
+      generatedAt: new Date().toISOString(),
+      allOk: checks.every(([, ok]) => ok),
+      checks: checks.map(([name, ok]) => ({ name, ok })),
+      markers,
+      runs,
+    };
+  }
   if (suiteName === 'r16') {
     const [balanced, full, self] = list;
     const has = (report, tool, status, re) =>
@@ -369,9 +422,11 @@ async function main() {
   const adb = resolveAdb();
   const serial = cfg.serial || detectSingleSerial(adb);
   const abi = cfg.abi || runAdb(adb, serial, ['shell', 'getprop', 'ro.product.cpu.abi']) || 'arm64-v8a';
+  const variant = cfg.suiteConfig.variant ?? 'release';
+  const apkPath = apkPathFor(variant);
 
   if (!cfg.skipBuild) {
-    buildIsolatedApk(cfg.suiteConfig.entryFile, abi, javaHome);
+    buildIsolatedApk(cfg.suiteConfig.entryFile, abi, javaHome, variant);
   } else if (!existsSync(apkPath)) {
     throw new Error(`--skip-build specified, but APK not found: ${apkPath}`);
   }
@@ -395,7 +450,11 @@ async function main() {
     console.log(`[runner] installing ${apkPath} on ${serial}`);
     runAdb(adb, serial, ['install', '-r', apkPath], { timeout: 120000 });
 
-    stubChild = await startStubServer(cfg.suiteConfig.stubScript, cfg.port);
+    const artifactsDir = cfg.reportOut
+      ? path.dirname(path.resolve(mobileDir, cfg.reportOut))
+      : path.join(mobileDir, '_test-artifacts', 'r17-takeover-spill');
+    mkdirSync(artifactsDir, { recursive: true });
+    stubChild = await startStubServer(cfg.suiteConfig.stubScript, cfg.port, [serial, artifactsDir]);
     try {
       await httpJson('POST', `http://127.0.0.1:${cfg.port}/reset`);
     } catch {}

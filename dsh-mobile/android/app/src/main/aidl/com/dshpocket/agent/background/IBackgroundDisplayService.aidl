@@ -13,6 +13,10 @@ interface IBackgroundDisplayService {
     void injectGesture(int displayId, int x, int y, int toX, int toY, int durationMs, boolean longPress) = 8;
     void launchShare(int displayId, String packageName, String action, String uri, String mime) = 9;
     void injectTap(int displayId, int x, int y) = 10;
+    int topTaskId(int displayId) = 11;
+    String packageOfTask(int taskId) = 12;
+    int displayOfTask(int taskId) = 13;
+    String moveTaskToDisplay(int taskId, int targetDisplayId) = 14;
 
     void destroy() = 16777114;
 }

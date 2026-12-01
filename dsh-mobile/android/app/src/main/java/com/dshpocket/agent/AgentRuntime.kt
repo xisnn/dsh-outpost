@@ -1,9 +1,11 @@
 package com.dshpocket.agent
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.dshpocket.agent.core.ActionExecutor
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.ScreenGuard
@@ -68,6 +70,7 @@ import com.dshpocket.agent.core.ToolOutput
 import com.dshpocket.agent.core.ToolRegistry
 import com.dshpocket.agent.core.ToolResult
 import com.dshpocket.agent.core.ToolRisk
+import com.dshpocket.agent.core.VirtualDisplayTakeover
 import com.dshpocket.agent.core.ToolStatus
 import com.dshpocket.agent.core.UrlConnectionTransport
 import com.dshpocket.agent.core.WebFetchTool
@@ -262,6 +265,8 @@ class AgentRuntime private constructor(context: Context) {
     private var decision: ApprovalDecision? = null
     private var pendingHandoff: String? = null
     private var handoffResume: Boolean? = null
+    private var handoffTakeover: VirtualDisplayTakeover? = null
+    private var handoffOutcomeNote: String? = null
     private var paused = false
     private var stopped = false
     private var quickPassRunBackground: Boolean? = null
@@ -705,6 +710,8 @@ class AgentRuntime private constructor(context: Context) {
         decision = null
         pendingHandoff = null
         handoffResume = null
+        handoffTakeover = null
+        handoffOutcomeNote = null
         paused = false
         stopped = false
         stopReason = "stopped-by-user"
@@ -825,7 +832,10 @@ class AgentRuntime private constructor(context: Context) {
             // still checks the live service and fails closed when binding never completes.
             val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && PhoneBridge.awaitConnected(1500)
             if (phoneToolsConnected) {
-                toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments) { reason -> awaitHandoff(reason) }.all()
+                toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments, object : HandoffGate {
+                    override fun await(reason: String): Boolean = awaitHandoff(reason)
+                    override fun lastOutcomeNote(): String? = handoffOutcomeNote
+                }).all()
                 toolList += PhoneWaitTool(workspaceMedia, ::isRunStopped)
                 // Bind to the background display immediately only if it is already
                 // active; otherwise wake and bind it lazily on the first screen-control
@@ -1276,6 +1286,8 @@ class AgentRuntime private constructor(context: Context) {
                 pending = null
                 pendingHandoff = null
                 handoffResume = null
+                handoffTakeover = null
+                handoffOutcomeNote = null
                 decision = null
                 paused = false
                 backgroundLost = false
@@ -1370,6 +1382,8 @@ class AgentRuntime private constructor(context: Context) {
                     decision = null
                     pendingHandoff = null
                     handoffResume = null
+                    handoffTakeover = null
+                    handoffOutcomeNote = null
                     paused = false
                     backgroundLost = false
                     finalText = null
@@ -2223,6 +2237,9 @@ class AgentRuntime private constructor(context: Context) {
         stopReason = reason
         queue.clear()
         stopped = true
+        // R17: cancelling never yanks a handed-over task off the main display.
+        handoffTakeover?.cancel()
+        PhoneBridge.setTakeoverHandedOver(false)
         updateQuickPassRunLocked()
         // P6-next #25: timely cancellation using live network/tool flight state.
         val cancelAction = InterruptPolicy.decision(true, networkInFlight, toolLoopRunning)
@@ -2262,6 +2279,12 @@ class AgentRuntime private constructor(context: Context) {
         lock.lock()
         try {
             if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
+            val takeover = handoffTakeover
+            if (takeover != null) {
+                takeover.finishedMyself()
+                PhoneBridge.setTakeoverHandedOver(false)
+                ScreenGuard.reset()
+            }
             handoffResume = true
             controlChanged.signalAll()
         } finally {
@@ -2270,10 +2293,232 @@ class AgentRuntime private constructor(context: Context) {
         return snapshot()
     }
 
+    /** R17 "我来处理": move the top background task to the main display for the user. */
+    fun handoffTakeOver(): JSONObject {
+        val takeover: VirtualDisplayTakeover
+        lock.lock()
+        try {
+            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
+            takeover = handoffTakeover ?: return error("HANDOFF_NOT_BACKGROUND")
+        } finally {
+            lock.unlock()
+        }
+        // Binder I/O runs outside the runtime lock so snapshot polls never queue behind it.
+        Log.i("DshAgentRuntime", "handoffTakeOver begin task=" + takeover.state.taskId)
+        takeover.handOver()
+        Log.i("DshAgentRuntime", "handoffTakeOver end stage=" + takeover.state.stage + " problem=" + takeover.state.problem)
+        lock.lock()
+        try {
+            PhoneBridge.setTakeoverHandedOver(takeover.handedOver)
+            approvalChanged.signalAll()
+        } finally {
+            lock.unlock()
+        }
+        return snapshot()
+    }
+
+    /** R17 "处理好了": move the task back to the virtual display and resume the loop. */
+    fun handoffHandBack(): JSONObject {
+        val takeover: VirtualDisplayTakeover
+        lock.lock()
+        try {
+            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
+            takeover = handoffTakeover ?: return error("HANDOFF_NOT_BACKGROUND")
+        } finally {
+            lock.unlock()
+        }
+        Log.i("DshAgentRuntime", "handoffHandBack begin task=" + takeover.state.taskId)
+        val state = takeover.handBack()
+        Log.i("DshAgentRuntime", "handoffHandBack end outcome=" + state.outcome + " problem=" + state.problem)
+        lock.lock()
+        try {
+            if (state.outcome != null) {
+                PhoneBridge.setTakeoverHandedOver(false)
+                ScreenGuard.reset()
+                handoffResume = true
+                controlChanged.signalAll()
+            }
+            approvalChanged.signalAll()
+        } finally {
+            lock.unlock()
+        }
+        return snapshot()
+    }
+
+    /** R17 "我自己做完了": resume; a handed-over task is moved back best-effort. */
+    fun handoffFinishedMyself(): JSONObject {
+        val takeover: VirtualDisplayTakeover?
+        lock.lock()
+        try {
+            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
+            takeover = handoffTakeover
+        } finally {
+            lock.unlock()
+        }
+        takeover?.finishedMyself()
+        lock.lock()
+        try {
+            PhoneBridge.setTakeoverHandedOver(false)
+            ScreenGuard.reset()
+            handoffResume = true
+            controlChanged.signalAll()
+        } finally {
+            lock.unlock()
+        }
+        return snapshot()
+    }
+
+    /** R17 "跳过": resume without handling; a handed-over task is moved back first. */
+    fun handoffSkip(): JSONObject {
+        val takeover: VirtualDisplayTakeover?
+        lock.lock()
+        try {
+            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
+            takeover = handoffTakeover
+        } finally {
+            lock.unlock()
+        }
+        takeover?.skip()
+        lock.lock()
+        try {
+            PhoneBridge.setTakeoverHandedOver(false)
+            ScreenGuard.reset()
+            handoffResume = true
+            controlChanged.signalAll()
+        } finally {
+            lock.unlock()
+        }
+        return snapshot()
+    }
+
+    /** R17 "重置副屏": release and recreate the virtual display, then resume. */
+    fun handoffResetDisplay(): JSONObject {
+        val takeover: VirtualDisplayTakeover?
+        lock.lock()
+        try {
+            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
+            takeover = handoffTakeover
+        } finally {
+            lock.unlock()
+        }
+        takeover?.resetDisplay()
+        lock.lock()
+        try {
+            PhoneBridge.setTakeoverHandedOver(false)
+            handoffResume = true
+            controlChanged.signalAll()
+        } finally {
+            lock.unlock()
+        }
+        // stop() releases the old display (its tasks die with it); start()
+        // rebinds the built-in shell asynchronously. Never block the caller.
+        val controller = BackgroundDisplayController.get(app)
+        controller.stop()
+        ScreenGuard.reset()
+        controller.start(requestPermission = false)
+        return snapshot()
+    }
+
+    /** R17 degrade when moving is unsupported: pause the secondary, open on main. */
+    fun handoffPauseToMain(): JSONObject {
+        val pkg: String?
+        val takeover: VirtualDisplayTakeover
+        lock.lock()
+        try {
+            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
+            takeover = handoffTakeover ?: return error("HANDOFF_NOT_BACKGROUND")
+            pkg = takeover.state.packageName
+        } finally {
+            lock.unlock()
+        }
+        takeover.resetDisplay()
+        lock.lock()
+        try {
+            PhoneBridge.setTakeoverHandedOver(false)
+            PhoneBridge.switchRunToMain()
+            handoffResume = true
+            controlChanged.signalAll()
+        } finally {
+            lock.unlock()
+        }
+        if (pkg != null) {
+            runCatching {
+                app.packageManager.getLaunchIntentForPackage(pkg)?.let { intent ->
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    app.startActivity(intent)
+                }
+            }
+        }
+        BackgroundDisplayController.get(app).stop()
+        ScreenGuard.reset()
+        return snapshot()
+    }
+
+    /** R17.2 guard: true while a run is executing (queued tasks do not count). */
+    fun hasActiveRun(): Boolean {
+        lock.lock()
+        try {
+            return active
+        } finally {
+            lock.unlock()
+        }
+    }
+
     fun snapshot(): JSONObject {
         lock.lock()
         return try {
             snapshotLocked()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
+     * R17: lightweight state for the system overlay's 500ms poll. Skips the
+     * run-store/settings reads and token estimation so the main thread never
+     * janks enough to delay accessibility events (spill detection window).
+     */
+    fun overlaySnapshot(): JSONObject {
+        lock.lock()
+        try {
+            val phase = when {
+                pending != null || pendingHandoff != null -> "waiting_user"
+                stopped -> fallbackPhase
+                active -> RunPhase.RUNNING.name.lowercase()
+                else -> fallbackPhase
+            }
+            val result = JSONObject()
+                .put("phase", phase)
+                .put("paused", paused)
+            val request = pending
+            result.put(
+                "pendingApproval",
+                if (request == null) JSONObject.NULL else JSONObject()
+                    .put("callId", request.call.id)
+                    .put("toolName", request.call.name)
+                    .put("digest", request.digest)
+                    .put("expiresAt", (approvalIssuedAt ?: 0L) + ApprovalTtl.DEFAULT_TTL_MS)
+                    .put("reason", request.reason)
+                    .put("arguments", JSONObject(request.call.arguments))
+                    .put("risk", request.risk.name.lowercase())
+                    .put("backgroundLost", request.risk == ToolRisk.PHONE && PhoneBridge.runBackgroundLost()),
+            )
+            result.put(
+                "pendingHandoff",
+                pendingHandoff?.let { reason ->
+                    val state = handoffTakeover?.state
+                    JSONObject()
+                        .put("reason", reason)
+                        .put("background", handoffTakeover != null)
+                        .put(
+                            "stage",
+                            if (state?.stage == VirtualDisplayTakeover.Stage.HANDED_OVER) "handed_over" else "waiting",
+                        )
+                        .put("moveSupported", state?.moveSupported ?: false)
+                        .put("problem", state?.problem?.name ?: JSONObject.NULL)
+                } ?: JSONObject.NULL,
+            )
+            return result
         } finally {
             lock.unlock()
         }
@@ -2335,7 +2580,21 @@ class AgentRuntime private constructor(context: Context) {
         )
         result.put(
             "pendingHandoff",
-            pendingHandoff?.let { JSONObject().put("reason", it) } ?: JSONObject.NULL,
+            pendingHandoff?.let { reason ->
+                val state = handoffTakeover?.state
+                JSONObject()
+                    .put("reason", reason)
+                    .put("background", handoffTakeover != null)
+                    .put(
+                        "stage",
+                        if (state?.stage == VirtualDisplayTakeover.Stage.HANDED_OVER) "handed_over" else "waiting",
+                    )
+                    .put("taskId", state?.taskId ?: -1)
+                    .put("packageName", state?.packageName ?: JSONObject.NULL)
+                    .put("inBackgroundDisplay", state?.inBackgroundDisplay ?: false)
+                    .put("moveSupported", state?.moveSupported ?: false)
+                    .put("problem", state?.problem?.name ?: JSONObject.NULL)
+            } ?: JSONObject.NULL,
         )
         result.put(
             "queue",
@@ -2508,6 +2767,24 @@ class AgentRuntime private constructor(context: Context) {
         try {
             pendingHandoff = reason
             handoffResume = null
+            handoffOutcomeNote = null
+            if (PhoneBridge.runUsesBackground() && PhoneBridge.runDisplayId() > 0) {
+                val controller = BackgroundDisplayController.get(app)
+                handoffTakeover = VirtualDisplayTakeover(
+                    object : VirtualDisplayTakeover.Port {
+                        override fun topTaskId(displayId: Int): Int = controller.topTaskId(displayId)
+                        override fun packageOfTask(taskId: Int): String? = controller.packageOfTask(taskId)
+                        override fun displayOfTask(taskId: Int): Int = controller.displayOfTask(taskId)
+                        override fun moveTaskToDisplay(taskId: Int, targetDisplayId: Int): VirtualDisplayTakeover.Move =
+                            when (controller.moveTaskToDisplay(taskId, targetDisplayId)) {
+                                "OK" -> VirtualDisplayTakeover.Move.OK
+                                "UNSUPPORTED" -> VirtualDisplayTakeover.Move.UNSUPPORTED
+                                else -> VirtualDisplayTakeover.Move.FAILED
+                            }
+                    },
+                    PhoneBridge.runDisplayId(),
+                ).also { it.begin() }
+            }
             fallbackPhase = RunPhase.WAITING_USER.name.lowercase()
             approvalChanged.signalAll()
             while (handoffResume == null && !stopped) {
@@ -2520,6 +2797,9 @@ class AgentRuntime private constructor(context: Context) {
                 controlChanged.await(rem, TimeUnit.MILLISECONDS)
             }
             val resumed = !stopped && handoffResume == true
+            if (resumed) handoffOutcomeNote = handoffTakeover?.outcomeNote()
+            handoffTakeover = null
+            PhoneBridge.setTakeoverHandedOver(false)
             pendingHandoff = null
             handoffResume = null
             fallbackPhase = if (stopped) RunPhase.STOPPING.name.lowercase() else RunPhase.RUNNING.name.lowercase()
@@ -2539,6 +2819,8 @@ class AgentRuntime private constructor(context: Context) {
             pending = null
             pendingHandoff = null
             handoffResume = null
+            handoffTakeover = null
+            handoffOutcomeNote = null
             decision = null
             paused = false
             backgroundLost = false

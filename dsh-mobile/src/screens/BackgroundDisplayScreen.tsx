@@ -64,6 +64,7 @@ export function BackgroundDisplayScreen() {
   const [pairPortInput, setPairPortInput] = useState('');
   const [connectPortInput, setConnectPortInput] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const errorSource = useRef<'read' | 'action' | 'pairing' | null>(null);
 
@@ -201,6 +202,13 @@ export function BackgroundDisplayScreen() {
     errorSource.current = null;
     setError(null);
     try {
+      const prep = await agentClient.prepareSystemAuthorization().catch(() => null);
+      if (prep?.action === 'blocked') {
+        errorSource.current = 'action';
+        setError(prep.hint || '请先停止当前任务，再进行系统授权/更新');
+        return;
+      }
+      setAuthNotice(prep?.action === 'released' ? prep.hint : null);
       if (status.notificationsEnabled === false) {
         await requestOrOpenNotificationPermission(false).catch(() => undefined);
       }
@@ -373,6 +381,11 @@ export function BackgroundDisplayScreen() {
     <View style={styles.root}>
       <Header title="后台虚拟屏" subtitle="免电脑无线配对 · 独立后台运行" />
       <ScrollView contentContainerStyle={styles.content}>
+        {authNotice ? (
+          <View style={styles.card}>
+            <Text style={styles.hint}>{authNotice}</Text>
+          </View>
+        ) : null}
         {!status.builtinPaired ? (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>首次使用 · 只需配对一次</Text>
@@ -561,6 +574,7 @@ export function BackgroundDisplayScreen() {
               <Text style={styles.hint}>1. 首次激活先连接 Wi-Fi 或热点，使用通知栏完成一次配对。</Text>
               <Text style={styles.hint}>2. Rurea 会完成配对并启动副屏。开启 5G 保活时，手机重启后需再连接一次 Wi-Fi 并开启无线调试以恢复保活。</Text>
               <Text style={styles.hint}>3. 小米 / 澎湃 OS 请同时开启「USB 调试（安全设置）」，以允许副屏注入点击与输入。</Text>
+              <Text style={styles.hint}>4. 系统授权让位：跳转无线调试、无障碍等系统敏感页前，Rurea 会自动暂停空闲副屏，避免小米/澎湃 OS 把「USB 安装确认 / 权限授权」弹窗路由到看不见的副屏；任务进行中会提示先停止。Rurea 绝不会自动点击或绕过任何系统确认弹窗。</Text>
               <Text style={styles.hint}>后台屏未连接或授权失效时，聊天与常用功能照常可用，绝不会悄悄切回主屏抢占控制。</Text>
             </View>
           ) : null}

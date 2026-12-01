@@ -24,11 +24,13 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.background.BackgroundModeStore
+import com.dshpocket.agent.background.MainScreenSpillMonitor
 import com.dshpocket.agent.core.AgentMessage
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppPlaybook
 import com.dshpocket.agent.core.AppPlaybookPatch
 import com.dshpocket.agent.core.CloudModelClient
+import com.dshpocket.agent.core.DisplayDialogGuard
 import com.dshpocket.agent.core.ModelReply
 import com.dshpocket.agent.core.ModelRequest
 import com.dshpocket.agent.core.QuickPassRule
@@ -875,6 +877,148 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun handoffTakeOver(promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).handoffTakeOver().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun handoffHandBack(promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).handoffHandBack().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun handoffFinishedMyself(promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).handoffFinishedMyself().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun handoffSkip(promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).handoffSkip().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun handoffResetDisplay(promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).handoffResetDisplay().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun handoffPauseToMain(promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            promise.resolve(AgentRuntime.get(react).handoffPauseToMain().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    /**
+     * R17.2: before jumping to a sensitive system authorization entry, release
+     * an idle virtual display so system dialogs land on the main screen; while
+     * a task is running, block and tell the user to stop it first.
+     */
+    @ReactMethod
+    fun prepareSystemAuthorization(promise: Promise) {
+        try {
+            val running = runCatching { AgentRuntime.get(react).hasActiveRun() }.getOrDefault(false)
+            val controller = BackgroundDisplayController.get(react)
+            val before = controller.activeDisplayId()
+            val decision = DisplayDialogGuard.beforeSystemAuthorization(running, before > 0)
+            val action = when (decision) {
+                DisplayDialogGuard.AuthDecision.PROCEED -> "proceed"
+                DisplayDialogGuard.AuthDecision.RELEASE_IDLE_DISPLAY -> {
+                    runCatching { controller.stop() }
+                    "released"
+                }
+                DisplayDialogGuard.AuthDecision.STOP_TASK_FIRST -> "blocked"
+            }
+            promise.resolve(
+                JSONObject()
+                    .put("action", action)
+                    .put("displayIdBefore", before)
+                    .put("displayIdAfter", controller.activeDisplayId())
+                    .put("running", running)
+                    .put(
+                        "hint",
+                        when (decision) {
+                            DisplayDialogGuard.AuthDecision.RELEASE_IDLE_DISPLAY -> DisplayDialogGuard.AUTH_RELEASE_HINT
+                            DisplayDialogGuard.AuthDecision.STOP_TASK_FIRST -> DisplayDialogGuard.AUTH_BLOCK_HINT
+                            else -> ""
+                        },
+                    )
+                    .toString(),
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    /** R17 acceptance/UI: where a task lives right now (displayId 0 = main). */
+    @ReactMethod
+    fun backgroundTaskInfo(taskId: Double, promise: Promise) {
+        try {
+            val controller = BackgroundDisplayController.get(react)
+            val id = taskId.toInt()
+            val background = controller.activeDisplayId()
+            promise.resolve(
+                JSONObject()
+                    .put("taskId", id)
+                    .put("displayId", controller.displayOfTask(id))
+                    .put("packageName", controller.packageOfTask(id) ?: JSONObject.NULL)
+                    .put("backgroundDisplayId", background)
+                    .put("topBackgroundTaskId", if (background > 0) controller.topTaskId(background) else -1)
+                    .toString(),
+            )
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun backgroundSpillStatus(promise: Promise) {
+        try {
+            promise.resolve(MainScreenSpillMonitor.status().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    /** Defense in depth: system-setting openers release an idle display first. */
+    private fun releaseIdleDisplayForSystemAuth() {
+        val running = runCatching { AgentRuntime.get(react).hasActiveRun() }.getOrDefault(false)
+        val controller = BackgroundDisplayController.get(react)
+        if (DisplayDialogGuard.beforeSystemAuthorization(running, controller.activeDisplayId() > 0) ==
+            DisplayDialogGuard.AuthDecision.RELEASE_IDLE_DISPLAY
+        ) {
+            runCatching { controller.stop() }
+        }
+    }
+
+    @ReactMethod
     fun backgroundStatus(promise: Promise) {
         try {
             promise.resolve(BackgroundDisplayController.get(react).status().toString())
@@ -1046,6 +1190,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun openWirelessDebuggingSettings(promise: Promise) {
         try {
+            releaseIdleDisplayForSystemAuth()
             val devIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -1152,6 +1297,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun openAccessibilitySettings(promise: Promise) {
         try {
+            releaseIdleDisplayForSystemAuth()
             val component = ComponentName(
                 react.packageName,
                 OutpostAccessibilityService::class.java.name,
@@ -1182,6 +1328,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun openOverlaySettings(promise: Promise) {
         try {
+            releaseIdleDisplayForSystemAuth()
             react.startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${react.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

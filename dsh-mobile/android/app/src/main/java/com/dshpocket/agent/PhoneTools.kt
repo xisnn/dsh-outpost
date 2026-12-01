@@ -8,6 +8,7 @@ import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppPlaybook
 import com.dshpocket.agent.core.AppPlaybookStore
 import com.dshpocket.agent.core.AppShortcutPolicy
+import com.dshpocket.agent.core.DisplayDialogGuard
 import com.dshpocket.agent.core.ModelImagePart
 import com.dshpocket.agent.core.PlaybookObservation
 import com.dshpocket.agent.core.PlaybookRunTracker
@@ -34,6 +35,9 @@ private fun recordElementTouch(element: String, displayId: Int) {
 fun interface HandoffGate {
     /** Blocks until the user resumes or stops; true means resume. */
     fun await(reason: String): Boolean
+
+    /** Optional model-facing note about how the handoff ended (R17 takeover). */
+    fun lastOutcomeNote(): String? = null
 }
 
 /** P6-2 phone tools. Element ids replace model-supplied coordinates. */
@@ -175,6 +179,16 @@ private class PhoneScreenTool(private val handoff: HandoffGate) : AgentTool {
         if (screen.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
         if (screen.sensitive) {
             val reason = screen.sensitiveReason ?: "sensitive screen"
+            if (screen.displayId > 0 && DisplayDialogGuard.isSystemSecurityPackage(screen.packageName)) {
+                // R17.2: a system security dialog trapped on the virtual display
+                // yields to the user via takeover; it is never auto-clicked.
+                val resumed = handoff.await(DisplayDialogGuard.YIELD_HINT)
+                return ToolOutput(
+                    ToolStatus.DENIED,
+                    "SYSTEM_DIALOG_ON_BACKGROUND: " + reason +
+                        if (resumed) " (handoff resumed)" else " (handoff stopped)",
+                )
+            }
             return ToolOutput(
                 ToolStatus.DENIED,
                 SensitiveEscapePolicy.sensitiveDenial(reason, "screen content is not sent to the model"),
@@ -394,7 +408,12 @@ private fun paymentDenied() = ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED
 
 private fun sensitiveOpen(handoff: HandoffGate, code: String, reason: String): ToolOutput {
     val resumed = handoff.await("需要你接管手机：$reason")
-    return ToolOutput(ToolStatus.DENIED, "$code: $reason" + if (resumed) " (handoff resumed)" else " (handoff stopped)")
+    val note = handoff.lastOutcomeNote()
+    return ToolOutput(
+        ToolStatus.DENIED,
+        "$code: $reason" + if (resumed) " (handoff resumed)" else " (handoff stopped)" +
+            if (resumed && note != null) ": $note" else "",
+    )
 }
 
 private fun navigationError(packageName: String?, code: String, detail: String? = null) = ToolOutput(
@@ -634,7 +653,8 @@ private class PhoneHandoffTool(private val handoff: HandoffGate) : AgentTool {
         val reason = stringArgument(call, "reason") ?: "user handoff requested"
         val resumed = handoff.await("需要你接管手机：$reason")
         return if (resumed) {
-            ToolOutput(ToolStatus.OK, "HANDOFF_COMPLETE")
+            val note = handoff.lastOutcomeNote()
+            ToolOutput(ToolStatus.OK, "HANDOFF_COMPLETE" + if (note != null) ": $note" else "")
         } else {
             ToolOutput(ToolStatus.DENIED, "HANDOFF_STOPPED")
         }

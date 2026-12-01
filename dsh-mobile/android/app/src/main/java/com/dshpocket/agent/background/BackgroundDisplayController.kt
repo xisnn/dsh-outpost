@@ -1417,6 +1417,7 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun launchForTool(packageName: String): String {
+        PhoneBridge.markBackgroundAction(react)
         val status = launch(packageName)
         // org.json optString() turns a JSON null into the literal "null";
         // check isNull so a successful launch is not reported as a failure.
@@ -1464,6 +1465,7 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun injectKeyForTool(key: String): String {
+        PhoneBridge.markBackgroundAction(react)
         val remote: IBackgroundDisplayService?
         val id: Int
         synchronized(lock) {
@@ -1480,6 +1482,7 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun injectTextForTool(text: String): String {
+        PhoneBridge.markBackgroundAction(react)
         val remote: IBackgroundDisplayService?
         val id: Int
         synchronized(lock) {
@@ -1496,6 +1499,7 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun injectGestureForTool(expectedId: Int, touch: com.dshpocket.agent.core.TouchGesture): String {
+        PhoneBridge.markBackgroundAction(react)
         val remote = synchronized(lock) { service.takeIf { displayId == expectedId && expectedId > 0 } }
             ?: return "BACKGROUND_DISPLAY_LOST"
         return try {
@@ -1509,6 +1513,7 @@ class BackgroundDisplayController private constructor(
     }
 
     private fun injectTapForTool(expectedId: Int, x: Int, y: Int): String {
+        PhoneBridge.markBackgroundAction(react)
         val remote = synchronized(lock) { service.takeIf { displayId == expectedId && expectedId > 0 } }
             ?: return "BACKGROUND_DISPLAY_LOST"
         if (PhoneBridge.isCancelled()) return "CANCELLED"
@@ -1528,6 +1533,7 @@ class BackgroundDisplayController private constructor(
         uri: String,
         mime: String,
     ): String {
+        PhoneBridge.markBackgroundAction(react)
         if (AppCatalog.isPaymentRestricted(packageName)) return "PAYMENT_HARD_DENIED"
         if (PhoneBridge.isSensitivePackage(packageName)) return "SHARE_SENSITIVE_PACKAGE"
         val remote = synchronized(lock) { service.takeIf { displayId == expectedId && expectedId > 0 } }
@@ -1645,6 +1651,60 @@ class BackgroundDisplayController private constructor(
                 Thread.currentThread().interrupt()
                 return null
             }
+        }
+    }
+
+    // ---- R17.1 task queries & cross-display moves ----
+
+    fun activeDisplayId(): Int = synchronized(lock) { displayId }
+
+    fun topTaskId(displayId: Int): Int {
+        val remote = synchronized(lock) { service } ?: return -1
+        return try {
+            val result = remote.topTaskId(displayId)
+            Log.i(TAG, "topTaskId($displayId) -> $result")
+            result
+        } catch (error: Throwable) {
+            Log.w(TAG, "topTaskId failed", error)
+            -1
+        }
+    }
+
+    fun packageOfTask(taskId: Int): String? {
+        val remote = synchronized(lock) { service } ?: return null
+        return try {
+            val result = remote.packageOfTask(taskId)
+            Log.i(TAG, "packageOfTask($taskId) -> $result")
+            result
+        } catch (error: Throwable) {
+            Log.w(TAG, "packageOfTask failed", error)
+            null
+        }
+    }
+
+    fun displayOfTask(taskId: Int): Int {
+        val remote = synchronized(lock) { service } ?: return -1
+        return try {
+            val result = remote.displayOfTask(taskId)
+            Log.i(TAG, "displayOfTask($taskId) -> $result")
+            result
+        } catch (error: Throwable) {
+            Log.w(TAG, "displayOfTask failed", error)
+            -1
+        }
+    }
+
+    /** Structured status: OK / UNSUPPORTED / TASK_GONE / REJECTED / FAILED / BACKGROUND_DISPLAY_UNAVAILABLE. */
+    fun moveTaskToDisplay(taskId: Int, targetDisplayId: Int): String {
+        val remote = synchronized(lock) { service } ?: return "BACKGROUND_DISPLAY_UNAVAILABLE"
+        return try {
+            Log.i(TAG, "moveTaskToDisplay($taskId, $targetDisplayId) begin")
+            val result = remote.moveTaskToDisplay(taskId, targetDisplayId)
+            Log.i(TAG, "moveTaskToDisplay($taskId, $targetDisplayId) -> $result")
+            result
+        } catch (error: Throwable) {
+            Log.w(TAG, "moveTaskToDisplay failed", error)
+            "FAILED: " + (error.message ?: error.javaClass.simpleName)
         }
     }
 

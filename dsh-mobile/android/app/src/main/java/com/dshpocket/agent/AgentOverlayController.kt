@@ -55,6 +55,12 @@ class AgentOverlayController(
     private var rejectButton: Button? = null
     private var retryApprovalButton: Button? = null
     private var resumeHandoffButton: Button? = null
+    private var takeOverButton: Button? = null
+    private var skipButton: Button? = null
+    private var resetDisplayButton: Button? = null
+    private var pauseToMainButton: Button? = null
+    private var handBackButton: Button? = null
+    private var finishedMyselfButton: Button? = null
     private var started = false
     private var destroyed = false
     private var renderedThemeMode = ""
@@ -161,7 +167,7 @@ class AgentOverlayController(
 
     private fun update() {
         val snapshot = try {
-            runtime.snapshot()
+            runtime.overlaySnapshot()
         } catch (_: Exception) {
             return
         }
@@ -203,7 +209,11 @@ class AgentOverlayController(
         }
 
         val (stateLabel, dotColor, haloColor) = when {
-            handoff != null -> Triple("请接管手机", palette.sakura, palette.sakuraHalo)
+            handoff != null -> Triple(
+                if (handoff.optString("stage") == "handed_over") "等你处理完" else "请接管手机",
+                palette.sakura,
+                palette.sakuraHalo,
+            )
             approval != null -> Triple("等待确认", palette.warning, palette.warningHalo)
             paused -> Triple("已暂停", palette.brandWashText, palette.brandWash)
             phase == "stopping" -> Triple("停止中", palette.textTertiary, palette.brandWash)
@@ -297,6 +307,12 @@ class AgentOverlayController(
             rejectButton?.visibility = View.VISIBLE
             retryApprovalButton?.visibility = if (backgroundLost) View.VISIBLE else View.GONE
             resumeHandoffButton?.visibility = View.GONE
+            takeOverButton?.visibility = View.GONE
+            skipButton?.visibility = View.GONE
+            resetDisplayButton?.visibility = View.GONE
+            pauseToMainButton?.visibility = View.GONE
+            handBackButton?.visibility = View.GONE
+            finishedMyselfButton?.visibility = View.GONE
             lastSignature = signature
         }
         // Also update on every poll in case the display state or TTL changed
@@ -314,16 +330,40 @@ class AgentOverlayController(
 
     private fun showHandoffCard(handoff: JSONObject, palette: OverlayPalette) {
         ensureCard(palette)
-        val signature = "handoff:${handoff.optString("reason")}:${palette.key}"
+        val background = handoff.optBoolean("background", false)
+        val stage = handoff.optString("stage", "waiting")
+        val problem = handoff.optString("problem", "")
+        val moveSupported = handoff.optBoolean("moveSupported", true)
+        val handedOver = background && stage == "handed_over"
+        val signature = "handoff:" + handoff.optString("reason") + ":" + background + ":" + stage + ":" + problem + ":" + palette.key
         if (signature != lastSignature) {
-            cardTitle?.text = "需要你接管手机"
             renderedApprovalCallId = null
             renderedApprovalDigest = null
-            cardBody?.text = handoff.optString("reason").take(260)
             allowButton?.visibility = View.GONE
             rejectButton?.visibility = View.GONE
             retryApprovalButton?.visibility = View.GONE
-            resumeHandoffButton?.visibility = View.VISIBLE
+            cardTitle?.text = if (handedOver) "目标 App 已搬到主屏" else "需要你接管手机"
+            val reason = handoff.optString("reason").take(260)
+            val problemLine = when (problem) {
+                "MOVE_TO_MAIN_UNSUPPORTED" -> "\n此系统不支持跨屏搬运。可「暂停副屏去主屏处理」或「重置副屏」。"
+                "MOVE_TO_MAIN_FAILED" -> "\n搬到主屏失败，可重试「我来处理」或「重置副屏」。"
+                "MOVE_BACK_FAILED" -> "\n搬回副屏失败，可重试「处理好了」或点「我自己做完了」。"
+                "TASK_GONE" -> "\n目标任务已不在，可直接继续或重置副屏。"
+                else -> ""
+            }
+            cardBody?.text = if (handedOver) {
+                "请在主屏亲自操作目标 App，完成后点「处理好了」搬回副屏续跑。\n" + reason + problemLine
+            } else {
+                reason + problemLine + if (background) "\n点「我来处理」把副屏任务搬到主屏亲自操作。" else ""
+            }
+            resumeHandoffButton?.visibility = if (!background) View.VISIBLE else View.GONE
+            takeOverButton?.visibility = if (background && !handedOver) View.VISIBLE else View.GONE
+            skipButton?.visibility = if (background && !handedOver) View.VISIBLE else View.GONE
+            resetDisplayButton?.visibility = if (background && !handedOver) View.VISIBLE else View.GONE
+            pauseToMainButton?.visibility =
+                if (background && !handedOver && (!moveSupported || problem == "MOVE_TO_MAIN_UNSUPPORTED")) View.VISIBLE else View.GONE
+            handBackButton?.visibility = if (handedOver) View.VISIBLE else View.GONE
+            finishedMyselfButton?.visibility = if (handedOver) View.VISIBLE else View.GONE
             lastSignature = signature
         }
     }
@@ -486,10 +526,34 @@ class AgentOverlayController(
         resumeHandoffButton = smallButton("已接管，继续", palette.brand, palette.onBrand) {
             runtime.resumeHandoff()
         }
+        takeOverButton = smallButton("我来处理", palette.brand, palette.onBrand) {
+            runtime.handoffTakeOver()
+        }.apply { visibility = View.GONE }
+        skipButton = smallButton("跳过", palette.controlFill, palette.controlText) {
+            runtime.handoffSkip()
+        }.apply { visibility = View.GONE }
+        resetDisplayButton = smallButton("重置副屏", palette.accent, palette.onAccent) {
+            runtime.handoffResetDisplay()
+        }.apply { visibility = View.GONE }
+        pauseToMainButton = smallButton("暂停副屏去主屏", palette.accent, palette.onAccent) {
+            runtime.handoffPauseToMain()
+        }.apply { visibility = View.GONE }
+        handBackButton = smallButton("处理好了", palette.brand, palette.onBrand) {
+            runtime.handoffHandBack()
+        }.apply { visibility = View.GONE }
+        finishedMyselfButton = smallButton("我自己做完了", palette.controlFill, palette.controlText) {
+            runtime.handoffFinishedMyself()
+        }.apply { visibility = View.GONE }
         actions.addView(retryApprovalButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
         actions.addView(allowButton)
         actions.addView(rejectButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
         actions.addView(resumeHandoffButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        actions.addView(takeOverButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        actions.addView(skipButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        actions.addView(resetDisplayButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        actions.addView(pauseToMainButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        actions.addView(handBackButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+        actions.addView(finishedMyselfButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
         card.addView(actions)
 
         outer.addView(card, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, WRAP))
@@ -519,6 +583,12 @@ class AgentOverlayController(
         rejectButton = null
         retryApprovalButton = null
         resumeHandoffButton = null
+        takeOverButton = null
+        skipButton = null
+        resetDisplayButton = null
+        pauseToMainButton = null
+        handBackButton = null
+        finishedMyselfButton = null
         renderedApprovalCallId = null
         renderedApprovalDigest = null
         lastSignature = ""

@@ -17,6 +17,7 @@ import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppShortcutPolicy
+import com.dshpocket.agent.core.MainScreenSpillPolicy
 import com.dshpocket.agent.core.ScreenGuard
 import com.dshpocket.agent.core.PhoneGesture
 import com.dshpocket.agent.core.TouchGesture
@@ -87,6 +88,52 @@ object PhoneBridge {
     @Volatile
     private var lastShotAtMs = 0L
 
+    // ---- R17.1 takeover & R17.2 spill window state ----
+
+    @Volatile
+    private var takeoverHandedOver = false
+
+    @Volatile
+    private var lastBackgroundActionAt = 0L
+
+    @Volatile
+    private var mainTopBeforeAction = -1
+
+    /** True while the target app is intentionally on the main display in the user's hands. */
+    fun takeoverHandedOver(): Boolean = takeoverHandedOver
+
+    fun setTakeoverHandedOver(active: Boolean) {
+        takeoverHandedOver = active
+        if (active) clearSpillWindow()
+    }
+
+    data class SpillWindow(val sinceElapsed: Long, val topBefore: Int, val displayId: Int)
+
+    /**
+     * R17.2: mark a secondary-display action and capture the main-screen top
+     * task so a spill check can tell new arrivals from what was already there.
+     */
+    fun markBackgroundAction(context: Context) {
+        if (!runUsesBackground()) return
+        mainTopBeforeAction = BackgroundDisplayController.get(context).topTaskId(Display.DEFAULT_DISPLAY)
+        lastBackgroundActionAt = SystemClock.elapsedRealtime()
+    }
+
+    /** The open action window for spill checks, or null outside it / during takeover. */
+    fun spillWindow(nowElapsed: Long = SystemClock.elapsedRealtime()): SpillWindow? {
+        if (!runUsesBackground() || takeoverHandedOver) return null
+        val since = lastBackgroundActionAt
+        if (since <= 0L || nowElapsed - since > MainScreenSpillPolicy.DEFAULT_WINDOW_MS) return null
+        val id = activeDisplayId
+        if (id <= Display.DEFAULT_DISPLAY) return null
+        return SpillWindow(since, mainTopBeforeAction, id)
+    }
+
+    fun clearSpillWindow() {
+        lastBackgroundActionAt = 0L
+        mainTopBeforeAction = -1
+    }
+
     private fun clearLastShot() {
         lastShotDisplayId = -1
         lastShotImageWidth = 0
@@ -110,12 +157,20 @@ object PhoneBridge {
     fun endRun() {
         runActive = false
         runBackground = false
+        takeoverHandedOver = false
+        clearSpillWindow()
         ScreenGuard.reset()
         lastPublished = null
         clearLastShot()
     }
 
     fun runUsesBackground(): Boolean = runActive && runBackground
+
+    /** R17 degrade: continue this run on the main display after pausing the secondary. */
+    fun switchRunToMain() {
+        runBackground = false
+        clearSpillWindow()
+    }
 
     fun runDisplayId(): Int = if (runUsesBackground()) activeDisplayId else Display.DEFAULT_DISPLAY
 

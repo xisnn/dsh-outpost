@@ -233,6 +233,7 @@ class OutpostAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         quickPass?.onWindowEvent(event)
+        com.dshpocket.agent.background.MainScreenSpillMonitor.onAccessibilityEvent(this, event)
     }
 
     override fun onInterrupt() {
@@ -353,6 +354,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         consumeWeChatDocument: ((String) -> Boolean)? = null,
         onNavigation: ((PlaybookObservation.Navigated) -> Unit)? = null,
     ): String {
+        if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         if (!autonomous && isStaleScreen(displayId, elementId)) return "STALE_SCREEN"
         var node = findElement(root, elementId) ?: return "STALE_ELEMENT"
@@ -562,6 +564,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         autonomous: Boolean = false,
         onNavigation: ((PlaybookObservation.Navigated) -> Unit)? = null,
     ): String {
+        if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
         if (text.length > MAX_TYPE_CHARS) return "TEXT_TOO_LONG"
         if (cancelRequested) return "CANCELLED"
         if (autonomous && elementId.isNullOrBlank()) return "TYPE_APPROVAL"
@@ -932,6 +935,7 @@ class OutpostAccessibilityService : AccessibilityService() {
     }
 
     fun scroll(direction: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+        if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         if (isStaleScreen(displayId)) return "STALE_SCREEN"
         val node = findScrollable(root) ?: return "NO_SCROLLABLE"
@@ -946,6 +950,7 @@ class OutpostAccessibilityService : AccessibilityService() {
     }
 
     fun key(key: String, displayId: Int = Display.DEFAULT_DISPLAY, escape: Boolean = false): String {
+        if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
         // R16.1: Back/Home may leave a sensitive page even when no fresh
         // snapshot was published (the sensitive screen is never shown).
         if (!escape && isStaleScreen(displayId)) return "STALE_SCREEN"
