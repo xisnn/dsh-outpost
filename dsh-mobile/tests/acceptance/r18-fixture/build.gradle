@@ -1,0 +1,11 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.example.rurea.r18fixture'
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId 'com.example.rurea.r18fixture'
+        minSdk 26
+        targetSdk rootProject.ext.targetSdkVersion
+    }
+}

@@ -396,7 +396,7 @@ test('PhoneOpenTool reads playbooks only on the successful phone_open path', () 
   const open = tools.slice(tools.indexOf('private class PhoneOpenTool'), tools.indexOf('internal class AppShortcutOpenTool'));
   assert.match(open, /name = "phone_open"[\s\S]*?"required" to listOf\("package"\)/);
   assert.doesNotMatch(open, /appPlaybooks\.(?:get|checkVersionStaleness)/);
-  assert.match(open, /PhoneOpenPolicy\.preLaunchRefusal[\s\S]+PhoneBridge\.openApp\(context, packageName\)[\s\S]+if \(result != "OK"\)[\s\S]+openedAppResult\(context, handoff, appPlaybooks, packageName\)/);
+  assert.match(open, /PhoneOpenPolicy\.preLaunchRefusal[\s\S]+PhoneBridge\.openApp\(context, packageName\)[\s\S]+if \(result != "OK"\)[\s\S]+openedAppResult\(context, handoff, appPlaybooks, packageName, previousBlocked = before\.packageName\.takeIf \{ before\.sensitiveReason == "APP_BLOCKED" \}\)/);
   const result = tools.slice(tools.indexOf('private fun openedAppResult'), tools.indexOf('private class PhoneTapTool'));
   const gates = [
     'PhoneBridge.waitForPackage(packageName', 'PhoneBridge.isCancelled()', 'screen.locked',

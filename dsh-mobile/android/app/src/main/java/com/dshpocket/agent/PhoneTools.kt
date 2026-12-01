@@ -3,6 +3,7 @@ package com.dshpocket.agent
 import android.content.Context
 import android.util.Base64
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.AppAccessPolicy
 import com.dshpocket.agent.core.AgentTool
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppPlaybook
@@ -22,6 +23,9 @@ import com.dshpocket.agent.core.ToolSpec
 import com.dshpocket.agent.core.AgentTouchTelemetry
 import com.dshpocket.agent.core.TouchFeedbackKind
 import com.dshpocket.agent.core.ToolStatus
+import com.dshpocket.agent.background.BackgroundDisplayController
+import com.dshpocket.agent.core.ScrollFallbackPolicy
+import com.dshpocket.agent.core.TouchGesture
 
 private fun recordElementTouch(element: String, displayId: Int) {
     val snapshot = PhoneBridge.stableSnapshot()
@@ -69,6 +73,9 @@ private fun guard(handoff: HandoffGate, screen: PhoneSnapshot = PhoneBridge.stab
     if (ActionSafetyPolicy.isPaymentPackage(screen.packageName)) {
         return ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED: payment or banking app is hard-denied")
     }
+    if (screen.sensitiveReason == "APP_BLOCKED") {
+        return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName!!))
+    }
     if (screen.locked) {
         return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone before using phone tools")
     }
@@ -91,6 +98,7 @@ private fun screenOutput(
     navigation: PlaybookObservation.Navigated? = null,
 ): ToolOutput {
     val screen = PhoneBridge.stableSnapshot()
+    if (screen.sensitiveReason == "APP_BLOCKED") return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName.orEmpty()))
     if (screen.error == null) return ToolOutput(
         ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen),
         playbookObservation = navigation?.takeIf {
@@ -125,6 +133,7 @@ private fun screenOutput(
  */
 private fun keyOutput(prefix: String, displayId: Int): ToolOutput {
     val screen = PhoneBridge.stableSnapshot(attempts = 3, delayMs = 250)
+    if (screen.sensitiveReason == "APP_BLOCKED") return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName.orEmpty()))
     if (screen.error == null) return ToolOutput(ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen))
     // Only the legitimate empty-window state gets the empty-screen fallback.
     // ACCESSIBILITY_NOT_CONNECTED means the service died after injection; that
@@ -176,6 +185,9 @@ private class PhoneScreenTool(private val handoff: HandoffGate) : AgentTool {
     override fun execute(call: ToolCall): ToolOutput {
         val screen = PhoneBridge.stableSnapshot()
         if (screen.error != null) return ToolOutput(ToolStatus.ERROR, screen.error)
+        if (screen.sensitiveReason == "APP_BLOCKED") {
+            return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName!!))
+        }
         if (screen.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
         if (screen.sensitive) {
             val reason = screen.sensitiveReason ?: "sensitive screen"
@@ -289,6 +301,10 @@ private class PhoneOpenTool(
         }
         val packageName = stringArgument(call, "package")
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_PACKAGE")
+        if (AppCatalog.isPaymentRestricted(packageName)) return paymentDenied()
+        if (packageName in AgentSettingsStore(context).blockedPackages()) {
+            return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(packageName))
+        }
         // R16.1: opening a verified safe DIFFERENT app is an escape from a
         // sensitive or payment foreground. Staying on the same blocked page
         // is still refused; the target itself is fully validated below.
@@ -318,7 +334,7 @@ private class PhoneOpenTool(
         if (AppCatalog.isPaymentRestricted(packageName)) return paymentDenied()
         val result = PhoneBridge.openApp(context, packageName)
         if (result != "OK") return navigationError(packageName, result)
-        return openedAppResult(context, handoff, appPlaybooks, packageName)
+        return openedAppResult(context, handoff, appPlaybooks, packageName, previousBlocked = before.packageName.takeIf { before.sensitiveReason == "APP_BLOCKED" })
     }
 }
 
@@ -428,14 +444,16 @@ private fun openedAppResult(
     packageName: String,
     shortcutFrom: PhoneSnapshot? = null,
     shortcutHint: PlaybookRunTracker.Hint? = null,
+    previousBlocked: String? = null,
 ): ToolOutput {
     val previousFingerprint = shortcutFrom?.takeIf { it.packageName == packageName }
         ?.let(OutpostAccessibilityService::fingerprintOf)
-    val screen = PhoneBridge.waitForPackage(packageName, previousFingerprint = previousFingerprint, ownPackage = context.packageName)
+    val screen = PhoneBridge.waitForPackage(packageName, previousFingerprint = previousFingerprint, ownPackage = context.packageName, previousBlocked = previousBlocked)
     if (PhoneBridge.isCancelled()) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
     if (shortcutFrom != null && shortcutFrom.displayId != screen.displayId) return ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST")
     if (screen.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
     if (screen.packageName?.let(AppCatalog::isPaymentRestricted) == true) return paymentDenied()
+    if (screen.sensitiveReason == "APP_BLOCKED") return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName.orEmpty()))
     if (openScreenSensitive(context, screen)) {
         return sensitiveOpen(handoff, "OPENED_SENSITIVE", screen.sensitiveReason ?: "打开后进入敏感页面")
     }
@@ -579,7 +597,7 @@ private class PhoneScrollTool(private val handoff: HandoffGate) : AgentTool {
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_DIRECTION")
         val result = OutpostAccessibilityService.instance?.scroll(direction, PhoneBridge.currentDisplayId())
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
-        if (result != "OK") return ToolOutput(ToolStatus.ERROR, result)
+        if (result != "OK" && result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
         val displayId = PhoneBridge.currentDisplayId()
         OutpostAccessibilityService.instance?.resolveDisplaySize(displayId)?.let { (width, height) ->
             AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.SCROLL, displayId,
@@ -588,7 +606,7 @@ private class PhoneScrollTool(private val handoff: HandoffGate) : AgentTool {
                 toY = height * (if (direction == "up") .7f else if (direction == "down") .2f else .45f), label = "滚动"))
         }
         if (!sleepCancellable(300)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
-        return screenOutput("SCROLLED $direction")
+        return screenOutput(if (result == "OK_GESTURE") "SCROLLED $direction (gesture)" else "SCROLLED $direction")
     }
 }
 
@@ -715,6 +733,9 @@ private class PhoneScreenshotTool(
     }
 
     private fun captureGuard(screen: PhoneSnapshot): ToolOutput? {
+        if (screen.packageName in AgentSettingsStore(context).blockedPackages()) {
+            return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName!!))
+        }
         if (screen.locked) {
             return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
         }

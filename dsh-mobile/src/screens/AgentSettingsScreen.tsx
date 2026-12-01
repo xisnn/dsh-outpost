@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
+import { AppAccessPanel } from '../components/AppAccessPanel';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
@@ -1284,6 +1285,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
         </View>
 
         <SectionLabel text="手机操控与独立运行自检" />
+        <AppAccessPanel />
         <View style={styles.checklistWrap}>
           <AgentHealthChecklistCard
             modelConfigured={configured}

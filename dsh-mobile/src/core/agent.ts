@@ -534,6 +534,8 @@ export interface BackgroundAutoStart {
 }
 
 export interface BackgroundDisplayStatus {
+  accessibilityRepairStatus?: string;
+  accessibilityRepairAttempts?: number;
   supported: boolean;
   installed: boolean;
   shizukuRunning: boolean;

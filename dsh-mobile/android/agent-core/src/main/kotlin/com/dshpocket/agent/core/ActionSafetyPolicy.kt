@@ -67,6 +67,7 @@ object ActionSafetyPolicy {
         val targetCheckable: Boolean = false,
         val screenVerified: Boolean = false,
         val selfScreen: Boolean = false,
+        val blockedPackages: Set<String> = emptySet(),
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -223,6 +224,9 @@ object ActionSafetyPolicy {
         if (AppCatalog.isPaymentRestricted(packageName) ||
             (requestedPackage != null && AppCatalog.isPaymentRestricted(requestedPackage))
         ) return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app is hard-denied")
+        if (!back && (packageName in ctx.blockedPackages || requestedPackage in ctx.blockedPackages || ctx.screenPackage in ctx.blockedPackages)) {
+            return Verdict(Tier.HARD_DENY, "APP_BLOCKED", "User blocked this application; leave it with Back or Home")
+        }
         if (ctx.toolName !in EXPLORE_READ_ONLY_TOOLS) return exploreDenied("tool is outside read-only exploration")
         val packageTool = ctx.toolName in setOf("phone_open", "app_playbook_get", "app_playbook_save")
         if (packageTool && requestedPackage != packageName) return exploreDenied("only the selected package is allowed")
@@ -340,10 +344,6 @@ object ActionSafetyPolicy {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment action is hard-denied")
                 }
             }
-            if (ctx.toolName == "phone_gesture" && (ctx.targetPassword || ctx.screenSensitive ||
-                    ctx.screenSensitiveReason != null || ctx.sensitiveScreenPackage)) {
-                return Verdict(Tier.HARD_DENY, "GESTURE_SENSITIVE_HARD_DENIED", "gestures are blocked on sensitive screens and password fields")
-            }
             if (ctx.toolName == "phone_open") {
                 val argPkg = ctx.arguments["package"] as? String
                 if (isPaymentPackage(argPkg)) {
@@ -373,10 +373,21 @@ object ActionSafetyPolicy {
             }
         }
 
-        // Shortcut opens must pass their own tier rules even if registered with a different risk.
-        if (ctx.toolName == "app_shortcut_open") {
-            return shortcutOpen(ctx)
+        val shortcut = if (ctx.toolName == "app_shortcut_open") shortcutOpen(ctx) else null
+        if (shortcut?.tier == Tier.HARD_DENY) return shortcut
+        if ((ctx.toolName.startsWith("phone_") && ctx.toolName != "phone_handoff") || shortcut != null) {
+            val target = ctx.targetPackage ?: (ctx.arguments["package"] as? String)
+            val denied = AppAccessPolicy.denial(target, ctx.screenPackage, ctx.toolName, ctx.blockedPackages, ctx.arguments["key"] as? String)
+            if (denied != null) {
+                val blocked = target?.takeIf { it in ctx.blockedPackages } ?: ctx.screenPackage.orEmpty()
+                return Verdict(Tier.HARD_DENY, "APP_BLOCKED", AppAccessPolicy.blockedMessage(blocked).substringAfter(": "))
+            }
         }
+        if (ctx.toolName == "phone_gesture" && (ctx.targetPassword || ctx.screenSensitive ||
+                ctx.screenSensitiveReason != null || ctx.sensitiveScreenPackage)) {
+            return Verdict(Tier.HARD_DENY, "GESTURE_SENSITIVE_HARD_DENIED", "gestures are blocked on sensitive screens and password fields")
+        }
+        if (shortcut != null) return shortcut
 
         // R16 FULL_ACCESS: maximum autonomy for verified non-payment actions.
         // The iron rules and payment hard-denies above already ran; sensitive

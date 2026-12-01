@@ -33,7 +33,7 @@ export function dragPip(rect: PipRect, dx: number, dy: number, viewport: PipView
 }
 
 export function resizePip(rect: PipRect, corner: 'bottomLeft' | 'topRight', dx: number, dy: number, aspectRatio: number, viewport: PipViewport): PipPlacement {
-  const ratio = clampPipAspectRatio(aspectRatio);
+  const ratio = framePipAspectRatio(1, aspectRatio);
   const maxWidth = Math.max(MIN_PIP_WIDTH, Math.min(viewport.width * .76, (viewport.height - viewport.top - viewport.bottom) * .68 / ratio));
   const anchorX = corner === 'bottomLeft' ? rect.x + rect.width : rect.x;
   const horizontalRoom = corner === 'bottomLeft' ? anchorX - (viewport.left ?? 0) : viewport.width - (viewport.right ?? 0) - anchorX;
@@ -71,6 +71,7 @@ export interface AgentPipViewModel {
 export const DEFAULT_PIP_ASPECT_RATIO = 2.14;
 export const MIN_PIP_ASPECT_RATIO = 1.65;
 export const MAX_PIP_ASPECT_RATIO = 2.35;
+export const MIN_LANDSCAPE_PIP_ASPECT_RATIO = 0.45;
 export const COMPACT_PIP_WIDTH = 118;
 export const EXPANDED_PIP_WIDTH = 232;
 
@@ -79,6 +80,11 @@ export function clampPipAspectRatio(aspectRatio?: number | null): number {
     return Math.min(MAX_PIP_ASPECT_RATIO, Math.max(MIN_PIP_ASPECT_RATIO, aspectRatio));
   }
   return DEFAULT_PIP_ASPECT_RATIO;
+}
+
+export function framePipAspectRatio(width: number, height: number): number {
+  const ratio = height / width;
+  return width > 0 && height > 0 && Number.isFinite(ratio) ? ratio : DEFAULT_PIP_ASPECT_RATIO;
 }
 
 export function resolvePipDimensions(

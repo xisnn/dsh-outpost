@@ -641,7 +641,7 @@ test('On-demand lazy background display activation is wired in AgentRuntime and 
 
   const pipTsx = read('src/components/AgentFloatingPip.tsx');
   assert.doesNotMatch(pipTsx, /\buseApp\b/);
-  assert.match(pipTsx, /resizeMode="cover"/);
+  assert.match(pipTsx, /resizeMode="contain"/);
   assert.doesNotMatch(pipTsx, /borderWidth:\s*1\b/);
   assert.doesNotMatch(pipTsx, /rgba\(15,\s*23,\s*42/);
 
