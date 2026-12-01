@@ -137,7 +137,7 @@ class AgentSettingsStore(context: Context) {
 
     @Synchronized
     fun approvalMode(): ActionSafetyPolicy.ApprovalMode =
-        ActionSafetyPolicy.ApprovalMode.fromWire(prefs.getString(KEY_APPROVAL_MODE, "strict"))
+        ActionSafetyPolicy.ApprovalMode.fromWire(prefs.getString(KEY_APPROVAL_MODE, "balanced"))
 
     @Synchronized
     fun setApprovalMode(mode: String): JSONObject {

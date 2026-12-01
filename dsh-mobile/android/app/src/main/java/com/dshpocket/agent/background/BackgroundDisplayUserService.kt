@@ -198,6 +198,28 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         }
     }
 
+    /**
+     * R16.3 third tap layer: a light tap at already-verified coordinates on
+     * this virtual display, for custom containers that ignore ACTION_CLICK
+     * and accessibility gestures. Display-targeted; never the main screen.
+     */
+    override fun injectTap(displayId: Int, x: Int, y: Int) {
+        val display = synchronized(displays) { displays[displayId]?.display }
+        if (displayId <= 0 || display == null || !display.isValid) throw RemoteException("unknown virtual display")
+        val size = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(size)
+        if (x !in 0 until size.x || y !in 0 until size.y) throw RemoteException("invalid tap coordinates")
+        val process = ProcessBuilder(
+            "/system/bin/input", "touchscreen", "-d", displayId.toString(), "tap", x.toString(), y.toString(),
+        ).redirectErrorStream(true).start()
+        if (!process.waitFor(2_500L, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            throw RemoteException("tap timed out")
+        }
+        if (process.exitValue() != 0) throw RemoteException("display-targeted tap failed")
+    }
+
     override fun injectGesture(displayId: Int, x: Int, y: Int, toX: Int, toY: Int, durationMs: Int, longPress: Boolean) {
         val display = synchronized(displays) { displays[displayId]?.display }
         if (displayId <= 0 || display == null || !display.isValid) throw RemoteException("unknown virtual display")

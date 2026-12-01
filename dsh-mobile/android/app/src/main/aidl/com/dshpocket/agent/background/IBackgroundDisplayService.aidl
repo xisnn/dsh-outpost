@@ -12,6 +12,7 @@ interface IBackgroundDisplayService {
     void openShortcut(int displayId, String packageName, String uri) = 7;
     void injectGesture(int displayId, int x, int y, int toX, int toY, int durationMs, boolean longPress) = 8;
     void launchShare(int displayId, String packageName, String action, String uri, String mime) = 9;
+    void injectTap(int displayId, int x, int y) = 10;
 
     void destroy() = 16777114;
 }

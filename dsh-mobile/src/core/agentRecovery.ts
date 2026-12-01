@@ -218,7 +218,7 @@ export function formatTimelineEvent(
         return { label: `${toolName} · 支付操作已硬禁止`, tone: 'warning' };
       }
       if (/SENSITIVE_SCREEN|OPEN_SENSITIVE_PACKAGE|PASSWORD_FIELD/i.test(detail)) {
-        return { label: `${toolName} · 敏感页面已转交接管`, tone: 'warning' };
+        return { label: `${toolName} · 敏感页面已拦截，可返回或换应用离开`, tone: 'warning' };
       }
       return { label: `${toolName} · 已拒绝`, tone: 'warning' };
     }

@@ -5,7 +5,7 @@ export const AGENT_CAPABILITIES_EVENT = 'agentCapabilitiesChanged';
 
 export type AgentThinkingEffort = 'auto' | 'off' | 'low' | 'medium' | 'high';
 
-export type AgentApprovalMode = 'strict' | 'balanced';
+export type AgentApprovalMode = 'strict' | 'balanced' | 'full_access';
 
 export type AgentWebSearchMode = 'auto' | 'ask' | 'off';
 

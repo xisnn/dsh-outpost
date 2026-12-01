@@ -47,6 +47,15 @@ const SUITES = {
     stages: 4,
     defaultTimeoutMs: 120000,
   },
+  r16: {
+    name: 'r16',
+    entryFile: '../../src/acceptance/r16-entry.tsx',
+    stubScript: 'tests/acceptance/r16-stub-server.mjs',
+    needsAccessibility: true,
+    stages: 1,
+    reportsPerStage: 3,
+    defaultTimeoutMs: 435000,
+  },
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -269,6 +278,33 @@ function appendService(existing, component) {
 
 export function evaluateResult(suiteName, data) {
   const list = Array.isArray(data) ? data : Array.isArray(data?.reports) ? data.reports : [];
+  if (suiteName === 'r16') {
+    const [balanced, full, self] = list;
+    const has = (report, tool, status, re) =>
+      (report?.events ?? []).some((e) => e.tool === tool && e.status === status && (!re || re.test(e.detail ?? '')));
+    const fullText = (report) => (report?.events ?? []).map((e) => String(e.fullDetail ?? e.detail ?? '')).join('\n');
+    const checks = [
+      ['balanced run completed', balanced?.phase === 'completed' && balanced?.text === 'ACCEPTANCE_DONE'],
+      ['feed readable with per-node masking', (balanced?.events ?? []).some((e) => e.tool === 'phone_screen' && e.status === 'OK' && String(e.fullDetail ?? '').includes('敏感文本已隐藏'))],
+      ['no raw sensitive feed title leaked', !fullText(balanced).includes('流量密码')],
+      ['password page stays blocked', has(balanced, 'phone_screen', 'DENIED', /SENSITIVE_SCREEN/)],
+      ['sensitive escape via back succeeded', has(balanced, 'phone_key', 'OK')],
+      ['payment tap hard-denied in balanced', has(balanced, 'phone_tap_xy', 'DENIED', /PAYMENT_HARD_DENIED/)],
+      ['full access run completed', full?.phase === 'completed' && full?.text === 'ACCEPTANCE_DONE'],
+      ['full access input autonomous', has(full, 'phone_type', 'OK')],
+      ['custom container fallback tap executed', has(full, 'phone_tap', 'OK', /OK_GESTURE|OK_SHELL/)],
+      ['self UI run completed', self?.phase === 'completed' && self?.text === 'ACCEPTANCE_DONE'],
+      ['self UI write hard-denied on own screen', has(self, 'phone_tap', 'DENIED', /SELF_UI_WRITE_DENIED/)],
+      ['self UI read blocked', has(self, 'phone_screen', 'DENIED', /SENSITIVE_SCREEN/)],
+      ['payment tap hard-denied in full access', has(full, 'phone_tap_xy', 'DENIED', /PAYMENT_HARD_DENIED/)],
+    ];
+    return {
+      suite: 'r16',
+      allOk: checks.every(([, ok]) => ok),
+      checks: Object.fromEntries(checks),
+      reports: list,
+    };
+  }
   if (suiteName === 'b2') {
     const report = list[list.length - 1] ?? null;
     const requiredTools = ['phone_open', 'phone_screen', 'phone_scroll', 'phone_type', 'phone_tap', 'phone_key'];
@@ -383,7 +419,7 @@ async function main() {
         runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1']);
       }
 
-      latestData = await pollReports(cfg.port, stage, cfg.timeoutMs);
+      latestData = await pollReports(cfg.port, stage * (cfg.suiteConfig.reportsPerStage ?? 1), cfg.timeoutMs);
     }
 
     finalResult = evaluateResult(cfg.suite, latestData);

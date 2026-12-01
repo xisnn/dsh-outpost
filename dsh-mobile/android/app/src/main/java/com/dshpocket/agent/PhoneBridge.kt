@@ -67,6 +67,9 @@ object PhoneBridge {
     private var backgroundShareHandler: ((Int, String, String, String, String) -> String)? = null
 
     @Volatile
+    private var backgroundTapHandler: ((Int, Int, Int) -> String)? = null
+
+    @Volatile
     private var runActive = false
 
     @Volatile
@@ -108,6 +111,7 @@ object PhoneBridge {
         runActive = false
         runBackground = false
         ScreenGuard.reset()
+        lastPublished = null
         clearLastShot()
     }
 
@@ -172,6 +176,7 @@ object PhoneBridge {
         textHandler: (String) -> String,
         gestureHandler: (Int, TouchGesture) -> String,
         shareHandler: ((Int, String, String, String, String) -> String)? = null,
+        tapHandler: ((Int, Int, Int) -> String)? = null,
     ) {
         activeDisplayId = displayId
         backgroundLauncher = launcher
@@ -179,6 +184,7 @@ object PhoneBridge {
         backgroundTextHandler = textHandler
         backgroundGestureHandler = gestureHandler
         backgroundShareHandler = shareHandler
+        backgroundTapHandler = tapHandler
     }
 
     fun clearBackgroundDisplay() {
@@ -188,6 +194,7 @@ object PhoneBridge {
         backgroundTextHandler = null
         backgroundGestureHandler = null
         backgroundShareHandler = null
+        backgroundTapHandler = null
         clearLastShot()
     }
 
@@ -206,6 +213,17 @@ object PhoneBridge {
 
     fun backgroundKey(key: String): String =
         backgroundKeyHandler?.invoke(key) ?: "BACKGROUND_KEY_UNAVAILABLE"
+
+    /**
+     * R16.3 third tap layer: the built-in shell host injects a light tap at
+     * already-verified coordinates on the virtual display. Never available on
+     * the main display, and never callable for an unverified target.
+     */
+    internal fun backgroundTap(displayId: Int, x: Int, y: Int): String {
+        if (isCancelled()) return "CANCELLED"
+        if (displayId <= Display.DEFAULT_DISPLAY || displayId != activeDisplayId) return "BACKGROUND_DISPLAY_LOST"
+        return backgroundTapHandler?.invoke(displayId, x, y) ?: "BACKGROUND_TAP_UNAVAILABLE"
+    }
 
     fun backgroundText(text: String): String =
         backgroundTextHandler?.invoke(text) ?: "BACKGROUND_TEXT_UNAVAILABLE"
@@ -395,8 +413,15 @@ object PhoneBridge {
         return last
     }
 
+    @Volatile
+    private var lastPublished: PhoneSnapshot? = null
+
+    /** The last snapshot whose element IDs were shown to the model (R16 relocation). */
+    fun publishedSnapshot(): PhoneSnapshot? = lastPublished
+
     /** Bind later actions to the snapshot whose element IDs were shown to the model. */
     fun publishScreen(snapshot: PhoneSnapshot, markedIds: Set<String>? = null) {
+        lastPublished = snapshot
         ScreenGuard.publish(OutpostAccessibilityService.fingerprintOf(snapshot), markedIds)
     }
 
