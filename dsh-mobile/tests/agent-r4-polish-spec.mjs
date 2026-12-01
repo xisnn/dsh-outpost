@@ -3,7 +3,7 @@
  *
  * 覆盖：
  *   1. 纯逻辑（src/core/agentR4.ts & agentStream.ts）：
- *      - 5 档 ThinkingEffort / 2 档 ApprovalMode 选项与标签；
+ *      - 5 档 ThinkingEffort / 3 档 ApprovalMode（R16 新增完全访问）选项与标签；
  *      - 思考耗时、Token 用量摘要、每日触发时间（HH:mm）解析与格式化；
  *      - 5 项本机自检（模型/无障碍/悬浮窗/通知/电池优化）构造与动作映射；
  *      - applyStreamEvent 对 thinkingText / thinkingLive / thinkingMs / usage 的同步合并与切 run 清空；
@@ -41,7 +41,7 @@ test('agentR4 formats durations, token usage, daily clocks, and 5-item health ch
   );
   assert.deepEqual(
     Array.from(APPROVAL_MODE_OPTIONS, (o) => o.value),
-    ['strict', 'balanced'],
+    ['strict', 'balanced', 'full_access'],
   );
 
   assert.equal(formatThinkingDuration(null), '');

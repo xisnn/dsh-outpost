@@ -21,14 +21,16 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.ElementRelocator
 import com.dshpocket.agent.core.PlaybookObservation
 import com.dshpocket.agent.core.PlaybookRunTracker
 import com.dshpocket.agent.core.PhoneGesture
 import com.dshpocket.agent.core.ScreenGuard
+import com.dshpocket.agent.core.ScreenSensitivity
+import com.dshpocket.agent.core.TapFallbackDecision
 import com.dshpocket.agent.core.TouchGesture
 import com.dshpocket.agent.core.ToolRisk
 import com.dshpocket.agent.core.ApprovalNodeBinding
-import com.dshpocket.agent.core.SensitiveWordMatch
 import com.dshpocket.agent.core.KeyOutcomeDecision
 import com.dshpocket.agent.core.TypeFallbackDecision
 import com.dshpocket.agent.core.WeChatFileTransfer
@@ -164,11 +166,6 @@ class OutpostAccessibilityService : AccessibilityService() {
         private const val MAX_TYPE_CHARS = 2000
         private val HINT_PERSONAL_DATA = Regex("[\\w.+%-]+@[\\w.-]+\\.[a-zA-Z]{2,}|\\d(?:[ .()-]*\\d){3,}")
         private val CONTENT_TITLE = Regex("(?:product|article|story|video|content|result|item)[_-](?:title|name|card|row)|(?:title|name)[_-](?:product|article|story|video|content|result|item)", RegexOption.IGNORE_CASE)
-        private val SENSITIVE_KEYWORDS = listOf(
-            "密码", "验证码", "支付", "付款", "转账", "银行卡", "余额", "安全码",
-            "password", "passcode", "pin", "verification code", "payment", "bank card",
-        )
-
         /**
          * P4-0.1 P0-3A: identity of a snapshot for screen-generation binding.
          * Mirrors exactly what [screenJson] shows the model, so "the screen the
@@ -309,13 +306,38 @@ class OutpostAccessibilityService : AccessibilityService() {
             // Android; no explicit recycle is needed here.
         }
         val pkg = root.packageName?.toString()
-        val reason = sensitiveReason(pkg, elements)
+        // R16.2: high-confidence scenes lock the whole screen; ordinary feed
+        // wording is masked per node so browsing keeps working.
+        val sensitivity = ScreenSensitivity.classify(
+            pkg,
+            this.packageName,
+            PhoneBridge.isSensitivePackage(pkg),
+            elements.map {
+                ScreenSensitivity.Node(
+                    text = it.text,
+                    description = it.description,
+                    hintText = it.hintText,
+                    className = it.className,
+                    resourceId = it.resourceId,
+                    editable = it.editable,
+                    clickable = it.clickable,
+                    isPassword = it.isPassword,
+                )
+            },
+        )
+        val visibleElements = elements.mapIndexed { index, element ->
+            if (index !in sensitivity.maskedIndexes) element else element.copy(
+                text = ScreenSensitivity.mask(element.text),
+                description = ScreenSensitivity.mask(element.description),
+                hintText = ScreenSensitivity.mask(element.hintText),
+            )
+        }
         return PhoneSnapshot(
             screenId = id,
             packageName = pkg,
-            elements = elements,
-            sensitive = reason != null,
-            sensitiveReason = reason,
+            elements = visibleElements,
+            sensitive = sensitivity.sensitiveReason != null,
+            sensitiveReason = sensitivity.sensitiveReason,
             locked = false,
             truncated = truncated,
             error = null,
@@ -333,12 +355,25 @@ class OutpostAccessibilityService : AccessibilityService() {
     ): String {
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         if (!autonomous && isStaleScreen(displayId, elementId)) return "STALE_SCREEN"
-        val node = findElement(root, elementId) ?: return "STALE_ELEMENT"
+        var node = findElement(root, elementId) ?: return "STALE_ELEMENT"
         if (!node.isEnabled) return "ELEMENT_DISABLED"
         if (node.isPassword) return "PASSWORD_FIELD_BLOCKED"
-        val target = if (node.isClickable) node else clickableAncestor(node)
+        var target = if (node.isClickable) node else clickableAncestor(node)
         if (autonomous) {
-            val ctx = autonomousContext(root, displayId, "phone_tap", elementId) ?: return "STALE_SCREEN"
+            val initial = autonomousContext(root, displayId, "phone_tap", elementId)
+            val ctx = if (initial == null && pendingWeChatDocument == null) {
+                // R16.3: a light feed refresh may shift positional ids. Try a
+                // bounded, unambiguous relocation of the SAME read-only control,
+                // then re-run the full policy on the live node before acting.
+                val relocatedId = relocateBrowsingTarget(root, displayId, elementId) ?: return "STALE_SCREEN"
+                node = findElement(root, relocatedId) ?: return "STALE_SCREEN"
+                if (!node.isEnabled) return "ELEMENT_DISABLED"
+                if (node.isPassword) return "PASSWORD_FIELD_BLOCKED"
+                target = if (node.isClickable) node else clickableAncestor(node)
+                liveContext(root, displayId, "phone_tap") ?: return "STALE_SCREEN"
+            } else {
+                initial ?: return "STALE_SCREEN"
+            }
             if (pendingWeChatDocument != null) {
                 val name = pendingWeChatDocument() ?: return "OUTWARD_ACTION_APPROVAL"
                 val evidence = weChatConfirmation(root, name) ?: return "OUTWARD_ACTION_APPROVAL"
@@ -368,13 +403,21 @@ class OutpostAccessibilityService : AccessibilityService() {
                 return if (currentNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "OK" else "OUTWARD_ACTION_APPROVAL"
             }
             autonomousVeto(ctx, node)?.let { return it }
-            tapActionRestriction(ctx, target)?.let { return it.code }
+            val restriction = tapActionRestriction(ctx, target ?: node)
+            if (restriction != null && restriction.code != "TAP_NEEDS_FALLBACK") return restriction.code
             if (cancelRequested) return "CANCELLED"
-            // ACTION_CLICK failure must never turn unapproved navigation into a coordinate gesture.
+            // The policy already verified this exact target; the R16 fallback
+            // layers below can never run for an unapproved or risky tap.
             val observation = tapObservation(onNavigation, node, target) { ctx }
-            if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) return "TAP_APPROVAL"
-            observation?.let { onNavigation?.invoke(it) }
-            return "OK"
+            if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                observation?.let { onNavigation?.invoke(it) }
+                return "OK"
+            }
+            val fallback = tapWithFallback(node, displayId)
+            if (fallback == "OK_GESTURE" || fallback == "OK_SHELL") {
+                observation?.let { onNavigation?.invoke(it) }
+            }
+            return fallback
         }
         if (target?.isPassword == true) return "PASSWORD_FIELD_BLOCKED"
         if (tapActionRestriction(paymentContext(root, "phone_tap"), target)?.tier == ActionSafetyPolicy.Tier.HARD_DENY) {
@@ -397,7 +440,14 @@ class OutpostAccessibilityService : AccessibilityService() {
             .setDisplayId(displayId)
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
             .build()
-        return if (dispatchGesture(gesture, null, null)) "OK_GESTURE" else "GESTURE_FAILED"
+        if (dispatchGesture(gesture, null, null)) return "OK_GESTURE"
+        // R16.3 third layer: the built-in shell host taps the SAME verified
+        // coordinates on the virtual display when gestures are unavailable.
+        if (displayId > 0) {
+            val shell = PhoneBridge.backgroundTap(displayId, bounds.exactCenterX().toInt(), bounds.exactCenterY().toInt())
+            if (shell == "OK") return "OK_SHELL"
+        }
+        return "GESTURE_FAILED"
     }
 
     fun resolveDisplaySize(displayId: Int): Pair<Int, Int>? {
@@ -895,8 +945,10 @@ class OutpostAccessibilityService : AccessibilityService() {
         return if (node.performAction(action)) "OK" else "SCROLL_FAILED"
     }
 
-    fun key(key: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
-        if (isStaleScreen(displayId)) return "STALE_SCREEN"
+    fun key(key: String, displayId: Int = Display.DEFAULT_DISPLAY, escape: Boolean = false): String {
+        // R16.1: Back/Home may leave a sensitive page even when no fresh
+        // snapshot was published (the sensitive screen is never shown).
+        if (!escape && isStaleScreen(displayId)) return "STALE_SCREEN"
         if (cancelRequested) return "CANCELLED"
         val normalized = key.lowercase()
         if (normalized !in setOf("back", "home", "recents")) return "INVALID_KEY"
@@ -981,6 +1033,22 @@ class OutpostAccessibilityService : AccessibilityService() {
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return null
         val screen = snapshotOf(root, 0, displayId)
         if (ScreenGuard.isStaleForElement(fingerprintOf(screen), elementId)) return null
+        return liveContextOf(screen, toolName)
+    }
+
+    /**
+     * R16.3: context for a relocated browsing target. The relocation itself
+     * verified package + identity + bounded shift, so the published-fingerprint
+     * check is replaced by a fresh full-policy evaluation on the live screen.
+     */
+    private fun liveContext(root: AccessibilityNodeInfo, displayId: Int, toolName: String): ActionSafetyPolicy.ActionContext? {
+        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return null
+        val screen = snapshotOf(root, 0, displayId)
+        if (screen.error != null || screen.locked) return null
+        return liveContextOf(screen, toolName)
+    }
+
+    private fun liveContextOf(screen: PhoneSnapshot, toolName: String): ActionSafetyPolicy.ActionContext {
         return ActionSafetyPolicy.ActionContext(
             toolName = toolName,
             risk = ToolRisk.PHONE,
@@ -990,7 +1058,54 @@ class OutpostAccessibilityService : AccessibilityService() {
             screenSensitive = screen.sensitive,
             sensitiveScreenPackage = PhoneBridge.isSensitivePackage(screen.packageName),
             screenVerified = !screen.truncated,
+            selfScreen = screen.packageName == this.packageName,
         )
+    }
+
+    private fun relocateBrowsingTarget(root: AccessibilityNodeInfo, displayId: Int, elementId: String): String? {
+        val published = PhoneBridge.publishedSnapshot() ?: return null
+        if (published.displayId != displayId || published.sensitive || published.locked) return null
+        val live = snapshotOf(root, 0, displayId)
+        if (live.error != null || live.locked || live.sensitive) return null
+        fun convert(elements: List<PhoneElement>) = elements.map {
+            ElementRelocator.Element(
+                id = it.id,
+                text = it.text,
+                description = it.description,
+                className = it.className,
+                resourceId = it.resourceId,
+                editable = it.editable,
+                password = it.isPassword,
+                centerX = it.bounds.exactCenterX().toInt(),
+                centerY = it.bounds.exactCenterY().toInt(),
+            )
+        }
+        return ElementRelocator.relocate(
+            published.packageName, live.packageName,
+            convert(published.elements), convert(live.elements), elementId,
+        )
+    }
+
+    /**
+     * R16.3 three-layer tap: accessibility coordinate tap, then the built-in
+     * shell host on a virtual display. Only called after the safety policy
+     * verified the exact target; payment/password/self protections ran first.
+     */
+    private fun tapWithFallback(node: AccessibilityNodeInfo, displayId: Int): String {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (bounds.width() <= 0 || bounds.height() <= 0) return "ELEMENT_HAS_NO_BOUNDS"
+        val x = bounds.exactCenterX()
+        val y = bounds.exactCenterY()
+        val gestureResult = dispatchTouch(x, y, x, y, 60, displayId)
+        return when (TapFallbackDecision.afterGesture(gestureResult == "OK_GESTURE", displayId)) {
+            TapFallbackDecision.Next.DONE -> "OK_GESTURE"
+            TapFallbackDecision.Next.SHELL -> {
+                val shell = PhoneBridge.backgroundTap(displayId, x.toInt(), y.toInt())
+                if (TapFallbackDecision.afterShell(shell == "OK") == TapFallbackDecision.Next.DONE) "OK_SHELL" else shell
+            }
+            else -> gestureResult
+        }
     }
 
     private fun ActionSafetyPolicy.ActionContext.forNode(node: AccessibilityNodeInfo) = copy(
@@ -1126,7 +1241,7 @@ class OutpostAccessibilityService : AccessibilityService() {
     internal fun tapActionRestriction(ctx: ActionSafetyPolicy.ActionContext, elementId: String, displayId: Int): ActionSafetyPolicy.Verdict? {
         val root = rootFor(displayId)
         val node = root?.let { findElement(it, elementId) }
-        return tapActionRestriction(ctx, node?.let { if (it.isClickable) it else clickableAncestor(it) })
+        return tapActionRestriction(ctx, node?.let { if (it.isClickable) it else clickableAncestor(it) ?: it })
     }
 
     private fun tapActionRestriction(ctx: ActionSafetyPolicy.ActionContext, target: AccessibilityNodeInfo?): ActionSafetyPolicy.Verdict? {
@@ -1153,7 +1268,13 @@ class OutpostAccessibilityService : AccessibilityService() {
             }
             return null
         }
-        return inspect(target, 0) ?: restriction ?: approval.takeUnless {
+        // R16.3: a verified target without ACTION_CLICK may use the coordinate
+        // fallback layers; this is a capability gap, not a risk finding.
+        return inspect(target, 0) ?: restriction ?: ActionSafetyPolicy.Verdict(
+            ActionSafetyPolicy.Tier.REQUIRE_APPROVAL,
+            "TAP_NEEDS_FALLBACK",
+            "verified target lacks ACTION_CLICK; coordinate fallback may run after policy checks",
+        ).takeUnless {
             AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK in target.actionList
         }
     }
@@ -1209,20 +1330,6 @@ class OutpostAccessibilityService : AccessibilityService() {
         !node.isEditable && !node.isCheckable &&
             (CONTENT_TITLE.containsMatchIn(resourceIdOf(node)) ||
                 (node.className?.toString() == "android.widget.TextView" && node.collectionItemInfo != null))
-
-    private fun sensitiveReason(packageName: String?, elements: List<PhoneElement>): String? {
-        if (packageName == null) return "unknown foreground package"
-        if (packageName == this.packageName) return "DSH Outpost itself"
-        if (PhoneBridge.isSensitivePackage(packageName)) {
-            return "system or security settings"
-        }
-        if (elements.any { it.isPassword }) return "password field"
-        val keyword = elements.firstOrNull {
-            val value = "${it.text} ${it.description} ${it.hintText}"
-            SensitiveWordMatch.anySensitive(value, SENSITIVE_KEYWORDS)
-        }
-        return keyword?.let { "sensitive screen content" }
-    }
 
     fun captureDisplayJpeg(
         displayId: Int,

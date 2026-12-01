@@ -20,13 +20,14 @@ test('approval settings describe browsing autonomy, restricted actions, and stri
   const strict = APPROVAL_MODE_OPTIONS.find(({ value }) => value === 'strict');
   const balanced = APPROVAL_MODE_OPTIONS.find(({ value }) => value === 'balanced');
   assert.match(strict.summary, /屏幕点击.*文字输入.*逐次确认/);
-  assert.match(balanced.summary, /自动执行本地可逆操作、低风险站内浏览点击和搜索框短查询输入/);
-  assert.match(balanced.summary, /外发、外链、聊天\/评论\/表单输入和坐标点击仍需确认/);
+  assert.match(balanced.summary, /自动执行本地可逆操作、第三方 App 内常规浏览\/导航\/详情点击和搜索框短查询输入/);
+  assert.match(balanced.summary, /外发、发布、删除、账号安全设置、外链、聊天\/评论\/表单输入和坐标点击仍需确认/);
   assert.match(balanced.summary, /系统敏感页需人工接管，支付类操作一律禁止/);
   const settings = read('src/screens/AgentSettingsScreen.tsx');
   assert.match(settings, /APPROVAL_MODE_OPTIONS\.map/);
   assert.match(settings, /\{option\.summary\}/);
-  assert.match(settings, /检测到密码框或其他敏感页面时.*交由你操作/);
+  assert.match(settings, /三档模式都永不执行真实付钱/);
+  assert.match(settings, /完全访问已开启/);
   assert.doesNotMatch(settings, /屏幕点击与外链打开无论何种模式/);
 });
 
@@ -39,10 +40,10 @@ test('only a successfully rendered SoM image publishes the same screen fingerpri
   assert.match(tool, /annotated\?\.jpegBytes \?: original/);
   assert.match(tool, /if \(annotated != null\)\s*\{\s*PhoneBridge\.publishScreen\(screen, annotated\.elementIds\)[\s\S]*annotated\.legend/);
   assert.match(tool, /isPaymentPackage\(screen\.packageName\)[\s\S]*PAYMENT_HARD_DENIED/);
-  assert.match(tool, /if \(screen\.sensitive\)[\s\S]*handoff\.await/);
+  assert.match(tool, /if \(screen\.sensitive\)[\s\S]*SensitiveEscapePolicy\.sensitiveDenial/);
   const bridge = android('PhoneBridge');
   assert.match(bridge, /SENSITIVE_PACKAGES = setOf\([\s\S]*?"com\.vivo\.appfilter"/);
-  assert.match(bridge, /fun publishScreen\(snapshot: PhoneSnapshot, markedIds: Set<String>\? = null\)\s*\{\s*ScreenGuard\.publish\(OutpostAccessibilityService\.fingerprintOf\(snapshot\), markedIds\)/);
+  assert.match(bridge, /fun publishScreen\(snapshot: PhoneSnapshot, markedIds: Set<String>\? = null\)\s*\{\s*lastPublished = snapshot\s*ScreenGuard\.publish\(OutpostAccessibilityService\.fingerprintOf\(snapshot\), markedIds\)/);
   assert.match(android('background/BackgroundDisplayController'), /latestVisionTimestampNs in requestedAt\.\.System\.nanoTime\(\)/);
   assert.match(android('AgentRuntime'), /ScreenGuard\.beginModelTurn\(\)[\s\S]*?delegate\.complete\(request/);
   assert.match(bridge, /fun screenJson\(snapshot: PhoneSnapshot\)[\s\S]*?publishScreen\(snapshot\)/);
@@ -77,9 +78,12 @@ test('live target metadata feeds both policy checks and autonomy stays on the ve
   }
   const service = android('OutpostAccessibilityService');
   const tap = section(service, 'fun tap(', 'fun resolveDisplaySize');
-  const restrictedTap = section(tap, 'if (autonomous) {', 'if (target != null');
-  assert.match(restrictedTap, /autonomousVeto[\s\S]*tapActionRestriction[\s\S]*ACTION_CLICK/);
+  // R16: the autonomous branch still veto-checks the exact node first; the
+  // coordinate/shell fallback layers may only run after that verification.
+  const restrictedTap = section(tap, 'if (autonomous) {', 'val fallback = tapWithFallback');
+  assert.match(restrictedTap, /autonomousVeto[\s\S]*tapActionRestriction[\s\S]*TAP_NEEDS_FALLBACK[\s\S]*ACTION_CLICK/);
   assert.doesNotMatch(restrictedTap, /dispatchGesture/);
+  assert.match(tap, /val fallback = tapWithFallback\(node, displayId\)[\s\S]*OK_SHELL/);
   const type = section(service, 'fun type(', '// P6-next candidate 1: pure gate');
   const restrictedType = type.slice(type.indexOf('if (autonomous) {'));
   assert.match(restrictedType, /autonomousVeto[\s\S]*performSetText\(node, text\)/);

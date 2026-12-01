@@ -13,6 +13,7 @@ import com.dshpocket.agent.core.PlaybookObservation
 import com.dshpocket.agent.core.PlaybookRunTracker
 import com.dshpocket.agent.core.PhoneCoordinatePolicy
 import com.dshpocket.agent.core.PhoneOpenPolicy
+import com.dshpocket.agent.core.SensitiveEscapePolicy
 import com.dshpocket.agent.core.ToolCall
 import com.dshpocket.agent.core.ToolOutput
 import com.dshpocket.agent.core.ToolRisk
@@ -69,11 +70,12 @@ private fun guard(handoff: HandoffGate, screen: PhoneSnapshot = PhoneBridge.stab
     }
     if (screen.sensitive) {
         val reason = screen.sensitiveReason ?: "sensitive screen"
-        val resumed = handoff.await("需要你接管手机：$reason")
+        // R16.1: no automatic handoff loop. The model gets a clear recovery
+        // path (open a safe app or press Back/Home) and can escape by itself,
+        // which is the only workable flow on a virtual secondary display.
         return ToolOutput(
             ToolStatus.DENIED,
-            "SENSITIVE_SCREEN: $reason; the action was not executed" +
-                if (resumed) " (handoff resumed)" else " (handoff stopped)",
+            SensitiveEscapePolicy.sensitiveDenial(reason, "the action was not executed"),
         )
     }
     return null
@@ -173,11 +175,9 @@ private class PhoneScreenTool(private val handoff: HandoffGate) : AgentTool {
         if (screen.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
         if (screen.sensitive) {
             val reason = screen.sensitiveReason ?: "sensitive screen"
-            val resumed = handoff.await("需要你接管手机：$reason")
             return ToolOutput(
                 ToolStatus.DENIED,
-                "SENSITIVE_SCREEN: $reason; screen content is not sent to the model" +
-                    if (resumed) " (handoff resumed)" else " (handoff stopped)",
+                SensitiveEscapePolicy.sensitiveDenial(reason, "screen content is not sent to the model"),
             )
         }
         return ToolOutput(ToolStatus.OK, PhoneBridge.screenJson(screen))
@@ -273,12 +273,16 @@ private class PhoneOpenTool(
         if (before.locked || PhoneBridge.isDeviceLocked(context)) {
             return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
         }
-        if (before.packageName?.let(AppCatalog::isPaymentRestricted) == true) return paymentDenied()
-        if (openScreenSensitive(context, before)) {
-            return sensitiveOpen(handoff, "SENSITIVE_SCREEN", before.sensitiveReason ?: "当前页面需要接管")
-        }
         val packageName = stringArgument(call, "package")
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_PACKAGE")
+        // R16.1: opening a verified safe DIFFERENT app is an escape from a
+        // sensitive or payment foreground. Staying on the same blocked page
+        // is still refused; the target itself is fully validated below.
+        val sameTarget = packageName == before.packageName
+        if (before.packageName?.let(AppCatalog::isPaymentRestricted) == true && sameTarget) return paymentDenied()
+        if (openScreenSensitive(context, before) && sameTarget) {
+            return sensitiveOpen(handoff, "SENSITIVE_SCREEN", before.sensitiveReason ?: "当前页面需要接管")
+        }
         // P4-0.1 P0-3B: refuse BEFORE launching. The old flow started the target
         // and only then noticed it was sensitive, i.e. the sensitive page was
         // already on screen before the tool reported DENIED.
@@ -353,8 +357,12 @@ internal class AppShortcutOpenTool(
         if (PhoneBridge.isDeviceLocked(context)) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
         val before = PhoneBridge.stableSnapshot()
         if (before.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
-        if (before.packageName?.let(AppCatalog::isPaymentRestricted) == true) return paymentDenied()
-        if (openScreenSensitive(context, before)) {
+        // R16.1: a validated shortcut into a DIFFERENT safe app may escape a
+        // sensitive foreground; the same blocked page still requires handoff.
+        if (before.packageName?.let(AppCatalog::isPaymentRestricted) == true &&
+            packageName == before.packageName
+        ) return paymentDenied()
+        if (openScreenSensitive(context, before) && packageName == before.packageName) {
             return sensitiveOpen(handoff, "SENSITIVE_SCREEN", before.sensitiveReason ?: "当前页面需要接管")
         }
         val emptyDisplay = before.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW" && before.displayId > 0
@@ -479,7 +487,7 @@ private class PhoneTapTool(
         if (result == "TAP_APPROVAL" || result == "OUTWARD_ACTION_APPROVAL") {
             return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
         }
-        if (result != "OK" && result != "OK_GESTURE") return navigationError(before.packageName, result)
+        if (result != "OK" && result != "OK_GESTURE" && result != "OK_SHELL") return navigationError(before.packageName, result)
         recordElementTouch(element, displayId = PhoneBridge.currentDisplayId())
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("TAPPED $element ($result)", navigation = navigation)
@@ -584,12 +592,22 @@ private class PhoneKeyTool(private val handoff: HandoffGate) : AgentTool {
         if (PhoneBridge.isUnsupportedBackgroundKey(key, PhoneBridge.currentDisplayId())) {
             return ToolOutput(ToolStatus.ERROR, "BACKGROUND_KEY_UNSUPPORTED")
         }
-        guard(handoff)?.let { return it }
+        // R16.1: Back/Home may leave a sensitive or payment foreground without
+        // exposing it; every other key still passes the full screen guard.
+        val screen = PhoneBridge.stableSnapshot()
+        val blockedScreen = screen.sensitive || ActionSafetyPolicy.isPaymentPackage(screen.packageName)
+        val escape = blockedScreen && SensitiveEscapePolicy.allowsEscape(spec.name, call.arguments)
+        if (escape) {
+            if (screen.error != null) return ToolOutput(ToolStatus.ERROR, screen.error)
+            if (screen.locked) return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone first")
+        } else {
+            guard(handoff, screen)?.let { return it }
+        }
         // Re-read at action time like tap/type/scroll: the display may vanish
         // during the guard snapshot, and -1 fails closed instead of targeting
         // a stale display id.
         val displayId = PhoneBridge.currentDisplayId()
-        val result = OutpostAccessibilityService.instance?.key(key, displayId)
+        val result = OutpostAccessibilityService.instance?.key(key, displayId, escape = escape)
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         if (result == "OK_DISPLAY_EMPTY") {
             return ToolOutput(ToolStatus.OK, "KEY $key: display empty after injection")
@@ -685,11 +703,9 @@ private class PhoneScreenshotTool(
         }
         if (screen.sensitive) {
             val reason = screen.sensitiveReason ?: "sensitive screen"
-            val resumed = handoff.await("需要你接管手机：$reason")
             return ToolOutput(
                 ToolStatus.DENIED,
-                "SENSITIVE_SCREEN: $reason; screen image is not sent to the model" +
-                    if (resumed) " (handoff resumed)" else " (handoff stopped)",
+                SensitiveEscapePolicy.sensitiveDenial(reason, "screen image is not sent to the model"),
             )
         }
         if (screen.error != null && !(PhoneBridge.isBackground() && screen.error == "ACCESSIBILITY_NO_ACTIVE_WINDOW")) {
@@ -731,11 +747,9 @@ private class PhoneTapXyTool(
         }
         if (screen.sensitive) {
             val sensitiveWhy = screen.sensitiveReason ?: "sensitive screen"
-            val resumed = handoff.await("需要你接管手机：$sensitiveWhy")
             return ToolOutput(
                 ToolStatus.DENIED,
-                "SENSITIVE_SCREEN: $sensitiveWhy; the action was not executed" +
-                    if (resumed) " (handoff resumed)" else " (handoff stopped)",
+                SensitiveEscapePolicy.sensitiveDenial(sensitiveWhy, "the action was not executed"),
             )
         }
         val displayId = PhoneBridge.currentDisplayId()

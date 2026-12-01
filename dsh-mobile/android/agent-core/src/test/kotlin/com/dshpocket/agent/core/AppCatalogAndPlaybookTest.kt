@@ -273,7 +273,11 @@ class AppCatalogAndPlaybookTest {
             }
             assertEquals(Tier.HARD_DENY, verdict("phone_open_url", ToolRisk.PHONE, mode, mapOf("url" to "weixin://pay")).tier)
             assertEquals(Tier.HARD_DENY, verdict("phone_tap", ToolRisk.PHONE, mode, text = "立即支付").tier)
-            assertEquals("OUTWARD_ACTION_APPROVAL", verdict("phone_tap", ToolRisk.PHONE, mode, text = "发送").code)
+            if (mode == ApprovalMode.FULL_ACCESS) {
+                assertEquals(Tier.AUTONOMOUS, verdict("phone_tap", ToolRisk.PHONE, mode, text = "发送").tier)
+            } else {
+                assertEquals("OUTWARD_ACTION_APPROVAL", verdict("phone_tap", ToolRisk.PHONE, mode, text = "发送").code)
+            }
         }
         assertEquals("WRITE_APPROVAL", verdict("workspace_write", ToolRisk.WRITE, ApprovalMode.STRICT).code)
         assertEquals("BALANCED_LOCAL_AUTONOMOUS", verdict("workspace_write", ToolRisk.WRITE, ApprovalMode.BALANCED).code)

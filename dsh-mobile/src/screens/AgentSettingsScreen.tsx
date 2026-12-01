@@ -104,7 +104,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const [editingProfileId, setEditingProfileId] = useState<string | null>('default');
   const [profileName, setProfileName] = useState('默认方案');
   const [thinkingEffort, setThinkingEffort] = useState<AgentThinkingEffort>('auto');
-  const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>('strict');
+  const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>('balanced');
   const [allowWeChatFileTransfer, setAllowWeChatFileTransfer] = useState(false);
   const [savingWeChatPermission, setSavingWeChatPermission] = useState(false);
   const [protocol, setProtocol] = useState<AgentProtocol>('OPENAI_COMPAT');
@@ -1035,8 +1035,13 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             })}
           </View>
           <Text style={styles.hint}>
-            两种模式都禁止支付和转账。检测到密码框或其他敏感页面时，Rurea 会暂停并交由你操作。
+            三档模式都永不执行真实付钱：支付/银行 App 与付款动作双层硬禁止，密码框永远禁填与脱敏，且绝不改写 Rurea 自身界面。检测到真敏感页面时，读取与页面内操作会被拒绝，可按返回键或打开其他安全应用离开。
           </Text>
+          {approvalMode === 'full_access' ? (
+            <Text style={[styles.hint, { color: tv.colors.danger }]}>
+              完全访问已开启：外发、分享、删除等动作将不再逐次询问，请确认当前任务可信。如需收回，随时切回均衡或严格。
+            </Text>
+          ) : null}
           <View style={styles.approvalHead}>
             <Text style={[styles.capTitle, { flex: 1 }]}>允许自动发送到微信文件传输助手</Text>
             <Switch
@@ -1051,7 +1056,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             />
           </View>
           <Text style={styles.hint}>
-            仅在均衡模式下核实唯一收件人为文件传输助手时自动发送文档。严格模式以及发送给其他联系人或群聊时仍需确认。
+            均衡模式下核实唯一收件人为文件传输助手时自动发送文档；严格模式逐次确认；完全访问模式按完全访问策略自主执行。
           </Text>
         </View>
 

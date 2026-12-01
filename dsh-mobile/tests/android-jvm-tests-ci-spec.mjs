@@ -104,6 +104,13 @@ const EXPECTED = {
   'PhoneGestureTest.kt': 3,
   'PipelineActionSafetyTest.kt': 4,
   'AgentTouchFeedbackTest.kt': 2,
+  // R16：敏感边界重构（单节点脱敏 vs 真敏感分级）/敏感页逃离/元素微变重定位/
+  // 三层点击兜底决策/完全访问三档自主（支付·密码·自身写操作铁律恒硬拒）。
+  'ScreenSensitivityTest.kt': 8,
+  'SensitiveEscapePolicyTest.kt': 4,
+  'ElementRelocatorTest.kt': 5,
+  'TapFallbackDecisionTest.kt': 3,
+  'FullAccessModeTest.kt': 7,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

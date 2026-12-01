@@ -1,12 +1,13 @@
 package com.dshpocket.agent.core
 
 /**
- * Rurea C2 three-tier product safety policy (pure JVM, covered by CI tests):
- *  1. HARD_DENY (no approval channel): payment and financial actions/apps.
+ * Rurea C2/R16 three-tier product safety policy (pure JVM, covered by CI tests):
+ *  1. HARD_DENY (no approval channel, in EVERY mode): payment and financial
+ *     actions/apps, password fields, and writes against Rurea's own UI.
  *  2. AUTONOMOUS: information gathering (read tools, scroll, nav keys, opening
- *     non-sensitive non-payment apps), plus bounded browsing/search in BALANCED.
- *  3. REQUIRE_APPROVAL: tap, text input, workspace write, sensitive open, and
- *     any unknown/unlabeled action (strict fail-closed).
+ *     non-sensitive non-payment apps), ordinary verified browsing in BALANCED
+ *     (the product default), and near-full autonomy in FULL_ACCESS.
+ *  3. REQUIRE_APPROVAL: everything else, fail-closed. STRICT confirms each step.
  */
 object ActionSafetyPolicy {
     enum class Tier {
@@ -18,11 +19,15 @@ object ActionSafetyPolicy {
     enum class ApprovalMode {
         STRICT,
         BALANCED,
+        FULL_ACCESS,
         ;
 
         companion object {
-            fun fromWire(value: String?): ApprovalMode =
-                if (value?.trim().equals("balanced", ignoreCase = true)) BALANCED else STRICT
+            fun fromWire(value: String?): ApprovalMode = when (value?.trim()?.lowercase()) {
+                "balanced" -> BALANCED
+                "full_access" -> FULL_ACCESS
+                else -> STRICT
+            }
         }
     }
 
@@ -61,6 +66,7 @@ object ActionSafetyPolicy {
         val explorePackage: String? = null,
         val targetCheckable: Boolean = false,
         val screenVerified: Boolean = false,
+        val selfScreen: Boolean = false,
     )
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
@@ -107,10 +113,10 @@ object ActionSafetyPolicy {
     )
 
     private val BALANCED_TAP_RISK_KEYWORDS = listOf(
-        "确认", "确定", "同意", "允许", "立即", "开通", "订阅", "关注", "取关", "拉黑", "举报", "注销",
+        "确认", "确定", "同意", "允许", "立即", "继续", "开通", "订阅", "关注", "取关", "拉黑", "举报", "注销",
         "解绑", "绑定", "清空", "重置", "购物车", "领券", "预约", "报名", "登录", "登入", "注册", "验证码",
         "取消订单", "保存", "修改", "启用", "停用", "安装", "下载", "点赞", "收藏", "兑换", "发消息",
-        "ok", "yes", "confirm", "allow", "accept", "agree", "grant", "permission", "subscribe", "unsubscribe", "subscription",
+        "ok", "yes", "confirm", "continue", "allow", "accept", "agree", "grant", "permission", "subscribe", "unsubscribe", "subscription",
         "follow", "unfollow", "block", "report", "logout", "log out", "sign out", "login", "log in", "sign in",
         "sign up", "register", "add to cart", "order", "book", "reserve", "apply", "reset", "clear", "remove",
         "call", "dial", "save", "edit", "update", "change", "enable", "disable", "install", "download", "redeem",
@@ -145,6 +151,11 @@ object ActionSafetyPolicy {
 
     fun createsWorkspaceDocument(toolName: String): Boolean = toolName in OFFICE_CREATE_TOOLS || toolName in DOCUMENT_VERSION_TOOLS
     private val NAV_KEYS = setOf("back", "home", "recents")
+    private val INTERACTION_TOOLS = setOf("phone_tap", "phone_tap_xy", "phone_type", "phone_gesture")
+    private val OUTBOUND_SHARE_TOOLS = setOf("phone_share", "phone_share_file", "workspace_export_public", "workspace_export_media")
+    private val FULL_ACCESS_AUTONOMOUS_TOOLS = INTERACTION_TOOLS + OUTBOUND_SHARE_TOOLS + setOf(
+        "phone_open_url", "workspace_write", "workspace_append", "phone_clipboard_write", "phone_remind", "memory_save",
+    )
     val EXPLORE_READ_ONLY_TOOLS = setOf(
         "phone_open", "phone_screen", "phone_screenshot", "phone_tap", "phone_scroll", "phone_key",
         "app_playbook_get", "app_playbook_save",
@@ -265,9 +276,15 @@ object ActionSafetyPolicy {
         }
         val isSearch = isSearchInputTarget(ctx)
         val isBrowsing = ctx.targetBrowsingContent || labels.any { matchesWord(normalizeTarget(it), BROWSE_LABELS) }
+        // R16/A1: ordinary third-party browsing/detail taps no longer need a
+        // narrow whitelist label. Risk keywords, payment text, editable and
+        // sensitive-screen checks stay fail-closed above and below.
+        val generalBrowse = ctx.screenVerified && (ctx.targetClickable || ctx.targetBrowsingContent) &&
+            !ctx.targetCheckable && !ctx.targetTextIsHint
         if (ctx.screenSensitive || ctx.screenSensitiveReason != null || ctx.sensitiveScreenPackage ||
             !ctx.targetResolved || ctx.targetPassword || labels.isEmpty() ||
-            !(isSearch || (!ctx.targetEditable && isBrowsing)) || ctx.arguments["requireApproval"] == true
+            !(isSearch || (!ctx.targetEditable && !ctx.targetCheckable && (isBrowsing || generalBrowse))) ||
+            ctx.arguments["requireApproval"] == true
         ) return Verdict(Tier.REQUIRE_APPROVAL, "TAP_APPROVAL", "tap target or screen requires user approval")
         return Verdict(Tier.AUTONOMOUS, "BALANCED_BROWSE_TAP_AUTONOMOUS", "verified low-risk browsing tap")
     }
@@ -288,7 +305,7 @@ object ActionSafetyPolicy {
         if (packages.any { AppCatalog.isPaymentRestricted(it.trim()) } || paymentSignals.any(AppShortcutPolicy::isPaymentArgument)) {
             return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment shortcut is hard-denied")
         }
-        if (ctx.approvalMode == ApprovalMode.BALANCED && ctx.risk == ToolRisk.PHONE &&
+        if (ctx.approvalMode != ApprovalMode.STRICT && ctx.risk == ToolRisk.PHONE &&
             ctx.shortcutValidated && ctx.targetInstalled && !ctx.sensitivePackage && !ctx.sensitiveScreenPackage &&
             !ctx.screenSensitive && ctx.screenSensitiveReason == null && !ctx.targetPassword &&
             ctx.arguments["requireApproval"] != true
@@ -300,6 +317,13 @@ object ActionSafetyPolicy {
 
     fun evaluate(ctx: ActionContext): Verdict {
         ctx.explorePackage?.let { return explore(ctx, it) }
+        // R16 iron rules: no approval mode may ever approve these.
+        if (ctx.targetPassword && ctx.toolName in INTERACTION_TOOLS) {
+            return Verdict(Tier.HARD_DENY, "PASSWORD_FIELD_BLOCKED", "password fields can never be filled or tapped")
+        }
+        if (ctx.selfScreen && ctx.toolName in INTERACTION_TOOLS) {
+            return Verdict(Tier.HARD_DENY, "SELF_UI_WRITE_DENIED", "Rurea never writes to its own UI")
+        }
         // Tier 1: payment hard-deny takes priority over every tool except user handoff.
         if (ctx.toolName != "phone_handoff") {
             if (isPaymentPackage(ctx.targetPackage) || isPaymentPackage(ctx.screenPackage) ||
@@ -338,11 +362,32 @@ object ActionSafetyPolicy {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment link is hard-denied")
                 }
             }
+            if (ctx.toolName in OUTBOUND_SHARE_TOOLS) {
+                val shareSignals = listOfNotNull(
+                    ctx.arguments["text"] as? String, ctx.arguments["title"] as? String,
+                    ctx.arguments["targetPackage"] as? String, ctx.targetText, ctx.targetDescription,
+                )
+                if (isPaymentPackage(ctx.arguments["targetPackage"] as? String) || shareSignals.any(::isPaymentText)) {
+                    return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment content cannot be shared or exported")
+                }
+            }
         }
 
         // Shortcut opens must pass their own tier rules even if registered with a different risk.
         if (ctx.toolName == "app_shortcut_open") {
             return shortcutOpen(ctx)
+        }
+
+        // R16 FULL_ACCESS: maximum autonomy for verified non-payment actions.
+        // The iron rules and payment hard-denies above already ran; sensitive
+        // screens, password fields and Rurea's own UI never reach this branch.
+        if (ctx.approvalMode == ApprovalMode.FULL_ACCESS &&
+            ctx.toolName in FULL_ACCESS_AUTONOMOUS_TOOLS &&
+            ctx.arguments["requireApproval"] != true &&
+            !ctx.screenSensitive && ctx.screenSensitiveReason == null && !ctx.sensitiveScreenPackage &&
+            !ctx.targetPassword && !ctx.selfScreen
+        ) {
+            return Verdict(Tier.AUTONOMOUS, "FULL_ACCESS_AUTONOMOUS", "full-access mode allows this verified non-payment action")
         }
 
         if (ctx.toolName in setOf("phone_share", "phone_share_file", "workspace_export_public", "workspace_export_media")) {

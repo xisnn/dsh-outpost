@@ -70,13 +70,15 @@ class BalancedPhoneAutonomyTest {
             tap.copy(targetClassName = "android.widget.Button"),
             home.copy(targetResolved = false),
             home.copy(targetEditable = true),
-            home.copy(targetPassword = true),
             home.copy(screenSensitive = true),
             home.copy(screenSensitiveReason = ""),
             home.copy(screenPackage = "com.android.settings", sensitiveScreenPackage = true),
         )
         for (ctx in cases) assertEquals(ctx.toString(), Tier.REQUIRE_APPROVAL, evaluate(ctx).tier)
         assertEquals("TAP_XY_APPROVAL", evaluate(home.copy(toolName = "phone_tap_xy", targetText = "分享")).code)
+        // R16 iron rule: password targets are hard-denied with no approval channel.
+        assertEquals("PASSWORD_FIELD_BLOCKED", evaluate(home.copy(targetPassword = true)).code)
+        assertEquals(Tier.HARD_DENY, evaluate(home.copy(targetPassword = true)).tier)
     }
 
     @Test
@@ -104,7 +106,6 @@ class BalancedPhoneAutonomyTest {
             search.copy(targetHintText = "搜索手机号"),
             search.copy(targetHintText = "Email address"),
             search.copy(targetResourceId = "contactFormSearch"),
-            search.copy(targetPassword = true),
             search.copy(targetEditable = false),
             search.copy(targetHintText = null, targetResourceId = null),
             search.copy(targetHintText = "Research notes", targetResourceId = null),
@@ -122,6 +123,7 @@ class BalancedPhoneAutonomyTest {
             assertEquals(ctx.toString(), Tier.REQUIRE_APPROVAL, verdict.tier)
             assertEquals("TYPE_APPROVAL", verdict.code)
         }
+        assertEquals("PASSWORD_FIELD_BLOCKED", evaluate(search.copy(targetPassword = true)).code)
     }
 
     @Test

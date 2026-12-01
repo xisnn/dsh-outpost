@@ -1345,6 +1345,7 @@ class BackgroundDisplayController private constructor(
                 textHandler = { text -> injectTextForTool(text) },
                 gestureHandler = { expectedId, touch -> injectGestureForTool(expectedId, touch) },
                 shareHandler = { expectedId, pkg, action, uri, mime -> launchShareForTool(expectedId, pkg, action, uri, mime) },
+                tapHandler = { expectedId, x, y -> injectTapForTool(expectedId, x, y) },
             )
             true
         }
@@ -1504,6 +1505,19 @@ class BackgroundDisplayController private constructor(
         } catch (error: Exception) {
             if (PhoneBridge.currentDisplayId() != expectedId) "BACKGROUND_DISPLAY_LOST"
             else "GESTURE_FAILED: ${error.message}"
+        }
+    }
+
+    private fun injectTapForTool(expectedId: Int, x: Int, y: Int): String {
+        val remote = synchronized(lock) { service.takeIf { displayId == expectedId && expectedId > 0 } }
+            ?: return "BACKGROUND_DISPLAY_LOST"
+        if (PhoneBridge.isCancelled()) return "CANCELLED"
+        return try {
+            remote.injectTap(expectedId, x, y)
+            if (PhoneBridge.currentDisplayId() == expectedId) "OK" else "BACKGROUND_DISPLAY_LOST"
+        } catch (error: Exception) {
+            if (PhoneBridge.currentDisplayId() != expectedId) "BACKGROUND_DISPLAY_LOST"
+            else "TAP_FAILED: ${error.message}"
         }
     }
 

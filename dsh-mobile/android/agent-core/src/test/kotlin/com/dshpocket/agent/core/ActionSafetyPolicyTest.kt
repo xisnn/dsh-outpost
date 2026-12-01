@@ -21,7 +21,6 @@ class ActionSafetyPolicyTest {
             verified.copy(screenSensitive = true),
             verified.copy(screenSensitiveReason = "password"),
             verified.copy(sensitiveScreenPackage = true),
-            verified.copy(targetPassword = true),
             verified.copy(targetEditable = true),
             verified.copy(targetClickable = false),
             verified.copy(targetResolved = false),
@@ -36,6 +35,8 @@ class ActionSafetyPolicyTest {
             assertEquals(action.toString(), "OUTWARD_ACTION_APPROVAL", verdict.code)
         }
         assertEquals(ActionSafetyPolicy.Tier.HARD_DENY, ActionSafetyPolicy.evaluate(verified.copy(screenSensitiveReason = "支付")).tier)
+        assertEquals(ActionSafetyPolicy.Tier.HARD_DENY, ActionSafetyPolicy.evaluate(verified.copy(targetPassword = true)).tier)
+        assertEquals("PASSWORD_FIELD_BLOCKED", ActionSafetyPolicy.evaluate(verified.copy(targetPassword = true)).code)
     }
 
     @Test
@@ -64,13 +65,17 @@ class ActionSafetyPolicyTest {
     }
 
     @Test
-    fun workspaceExportAndFileShareAlwaysRequireOutwardApproval() {
+    fun workspaceExportAndFileShareRequireOutwardApprovalUnlessFullAccess() {
         for (tool in listOf("workspace_export_public", "phone_share_file", "phone_share")) {
-            for (mode in ActionSafetyPolicy.ApprovalMode.entries) {
+            for (mode in listOf(ActionSafetyPolicy.ApprovalMode.STRICT, ActionSafetyPolicy.ApprovalMode.BALANCED)) {
                 val verdict = ActionSafetyPolicy.evaluate(fileTransferContext().copy(toolName = tool, risk = ToolRisk.WRITE, approvalMode = mode))
                 assertEquals("OUTWARD_ACTION_APPROVAL", verdict.code)
                 assertEquals(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, verdict.tier)
             }
+            val full = ActionSafetyPolicy.evaluate(fileTransferContext().copy(toolName = tool, risk = ToolRisk.WRITE,
+                approvalMode = ActionSafetyPolicy.ApprovalMode.FULL_ACCESS))
+            assertEquals(ActionSafetyPolicy.Tier.AUTONOMOUS, full.tier)
+            assertEquals("FULL_ACCESS_AUTONOMOUS", full.code)
         }
         assertEquals("WRITE_APPROVAL", ActionSafetyPolicy.evaluate(ActionSafetyPolicy.ActionContext("workspace_append", ToolRisk.WRITE)).code)
         assertEquals(ActionSafetyPolicy.Tier.AUTONOMOUS, ActionSafetyPolicy.evaluate(

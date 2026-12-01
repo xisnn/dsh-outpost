@@ -479,6 +479,7 @@ class AgentRuntime private constructor(context: Context) {
             targetBrowsingContent = el?.browsingContent == true,
             screenVerified = snap != null && snap.error == null && !snap.locked && !snap.truncated && el != null &&
                 !ScreenGuard.isStaleForElement(OutpostAccessibilityService.fingerprintOf(snap), el.id),
+            selfScreen = snap?.packageName == app.packageName,
             shortcutValidated = shortcutValidated,
             targetInstalled = targetInstalled,
             allowWeChatFileTransfer = weChatConfirmation != null && settings.allowsWeChatFileTransfer(),
@@ -498,7 +499,8 @@ class AgentRuntime private constructor(context: Context) {
                 ctx, call.arguments["element"] as String, PhoneBridge.currentDisplayId(),
             )
             if (restriction?.tier == ActionSafetyPolicy.Tier.HARD_DENY || restriction?.code == "OUTWARD_ACTION_APPROVAL" ||
-                (restriction != null && verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS)
+                (restriction != null && verdict.tier == ActionSafetyPolicy.Tier.AUTONOMOUS &&
+                    restriction.code != "TAP_NEEDS_FALLBACK")
             ) return restriction
         }
         return verdict
@@ -835,6 +837,7 @@ class AgentRuntime private constructor(context: Context) {
                 "\n\nLive device capability status for this turn: Accessibility screen-control service IS CONNECTED right now, " +
                     "and screen-control tools (phone_screen, phone_screenshot, phone_apps, phone_open, app_shortcut_open, phone_tap, phone_tap_xy, phone_gesture, phone_type, phone_scroll, phone_key, phone_wait_for) ARE available. " +
                     "Use phone_screen + phone_tap/phone_type as the default loop. Reserve phone_screenshot + phone_tap_xy(x, y, reason) only when a Canvas, game, or custom-drawn control has no usable element id in phone_screen. " +
+                    "If a tool returns SENSITIVE_SCREEN, do not retry the same read or tap: leave the page with phone_key(back/home) or phone_open toward a non-sensitive non-payment app, then read the new screen. " +
                     "When you call phone_open/phone_screen/phone_screenshot/phone_tap/phone_tap_xy/phone_type/phone_scroll/phone_key or app_shortcut_open, Rurea automatically wakes and uses the isolated background virtual display (副屏) on demand so the user's main chat screen is not interrupted. " +
                     "Only call phone_* tools when the user's task actually needs to inspect or operate apps; do not call them for ordinary chat. " +
                     "Ignore any earlier messages in this conversation claiming accessibility was disabled or unavailable."
