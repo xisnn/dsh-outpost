@@ -147,7 +147,12 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun startCloud(goal: String, promise: Promise) {
+    fun startCloud(goal: String, promise: Promise) = startMessage(goal, promise)
+
+    @ReactMethod
+    fun steer(goal: String, runId: String, promise: Promise) = startMessage(goal, promise, runId)
+
+    private fun startMessage(goal: String, promise: Promise, steerRunId: String? = null) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         if (goal.isBlank()) { promise.reject("EMPTY_GOAL", "EMPTY_GOAL"); return }
         if (AgentRuntime.get(react).isStorageDowngradeBlocked()) {
@@ -165,16 +170,23 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             // immediately without waking the virtual display. AgentRuntime wakes
             // the virtual display lazily inside preApproval only when the model
             // actually invokes a screen-control phone_* tool.
-            launchRun(goal, promise)
+            launchRun(goal, promise, steerRunId = steerRunId)
         } catch (error: Exception) {
             fail(promise, error)
         }
     }
 
-    private fun launchRun(goal: String, promise: Promise, attachmentsJson: String? = null) {
+    @ReactMethod
+    fun withdrawSteer(id: String, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react).withdrawSteer(id).toString()) } catch (e: Exception) { fail(promise, e) }
+    }
+
+    private fun launchRun(goal: String, promise: Promise, attachmentsJson: String? = null, steerRunId: String? = null) {
         val intent = Intent(react, AgentService::class.java).setAction(AgentService.ACTION_RUN)
         if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)
-        val result = if (!attachmentsJson.isNullOrBlank()) {
+        val result = if (steerRunId != null) {
+            AgentRuntime.get(react).startCloudWithAttachments(goal, null, steerRunId)
+        } else if (!attachmentsJson.isNullOrBlank()) {
             AgentRuntime.get(react).startCloudWithAttachments(goal, attachmentsJson)
         } else {
             AgentRuntime.get(react).startCloud(goal)

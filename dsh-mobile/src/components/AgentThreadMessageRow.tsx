@@ -56,6 +56,9 @@ export const AgentUserBubble = React.memo(function AgentUserBubble({
           <Text style={styles.userText} selectable>{message.text}</Text>
         </View>
       ) : null}
+      {message.steerStatus ? <Text style={styles.bubbleSaveText}>
+        {message.steerStatus === 'applied' ? '已加入当前任务' : '当前任务已结束，已排到下一件'}
+      </Text> : null}
       {onSaveToMemory ? (
         <Pressable
           onPress={handleSave}

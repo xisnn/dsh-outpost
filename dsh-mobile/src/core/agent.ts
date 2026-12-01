@@ -217,6 +217,7 @@ export interface AgentMcpTestResponse {
 }
 
 export interface AgentSnapshot {
+  pendingSteers?: Array<{ id: string; text: string }>;
   supported: boolean;
   /** False only on a refused action; `parse` turns that into a thrown code. */
   ok: boolean;
@@ -384,6 +385,7 @@ export interface AgentDocumentSaveResult {
 }
 
 export interface AgentThreadMessage {
+  steerStatus?: 'applied' | 'forwarded';
   role: 'user' | 'assistant';
   text: string;
   at: number;
@@ -634,6 +636,8 @@ export interface AgentConnectionTestResult {
 }
 
 interface NativeAgent {
+  steer(goal: string, runId: string): Promise<string>;
+  withdrawSteer(id: string): Promise<string>;
   snapshot(): Promise<string>;
   startDemo(): Promise<string>;
   startCloud(goal: string): Promise<string>;
@@ -840,6 +844,8 @@ const parseSettings = (text: string): AgentModelSettings =>
 
 /** P6 client: native owns the run; this object only reads snapshots and answers approvals. */
 export const agentClient = {
+  steer: async (goal: string, runId: string) => parse(await native().steer(goal, runId)),
+  withdrawSteer: async (id: string) => parse(await native().withdrawSteer(id)),
   snapshot: async () => parse(await native().snapshot()),
   startDemo: async () => parse(await native().startDemo()),
   startCloud: async (goal: string) => parse(await native().startCloud(goal)),

@@ -72,7 +72,7 @@ class AgentSettingsStore(context: Context) {
     fun setPackageBlocked(packageName: String, blocked: Boolean): Boolean = synchronized(appAccessLock) {
         val pkg = AppAccessPolicy.normalize(packageName) ?: return false
         val next = blockedPackages().toMutableSet().apply { if (blocked) add(pkg) else remove(pkg) }
-        return prefs.edit().putStringSet(KEY_BLOCKED_PACKAGES, next).commit()
+        return prefs.edit().putStringSet(KEY_BLOCKED_PACKAGES, next).commit().also { if (it) PhoneScreenEvents.signal() }
     }
 
     @Synchronized

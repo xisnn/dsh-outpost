@@ -664,7 +664,14 @@ object PhoneBridge {
         return lastShotImageWidth to lastShotImageHeight
     }
 
-    fun captureScreenshot(context: Context): PhoneScreenshotResult {
+    private fun rememberShot(displayId: Int, size: Pair<Int, Int>) {
+        lastShotDisplayId = displayId
+        lastShotImageWidth = size.first
+        lastShotImageHeight = size.second
+        lastShotAtMs = System.currentTimeMillis()
+    }
+
+    fun captureScreenshot(context: Context, recordCoordinates: Boolean = true): PhoneScreenshotResult {
         if (runActive && runBackground && activeDisplayId == Display.DEFAULT_DISPLAY) {
             return PhoneScreenshotResult(error = "BACKGROUND_DISPLAY_LOST")
         }
@@ -679,10 +686,7 @@ object PhoneBridge {
             if (controllerShot != null) {
                 val imgDims = controllerShot.second
                 val dispDims = resolveDisplayDimensions(context, displayId) ?: imgDims
-                lastShotDisplayId = displayId
-                lastShotImageWidth = imgDims.first
-                lastShotImageHeight = imgDims.second
-                lastShotAtMs = System.currentTimeMillis()
+                if (recordCoordinates) rememberShot(displayId, imgDims)
                 return PhoneScreenshotResult(
                     jpegBytes = controllerShot.first,
                     width = imgDims.first,
@@ -697,10 +701,7 @@ object PhoneBridge {
         return a11yShot.fold(
             onSuccess = { (bytes, dims) ->
                 val dispDims = resolveDisplayDimensions(context, displayId) ?: dims
-                lastShotDisplayId = displayId
-                lastShotImageWidth = dims.first
-                lastShotImageHeight = dims.second
-                lastShotAtMs = System.currentTimeMillis()
+                if (recordCoordinates) rememberShot(displayId, dims)
                 PhoneScreenshotResult(
                     jpegBytes = bytes,
                     width = dims.first,

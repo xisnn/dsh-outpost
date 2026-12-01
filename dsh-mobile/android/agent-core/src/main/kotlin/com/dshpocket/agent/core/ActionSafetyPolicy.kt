@@ -321,6 +321,8 @@ object ActionSafetyPolicy {
 
     fun evaluate(ctx: ActionContext): Verdict {
         ctx.explorePackage?.let { return explore(ctx, it) }
+        // This dispatcher has no action of its own. The runner reports even the first refused child.
+        if (ctx.toolName == "phone_do_steps") return Verdict(Tier.AUTONOMOUS, "BATCH_DISPATCH", "each child is independently gated")
         // R16 iron rules: no approval mode may ever approve these.
         if (ctx.targetPassword && ctx.toolName in INTERACTION_TOOLS) {
             return Verdict(Tier.HARD_DENY, "PASSWORD_FIELD_BLOCKED", "password fields can never be filled or tapped")

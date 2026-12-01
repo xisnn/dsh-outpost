@@ -17,7 +17,7 @@ interface ComposerAttachment {
 export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
-  queueOnly = false, attachmentsEnabled = true, placeholder = '发消息…',
+  queueOnly = false, defaultMode = 'queue', attachmentsEnabled = true, placeholder = '发消息…',
   brandSend = false, footerLeft,
 }: {
   value: string;
@@ -31,6 +31,7 @@ export function ChatComposer({
   enabled?: boolean;
   /** 本机管家只有显式排队，没有「插话」；隐藏队列/插话选择器。 */
   queueOnly?: boolean;
+  defaultMode?: 'queue' | 'steer';
   /** 本机管家暂不支持附件上传。 */
   attachmentsEnabled?: boolean;
   placeholder?: string;
@@ -63,8 +64,8 @@ export function ChatComposer({
     !!(value.length && wrapped && value.length >= wrapped.length && wrapped.width === surfaceWidth && wrapped.scale === fontScale);
   const canSend = enabled && !sending && (!!value.trim() || attachments.length > 0);
   const scope = useMemo(() => ({}), [sendScope, running, enabled]);
-  const [choice, setChoice] = useState<{ scope: object; mode: 'queue' | 'steer' }>({ scope, mode: 'queue' });
-  const mode = running && choice.scope === scope ? choice.mode : 'queue';
+  const [choice, setChoice] = useState<{ scope: object; mode: 'queue' | 'steer' }>({ scope, mode: defaultMode });
+  const mode = running && !queueOnly ? (choice.scope === scope ? choice.mode : defaultMode) : 'queue';
   const live = useRef({ scope, canSend, sending });
   live.current = { scope, canSend, sending };
   const select = (next: 'queue' | 'steer') => {
@@ -74,7 +75,7 @@ export function ChatComposer({
     if (live.current.scope !== scope || !live.current.canSend) return;
     // The mode belongs to this message, never changes a persisted retry.
     live.current.canSend = false;
-    setChoice({ scope, mode: 'queue' });
+    setChoice({ scope, mode: defaultMode });
     onSend(mode);
   };
 

@@ -62,18 +62,25 @@ interface HttpTransport {
  * Authorization header is never replayed to a different host. Callers needing
  * validated redirects (such as web_fetch) must use [WebUrlPolicy].
  */
-class UrlConnectionTransport : HttpTransport {
+class UrlConnectionTransport(private val cancelled: () -> Boolean = { false }) : HttpTransport {
     // P6-next #25: connection currently in flight, for cooperative abort on stop.
     @Volatile private var active: HttpURLConnection? = null
 
     override fun cancelInFlight() {
-        runCatching { active?.disconnect() }
+        val connection = active ?: return
+        // Disconnect can synchronize with a blocked platform read. Never hold the runtime lock on it.
+        Thread({ runCatching { connection.disconnect() } }, "rurea-http-cancel").apply { isDaemon = true }.start()
+    }
+
+    private fun checkActive() {
+        if (cancelled()) throw java.io.InterruptedIOException("request superseded")
     }
 
     override fun get(request: HttpGetRequest): HttpResponse {
         val connection = URL(request.url).openConnection() as HttpURLConnection
         active = connection
         try {
+            checkActive()
             connection.requestMethod = "GET"
             connection.instanceFollowRedirects = false
             connection.connectTimeout = request.connectTimeoutMs
@@ -110,6 +117,7 @@ class UrlConnectionTransport : HttpTransport {
         val connection = URL(request.url).openConnection() as HttpURLConnection
         active = connection
         try {
+            checkActive()
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
             connection.connectTimeout = request.connectTimeoutMs
@@ -139,6 +147,7 @@ class UrlConnectionTransport : HttpTransport {
         val connection = URL(request.url).openConnection() as HttpURLConnection
         active = connection
         try {
+            checkActive()
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
             connection.connectTimeout = request.connectTimeoutMs

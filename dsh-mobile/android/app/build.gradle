@@ -105,6 +105,10 @@ android {
         testBuildType isolatedType
     }
     packagingOptions { jniLibs { useLegacyPackaging = true } }
+    if (project.hasProperty('DSH_R19_FIXTURE')) {
+        if (project.findProperty('DSH_TEST_APPLICATION_ID') != 'com.dshoutpost.p1.r19') throw new GradleException('R19 requires its isolated application id')
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r19-instrumentation')
+    }
     sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/runtimeJniLibs'))
     if (project.hasProperty('DSH_RUNTIME_NATIVE_DIR')) {
         sourceSets.main.jniLibs.srcDir(project.property('DSH_RUNTIME_NATIVE_DIR'))
@@ -259,7 +263,16 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = uri('https://jitpack.io') } }
+        filter { includeGroup 'cz.adaptech.tesseract4android' }
+    }
+}
+
 dependencies {
+    // Native engine only. Bundled tessdata_fast 4.1.0 (65727574), license in assets/ocr.
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("com.facebook.fresco:animated-webp:3.6.0")

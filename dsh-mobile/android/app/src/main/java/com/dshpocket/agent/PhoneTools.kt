@@ -53,7 +53,7 @@ internal class PhoneTools(
     private val handoff: HandoffGate,
 ) {
     fun all(): List<AgentTool> = listOf(
-        PhoneScreenTool(handoff),
+        PhoneScreenTool(context, handoff),
         PhoneScreenshotTool(context, handoff),
         PhoneAppsTool(installedApps, appPlaybooks),
         PhoneOpenTool(context, handoff, appPlaybooks),
@@ -174,12 +174,12 @@ private fun sleepCancellable(totalMs: Long): Boolean {
 private fun stringArgument(call: ToolCall, name: String): String? =
     (call.arguments[name] as? String)?.takeIf { it.isNotBlank() }
 
-private class PhoneScreenTool(private val handoff: HandoffGate) : AgentTool {
+private class PhoneScreenTool(private val context: Context, private val handoff: HandoffGate) : AgentTool {
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "phone_screen",
         description = "Read the active phone screen element tree. Use its current IDs or the same IDs from a phone_screenshot SoM legend for later phone actions.",
-        parameters = mapOf("type" to "object", "properties" to emptyMap<String, Any>()),
+        parameters = mapOf("type" to "object", "properties" to mapOf("ocr" to mapOf("type" to "boolean", "description" to "Read visible text using offline OCR, including dense screens."))),
     )
 
     override fun execute(call: ToolCall): ToolOutput {
@@ -206,7 +206,13 @@ private class PhoneScreenTool(private val handoff: HandoffGate) : AgentTool {
                 SensitiveEscapePolicy.sensitiveDenial(reason, "screen content is not sent to the model"),
             )
         }
-        return ToolOutput(ToolStatus.OK, PhoneBridge.screenJson(screen))
+        val lines = PhoneOcr.supplement(context, screen, call.arguments["ocr"] == true)
+        val fresh = PhoneBridge.snapshot()
+        guard(handoff, fresh)?.let { return it }
+        val result = org.json.JSONObject(PhoneBridge.screenJson(fresh))
+        if (screen.windowId != fresh.windowId || OutpostAccessibilityService.fingerprintOf(screen) != OutpostAccessibilityService.fingerprintOf(fresh)) return ToolOutput(ToolStatus.OK, result.toString())
+        if (lines != null && lines.length() > 0) result.put("ocrLines", lines)
+        return ToolOutput(ToolStatus.OK, result.toString())
     }
 }
 
@@ -566,7 +572,7 @@ private class PhoneTypeTool(private val handoff: HandoffGate) : AgentTool {
             val resumed = handoff.await("需要你接管手机：密码输入框")
             return ToolOutput(
                 ToolStatus.DENIED,
-                "PASSWORD_FIELD: the action was not executed" +
+                "PASSWORD_FIELD_BLOCKED: the action was not executed" +
                     if (resumed) " (handoff resumed)" else " (handoff stopped)",
             )
         }

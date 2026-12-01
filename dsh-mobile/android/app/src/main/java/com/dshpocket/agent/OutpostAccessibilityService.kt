@@ -68,6 +68,7 @@ data class PhoneSnapshot(
     val error: String?,
     val displayId: Int = Display.DEFAULT_DISPLAY,
     val explorePageKey: String? = null,
+    val windowId: Int = -1,
 )
 
 /**
@@ -267,6 +268,7 @@ class OutpostAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event != null) PhoneScreenEvents.signal()
         quickPass?.onWindowEvent(event)
         com.dshpocket.agent.background.MainScreenSpillMonitor.onAccessibilityEvent(this, event)
     }
@@ -390,6 +392,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             screenId = id,
             packageName = pkg,
             elements = visibleElements,
+            windowId = root.windowId,
             sensitive = sensitivity.sensitiveReason != null,
             sensitiveReason = sensitivity.sensitiveReason,
             locked = false,
@@ -1057,6 +1060,29 @@ class OutpostAccessibilityService : AccessibilityService() {
      * rootInActiveWindow only follows the default display. Background tools
      * must select the application window on the requested virtual display.
      */
+    internal fun unobscuredBounds(display: Int, windowId: Int): Rect? {
+        val activeRoot = rootFor(display)?.takeIf { it.windowId == windowId } ?: return null
+        val bounds = Rect().also(activeRoot::getBoundsInScreen)
+        if (bounds.isEmpty) return null
+        // Window-only capture cannot include pixels from an IME, notification, or another app.
+        if (Build.VERSION.SDK_INT >= 34) return bounds
+        val windows = windowsOnAllDisplays.get(display) ?: return null
+        val target = windows.firstOrNull { it.id == windowId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
+        if (!bounds.intersect(Rect().also(target::getBoundsInScreen))) return null
+        for (other in windows.filter { it.layer > target.layer }) {
+            val overlap = Rect().also(other::getBoundsInScreen)
+            if (!overlap.intersect(bounds)) continue
+            // System bars may cover app-edge pixels in edge-to-edge apps. Crop those strips.
+            if (other.type != AccessibilityWindowInfo.TYPE_SYSTEM) return null
+            when {
+                overlap.top == bounds.top -> bounds.top = overlap.bottom
+                overlap.bottom == bounds.bottom -> bounds.bottom = overlap.top
+                else -> return null
+            }
+        }
+        return bounds.takeUnless { it.isEmpty }
+    }
+
     private fun rootFor(displayId: Int): AccessibilityNodeInfo? {
         if (displayId == Display.DEFAULT_DISPLAY) return rootInActiveWindow
         val all = try {
@@ -1417,20 +1443,29 @@ class OutpostAccessibilityService : AccessibilityService() {
         return captureDisplayJpegApi30(displayId, maxSidePx, timeoutMs)
     }
 
+    internal fun captureOcrWindow(displayId: Int, windowId: Int): Pair<ByteArray, Rect>? {
+        if (Build.VERSION.SDK_INT < 34) return null
+        val root = rootFor(displayId)?.takeIf { it.windowId == windowId } ?: return null
+        val bounds = Rect().also(root::getBoundsInScreen)
+        val shot = captureDisplayJpegApi30(displayId, 1600, 2500, windowId).getOrElse {
+            Log.d("RureaOcr", "Window capture unavailable: " + it.message?.substringBefore(':'))
+            return null
+        }
+        return shot.first to bounds
+    }
+
     @TargetApi(Build.VERSION_CODES.R)
     private fun captureDisplayJpegApi30(
         displayId: Int,
         maxSidePx: Int,
         timeoutMs: Long,
+        windowId: Int? = null,
     ): Result<Pair<ByteArray, Pair<Int, Int>>> {
         val latch = CountDownLatch(1)
         var outcome: Result<Pair<ByteArray, Pair<Int, Int>>> =
             Result.failure(IllegalStateException("SCREENSHOT_TIMEOUT"))
         try {
-            takeScreenshot(
-                displayId,
-                { runnable -> runnable.run() },
-                object : TakeScreenshotCallback {
+            val callback = object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         var hardwareBitmap: Bitmap? = null
                         var software: Bitmap? = null
@@ -1449,7 +1484,7 @@ class OutpostAccessibilityService : AccessibilityService() {
                                 outcome = Result.failure(IllegalStateException("SCREENSHOT_COPY_FAILED"))
                                 return
                             }
-                            capturedDisplaySizes[displayId] = software.width to software.height
+                            if (windowId == null) capturedDisplaySizes[displayId] = software.width to software.height
                             val maxDim = maxOf(software.width, software.height).coerceAtLeast(1)
                             scaled = if (maxDim > maxSidePx) {
                                 val ratio = maxSidePx.toFloat() / maxDim.toFloat()
@@ -1490,8 +1525,9 @@ class OutpostAccessibilityService : AccessibilityService() {
                         outcome = Result.failure(IllegalStateException(reason))
                         latch.countDown()
                     }
-                },
-            )
+                }
+            if (windowId != null && Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, { it.run() }, callback)
+            else takeScreenshot(displayId, { it.run() }, callback)
             if (!latch.await(timeoutMs.coerceAtLeast(500L), TimeUnit.MILLISECONDS)) {
                 return Result.failure(IllegalStateException("SCREENSHOT_TIMEOUT"))
             }

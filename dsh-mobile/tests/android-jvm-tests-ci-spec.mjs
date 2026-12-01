@@ -119,6 +119,11 @@ const EXPECTED = {
   'VirtualDisplayTakeoverTest.kt': 21,
   'MainScreenSpillPolicyTest.kt': 13,
   'DisplayDialogGuardTest.kt': 8,
+  'BatchStepRunnerTest.kt': 5,
+  'StepWaitPolicyTest.kt': 4,
+  'RunSteerInboxTest.kt': 5,
+  'StopSummaryBuilderTest.kt': 2,
+  'ScreenOcrFallbackPolicyTest.kt': 3,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 
