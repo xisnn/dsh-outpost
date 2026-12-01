@@ -19,6 +19,7 @@ import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import {
   clampPipAspectRatio,
+  framePipAspectRatio,
   nextPipModeOnToggleZoom,
   type AgentPipSizeMode,
   type AgentPipViewModel,
@@ -210,7 +211,7 @@ export function AgentFloatingPip({
     ...model.dimensions,
     viewportHeight: Math.round(model.dimensions.cardWidth * (frameAspect ?? clampPipAspectRatio())),
   };
-  const rect = savedRect && savedRect.width > 0 ? clampPipRect(savedRect, bounds) : defaultPipRect(liveDimensions, bounds);
+  const rect = savedRect && savedRect.width > 0 ? clampPipRect({ ...savedRect, height: frameAspect ? savedRect.width * frameAspect : savedRect.height }, bounds) : defaultPipRect(liveDimensions, bounds);
   const latest = useRef({ rect, bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode });
   latest.current = { rect, bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode };
   const movePan = useRef(PanResponder.create({
@@ -260,7 +261,7 @@ export function AgentFloatingPip({
     onPanResponderMove: event => {
       const current = gesture.current;
       const result = resizePip(current.rect, current.corner, event.nativeEvent.pageX - current.startX, event.nativeEvent.pageY - current.startY,
-        clampPipAspectRatio(latest.current.frameAspect), latest.current.bounds);
+        latest.current.frameAspect ?? current.rect.height / current.rect.width, latest.current.bounds);
       latest.current.onChangeRect?.(result.rect);
       if (result.limited && !gesture.current.moved) haptic('tick');
       gesture.current.moved = result.limited;
@@ -346,12 +347,12 @@ export function AgentFloatingPip({
               <Image
                 source={{ uri: `data:image/png;base64,${frame}` }}
                 style={[styles.viewportImage, { borderRadius: cornerRadius }]}
-                resizeMode="cover"
+                resizeMode="contain"
                 accessibilityLabel="后台副屏实时预览"
                 onLoad={(event) => {
                   const src = event?.nativeEvent?.source;
                   if (src && src.width > 0 && src.height > 0) {
-                    const nextRatio = clampPipAspectRatio(src.height / src.width);
+                    const nextRatio = framePipAspectRatio(src.width, src.height);
                     setFrameAspect((prev) => (prev === nextRatio ? prev : nextRatio));
                     if (!savedRect && onChangeRect) onChangeRect(defaultPipRect({ ...model.dimensions, viewportHeight: model.dimensions.cardWidth * nextRatio }, bounds));
                   }

@@ -13,11 +13,14 @@ import android.hardware.display.VirtualDisplay
 import android.os.Build
 import android.os.Process
 import android.os.RemoteException
+import android.provider.Settings
+import android.os.Binder
 import android.util.Log
 import android.view.Surface
 import com.dshpocket.agent.PhoneBridge
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppShortcutPolicy
+import com.dshpocket.agent.core.AppAccessPolicy
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.util.concurrent.TimeUnit
@@ -413,6 +416,56 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
     override fun info(): String {
         val ids = synchronized(displays) { displays.keys.toList() }
         return "pid=${Process.myPid()}, uid=${Process.myUid()}, displays=$ids"
+    }
+
+    // Observe the OS-owned grant. Never add a missing service or grant the app secure-settings access.
+    override fun ensureAccessibilityEnabled(componentName: String): String {
+        val expected = ComponentName(com.dshpocket.BuildConfig.APPLICATION_ID, "com.dshpocket.agent.OutpostAccessibilityService")
+        if (ComponentName.unflattenFromString(componentName) != expected) return "REJECTED: component must belong to Rurea"
+        return runCatching {
+            val global = command(listOf("settings", "get", "secure", Settings.Secure.ACCESSIBILITY_ENABLED))
+            val services = command(listOf("settings", "get", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+            if (global == "1" && services.split(':').any { ComponentName.unflattenFromString(it) == expected }) "AUTHORIZED"
+            else "USER_CONFIRMATION_REQUIRED"
+        }.getOrDefault("UNAVAILABLE")
+    }
+
+    override fun restartAccessibility(componentName: String, gapMs: Long): String {
+        if (gapMs > 0) Thread.sleep(gapMs.coerceAtMost(2_000))
+        val status = ensureAccessibilityEnabled(componentName)
+        if (status != "AUTHORIZED") return status
+        val resolver = context?.contentResolver ?: return "UNAVAILABLE"
+        val identity = Binder.clearCallingIdentity()
+        return try {
+            // Ask observers (including the system service) to re-read the existing configuration.
+            // No setting value changes and Android alone decides whether a service can bind.
+            resolver.notifyChange(Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), null, 0)
+            "REQUESTED"
+        } catch (_: Exception) { "WAITING_FOR_ANDROID" }
+        finally { Binder.restoreCallingIdentity(identity) }
+    }
+
+    override fun getAudioMode(packageName: String): String {
+        if (AppAccessPolicy.normalize(packageName) != packageName || packageName == com.dshpocket.BuildConfig.APPLICATION_ID) return "REJECTED"
+        return runCatching { command(listOf("appops", "get", packageName, "PLAY_AUDIO")) }.getOrElse { "FAILED" }
+    }
+
+    override fun setAudioMode(packageName: String, mode: String): String {
+        if (AppAccessPolicy.normalize(packageName) != packageName || packageName == com.dshpocket.BuildConfig.APPLICATION_ID || mode !in setOf("allow", "ignore", "deny", "default", "foreground")) return "REJECTED"
+        val output = runCatching { command(listOf("appops", "set", packageName, "PLAY_AUDIO", mode)) }.getOrElse { return "FAILED" }
+        return if (output.contains("error", true) || output.contains("exception", true)) "FAILED: $output" else "OK"
+    }
+
+    private fun command(args: List<String>): String {
+        val process = ProcessBuilder(args).redirectErrorStream(true).start()
+        try {
+            if (!process.waitFor(5, TimeUnit.SECONDS)) error("command timed out")
+            val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+            check(process.exitValue() == 0) { output }
+            return output
+        } finally {
+            process.destroyForcibly()
+        }
     }
 
     override fun destroy() {

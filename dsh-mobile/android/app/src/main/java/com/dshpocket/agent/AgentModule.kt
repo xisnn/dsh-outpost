@@ -42,6 +42,7 @@ import com.dshpocket.agent.core.WebSearchProvider
 import com.dshpocket.agent.core.WebUrlPolicy
 import com.dshpocket.agent.core.mcpEndpointAllowed
 import com.dshpocket.agent.core.modelBaseUrlAllowed
+import com.dshpocket.BuildConfig
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -49,8 +50,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** P6-0 thin bridge: the native runtime owns the run; RN reads snapshots and decides approvals. */
 class AgentModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
+    private val packageExecutor = Executors.newSingleThreadExecutor()
+    private val acceptanceExecutor = Executors.newSingleThreadExecutor()
     init {
         AgentTouchFeedbackBridge.attach(react)
+        packageExecutor.execute {
+            if (BackgroundAudioController.hasPending(react)) BackgroundDisplayController.get(react).start(requestPermission = false)
+        }
         react.addLifecycleEventListener(object : LifecycleEventListener {
             override fun onHostResume() { AgentTouchFeedbackBridge.setActive(true) }
             override fun onHostPause() { AgentTouchFeedbackBridge.setActive(false) }
@@ -1587,12 +1593,68 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun getAppAccess(promise: Promise) {
+        packageExecutor.execute {
+            try {
+                val settings = AgentSettingsStore(react)
+                val blocked = settings.blockedPackages()
+                val rows = react.packageManager.getInstalledApplications(0).filter {
+                    it.packageName != react.packageName && it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0
+                }.map { app -> org.json.JSONObject()
+                    .put("packageName", app.packageName).put("name", react.packageManager.getApplicationLabel(app).toString())
+                    .put("blocked", app.packageName in blocked)
+                    .put("recommended", com.dshpocket.agent.core.AppAccessPolicy.isRecommendedBlocked(app.packageName)) }
+                promise.resolve(org.json.JSONObject().put("apps", org.json.JSONArray(rows))
+                    .put("repairEnabled", settings.accessibilityRepairEnabled())
+                    .put("autoMute", settings.backgroundAutoMuteEnabled()).toString())
+            } catch (error: Exception) { promise.reject("APP_ACCESS", error) }
+        }
+    }
+
+    @ReactMethod
+    fun setAppAccess(packageName: String, blocked: Boolean, promise: Promise) {
+        promise.resolve(AgentSettingsStore(react).setPackageBlocked(packageName, blocked))
+    }
+
+    @ReactMethod
+    fun setAccessibilityRepair(enabled: Boolean, promise: Promise) {
+        val saved = AgentSettingsStore(react).setAccessibilityRepairEnabled(enabled)
+        if (saved) BackgroundDisplayController.get(react).requestAccessibilityRepair()
+        promise.resolve(saved)
+    }
+
+    @ReactMethod
+    fun setBackgroundAutoMute(enabled: Boolean, promise: Promise) {
+        val saved = AgentSettingsStore(react).setBackgroundAutoMuteEnabled(enabled)
+        if (saved && !enabled) BackgroundAudioController.restoreAll(react)
+        promise.resolve(saved)
+    }
+
+    @ReactMethod
     fun setWeChatFileTransferAllowed(allowed: Boolean, promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {
             promise.resolve(AgentSettingsStore(react).setWeChatFileTransferAllowed(allowed))
         } catch (error: Exception) {
             fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun r18Acceptance(action: String, promise: Promise) {
+        if (!BuildConfig.DEBUG || react.packageName != "com.dshoutpost.p1.p6next") {
+            promise.reject("R18", "isolated debug only")
+            return
+        }
+        acceptanceExecutor.execute {
+            try {
+                val result = when (action) {
+                    "disconnect_client" -> OutpostAccessibilityService.disconnectClientForAcceptance(react)
+                    "ledger" -> BackgroundAudioController.status(react)
+                    else -> error("Unknown acceptance probe")
+                }
+                promise.resolve(JSONObject().put("result", result).toString())
+            } catch (error: Exception) { promise.reject("R18", error) }
         }
     }
 
@@ -1904,6 +1966,8 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         // waiting" and returns rather than blocking on a module being torn down.
         runCatching { startExecutor.shutdownNow() }
         runCatching { probeExecutor.shutdownNow() }
+        packageExecutor.shutdownNow()
+        acceptanceExecutor.shutdownNow()
         workspaceDocuments.close()
         runCatching { BackgroundDisplayController.close(react) }
         super.invalidate()

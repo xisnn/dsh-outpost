@@ -1,0 +1,44 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { NativeModules, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { useTheme } from '../design/theme';
+
+type AppRow = { packageName: string; name: string; blocked: boolean; recommended: boolean };
+export function AppAccessPanel() {
+  const tv = useTheme();
+  const [apps, setApps] = useState<AppRow[]>([]);
+  const [query, setQuery] = useState('');
+  const [repair, setRepair] = useState(false);
+  const [mute, setMute] = useState(true);
+  const [error, setError] = useState('');
+  const native = NativeModules.OutpostAgent;
+  useEffect(() => { void native?.getAppAccess().then((raw: string) => {
+    const value = JSON.parse(raw); setApps(value.apps); setRepair(value.repairEnabled); setMute(value.autoMute);
+  }).catch((reason: Error) => setError(reason.message)); }, [native]);
+  const filtered = useMemo(() => apps.filter(app => `${app.name} ${app.packageName}`.toLowerCase().includes(query.trim().toLowerCase())), [apps, query]);
+  const toggle = async (packageName: string, blocked: boolean) => {
+    if (!(await native.setAppAccess(packageName, blocked))) throw new Error("应用访问设置保存失败");
+    setApps(current => current.map(app => app.packageName === packageName ? { ...app, blocked } : app));
+  };
+  const blockRecommended = async () => {
+    for (const app of apps.filter(row => row.recommended && !row.blocked)) await toggle(app.packageName, true);
+  };
+  return <View style={[styles.card, { backgroundColor: tv.colors.surfaceElevated }]}>
+    <Text style={[styles.title, { color: tv.colors.text }]}>自动重连已授权的无障碍服务</Text>
+    <Text style={[styles.body, { color: tv.colors.textSecondary }]}>请先在 Android 无障碍设置中允许 Rurea。内置助手在线时，服务断开后会等待 3 秒，再尝试重连，最多两次。若系统撤销或限制授权，请回到系统设置确认。</Text>
+    <Switch accessibilityLabel="自动重连已授权的无障碍服务" value={repair} onValueChange={value => { setRepair(value); void native.setAccessibilityRepair(value); }} />
+    <Pressable accessibilityRole="button" onPress={() => void native.openAccessibilitySettings().catch((reason: Error) => setError(reason.message))}><Text style={{ color: tv.colors.brand }}>打开 Android 无障碍设置</Text></Pressable>
+    <Text style={[styles.title, { color: tv.colors.text }]}>副屏运行时自动静音目标应用</Text>
+    <Text style={[styles.body, { color: tv.colors.textSecondary }]}>只静音副屏打开的应用，任务结束或搬到主屏时按原始设置还原。</Text>
+    <Switch accessibilityLabel="副屏运行时自动静音目标应用" value={mute} onValueChange={value => { setMute(value); void native.setBackgroundAutoMute(value); }} />
+    <Text style={[styles.title, { color: tv.colors.text }]}>应用访问 · 已禁用 {apps.filter(app => app.blocked).length}</Text>
+    <Text style={[styles.body, { color: tv.colors.textSecondary }]}>禁用的 App 不会被读取或操作；支付与银行 App 原本就始终禁止。可随时返回其他 App 或按返回键离开。</Text>
+    {apps.some(app => app.recommended && !app.blocked) && <Pressable accessibilityRole="button" onPress={() => void blockRecommended().catch(reason => setError(String(reason)))}><Text style={{ color: tv.colors.brand }}>禁用所有建议禁用的应用</Text></Pressable>}
+    <TextInput accessibilityLabel="搜索应用名称或包名" placeholder="搜索应用名称或包名" placeholderTextColor={tv.colors.textFaint} value={query} onChangeText={setQuery} style={[styles.search, { color: tv.colors.text, backgroundColor: tv.colors.fillControl }]} />
+    {filtered.map(app => <View key={app.packageName} style={styles.row}>
+      <View style={styles.info}><Text style={{ color: tv.colors.text }}>{app.name}{app.recommended ? ' · 建议禁用' : ''}</Text><Text style={[styles.package, { color: tv.colors.textSecondary }]}>{app.packageName}</Text></View>
+      <Switch accessibilityLabel={`${app.blocked ? '允许' : '禁用'} ${app.name}`} value={!app.blocked} onValueChange={allowed => void toggle(app.packageName, !allowed).catch(reason => setError(String(reason)))} />
+    </View>)}
+    {error ? <Text accessibilityRole="alert">{error}</Text> : null}
+  </View>;
+}
+const styles = StyleSheet.create({ card: { borderRadius: 16, padding: 16, gap: 10 }, title: { fontSize: 16, fontWeight: '600', marginTop: 6 }, body: { fontSize: 13, lineHeight: 20 }, search: { borderRadius: 10, paddingHorizontal: 12, minHeight: 44 }, row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52 }, info: { flex: 1 }, package: { fontSize: 11 } });

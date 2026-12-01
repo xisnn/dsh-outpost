@@ -17,6 +17,10 @@ interface IBackgroundDisplayService {
     String packageOfTask(int taskId) = 12;
     int displayOfTask(int taskId) = 13;
     String moveTaskToDisplay(int taskId, int targetDisplayId) = 14;
+    String ensureAccessibilityEnabled(String componentName) = 15;
+    String restartAccessibility(String componentName, long gapMs) = 16;
+    String getAudioMode(String packageName) = 17;
+    String setAudioMode(String packageName, String mode) = 18;
 
     void destroy() = 16777114;
 }

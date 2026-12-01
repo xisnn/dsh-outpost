@@ -66,6 +66,10 @@ const SUITES = {
     defaultTimeoutMs: 600000,
     variant: 'debug',
   },
+  r18: {
+    name: 'r18', entryFile: '../../src/acceptance/r18-entry.tsx', stubScript: 'tests/acceptance/r18-stub-server.mjs',
+    needsAccessibility: true, stages: 2, waitForSuite: true, defaultTimeoutMs: 600000, variant: 'debug',
+  },
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -190,6 +194,7 @@ function buildIsolatedApk(entryFile, abi, javaHome, variant = 'release') {
     `-PDSH_TEST_ENTRY_FILE=${entryFile}`,
     `-PreactNativeArchitectures=${abi}`,
   ];
+  if (entryFile.endsWith('/r18-entry.tsx')) args.push('-PDSH_R18_FIXTURE=true', ':r18-fixture:assembleDebug');
   const env = javaHome ? { ...process.env, JAVA_HOME: javaHome } : process.env;
   const cmd = isWin ? 'cmd.exe' : gradlew;
   const argv = isWin ? ['/d', '/s', '/c', gradlew, ...args] : args;
@@ -268,13 +273,16 @@ function httpJson(method, url) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function pollReports(port, expectedCount, timeoutMs) {
+async function pollReports(port, expectedCount, timeoutMs, suiteName = null, finalStage = false) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       const data = await httpJson('GET', `http://127.0.0.1:${port}/report`);
       const list = Array.isArray(data) ? data : Array.isArray(data?.reports) ? data.reports : [];
-      if (list.length >= expectedCount) return data;
+      const complete = suiteName === 'r18'
+        ? (finalStage ? list.some(item => item.name === 'access_persisted') : list.filter(item => item.goal).length >= 2)
+        : list.length >= expectedCount;
+      if (complete) return data;
     } catch {}
     await sleep(400);
   }
@@ -292,6 +300,29 @@ function appendService(existing, component) {
 
 export function evaluateResult(suiteName, data) {
   const list = Array.isArray(data) ? data : Array.isArray(data?.reports) ? data.reports : [];
+  if (suiteName === 'r18') {
+    const evidence = Object.fromEntries(list.filter(x => x.kind === 'evidence').map(x => [x.name, x]));
+    const summaries = list.filter(x => x.goal);
+    const events = summaries.flatMap(x => x.events ?? []);
+    const checks = [
+      ['repair off preserves third party without write', evidence.repair_disabled_no_write?.preserved === true && evidence.repair_disabled_no_write.stayedDisconnected === true],
+      ['authorized client reconnects within budget and keeps all services', evidence.repair_enabled?.restored === true && evidence.repair_enabled?.thirdPreserved === true],
+      ['framework unbind, bounded retries and OS rebind', evidence.framework_recovery?.verified === true],
+      ['revoked grant requires native user confirmation', evidence.system_confirmation?.needed === true],
+      ['blocked open and screen return APP_BLOCKED', ['phone_open', 'phone_screen'].every(tool => events.some(e => e.tool === tool && e.status === 'DENIED' && String(e.fullDetail ?? e.detail).includes('APP_BLOCKED')))],
+      ['another app opens successfully', events.some(e => e.tool === 'phone_open' && e.status === 'OK' && String(e.fullDetail ?? e.detail).includes('com.google.android.deskclock'))],
+      ['blocked app list persists after cold restart', evidence.access_persisted?.persisted === true],
+      ['scroll fallback completes', events.some(e => e.tool === 'phone_scroll' && e.status === 'OK' && String(e.fullDetail ?? e.detail).includes('(gesture)'))],
+      ['background target is muted', evidence.audio_muted?.ignored === true],
+      ['main handover restores audio', evidence.audio_main_restored?.restored === true],
+      ['return to background mutes again', evidence.audio_back_muted?.ignored === true],
+      ['run finally restores audio and ledger', evidence.audio_final_restored?.restored === true && String(evidence.audio_final_restored?.ledger?.result) === '{}'],
+      ['cold start restores outstanding audio', evidence.cold_pending?.output.includes('PLAY_AUDIO: ignore') && evidence.cold_pending?.ledger.includes('com.example.rurea.r18fixture=') && evidence.cold_restored?.ledger === '{}' && evidence.cold_restored.output === evidence.cold_restored.originalMode],
+      ['landscape preview frame', evidence.landscape_frame?.width > evidence.landscape_frame?.height && evidence.landscape_frame?.height > 0],
+      ['all agent runs finish', summaries.length === 2 && summaries.every(x => x.phase === 'completed')],
+    ];
+    return { suite: 'r18', allOk: checks.every(([, ok]) => ok), checks: checks.map(([name, ok]) => ({ name, ok })), reports: list };
+  }
   if (suiteName === 'r17') {
     const markers = Object.fromEntries(
       list.filter((r) => r?.kind === 'marker').map((r) => [r.name, r]),
@@ -420,7 +451,9 @@ async function main() {
   }
 
   const adb = resolveAdb();
+  if (cfg.suite === 'r18' && cfg.serial !== 'emulator-5554') throw new Error('R18 requires --serial emulator-5554');
   const serial = cfg.serial || detectSingleSerial(adb);
+  if (cfg.suite === 'r18' && runAdb(adb, serial, ['shell', 'getprop', 'ro.boot.qemu.avd_name']) !== 'cindy_EDF194E51D514C72AF6AC09BFD030477') throw new Error('Unexpected R18 AVD');
   const abi = cfg.abi || runAdb(adb, serial, ['shell', 'getprop', 'ro.product.cpu.abi']) || 'arm64-v8a';
   const variant = cfg.suiteConfig.variant ?? 'release';
   const apkPath = apkPathFor(variant);
@@ -431,6 +464,8 @@ async function main() {
     throw new Error(`--skip-build specified, but APK not found: ${apkPath}`);
   }
 
+  const r18Fixture = 'com.example.rurea.r18fixture';
+  let installedFixture = false;
   let priorServices = null;
   let priorEnabled = null;
   let stubChild = null;
@@ -443,6 +478,14 @@ async function main() {
       console.log(`[runner] saved prior a11y services="${priorServices}" enabled="${priorEnabled}"`);
     }
 
+    if (cfg.suite === 'r18') {
+      const fixtureApk = path.join(mobileDir, 'tests/acceptance/r18-fixture/build/outputs/apk/debug/r18-fixture-debug.apk');
+      if (runAdb(adb, serial, ['shell', 'pm', 'list', 'packages', r18Fixture]).includes('package:' + r18Fixture)) {
+        throw new Error('R18 fixture package already installed before suite');
+      }
+      runAdb(adb, serial, ['install', fixtureApk]);
+      installedFixture = true;
+    }
     // Uninstall first so isolated filesDir starts clean.
     try {
       runAdb(adb, serial, ['uninstall', ISOLATED_APP_ID], { timeout: 30000 });
@@ -452,6 +495,7 @@ async function main() {
 
     const artifactsDir = cfg.reportOut
       ? path.dirname(path.resolve(mobileDir, cfg.reportOut))
+      : cfg.suite === 'r18' ? path.resolve(mobileDir, '../_test-artifacts/r18-repair-access-polish')
       : path.join(mobileDir, '_test-artifacts', 'r17-takeover-spill');
     mkdirSync(artifactsDir, { recursive: true });
     stubChild = await startStubServer(cfg.suiteConfig.stubScript, cfg.port, [serial, artifactsDir]);
@@ -473,12 +517,14 @@ async function main() {
         await sleep(1500);
         const merged = appendService(priorServices, A11Y_COMPONENT);
         runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', merged]);
-        runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'accessibility_enabled', '0']);
-        await sleep(300);
+        if (cfg.suite !== 'r18') {
+          runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'accessibility_enabled', '0']);
+          await sleep(300);
+        }
         runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1']);
       }
 
-      latestData = await pollReports(cfg.port, stage * (cfg.suiteConfig.reportsPerStage ?? 1), cfg.timeoutMs);
+      latestData = await pollReports(cfg.port, stage * (cfg.suiteConfig.reportsPerStage ?? 1), cfg.timeoutMs, cfg.suiteConfig.waitForSuite ? cfg.suite : null, stage > 1);
     }
 
     finalResult = evaluateResult(cfg.suite, latestData);
@@ -518,6 +564,7 @@ async function main() {
         runAdb(adb, serial, ['uninstall', ISOLATED_APP_ID], { timeout: 30000 });
       } catch {}
     }
+    if (installedFixture) runAdb(adb, serial, ['uninstall', r18Fixture]);
     if (stubChild && !stubChild.killed) {
       stubChild.kill();
     }

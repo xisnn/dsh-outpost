@@ -17,6 +17,7 @@ import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppShortcutPolicy
+import com.dshpocket.agent.core.AppAccessPolicy
 import com.dshpocket.agent.core.MainScreenSpillPolicy
 import com.dshpocket.agent.core.ScreenGuard
 import com.dshpocket.agent.core.PhoneGesture
@@ -260,6 +261,8 @@ object PhoneBridge {
         uri: String,
         mime: String,
     ): String {
+        val service = OutpostAccessibilityService.instance ?: return "ACCESSIBILITY_NOT_CONNECTED"
+        if (targetPackage in AgentSettingsStore(service).blockedPackages()) return AppAccessPolicy.blockedMessage(targetPackage)
         if (isCancelled()) return "CANCELLED"
         if (displayId <= Display.DEFAULT_DISPLAY || displayId != activeDisplayId) return "BACKGROUND_DISPLAY_LOST"
         return backgroundShareHandler?.invoke(displayId, targetPackage, action, uri, mime)
@@ -323,6 +326,7 @@ object PhoneBridge {
     }
 
     fun isConnected(): Boolean = OutpostAccessibilityService.instance != null
+
 
     fun awaitConnected(timeoutMs: Long): Boolean {
         if (isConnected()) return true
@@ -434,12 +438,15 @@ object PhoneBridge {
         delayMs: Long = 250,
         previousFingerprint: String? = null,
         ownPackage: String? = null,
+        previousBlocked: String? = null,
     ): PhoneSnapshot {
         if (isCancelled()) return cancelledSnapshot()
         var last = snapshot()
         repeat(attempts.coerceAtLeast(0)) {
             if (isCancelled()) return cancelledSnapshot()
-            if (last.locked || (last.sensitive && (last.packageName != ownPackage || last.elements.any { it.isPassword })) ||
+            // During launch Android can still publish the previous blocked window for a few frames.
+            val leavingBlocked = last.sensitiveReason == "APP_BLOCKED" && AppAccessPolicy.awaitingDeparture(previousBlocked, last.packageName, packageName)
+            if (last.locked || (!leavingBlocked && last.sensitive && (last.packageName != ownPackage || last.elements.any { it.isPassword })) ||
                 last.packageName?.let(AppCatalog::isPaymentRestricted) == true
             ) return last
             if (last.error == null && last.packageName == packageName &&
@@ -554,6 +561,7 @@ object PhoneBridge {
     }
 
     fun openApp(context: Context, packageName: String): String {
+        if (packageName in AgentSettingsStore(context).blockedPackages()) return AppAccessPolicy.blockedMessage(packageName)
         if (packageName.isBlank()) return "INVALID_PACKAGE"
         if (packageName == context.packageName) return "OWN_APP_NOT_ALLOWED"
         if (isBackground()) {
@@ -614,6 +622,7 @@ object PhoneBridge {
         val packageName = shortcut.packageName
         val validatedUri = shortcut.uri
         if (AppCatalog.isPaymentRestricted(packageName)) return "PAYMENT_HARD_DENIED"
+        if (packageName in AgentSettingsStore(context).blockedPackages()) return AppAccessPolicy.blockedMessage(packageName)
         if (isSensitivePackage(packageName) || packageName == context.packageName) return "SHORTCUT_SENSITIVE_PACKAGE"
         if (!AppShortcutPolicy.isShellSafe(packageName, validatedUri)) return "SHORTCUT_REJECTED"
         if (isCancelled()) return "CANCELLED"

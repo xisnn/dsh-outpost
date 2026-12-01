@@ -50,6 +50,10 @@ const testRoot = path.join(androidDir, 'agent-core', 'src', 'test', 'kotlin', 'c
 
 /** agent-core 各测试类及其预期 @Test 数量。 */
 const EXPECTED = {
+  'AccessibilityRepairPolicyTest.kt': 3,
+  'AppAccessPolicyTest.kt': 3,
+  'AudioMuteLedgerTest.kt': 2,
+  'ScrollFallbackPolicyTest.kt': 2,
   // C2 安全门与 R11 微信单收件人审批、文档出站审批。
   // AgentLoopTest +2（在途取消写 INTERRUPTED / hard-deny 不问批）；
   // SensitiveWordMatch/ApprovalTtl/RunDeadline 各 +2。

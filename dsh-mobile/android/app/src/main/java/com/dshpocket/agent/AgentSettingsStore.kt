@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.AppAccessPolicy
 import com.dshpocket.agent.core.ModelConfig
 import com.dshpocket.agent.core.ModelProtocol
 import com.dshpocket.agent.core.ModelWindowCatalog
@@ -43,6 +44,10 @@ class AgentSettingsStore(context: Context) {
         const val KEY_THINKING_EFFORT = "thinkingEffort"
         const val KEY_APPROVAL_MODE = "approvalMode"
         const val KEY_WECHAT_FILE_TRANSFER = "allowWeChatFileTransfer"
+        const val KEY_ACCESSIBILITY_REPAIR = "accessibilityRepair"
+        val appAccessLock = Any()
+        const val KEY_AUTO_MUTE = "backgroundAutoMute"
+        const val KEY_BLOCKED_PACKAGES = "blockedPackages"
         const val KEY_CONTEXT_WINDOW = "contextWindow"
         const val KEY_WEB_SEARCH_MODE = "webSearchMode"
         const val KEY_WEB_SEARCH_PROVIDER = "webSearchProvider"
@@ -58,6 +63,17 @@ class AgentSettingsStore(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val profilesFile = File(app.filesDir, PROFILES_FILE)
+
+    fun accessibilityRepairEnabled(): Boolean = prefs.getBoolean(KEY_ACCESSIBILITY_REPAIR, false)
+    fun setAccessibilityRepairEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_ACCESSIBILITY_REPAIR, value).commit()
+    fun backgroundAutoMuteEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_MUTE, true)
+    fun setBackgroundAutoMuteEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MUTE, value).commit()
+    fun blockedPackages(): Set<String> = AppAccessPolicy.normalizeBlocked(prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet()).orEmpty())
+    fun setPackageBlocked(packageName: String, blocked: Boolean): Boolean = synchronized(appAccessLock) {
+        val pkg = AppAccessPolicy.normalize(packageName) ?: return false
+        val next = blockedPackages().toMutableSet().apply { if (blocked) add(pkg) else remove(pkg) }
+        return prefs.edit().putStringSet(KEY_BLOCKED_PACKAGES, next).commit()
+    }
 
     @Synchronized
     fun read(): JSONObject {

@@ -485,6 +485,7 @@ class AgentRuntime private constructor(context: Context) {
             screenVerified = snap != null && snap.error == null && !snap.locked && !snap.truncated && el != null &&
                 !ScreenGuard.isStaleForElement(OutpostAccessibilityService.fingerprintOf(snap), el.id),
             selfScreen = snap?.packageName == app.packageName,
+            blockedPackages = settings.blockedPackages(),
             shortcutValidated = shortcutValidated,
             targetInstalled = targetInstalled,
             allowWeChatFileTransfer = weChatConfirmation != null && settings.allowsWeChatFileTransfer(),
@@ -493,9 +494,10 @@ class AgentRuntime private constructor(context: Context) {
     }
 
     private fun evaluateActionSafety(tool: AgentTool, call: ToolCall): ActionSafetyPolicy.Verdict {
-        if (tool is PhoneGestureTool) tool.verdict(call)?.let { return it }
         val ctx = buildSafetyContext(tool, call)
         val verdict = ActionSafetyPolicy.evaluate(ctx)
+        if (verdict.tier == ActionSafetyPolicy.Tier.HARD_DENY) return verdict
+        if (tool is PhoneGestureTool) tool.verdict(call)?.let { return it }
         if (ctx.toolName == "phone_tap" &&
             ctx.targetResolved && verdict.tier != ActionSafetyPolicy.Tier.HARD_DENY &&
             verdict.code != ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS
@@ -830,7 +832,10 @@ class AgentRuntime private constructor(context: Context) {
             // vivo may report the enabled service before onServiceConnected reaches this process.
             // Wait briefly instead of removing phone tools for the entire run; every phone tool
             // still checks the live service and fails closed when binding never completes.
-            val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && PhoneBridge.awaitConnected(1500)
+            val repair = Build.VERSION.SDK_INT >= 31 && AgentSettingsStore(app).accessibilityRepairEnabled() &&
+                !OutpostAccessibilityService.hasResponsiveBinding()
+            if (repair) BackgroundDisplayController.get(app).requestAccessibilityRepair()
+            val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && (PhoneBridge.awaitConnected(1500) || (repair && PhoneBridge.awaitConnected(5000)))
             if (phoneToolsConnected) {
                 toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments, object : HandoffGate {
                     override fun await(reason: String): Boolean = awaitHandoff(reason)
@@ -1322,6 +1327,7 @@ class AgentRuntime private constructor(context: Context) {
             activeRedactionTokens = emptyList()
             workspaceDocuments.clearPendingWeChatDocument()
             PhoneBridge.endRun()
+            BackgroundAudioController.restoreAll(app)
             if (recordThread) {
                 val answer = result?.finalText
                     ?: if (interruptedByStop) {
@@ -2307,6 +2313,7 @@ class AgentRuntime private constructor(context: Context) {
         Log.i("DshAgentRuntime", "handoffTakeOver begin task=" + takeover.state.taskId)
         takeover.handOver()
         Log.i("DshAgentRuntime", "handoffTakeOver end stage=" + takeover.state.stage + " problem=" + takeover.state.problem)
+        if (takeover.handedOver) takeover.state.packageName?.let { BackgroundAudioController.restore(app, it) }
         lock.lock()
         try {
             PhoneBridge.setTakeoverHandedOver(takeover.handedOver)
@@ -2330,6 +2337,10 @@ class AgentRuntime private constructor(context: Context) {
         Log.i("DshAgentRuntime", "handoffHandBack begin task=" + takeover.state.taskId)
         val state = takeover.handBack()
         Log.i("DshAgentRuntime", "handoffHandBack end outcome=" + state.outcome + " problem=" + state.problem)
+        if (state.outcome == VirtualDisplayTakeover.Outcome.HANDED_BACK) state.packageName?.let { pkg ->
+            BackgroundAudioController.mute(app, pkg, BackgroundDisplayController.get(app).packageOfTask(
+                BackgroundDisplayController.get(app).topTaskId(android.view.Display.DEFAULT_DISPLAY)))
+        }
         lock.lock()
         try {
             if (state.outcome != null) {

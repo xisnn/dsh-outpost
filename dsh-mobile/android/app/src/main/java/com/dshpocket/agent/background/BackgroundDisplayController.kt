@@ -19,9 +19,15 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import com.dshpocket.BuildConfig
+import com.dshpocket.agent.OutpostAccessibilityService
+import com.dshpocket.agent.core.AccessibilityRepairPolicy
+import com.dshpocket.agent.core.AccessibilityRepairDecision
 import com.dshpocket.agent.PhoneBridge
+import com.dshpocket.agent.AgentSettingsStore
+import com.dshpocket.agent.BackgroundAudioController
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppShortcutPolicy
+import com.dshpocket.agent.core.AppAccessPolicy
 import com.dshpocket.agent.background.adb.AdbClient
 import com.dshpocket.agent.background.adb.AdbKey
 import com.dshpocket.agent.background.adb.AdbMdnsDiscovery
@@ -82,6 +88,8 @@ class BackgroundDisplayController private constructor(
             instance ?: synchronized(this) {
                 instance ?: BackgroundDisplayController(react.applicationContext).also { instance = it }
             }
+
+        fun onAccessibilityBindingChanged() { instance?.requestAccessibilityRepair() }
 
         fun close(react: Context) {
             synchronized(this) {
@@ -348,6 +356,8 @@ class BackgroundDisplayController private constructor(
                 .put("state", state)
                 .put("error", error ?: JSONObject.NULL)
                 .put("backend", backend)
+                .put("accessibilityRepairStatus", repairStatus)
+                .put("accessibilityRepairAttempts", repairAttempts)
                 .put("builtinAvailable", resolvedConnect != null)
                 .put("builtinPaired", paired)
                 .put("pairingPort", mdnsState.pairing?.port ?: -1)
@@ -1015,6 +1025,8 @@ class BackgroundDisplayController private constructor(
             runCatching { oldBinder.unlinkToDeath(oldRecipient, 0) }
         }
         bindHandler.post {
+            BackgroundAudioController.restoreAll(react)
+            requestAccessibilityRepair()
             runCatching { createDisplay(remote) }
                 .onFailure { fail("后台屏创建失败", it) }
         }
@@ -1372,6 +1384,7 @@ class BackgroundDisplayController private constructor(
     }
 
     fun launch(packageName: String): JSONObject {
+        if (packageName in AgentSettingsStore(react).blockedPackages()) return JSONObject().put("error", AppAccessPolicy.blockedMessage(packageName))
         val remote: IBackgroundDisplayService?
         val id: Int
         synchronized(lock) {
@@ -1385,7 +1398,11 @@ class BackgroundDisplayController private constructor(
             }
             return status()
         }
-        runCatching { launchInternal(remote, id, packageName) }
+        runCatching {
+            val mainPackage = packageOfTask(topTaskId(android.view.Display.DEFAULT_DISPLAY))
+            launchInternal(remote, id, packageName)
+            BackgroundAudioController.mute(react, packageName, mainPackage)
+        }
             .onFailure { fail("启动 $packageName 失败", it) }
         return status()
     }
@@ -1422,7 +1439,10 @@ class BackgroundDisplayController private constructor(
         // org.json optString() turns a JSON null into the literal "null";
         // check isNull so a successful launch is not reported as a failure.
         val message = if (status.isNull("error")) "" else status.optString("error", "")
-        return if (message.isBlank()) "OK" else "OPEN_FAILED: $message"
+        if (message.isBlank()) {
+            return "OK"
+        }
+        return "OPEN_FAILED: $message"
     }
 
     internal fun hasLearningDisplay(expectedDisplayId: Int): Boolean = synchronized(lock) {
@@ -1457,7 +1477,9 @@ class BackgroundDisplayController private constructor(
         } ?: return "BACKGROUND_DISPLAY_LOST"
         if (PhoneBridge.isCancelled()) return "CANCELLED"
         return try {
+            val mainPackage = packageOfTask(topTaskId(android.view.Display.DEFAULT_DISPLAY))
             remote.openShortcut(expectedDisplayId, packageName, validatedUri)
+            BackgroundAudioController.mute(react, packageName, mainPackage)
             "OK"
         } catch (_: Exception) {
             if (PhoneBridge.runBackgroundLost()) "BACKGROUND_DISPLAY_LOST" else "SHORTCUT_UNRESOLVED"
@@ -1658,6 +1680,55 @@ class BackgroundDisplayController private constructor(
 
     fun activeDisplayId(): Int = synchronized(lock) { displayId }
 
+    private val repairPolicy = AccessibilityRepairPolicy()
+    private var pendingRepair: Runnable? = null // bindHandler owns the recovery episode
+    @Volatile private var repairAttempts = 0
+    @Volatile private var repairStatus = "IDLE"
+
+    private fun builtinHelper() = synchronized(lock) {
+        service?.takeIf { activeBackend == BackendMode.BUILTIN && it.asBinder().isBinderAlive }
+    }
+
+    fun requestAccessibilityRepair() { bindHandler.post { scheduleRepair() } }
+
+    private fun scheduleRepair() {
+        val consent = AgentSettingsStore(react).accessibilityRepairEnabled()
+        val connected = PhoneBridge.isConnected()
+        val online = builtinHelper() != null
+        val granted = consent && online && OutpostAccessibilityService.systemGrantPresent(react)
+        if (pendingRepair != null && consent && online && granted && !connected) return
+        pendingRepair?.let(bindHandler::removeCallbacks)
+        pendingRepair = null
+        val decision = repairPolicy.next(connected, granted, consent, online)
+        repairStatus = decision.action.name
+        if (decision.action != AccessibilityRepairDecision.Action.RECONNECT) return
+        val retry = Runnable {
+            pendingRepair = null
+            val helper = builtinHelper()
+            if (!PhoneBridge.isConnected() && AgentSettingsStore(react).accessibilityRepairEnabled() &&
+                helper != null && OutpostAccessibilityService.systemGrantPresent(react)) {
+                repairAttempts++
+                val component = ComponentName(react, OutpostAccessibilityService::class.java).flattenToString()
+                runCatching {
+                    if (helper.ensureAccessibilityEnabled(component) == "AUTHORIZED" && !OutpostAccessibilityService.reconnectFrameworkBinding()) {
+                        helper.restartAccessibility(component, 0)
+                    }
+                }.onFailure { Log.w(TAG, "Accessibility reconnect unavailable", it) }
+            }
+            scheduleRepair()
+        }
+        pendingRepair = retry
+        bindHandler.postDelayed(retry, decision.waitMs)
+    }
+
+    fun audioMode(packageName: String): String? = builtinHelper()?.let {
+        runCatching { it.getAudioMode(packageName) }.getOrNull()
+    }
+
+    fun setAudioMode(packageName: String, mode: String): Boolean = builtinHelper()?.let {
+        runCatching { it.setAudioMode(packageName, mode) == "OK" }.getOrDefault(false)
+    } ?: false
+
     fun topTaskId(displayId: Int): Int {
         val remote = synchronized(lock) { service } ?: return -1
         return try {
@@ -1709,6 +1780,7 @@ class BackgroundDisplayController private constructor(
     }
 
     fun stop(): JSONObject {
+        BackgroundAudioController.restoreAll(react)
         synchronized(lock) {
             cancelRetry()
             cancelPermissionWatch()

@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.ScrollFallbackPolicy
 import com.dshpocket.agent.core.ElementRelocator
 import com.dshpocket.agent.core.PlaybookObservation
 import com.dshpocket.agent.core.PlaybookRunTracker
@@ -79,6 +80,39 @@ class OutpostAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: OutpostAccessibilityService? = null
             private set
+
+        @Volatile private var frameworkBinding: OutpostAccessibilityService? = null
+
+        fun systemGrantPresent(context: android.content.Context): Boolean = runCatching {
+            val resolver = context.contentResolver
+            val expected = ComponentName(context, OutpostAccessibilityService::class.java)
+            Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1 &&
+                Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                    .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == expected }
+        }.getOrDefault(false)
+
+        @Synchronized fun hasResponsiveBinding(): Boolean {
+            val current = instance ?: return false
+            if (systemGrantPresent(current) && runCatching { current.serviceInfo }.getOrNull() != null) return true
+            instance = null
+            return false
+        }
+
+        /** Reattach only to a service Android has bound and whose framework IPC still answers. */
+        @Synchronized fun reconnectFrameworkBinding(): Boolean {
+            val bound = frameworkBinding ?: return false
+            if (!systemGrantPresent(bound) || runCatching { bound.serviceInfo }.getOrNull() == null) return false
+            instance = bound
+            PhoneBridge.notifyCapabilitiesChanged("accessibility_reconnected")
+            return true
+        }
+
+        @Synchronized internal fun disconnectClientForAcceptance(context: android.content.Context): Boolean {
+            if (!com.dshpocket.BuildConfig.DEBUG || context.packageName != "com.dshoutpost.p1.p6next" || frameworkBinding == null) return false
+            instance = null
+            com.dshpocket.agent.background.BackgroundDisplayController.get(context).requestAccessibilityRepair()
+            return true
+        }
 
         data class AccessibilityDiagnostics(
             val enabled: Boolean,
@@ -226,7 +260,8 @@ class OutpostAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         quickPass?.clear()
         quickPass = QuickPassAccessibility(this)
-        instance = this
+        synchronized(Companion) { frameworkBinding = this; instance = this }
+        com.dshpocket.agent.background.BackgroundDisplayController.onAccessibilityBindingChanged()
         Log.i("DshPhoneA11y", "service connected")
         PhoneBridge.notifyCapabilitiesChanged("accessibility_connected")
     }
@@ -240,10 +275,24 @@ class OutpostAccessibilityService : AccessibilityService() {
         quickPass?.clear()
     }
 
+    private fun clearFrameworkBinding() {
+        synchronized(Companion) {
+            if (frameworkBinding !== this) return
+            frameworkBinding = null
+            instance = null
+        }
+        com.dshpocket.agent.background.BackgroundDisplayController.onAccessibilityBindingChanged()
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        clearFrameworkBinding()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        clearFrameworkBinding()
         quickPass?.clear()
         quickPass = null
-        if (instance === this) instance = null
         Log.i("DshPhoneA11y", "service destroyed")
         PhoneBridge.notifyCapabilitiesChanged("accessibility_disconnected")
         super.onDestroy()
@@ -257,6 +306,10 @@ class OutpostAccessibilityService : AccessibilityService() {
         }
         val root = rootFor(displayId)
             ?: return PhoneSnapshot(id, null, emptyList(), false, null, false, false, "ACCESSIBILITY_NO_ACTIVE_WINDOW", displayId)
+        val foreground = root.packageName?.toString()
+        if (foreground != null && foreground in AgentSettingsStore(this).blockedPackages()) {
+            return PhoneSnapshot(id, foreground, emptyList(), true, "APP_BLOCKED", false, false, null, displayId)
+        }
         return snapshotOf(root, id, displayId)
     }
 
@@ -938,7 +991,6 @@ class OutpostAccessibilityService : AccessibilityService() {
         if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         if (isStaleScreen(displayId)) return "STALE_SCREEN"
-        val node = findScrollable(root) ?: return "NO_SCROLLABLE"
         val action = when (direction.lowercase()) {
             "up", "backward" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
             "down", "forward" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
@@ -946,7 +998,25 @@ class OutpostAccessibilityService : AccessibilityService() {
             "right" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
             else -> return "INVALID_DIRECTION"
         }
-        return if (node.performAction(action)) "OK" else "SCROLL_FAILED"
+        val foreground = root.packageName?.toString() ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        if (foreground == packageName) return "SELF_UI_WRITE_DENIED"
+        if (foreground in AgentSettingsStore(this).blockedPackages()) return "APP_BLOCKED"
+        if (findScrollable(root)?.performAction(action) == true) return "OK"
+        val screen = snapshotSummary(displayId) ?: return "SCROLL_FAILED"
+        if (screen.packageName != foreground || screen.error != null || screen.locked || screen.truncated ||
+            !ScrollFallbackPolicy.shouldFallback("SCROLL_FAILED", screen.sensitive, screen.elements.any { it.isPassword },
+                ActionSafetyPolicy.isPaymentPackage(foreground))) return "SCROLL_FAILED"
+        val (width, height) = resolveDisplaySize(displayId) ?: return "SCROLL_FAILED"
+        val swipe = ScrollFallbackPolicy.swipe(direction, width, height, ScrollFallbackPolicy.Insets(8, 32, 8, 32)) ?: return "SCROLL_FAILED"
+        val dispatched = dispatchTouch(swipe.fromX, swipe.fromY, swipe.toX, swipe.toY, swipe.durationMs, displayId)
+        if (dispatched == "OK_GESTURE") return dispatched
+        if (displayId <= 0 || dispatched != "GESTURE_FAILED" || cancelRequested) return dispatched
+        val fresh = snapshotSummary(displayId) ?: return "SCROLL_FAILED"
+        if (fresh.packageName != foreground || fresh.locked || fresh.sensitive || fresh.truncated || fresh.error != null ||
+            fresh.elements.any { it.isPassword }) return "SCROLL_FAILED"
+        val shell = PhoneBridge.gesture(displayId, TouchGesture(com.dshpocket.agent.core.GesturePoint(swipe.fromX, swipe.fromY),
+            com.dshpocket.agent.core.GesturePoint(swipe.toX, swipe.toY), swipe.durationMs.toInt(), false))
+        return if (shell == "OK") "OK_GESTURE" else shell
     }
 
     fun key(key: String, displayId: Int = Display.DEFAULT_DISPLAY, escape: Boolean = false): String {

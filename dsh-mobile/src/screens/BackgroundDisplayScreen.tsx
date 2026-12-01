@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -57,6 +58,7 @@ export function BackgroundDisplayScreen() {
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [status, setStatus] = useState<BackgroundDisplayStatus>(EMPTY);
   const [frame, setFrame] = useState<string | null>(null);
+  const [frameAspect, setFrameAspect] = useState(0.52);
   const [busy, setBusy] = useState(false);
   const [autoStart, setAutoStart] = useState(false);
   const [savingKeepalive, setSavingKeepalive] = useState(false);
@@ -427,15 +429,24 @@ export function BackgroundDisplayScreen() {
             <Text style={styles.heroBody}>
               {connected ? '应用运行在独立后台屏，不占用当前聊天画面。' : '配对凭据已保存，轻点即可连接。'}
             </Text>
+            {(status.accessibilityRepairStatus === 'USER_CONFIRMATION' || status.accessibilityRepairStatus === 'GAVE_UP') && (
+              <Pressable accessibilityRole="button" onPress={() => void agentClient.openAccessibilitySettings().catch(e => Alert.alert("无障碍设置", String(e)))} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryText}>无障碍需要确认，打开 Android 设置</Text>
+              </Pressable>
+            )}
             {connected ? (
               <>
                 <View style={styles.previewCard} onLayout={event => setPreviewSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
                   {frame ? (
                     <Image
                       source={{ uri: `data:image/png;base64,${frame}` }}
-                      style={styles.preview}
+                      style={[styles.preview, { aspectRatio: frameAspect, maxHeight: frameAspect > 1 ? 240 : 430 }]}
                       resizeMode="contain"
                       accessibilityLabel="后台虚拟屏实时预览"
+                      onLoad={event => {
+                        const source = event.nativeEvent.source;
+                        if (source.width > 0 && source.height > 0) setFrameAspect(source.width / source.height);
+                      }}
                     />
                   ) : (
                     <View style={styles.previewEmpty}>
