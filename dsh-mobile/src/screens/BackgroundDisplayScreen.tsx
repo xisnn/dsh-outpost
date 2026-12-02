@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   Image,
   ScrollView,
@@ -52,6 +53,33 @@ function parseOptionalPort(raw: string): number {
   const parsed = Number.parseInt(digits, 10);
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : -1;
 }
+function RunPowerPreferences() {
+  const tv = useTheme();
+  const styles = useMemo(() => makeStyles(tv), [tv]);
+  const [battery, setBattery] = useState<boolean | null>(null);
+  const [keepScreen, setKeepScreen] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    const refreshPower = () => {
+      void agentClient.isIgnoringBatteryOptimizations().then(value => { if (live) setBattery(value); }).catch(() => {});
+      void agentClient.getRunKeepScreenOn().then(value => { if (live) setKeepScreen(value); }).catch(() => {});
+    };
+    refreshPower();
+    const sub = AppState.addEventListener('change', value => { if (value === 'active') refreshPower(); });
+    return () => { live = false; sub.remove(); };
+  }, []);
+  return <>
+    <Pressable style={styles.preferenceRow} accessibilityRole="button" onPress={() => void agentClient.openBatteryOptimizationSettings().catch(e => Alert.alert('电池设置', String(e)))}>
+      <View style={styles.preferenceText}><Text style={styles.preferenceTitle}>后台保活（电池无限制）</Text>
+        <Text style={styles.preferenceBody}>{battery === null ? '检查中' : battery ? '已放行' : '去系统设置放行'} ›</Text>
+        <Text style={styles.preferenceBody}>小米 HyperOS 和 vivo 手机还可在最近任务里给 Rurea 加锁，避免一键清理时被关闭。</Text></View>
+    </Pressable>
+    <View style={styles.preferenceRow}><Text style={[styles.preferenceTitle, styles.preferenceText]}>任务运行期间保持屏幕常亮</Text>
+      <Switch accessibilityLabel="任务运行期间保持屏幕常亮" value={keepScreen === true} disabled={keepScreen === null}
+        onValueChange={value => void agentClient.setRunKeepScreenOn(value).then(setKeepScreen).catch(e => Alert.alert('常亮设置', String(e)))} /></View>
+  </>;
+}
+
 export function BackgroundDisplayScreen({ diagnostics = false, embedded = false, guideOnly = false, phoneReady = false, onFinish }: {
   diagnostics?: boolean; embedded?: boolean; guideOnly?: boolean; phoneReady?: boolean; onFinish?: () => void;
 } = {}) {
@@ -528,6 +556,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>日常偏好</Text>
+          <RunPowerPreferences />
           <View style={styles.preferenceRow}>
             <View style={styles.preferenceText}>
               <Text style={styles.preferenceTitle}>按需自动唤醒</Text>

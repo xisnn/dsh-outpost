@@ -25,10 +25,12 @@ test('empty chat offers time-specific greetings and fills the draft', () => {
 });
 test('health preserves missing and unknown states and gives the corresponding repair route', () => {
   for (const a of [true, false, null]) for (const b of [true, false, null]) for (const c of [true, false, null]) {
-    const result = settingsHealth(a,b,c);
-    assert.equal(result.ready, a === true && b === true && c === true);
-    assert.deepEqual(result.items.map(i => i.ready), [a,b,c]);
-    assert.deepEqual(result.items.map(i => i.page), ['model','phone','phone']);
+    for (const d of [true, false, null]) {
+      const result = settingsHealth(a,b,c,d);
+      assert.equal(result.ready, a === true && b === true && c === true && d === true);
+      assert.deepEqual(result.items.map(i => i.ready), [a,b,c,d]);
+      assert.deepEqual(result.items.map(i => i.page), ['model','phone','phone','phone']);
+    }
   }
   assert.equal(settingsPage('__proto__'), undefined);
 });

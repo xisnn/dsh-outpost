@@ -408,7 +408,8 @@ test('C4 wiring spans AgentRuntime, AgentService, agent.ts, and all three Agent 
     new URL('../android/app/src/main/java/com/dshpocket/agent/AgentService.kt', import.meta.url),
     'utf8',
   );
-  assert.match(service, /\.stop\("screen-off"\)/);
+  assert.match(service, /runtime\.onScreenOff\(\)/);
+  assert.match(runtime, /stopInternalLocked\("screen-off"\)/);
 
   const agentTs = fs.readFileSync(new URL('../src/core/agent.ts', import.meta.url), 'utf8');
   assert.match(agentTs, /err\.code = code/);

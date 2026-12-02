@@ -329,6 +329,11 @@ object ActionSafetyPolicy {
     }
 
     fun evaluate(ctx: ActionContext): Verdict {
+        if (ctx.toolName.startsWith("workspace_") || ctx.toolName.startsWith("doc_") || ctx.toolName == "phone_share_file") {
+            if (listOf("path", "sourcePath", "outputPath", "relativePath").any { key ->
+                    (ctx.arguments[key] as? String)?.let(SoulPersonaPolicy::reserved) == true
+                }) return Verdict(Tier.HARD_DENY, SoulPersonaPolicy.RESERVED, "人格文件仅可在设置中管理")
+        }
         if (ctx.unattended) {
             val base = evaluate(ctx.copy(unattended = false, approvalMode = ApprovalMode.BALANCED,
                 allowWeChatFileTransfer = false, weChatFileTransfer = null))

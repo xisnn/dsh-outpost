@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { settingsPage, settingsHealth } from '../src/core/settingsHealth.ts';
+
+const read = path => fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const native = 'android/app/src/main/java/com/dshpocket/agent/';
+test('personality and battery settings are reachable from the settings home', () => {
+  assert.equal(settingsPage('persona'), 'persona');
+  assert.equal(settingsHealth(true, true, true, false).ready, false);
+  assert.equal(settingsHealth(true, true, true, true).ready, true);
+  assert.match(read('src/screens/AgentSettingsScreen.tsx'), /<SoulPersonaEditor/);
+});
+test('editor has the same Unicode budget as the native store and an explicit save', () => {
+  const editor = read('src/components/SoulPersonaEditor.tsx');
+  assert.match(editor, /Array\.from\(text\)\.length/);
+  assert.match(editor, /saveSoulPersona\(draft\.enabled, text\)/);
+  assert.match(editor, /chooseSoulDocument\(null\)/);
+  assert.match(editor, /chooseSoulDocument\(text\)/);
+});
+test('foreground service binds the stop button and power lease to a specific run', () => {
+  const service = read(native + 'AgentService.kt');
+  assert.match(service, /setContentTitle\("Rurea"\)/);
+  assert.match(service, /stopNotificationRun\(intended\)/);
+  assert.match(service, /acquire\(BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS\)/);
+  assert.match(service, /IMPORTANCE_HIGH/);
+});

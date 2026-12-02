@@ -196,6 +196,7 @@ class Workspace(root: Path) {
     val root: Path = root.toAbsolutePath().normalize().also { Files.createDirectories(it) }
 
     fun resolve(relative: String): Path {
+        SoulPersonaPolicy.checkPath(relative)
         require(relative.isNotBlank()) { "empty path" }
         require(!relative.startsWith("/") && !relative.startsWith("\\") && !relative.matches(Regex("^[A-Za-z]:"))) {
             "absolute path is not allowed"
@@ -205,7 +206,7 @@ class Workspace(root: Path) {
         var current = root
         for (part in root.relativize(candidate)) {
             current = current.resolve(part)
-            if (Files.exists(current) && Files.isSymbolicLink(current)) {
+            if (Files.isSymbolicLink(current)) {
                 throw IllegalArgumentException("symlink is not allowed")
             }
         }

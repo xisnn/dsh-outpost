@@ -473,7 +473,7 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
       hint = 'Android 系统对前台服务时间做出限制，运行时已主动收尾并保存结果；可填入输入框后重新发起。';
     } else if (/screen-off/i.test(combined)) {
       title = '息屏已自动停止任务';
-      hint = '息屏时当前任务与手机手势会立即中止，亮屏后不会自动重放；如需继续，请填入输入框重新发起。';
+      hint = '这一步需要操作主屏。请亮屏并核对手机上的进度，再重新发起任务。';
     }
     return finalize({
       category: 'interrupted',

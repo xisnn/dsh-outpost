@@ -235,6 +235,7 @@ private class LimitedDocumentOutput(private val stream: OutputStream) : OutputSt
 private val windowsDevice = Regex("(?i)^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$")
 
 private fun officePathParts(relativePath: String): List<String> {
+    SoulPersonaPolicy.checkPath(relativePath)
     require(relativePath.isNotBlank() && relativePath.length <= 512) { "invalid Office path length" }
     val parts = relativePath.replace('\\', '/').split('/')
     require(parts.size <= 24 && parts.all { part ->

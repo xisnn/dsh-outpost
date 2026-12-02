@@ -38,6 +38,7 @@ import com.dshpocket.agent.core.DocEditExcelTool
 import com.dshpocket.agent.core.DocEditPptTool
 import com.dshpocket.agent.core.DocEditWordTool
 import com.dshpocket.agent.core.ExploreBudgetGuard
+import com.dshpocket.agent.core.BackgroundKeepAlivePolicy
 import com.dshpocket.agent.core.FileRunStore
 import com.dshpocket.agent.core.HttpTransport
 import com.dshpocket.agent.core.InterruptPolicy
@@ -216,6 +217,7 @@ class AgentRuntime private constructor(context: Context) {
     // Stop-the-world schema check & v1 -> v2 migration BEFORE stores or recovery run.
     private val migrationReport: StorageMigrator.MigrationReport =
         StorageMigrator.migrateIfNeeded(app.filesDir.toPath())
+    internal val soul = com.dshpocket.agent.core.SoulPersonaStore(File(app.noBackupFilesDir, "persona").toPath())
     private val workspace = Workspace(File(app.filesDir, "agent-workspace").toPath())
     private val workspaceDocuments = AgentWorkspaceDocuments(app, workspace)
     private val workspaceMedia = WorkspaceMedia(app, workspace, ::isRunStopped)
@@ -253,7 +255,15 @@ class AgentRuntime private constructor(context: Context) {
     private var recovery: RunSnapshot? = if (migrationReport.status == StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) {
         null
     } else {
-        RunRecovery.recover(runs) ?: RunRecovery.pendingReconciliation(runs)
+        val recovered = RunRecovery.recover(runs) ?: RunRecovery.pendingReconciliation(runs)
+        for (run in runs.list()) {
+            val note = BackgroundKeepAlivePolicy.interruption(run) ?: continue
+            runCatching {
+                thread.appendToSession(requireNotNull(run.sessionId), "assistant", note, runId = run.id)
+                runs.markInterruptionReported(run.id)
+            }.onFailure { Log.w("Rurea", "Interruption notice pending", it) }
+        }
+        recovered
     }
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -279,6 +289,8 @@ class AgentRuntime private constructor(context: Context) {
     private var currentGoal: String? = null
     private var active = false
     private var activeAttachmentIds = emptySet<String>()
+    private val routedToolIds = mutableSetOf<String>()
+    private val activeTools = linkedMapOf<String, String>()
     private var currentStep = 0
     private var pending: ApprovalRequest? = null
     // P6-next candidate 3: node identity captured when the approval is rendered.
@@ -741,6 +753,9 @@ class AgentRuntime private constructor(context: Context) {
         active = true
         activeAttachmentIds = attachmentIds
         currentStep = 0
+        activeTools.clear()
+        routedToolIds.clear()
+        RunWindowPower.running(id)
         // A finish recorded for a previous run must not stop the service that
         // this run is about to ask for.
         finishUnobserved = false
@@ -894,6 +909,7 @@ class AgentRuntime private constructor(context: Context) {
             } else {
                 targetSessionId = if (recordThread) thread.activeSessionId() else null
             }
+            if (targetSessionId != null) runs.begin(RunSpec(id, goal, sessionId = targetSessionId))
             val trackedModel = TrackedModelClient(requireNotNull(model) { "MODEL_NOT_CONFIGURED" })
             activeModel = trackedModel
             val prior = targetSessionId?.let { thread.priorMessagesIn(it, attachmentStore) }.orEmpty()
@@ -968,7 +984,7 @@ class AgentRuntime private constructor(context: Context) {
             // vivo may report the enabled service before onServiceConnected reaches this process.
             // Wait briefly instead of removing phone tools for the entire run; every phone tool
             // still checks the live service and fails closed when binding never completes.
-            val repair = !unattended && Build.VERSION.SDK_INT >= 31 && AgentSettingsStore(app).accessibilityRepairEnabled() &&
+            val repair = app.getSystemService(android.os.PowerManager::class.java).isInteractive && !unattended && Build.VERSION.SDK_INT >= 31 && AgentSettingsStore(app).accessibilityRepairEnabled() &&
                 !OutpostAccessibilityService.hasResponsiveBinding()
             if (repair) BackgroundDisplayController.get(app).requestAccessibilityRepair()
             val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && (PhoneBridge.awaitConnected(1500) || (repair && PhoneBridge.awaitConnected(5000)))
@@ -1219,6 +1235,7 @@ class AgentRuntime private constructor(context: Context) {
                         lock.unlock()
                     }
                     emitStream(update)
+                    lock.withLock { activeTools[call.id] = call.name }
                     toolLoopRunning = true
                     if (call.name != "phone_do_steps") stopSummary.started(call.name)
                     if (call.name in setOf("phone_type", "workspace_export_public", "workspace_export_media", "phone_clipboard_write")) outwardCalls += call.id
@@ -1252,6 +1269,7 @@ class AgentRuntime private constructor(context: Context) {
                 override fun onToolFinished(call: com.dshpocket.agent.core.ToolCall, result: ToolResult) {
                     toolLoopRunning = false
                     playbookRunTracker.record(result)
+                    lock.withLock { activeTools.remove(call.id); routedToolIds.remove(call.id) }
                     if (call.name != "phone_do_steps") {
                         val observed = if (call.name == "phone_screen" && result.status == ToolStatus.OK)
                             runCatching { JSONObject(result.content).optJSONArray("elements")?.length() }.getOrNull() else null
@@ -1343,8 +1361,11 @@ class AgentRuntime private constructor(context: Context) {
                             }
                             null
                         }
+                        if (onDemandError == null) lock.withLock { routedToolIds.add(call.id) }
                         if (onDemandError != null) {
                             onDemandError
+                        } else if (guardScreenOff(call.name)) {
+                            ToolOutput(ToolStatus.DENIED, "SCREEN_OFF_MAIN_DISPLAY")
                         } else if (tool is PhoneGestureTool) {
                             tool.prepare(call)
                         } else if (tool.spec.name == "phone_key" &&
@@ -1359,6 +1380,8 @@ class AgentRuntime private constructor(context: Context) {
                         }
                     },
                     preExecute = preExecute@{ tool, call ->
+                        if (guardScreenOff(call.name)) return@preExecute ToolOutput(ToolStatus.DENIED, "SCREEN_OFF_MAIN_DISPLAY")
+                        if (isRunStopped()) return@preExecute ToolOutput(ToolStatus.DENIED, "CANCELLED")
                         if (steerInbox.hasPending()) return@preExecute ToolOutput(ToolStatus.DENIED, "skipped_for_new_message")
                         // The approval may have been pending when the background
                         // display disappeared. Fail closed right before execution;
@@ -1426,6 +1449,7 @@ class AgentRuntime private constructor(context: Context) {
                     (if (unattended) "\nThis is an UNATTENDED scheduled run. Collect information and keep changes in the local workspace. No approval or handoff is available. Report any refused actions accurately and finish promptly." else "") +
                     timeAndWebPromptBlock +
                     phoneCapabilityPromptBlock +
+                    runCatching { soul.read().let { com.dshpocket.agent.core.SoulPersonaPolicy.prompt(it.enabled, it.text) } }.getOrDefault("") +
                     memory.promptBlock() +
                     mcpPromptBlock,
                 control = object : RunControl {
@@ -1473,6 +1497,7 @@ class AgentRuntime private constructor(context: Context) {
                 RunSpec(
                     id = id,
                     goal = effectiveGoal,
+                    sessionId = targetSessionId,
                     maxSteps = maxSteps,
                     priorMessages = prior,
                     goalImages = goalImages,
@@ -1554,7 +1579,7 @@ class AgentRuntime private constructor(context: Context) {
                             val stopTag = when (recordedStopReason) {
                                 "run-deadline-exceeded" -> "已超时自动停止（30 分钟上限）"
                                 "fgs-system-timeout" -> "系统前台服务超时，已优雅停止"
-                                "screen-off" -> "屏幕已关闭，任务已自动停止"
+                                "screen-off" -> "需要操作主屏，息屏后已安全停止。亮屏后可重新发起。"
                                 else -> "已中断"
                             }
                             val partial = interruptedPartial
@@ -1595,6 +1620,8 @@ class AgentRuntime private constructor(context: Context) {
             lock.lock()
             try {
                 active = false
+                activeTools.clear()
+                RunWindowPower.running(null)
                 activeUnattended = false
                 if (quietScheduleOutcome != null || (scheduled != null && scheduledStarted == null)) {
                     runId = null
@@ -1870,7 +1897,7 @@ class AgentRuntime private constructor(context: Context) {
             .put("sessions", thread.sessionsStateJson())
     }
 
-    fun resumeRun(runId: String): JSONObject {
+    fun resumeRun(runId: String, startService: () -> Unit = {}): JSONObject = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) return error("STORAGE_DOWNGRADE_BLOCKED")
         val cleanId = runId.trim()
         if (cleanId.isEmpty()) return error("INVALID_RUN_ID")
@@ -1885,8 +1912,13 @@ class AgentRuntime private constructor(context: Context) {
         } finally {
             lock.unlock()
         }
-        val resumeGoal = RunRecovery.buildResumeContext(target)
-        return startCloud(resumeGoal)
+        if (AgentSettingsStore(app).modelConfig() == null) return error("MODEL_NOT_CONFIGURED")
+        target.sessionId?.let { origin ->
+            if (!thread.hasSession(origin)) return error("SESSION_NOT_FOUND")
+            if (origin != thread.activeSessionId()) thread.switchSession(origin)
+        }
+        startService()
+        startCloud(RunRecovery.buildResumeContext(target))
     }
 
     private fun checkpointJson(cp: RunCheckpoint?): Any {
@@ -2543,6 +2575,7 @@ class AgentRuntime private constructor(context: Context) {
     }
 
     private fun stopInternalLocked(reason: String): StreamUpdate {
+        RunWindowPower.running(null)
         stopReason = reason
         steerInbox.removeQueuedIf { it.scheduled == null }
         stopped = true
@@ -2571,6 +2604,14 @@ class AgentRuntime private constructor(context: Context) {
         return buildStreamUpdateLocked(immediate = true)
     }
 
+    internal fun stopNotificationRun(expected: String?) {
+        val update = lock.withLock {
+            if (!active || closingRun || stopped || (expected != null && expected != runId)) return
+            stopInternalLocked("stopped-by-user")
+        }
+        emitStream(update)
+    }
+
     @JvmOverloads
     fun stop(reason: String = "stopped-by-user"): JSONObject {
         val update: StreamUpdate?
@@ -2586,12 +2627,34 @@ class AgentRuntime private constructor(context: Context) {
         return snapshot()
     }
 
+    private fun guardScreenOff(tool: String? = null, offBroadcast: Boolean = false): Boolean {
+        if (!offBroadcast && app.getSystemService(android.os.PowerManager::class.java).isInteractive) return false
+        val update = lock.withLock {
+            if (!active || stopped || closingRun) return false
+            val moved = handoffMoving || handoffTakeover?.handedOver == true
+            val display = PhoneBridge.currentDisplayId()
+            // Wait for on-demand routing before treating a phone tool as a main-screen action.
+            val routed = activeTools.filter { (id, name) -> name !in ON_DEMAND_DISPLAY_TOOLS || id in routedToolIds }
+            val needsMain = (routed.values + tool).any { name ->
+                val target = if (name == "phone_share_file") PhoneBridge.shareDisplayId() else display
+                BackgroundKeepAlivePolicy.needsMainScreen(name, target, moved)
+            }
+            if (!needsMain) return false
+            stopInternalLocked("screen-off")
+        }
+        emitStream(update)
+        return true
+    }
+
+    internal fun onScreenOff() { guardScreenOff(offBroadcast = true) }
+
     private var handoffMoving = false
 
     /** Only the current handoff owns the move. Stop can interrupt while Binder is running. */
     private fun completeHandoff(backgroundRequired: Boolean = true, move: (VirtualDisplayTakeover?) -> Boolean): JSONObject {
         val takeover = lock.withLock {
             if (pendingHandoff == null || stopped || handoffResume != null) return error("NO_PENDING_HANDOFF")
+            if (!app.getSystemService(android.os.PowerManager::class.java).isInteractive) return error("SCREEN_LOCKED")
             if (handoffMoving) return error("HANDOFF_BUSY")
             if (backgroundRequired && handoffTakeover == null) return error("HANDOFF_NOT_BACKGROUND")
             handoffMoving = true
@@ -2719,7 +2782,9 @@ class AgentRuntime private constructor(context: Context) {
             val result = JSONObject()
                 .put("phase", phase)
                 .put("paused", paused)
-                .put("active", active)
+                .put("active", active && !stopped)
+                .put("runId", runId)
+                .put("actionLabel", BackgroundKeepAlivePolicy.actionLabel(activeTools.values.lastOrNull()))
                 .put("step", currentStep)
                 .put("learning", demonstrationActive || playbookLearning?.active == true)
             val request = pending
@@ -3053,7 +3118,7 @@ class AgentRuntime private constructor(context: Context) {
         val update: StreamUpdate?
         lock.lock()
         try {
-            if (releaseRun) active = false
+            if (releaseRun) { active = false; RunWindowPower.running(null) }
             pending = null
             pendingHandoff = null
             handoffResume = null

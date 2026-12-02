@@ -94,6 +94,7 @@ class AgentThreadStore(context: Context) {
         val target = if (sessionId == null) activeSession(state) else {
             state.sessions.firstOrNull { it.id == sessionId } ?: return
         }
+        if (role == "assistant" && runId != null && target.messages.any { it.role == role && it.runId == runId }) return
         val now = System.currentTimeMillis()
         if (role == "user" && target.messages.isEmpty() && target.title == NEW_SESSION_TITLE) {
             val firstLine = clean.lineSequence().firstOrNull()?.trim().orEmpty()
