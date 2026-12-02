@@ -29,6 +29,12 @@ class AgentMemoryStore(context: Context) {
     )
 
     @Synchronized
+    fun visible(project: String?): JSONArray = JSONArray(sortedNormalizedEntries().filter { matches(it, project) })
+
+    private fun matches(row: JSONObject, project: String?) = com.dshpocket.agent.core.MemoryScope.matches(
+        row.optString("scope", "global"), row.optString("project"), project)
+
+    @Synchronized
     fun list(): JSONArray = JSONArray(sortedNormalizedEntries().map { cloneJson(it) })
 
     @Synchronized
@@ -57,11 +63,14 @@ class AgentMemoryStore(context: Context) {
         kind: String = DEFAULT_KIND,
         pinned: Boolean = false,
         enabled: Boolean = true,
+        scope: String? = null,
+        project: String? = null,
     ): JSONObject {
         val cleanKey = key.trim()
         val cleanValue = value.trim()
         require(cleanKey.isNotEmpty() && cleanKey.length <= 80) { "memory key must be 1-80 characters" }
         require(cleanValue.isNotEmpty() && cleanValue.length <= 2000) { "memory value must be 1-2000 characters" }
+        require(scope == null || scope == "global" || (scope == "project" && !project.isNullOrBlank() && project.length <= 80)) { "请先为当前对话指定项目" }
         val cleanKind = normalizeKind(kind)
         val now = System.currentTimeMillis()
         val entries = sortedNormalizedEntries()
@@ -81,6 +90,7 @@ class AgentMemoryStore(context: Context) {
                     .put("enabled", enabled)
                     .put("revision", row.optInt("revision", 1).coerceAtLeast(1) + 1)
                     .put("updatedAt", now)
+                if (scope != null) updated.put("scope", scope).put("project", project.takeIf { scope == "project" })
                 rows += updated
                 saved = updated
             } else if (rowKey == cleanKey) {
@@ -105,6 +115,7 @@ class AgentMemoryStore(context: Context) {
                 .put("revision", 1)
                 .put("createdAt", now)
                 .put("updatedAt", now)
+            created.put("scope", scope ?: "global").put("project", project.takeIf { scope == "project" })
             rows += created
             saved = created
         }
@@ -132,12 +143,12 @@ class AgentMemoryStore(context: Context) {
     }
 
     @Synchronized
-    fun promptBlock(maxChars: Int = DEFAULT_PROMPT_BUDGET): String =
-        computePromptSelection(maxChars).block
+    fun promptBlock(maxChars: Int = DEFAULT_PROMPT_BUDGET, project: String? = null): String =
+        computePromptSelection(maxChars, project).block
 
     @Synchronized
-    fun promptBudget(maxChars: Int = DEFAULT_PROMPT_BUDGET): JSONObject {
-        val selection = computePromptSelection(maxChars)
+    fun promptBudget(maxChars: Int = DEFAULT_PROMPT_BUDGET, project: String? = null): JSONObject {
+        val selection = computePromptSelection(maxChars, project)
         return JSONObject()
             .put("maxChars", maxChars)
             .put("usedChars", selection.usedChars)
@@ -151,7 +162,7 @@ class AgentMemoryStore(context: Context) {
     @Synchronized
     fun quarantinedFiles(): List<String> = quarantined.toList()
 
-    private fun computePromptSelection(maxChars: Int): PromptSelection {
+    private fun computePromptSelection(maxChars: Int, project: String?): PromptSelection {
         val entries = sortedNormalizedEntries()
         val includedIds = mutableListOf<String>()
         val truncatedIds = mutableListOf<String>()
@@ -161,7 +172,7 @@ class AgentMemoryStore(context: Context) {
         for (row in entries) {
             val rowId = row.optString("id")
             if (row.optBoolean("enabled", true)) {
-                enabledRows += row
+                if (matches(row, project)) enabledRows += row
             } else if (rowId.isNotEmpty()) {
                 disabledIds += rowId
             }
@@ -246,6 +257,8 @@ class AgentMemoryStore(context: Context) {
             .put("kind", kind)
             .put("pinned", pinned)
             .put("enabled", enabled)
+            .put("scope", row.optString("scope", "global"))
+            .put("project", row.optString("project").takeIf { it.isNotBlank() })
             .put("revision", revision)
             .put("createdAt", createdAt)
             .put("updatedAt", updatedAt)

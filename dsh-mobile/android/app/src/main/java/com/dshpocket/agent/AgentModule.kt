@@ -244,13 +244,8 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     private fun launchRun(goal: String, promise: Promise, attachmentsJson: String? = null, steerRunId: String? = null) {
         val intent = Intent(react, AgentService::class.java).setAction(AgentService.ACTION_RUN)
-        if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)
-        val result = if (steerRunId != null) {
-            AgentRuntime.get(react).startCloudWithAttachments(goal, null, steerRunId)
-        } else if (!attachmentsJson.isNullOrBlank()) {
-            AgentRuntime.get(react).startCloudWithAttachments(goal, attachmentsJson)
-        } else {
-            AgentRuntime.get(react).startCloud(goal)
+        val result = AgentRuntime.get(react).startCloudWithAttachments(goal, attachmentsJson, steerRunId) {
+            if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)
         }
         promise.resolve(result.toString())
     }
@@ -500,6 +495,19 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         } catch (error: Exception) {
             fail(promise, error)
         }
+    }
+
+    @ReactMethod
+    fun bindMemoryProject(id: String, name: String, promise: Promise) {
+        try { AgentRuntime.get(react).bindMemoryProject(id, name); promise.resolve(true) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun saveScopedMemory(id: String?, key: String, value: String, kind: String, pinned: Boolean, enabled: Boolean,
+                        scope: String, project: String?, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react).saveMemoryEntry(id, key, value, kind, pinned, enabled, scope, project).toString()) }
+        catch (error: Exception) { fail(promise, error) }
     }
 
     @ReactMethod

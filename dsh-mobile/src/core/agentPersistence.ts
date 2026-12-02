@@ -28,7 +28,7 @@ export const MEMORY_KIND_LABELS: Record<AgentMemoryKind, string> = {
   fact: '事实',
 };
 
-export type NormalizedMemoryEntry = Required<AgentMemoryEntry>;
+export type NormalizedMemoryEntry = Required<Omit<AgentMemoryEntry, 'scope' | 'project'>> & Pick<AgentMemoryEntry, 'scope' | 'project'>;
 
 export type MemoryInjectionStatus = 'included' | 'truncated' | 'disabled';
 
@@ -63,6 +63,7 @@ function normalizeKind(raw: string | undefined): AgentMemoryKind {
 
 export function normalizeMemoryEntry(entry: AgentMemoryEntry): NormalizedMemoryEntry {
   return {
+    ...(entry.scope ? { scope: entry.scope, project: entry.project } : {}),
     id: entry.id,
     key: entry.key,
     value: entry.value,

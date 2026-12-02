@@ -3,6 +3,7 @@ package com.dshpocket.agent.core
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -459,6 +460,29 @@ class McpToolAdapter(
         description = "[远端节点: $nodeName] ${remoteTool.description.ifBlank { remoteTool.name }}",
         parameters = remoteTool.inputSchema,
     )
+
+    override fun prepareWrite(call: ToolCall): PreparedWrite? {
+        if (remoteTool.name != "pc_write_file") return null
+        val path = call.arguments["path"] as? String ?: error("missing path")
+        SoulPersonaPolicy.checkPath(path)
+        val content = call.arguments["content"] as? String ?: error("missing content")
+        val result = client.callTool("rurea_file_approval_base", mapOf("path" to path, "content" to content))
+        check(result.status == ToolStatus.OK) { "电脑节点无法校验文件版本，请更新节点：" + result.content.take(180) }
+        val base = mcpJson.parseToJsonElement(result.content).jsonObject
+        val version = requireNotNull(base.str("version"))
+        require(version == "missing" || version.matches(Regex("[a-f0-9]{64}"))) { "invalid file version" }
+        val preview = base.str("note")?.let { note ->
+            val lines = (base["lines"] as? JsonArray).orEmpty().take(12).map {
+                val row = it.jsonObject
+                ChangeLine(requireNotNull(row.str("kind")).also { kind -> require(kind in setOf("add", "del", "ctx")) }, row.str("text").orEmpty())
+            }
+            FileChangePreview(path, base.str("added")?.toIntOrNull(), base.str("removed")?.toIntOrNull(), lines, note.take(100))
+        }
+            ?: previewWrite(path, FileBase(version, requireNotNull(base.str("before")).toByteArray(), version != "missing"), base.str("after") ?: content, false)
+        return PreparedWrite(version, preview) {
+            client.callTool(remoteTool.name, mapOf("path" to path, "content" to content, "expectedVersion" to version))
+        }
+    }
 
     override fun execute(call: ToolCall): ToolOutput =
         client.callTool(remoteTool.name, call.arguments)

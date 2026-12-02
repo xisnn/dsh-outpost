@@ -94,11 +94,30 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         if (scheduler.schedule(job) != JobScheduler.RESULT_SUCCESS) dispatch()
     }
 
+    private val quietPrefs = app.getSharedPreferences("scheduled-quiet-hours", Context.MODE_PRIVATE)
+
+    private fun quietHours() = com.dshpocket.agent.core.QuietHours(
+        quietPrefs.getBoolean("enabled", false), LocalTime.parse(quietPrefs.getString("start", "23:00")),
+        LocalTime.parse(quietPrefs.getString("end", "07:00")))
+
+    @Synchronized
+    fun quietSettings(input: JSONObject? = null): JSONObject {
+        if (input != null) {
+            val start = LocalTime.parse(input.getString("start"), java.time.format.DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT))
+            val end = LocalTime.parse(input.getString("end"), java.time.format.DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT))
+            check(quietPrefs.edit().putBoolean("enabled", input.getBoolean("enabled")).putString("start", start.toString())
+                .putString("end", end.toString()).commit()) { "无法保存安静时段" }
+        }
+        val hours = quietHours()
+        return JSONObject().put("enabled", hours.enabled).put("start", hours.start.toString()).put("end", hours.end.toString())
+    }
+
     fun finish(task: ScheduledTask, outcome: ScheduledOutcome, summary: String, notify: Boolean) {
         val id = task.pending?.id ?: return
-        val notified = notify && store.get(task.id)?.pending?.id == id &&
+        val silenced = notify && quietHours().silenceScheduledResult(LocalTime.now(), task.pending?.userInitiated == true)
+        val notified = notify && !silenced && store.get(task.id)?.pending?.id == id &&
             AgentReminderReceiver.postNotification(app, id, task.title, summary.take(350))
-        store.finish(task.id, id, System.currentTimeMillis(), outcome, summary, notified)
+        store.finish(task.id, id, System.currentTimeMillis(), outcome, if (silenced) "安静时段 · 已静默写入原对话\n$summary" else summary, notified)
         rearm()
     }
 

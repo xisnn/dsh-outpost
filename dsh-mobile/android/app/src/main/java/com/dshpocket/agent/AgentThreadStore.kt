@@ -49,6 +49,7 @@ class AgentThreadStore(context: Context) {
         var compactedCount: Int = 0,
         var compactedAt: Long? = null,
         var preferredProfileId: String? = null,
+        var project: String? = null,
         val compactedAttachmentIds: MutableSet<String> = mutableSetOf(),
     )
 
@@ -59,6 +60,19 @@ class AgentThreadStore(context: Context) {
 
     @Synchronized
     fun activeSessionId(): String = loadState().activeSessionId
+
+    @Synchronized
+    fun projectOf(id: String?) = loadState().sessions.firstOrNull { it.id == id }?.project
+
+    @Synchronized
+    fun bindProject(id: String, name: String) {
+        val state = loadState()
+        val session = activeSession(state)
+        require(session.id == id && session.project == null) { "对话或项目已更改，请刷新" }
+        require(name.isNotBlank() && name.length <= 80 && name.none { it.isISOControl() }) { "项目名称须为 1 至 80 个字符" }
+        session.project = name.trim()
+        saveState(state)
+    }
 
     @Synchronized
     fun hasSession(sessionId: String): Boolean = loadState().sessions.any { it.id == sessionId }
@@ -386,6 +400,7 @@ class AgentThreadStore(context: Context) {
                         put(
                             JSONObject()
                                 .put("id", session.id)
+                                .put("project", session.project)
                                 .put("title", session.title)
                                 .put("messageCount", session.messages.size)
                                 .put("preview", preview)
@@ -450,6 +465,7 @@ class AgentThreadStore(context: Context) {
                     compactedCount = compactedCount,
                     compactedAt = compactedAt,
                     preferredProfileId = preferredProfile,
+                    project = obj.optString("project").takeIf { it.isNotBlank() },
                 )
                 obj.optJSONArray("compactedAttachmentIds")?.let { ids ->
                     for (i in 0 until ids.length()) {
@@ -564,6 +580,7 @@ class AgentThreadStore(context: Context) {
                         put(
                             JSONObject()
                                 .put("id", session.id)
+                                .put("project", session.project)
                                 .put("title", session.title)
                                 .put("createdAt", session.createdAt)
                                 .put("updatedAt", session.updatedAt)

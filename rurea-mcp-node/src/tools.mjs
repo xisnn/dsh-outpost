@@ -179,6 +179,51 @@ export function createWorkspaceTools({ workspaceRoot, readOnly = false, redactSe
     return { isError: true, text: redact(msg, redactSecret) };
   }
 
+  // Internal read-only request used by the approval UI. Legacy nodes reject the
+  // distinct method before they can execute a write.
+  function writeBase(target, previewContent) {
+    if (!fs.existsSync(target)) return { version: 'missing', exists: false, before: '' };
+    const fd = fs.openSync(target, 'r');
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      const hash = crypto.createHash('sha256');
+      const buffer = Buffer.alloc(65536);
+      let count;
+      const chunks = [];
+      let size = 0;
+      while ((count = fs.readSync(fd, buffer)) > 0) {
+        size += count;
+        const data = buffer.subarray(0, count);
+        hash.update(data);
+        if (previewContent !== undefined && size <= MAX_WRITE_BYTES) chunks.push(Buffer.from(data));
+      }
+      const snapshot = { version: hash.digest('hex'), exists: true };
+      if (previewContent === undefined) return snapshot;
+      if (size > MAX_WRITE_BYTES) return { ...snapshot, note: '原文件较大，已省略行级预览' };
+      const bytes = Buffer.concat(chunks);
+      try {
+        if (!isLikelyBinary(bytes)) {
+          const before = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+          if (size <= 4096) return { ...snapshot, before };
+          const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+          const a = lines(before), b = lines(previewContent);
+          let start = 0, end = 0;
+          while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
+          while (end < Math.min(a.length, b.length) - start && a[a.length-1-end] === b[b.length-1-end]) end++;
+          const oldHunk = a.slice(Math.max(0, start-2), a.length-Math.max(0, end-2)).join('');
+          const newHunk = b.slice(Math.max(0, start-2), b.length-Math.max(0, end-2)).join('');
+          if (oldHunk.length + newHunk.length <= 4096) return { ...snapshot, before: oldHunk, after: newHunk };
+          const removed = a.length - start - end, added = b.length - start - end;
+          const rows = [ ...a.slice(start, start + Math.min(4,removed)).map(text => ({kind:'del',text})),
+            ...b.slice(start, start + Math.min(4,added)).map(text => ({kind:'add',text})) ];
+          return { ...snapshot, removed, added, lines: rows.map(r => ({kind:r.kind,text:redact(r.text, redactSecret).replace(/\n$/, '').slice(0,240)})), note: '大文件按变更块统计，预览已截断' };
+        }
+      } catch { /* Invalid UTF-8 is shown as a binary replacement. */ }
+      return { ...snapshot, note: '非文本文件，无法显示行级预览' };
+    } finally { fs.closeSync(fd); }
+  }
+
   function callTool(name, rawArgs = {}) {
     const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
     try {
@@ -350,6 +395,11 @@ export function createWorkspaceTools({ workspaceRoot, readOnly = false, redactSe
           return { isError: false, text: redact(clipOutput(combined), redactSecret) };
         }
 
+        case 'rurea_file_approval_base': {
+          if (readOnly) return formatErr('write disabled');
+          const target = guard.resolveWritable(args.path);
+          return { isError: false, text: JSON.stringify(writeBase(target, typeof args.content === 'string' ? args.content : '')) };
+        }
         case 'pc_write_file': {
           if (typeof args.path !== 'string' || !args.path.trim()) {
             return formatErr('argument "path" must be a non-empty string');
@@ -362,6 +412,9 @@ export function createWorkspaceTools({ workspaceRoot, readOnly = false, redactSe
             return formatErr(`content exceeds ${MAX_WRITE_BYTES} bytes limit`);
           }
           const target = guard.resolveWritable(args.path);
+          if ('expectedVersion' in args && writeBase(target).version !== args.expectedVersion) {
+            return formatErr('STALE_FILE_APPROVAL: file changed; request a new preview');
+          }
           const dir = path.dirname(target);
           fs.mkdirSync(dir, { recursive: true });
           const tmp = path.join(
@@ -370,6 +423,9 @@ export function createWorkspaceTools({ workspaceRoot, readOnly = false, redactSe
           );
           try {
             fs.writeFileSync(tmp, bytes);
+            if (guard.resolveWritable(args.path) !== target || ('expectedVersion' in args && writeBase(target).version !== args.expectedVersion)) {
+              return formatErr('STALE_FILE_APPROVAL: file changed; request a new preview');
+            }
             fs.renameSync(tmp, target);
           } finally {
             try {

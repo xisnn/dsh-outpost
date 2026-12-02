@@ -70,7 +70,7 @@ class ScheduledTaskStore(private val directory: Path) {
     fun runNow(id: String, now: Long): ScheduledTask {
         val task = requireTask(id)
         require(task.pending == null) { "this plan already has a queued or running window" }
-        return write(queued(task, now))
+        return write(queued(task, now, userInitiated = true))
     }
 
     @Synchronized
@@ -114,8 +114,8 @@ class ScheduledTaskStore(private val directory: Path) {
         }
     }
 
-    private fun queued(task: ScheduledTask, dueAt: Long) = task.copy(
-        pending = ScheduledWindow(UUID.randomUUID().toString(), dueAt), lastOutcome = ScheduledOutcome.QUEUED, lastSummary = null,
+    private fun queued(task: ScheduledTask, dueAt: Long, userInitiated: Boolean = false) = task.copy(
+        pending = ScheduledWindow(UUID.randomUUID().toString(), dueAt, userInitiated = userInitiated), lastOutcome = ScheduledOutcome.QUEUED, lastSummary = null,
     )
 
     private fun requireTask(id: String) = requireNotNull(get(id)) { "scheduled plan not found" }
@@ -216,6 +216,7 @@ object ScheduledTaskJson {
                 put("id", pending.id)
                 put("dueAt", pending.dueAt)
                 put("startedAt", pending.startedAt)
+                put("userInitiated", pending.userInitiated)
             }
         }
         put("lastRunAt", task.lastRunAt)
@@ -233,7 +234,7 @@ object ScheduledTaskJson {
         legacySkillSlug = row.optionalString("legacySkillSlug"),
         condition = row["condition"]?.jsonObject?.let(::decodeCondition), enabled = row.getValue("enabled").jsonPrimitive.boolean,
         nextRunAt = row.optionalNumber("nextRunAt"), pending = row["pending"]?.jsonObject?.let {
-            ScheduledWindow(it.string("id"), it.number("dueAt"), it.optionalNumber("startedAt"))
+            ScheduledWindow(it.string("id"), it.number("dueAt"), it.optionalNumber("startedAt"), it["userInitiated"]?.jsonPrimitive?.boolean ?: false)
         },
         lastRunAt = row.optionalNumber("lastRunAt"), lastOutcome = row.optionalString("lastOutcome")?.let { ScheduledOutcome.valueOf(it.uppercase()) },
         lastSummary = row.optionalString("lastSummary"), lastObservedValue = row.optionalString("lastObservedValue"),

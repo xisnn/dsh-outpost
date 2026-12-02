@@ -36,6 +36,7 @@ class LocalUtilityTools(
     private val app: Context,
     private val memory: AgentMemoryStore,
     private val reminders: AgentReminderStore,
+    private val project: String? = null,
 ) {
     private val tools: List<AgentTool> = listOf(
         PhoneDeviceInfoTool(),
@@ -337,7 +338,7 @@ class LocalUtilityTools(
         override fun execute(call: ToolCall): ToolOutput {
             val query = (call.arguments["query"] as? String)?.trim()?.lowercase().orEmpty()
             val kindFilter = (call.arguments["kind"] as? String)?.trim()?.lowercase().orEmpty()
-            val all = memory.list()
+            val all = memory.visible(project)
             val matches = mutableListOf<String>()
             for (i in 0 until all.length()) {
                 val item = all.optJSONObject(i) ?: continue
@@ -391,7 +392,7 @@ class LocalUtilityTools(
 
             // Update existing entry if key matches so memory_save stays idempotent.
             var existingId: String? = null
-            val existing = memory.list()
+            val existing = memory.visible(project)
             for (i in 0 until existing.length()) {
                 val row = existing.optJSONObject(i) ?: continue
                 if (row.optString("key") == key) {

@@ -25,6 +25,8 @@ interface AgentTool {
     val risk: ToolRisk
     fun execute(call: ToolCall): ToolOutput
 
+    fun prepareWrite(call: ToolCall): PreparedWrite? = null
+
     /** Tools may narrow execution when the policy allowed the call without approval. */
     fun execute(call: ToolCall, verdict: ActionSafetyPolicy.Verdict): ToolOutput = execute(call)
 }
@@ -48,6 +50,7 @@ data class ApprovalRequest(
     val digest: String,
     val reason: String,
     val code: String? = null,
+    val fileDiff: FileChangePreview? = null,
 )
 
 enum class ApprovalDecision {
@@ -106,7 +109,8 @@ class ActionExecutor(
     fun execute(runId: String, call: ToolCall, batchGuard: (() -> String?)? = null, onExecuting: (() -> Unit)? = null): ToolResult {
         val tool = registry.find(call.name)
             ?: return ToolResult(call.id, call.name, ToolStatus.ERROR, "unknown tool: ${call.name}", digestArguments(call.arguments))
-        val digest = digestArguments(call.arguments)
+        var digest = digestArguments(call.arguments)
+        var prepared: PreparedWrite? = null
         val pre = preApproval?.invoke(tool, call)
         if (pre != null) return ToolResult(call.id, call.name, pre.status, pre.content, digest)
         val verdict = evaluateSafety(tool, call)
@@ -117,6 +121,8 @@ class ActionExecutor(
             ActionSafetyPolicy.Tier.REQUIRE_APPROVAL -> {
                 if (batchGuard != null) return ToolResult(call.id, call.name, ToolStatus.DENIED, "APPROVAL_REQUIRED: " + verdict.code, digest)
                 val decision = try {
+                    prepared = tool.prepareWrite(call)
+                    prepared?.let { digest = digestArguments(mapOf("call" to call.arguments, "base" to it.version)) }
                     approvals.decide(
                         ApprovalRequest(
                             runId = runId,
@@ -126,6 +132,7 @@ class ActionExecutor(
                             digest = digest,
                             reason = verdict.reason,
                             code = verdict.code,
+                            fileDiff = prepared?.preview,
                         ),
                     )
                 } catch (error: Exception) {
@@ -157,7 +164,7 @@ class ActionExecutor(
         val maxAttempts = if (batchGuard == null && tool.risk == ToolRisk.READ) 1 + maxReadToolRetries.coerceAtLeast(0) else 1
         while (true) {
             val attemptResult = try {
-                val output = tool.execute(call, verdict)
+                val output = prepared?.commit?.invoke() ?: tool.execute(call, verdict)
                 ToolResult(
                     callId = call.id,
                     name = call.name,
@@ -301,6 +308,8 @@ class WorkspaceWriteTool(private val workspace: Workspace) : AgentTool {
         ),
     )
 
+    override fun prepareWrite(call: ToolCall) = prepareWorkspaceWrite(workspace, this, call)
+
     override fun execute(call: ToolCall): ToolOutput = synchronized(workspace) {
         val path = workspace.resolve(stringArgument(call, "path"))
         val content = stringArgument(call, "content")
@@ -356,6 +365,8 @@ class WorkspaceAppendTool(private val workspace: Workspace) : AgentTool {
         ),
     )
 
+    override fun prepareWrite(call: ToolCall) = prepareWorkspaceWrite(workspace, this, call)
+
     override fun execute(call: ToolCall): ToolOutput = synchronized(workspace) {
         val content = stringArgument(call, "content")
         val bytes = content.toByteArray(StandardCharsets.UTF_8)
@@ -391,6 +402,23 @@ class WorkspaceAppendTool(private val workspace: Workspace) : AgentTool {
 
     private companion object {
         const val MAX_APPEND_BYTES = 32 * 1024
+    }
+}
+
+private fun prepareWorkspaceWrite(workspace: Workspace, tool: AgentTool, call: ToolCall): PreparedWrite = synchronized(workspace) {
+    val relative = stringArgument(call, "path")
+    val content = stringArgument(call, "content")
+    require(content.toByteArray().size <= MAX_TEXT_BYTES) { "content is too large" }
+    fun target() = if (tool is WorkspaceAppendTool) OfficeFiles.textAppendPath(workspace, relative, createParents = false) else workspace.resolve(relative)
+    val path = target()
+    val base = fileBase(path)
+    val frozen = call.copy(arguments = mapOf("path" to relative, "content" to content))
+    PreparedWrite(base.version, previewWrite(relative, base, content, tool is WorkspaceAppendTool)) {
+        synchronized(workspace) {
+            if (target() != path || fileBase(path).version != base.version) {
+                ToolOutput(ToolStatus.DENIED, "STALE_FILE_APPROVAL: file changed; request a new preview")
+            } else tool.execute(frozen)
+        }
     }
 }
 
