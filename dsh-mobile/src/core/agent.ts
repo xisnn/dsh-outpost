@@ -11,6 +11,13 @@ export type AgentWebSearchMode = 'auto' | 'ask' | 'off';
 
 export type AgentWebSearchProvider = 'free_auto' | 'bocha' | 'tavily' | 'brave' | 'searxng';
 
+export interface SoulPersona {
+  enabled: boolean;
+  text: string;
+  limit: number;
+  templates: Record<string, string>;
+}
+
 export interface AgentWebSearchSettings {
   mode: AgentWebSearchMode;
   provider: AgentWebSearchProvider;
@@ -775,6 +782,9 @@ interface NativeAgent {
   openOverlaySettings(): Promise<boolean>;
   setOverlayTheme?(mode: string): Promise<boolean>;
   openNotificationSettings(): Promise<boolean>;
+  getRunKeepScreenOn(): Promise<boolean>;
+  setRunKeepScreenOn(value: boolean): Promise<boolean>;
+  isIgnoringBatteryOptimizations(): Promise<boolean>;
   openBatteryOptimizationSettings(): Promise<boolean>;
   getModelSettings(): Promise<string>;
   saveModelSettings(
@@ -855,6 +865,9 @@ interface NativeAgent {
   openWirelessDebuggingSettings(): Promise<string>;
   openWifiSettings(): Promise<string>;
   backgroundFrame(): Promise<string | null>;
+  getSoulPersona(): Promise<string>;
+  saveSoulPersona(enabled: boolean, text: string): Promise<boolean>;
+  chooseSoulDocument(text: string | null): Promise<string | boolean | null>;
   getBackgroundAutoStart(): Promise<string>;
   setBackgroundAutoStart(enabled: boolean): Promise<string>;
 }
@@ -1064,6 +1077,9 @@ export const agentClient = {
     return false;
   },
   openNotificationSettings: async () => native().openNotificationSettings(),
+  getRunKeepScreenOn: () => native().getRunKeepScreenOn(),
+  setRunKeepScreenOn: (value: boolean) => native().setRunKeepScreenOn(value),
+  isIgnoringBatteryOptimizations: () => native().isIgnoringBatteryOptimizations(),
   openBatteryOptimizationSettings: async () => native().openBatteryOptimizationSettings(),
   getModelSettings: async () => parseSettings(await native().getModelSettings()),
   saveModelSettings: async (
@@ -1222,6 +1238,9 @@ export const agentClient = {
   openWifiSettings: async () =>
     JSON.parse(await native().openWifiSettings()) as { opened: boolean },
   backgroundFrame: async () => native().backgroundFrame(),
+  getSoulPersona: async (): Promise<SoulPersona> => JSON.parse(await native().getSoulPersona()),
+  saveSoulPersona: (enabled: boolean, text: string) => native().saveSoulPersona(enabled, text),
+  chooseSoulDocument: (text: string | null) => native().chooseSoulDocument(text),
   getBackgroundAutoStart: async () =>
     JSON.parse(await native().getBackgroundAutoStart()) as BackgroundAutoStart,
   setBackgroundAutoStart: async (enabled: boolean) =>

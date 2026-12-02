@@ -82,6 +82,7 @@ class MemoryRunStore : RunStore {
             phase = RunPhase.QUEUED,
             updatedAt = now,
             goal = spec.goal,
+            sessionId = spec.sessionId,
             createdAt = now,
         )
     }
@@ -199,6 +200,7 @@ class FileRunStore(root: Path) : RunStore {
                 phase = RunPhase.QUEUED,
                 updatedAt = now,
                 goal = spec.goal,
+                sessionId = spec.sessionId,
                 createdAt = now,
             ),
         )
@@ -215,6 +217,11 @@ class FileRunStore(root: Path) : RunStore {
      * effect is unknown, so it outlives the cap. Corrupt files report that flag
      * too and are therefore kept.
      */
+    @Synchronized
+    fun markInterruptionReported(id: String) {
+        snapshot(id)?.let { write(it.copy(interruptionReported = true)) }
+    }
+
     private fun prune() {
         val candidates = list().filter { it.phase in TERMINAL_PHASES && !it.requiresReconciliation }
         if (candidates.size <= MAX_RUN_FILES) return
@@ -389,6 +396,8 @@ class FileRunStore(root: Path) : RunStore {
                 requiresReconciliation = properties.getProperty("requiresReconciliation") == "true",
                 updatedAt = updatedAt,
                 goal = properties.getProperty("goal"),
+                sessionId = properties.getProperty("sessionId"),
+                interruptionReported = properties.getProperty("interruptionReported") == "true",
                 lastToolCallId = properties.getProperty("lastToolCallId"),
                 lastToolName = properties.getProperty("lastToolName"),
                 lastToolDigest = properties.getProperty("lastToolDigest"),
@@ -545,6 +554,8 @@ class FileRunStore(root: Path) : RunStore {
                     snapshot.deliverables.forEach { add(it.toJson()) }
                 }.toString())
             }
+            snapshot.sessionId?.let { setProperty("sessionId", it) }
+            if (snapshot.interruptionReported) setProperty("interruptionReported", "true")
             snapshot.goal?.let { setProperty("goal", it) }
             snapshot.lastToolCallId?.let { setProperty("lastToolCallId", it) }
             snapshot.lastToolName?.let { setProperty("lastToolName", it) }

@@ -34,20 +34,23 @@ class StopSummaryBuilder {
         ).joinToString("\n")
     }
 
-    private fun label(name: String) = when (name) {
-        "phone_do_steps" -> "批处理"
-        "phone_screen", "phone_screenshot" -> "查看屏幕"
-        "phone_tap", "phone_tap_xy" -> "点击控件"
-        "phone_type" -> "输入文字"
-        "phone_scroll" -> "滚动页面"
-        "phone_key" -> "导航"
-        "phone_wait_for" -> "等待界面"
-        "phone_open", "app_shortcut_open" -> "打开应用"
-        "phone_share_file", "phone_share" -> "打开分享界面"
-        "phone_clipboard_write" -> "写入剪贴板"
-        "workspace_export_public", "workspace_export_media" -> "导出文件"
-        "workspace_write", "workspace_append" -> "写入工作区"
-        "web_search", "web_fetch" -> "查阅网页"
-        else -> "调用工具"
+    companion object {
+        fun label(name: String) = when (name) {
+            "phone_do_steps" -> "批处理"
+            "phone_screen", "phone_screenshot" -> "查看屏幕"
+            "phone_tap", "phone_tap_xy" -> "点击控件"
+            "phone_type" -> "输入文字"
+            "phone_scroll" -> "滚动页面"
+            "phone_key" -> "导航"
+            "phone_wait_for" -> "等待界面"
+            "phone_open", "app_shortcut_open" -> "打开应用"
+            "phone_share_file", "phone_share" -> "打开分享界面"
+            "phone_clipboard_write" -> "写入剪贴板"
+            "workspace_export_public", "workspace_export_media" -> "导出文件"
+            "workspace_write", "workspace_append" -> "写入工作区"
+            "web_search", "web_fetch" -> "查阅网页"
+            "workspace_read", "workspace_list" -> "查看工作区"
+            else -> if (name.startsWith("doc_")) "整理文档" else "调用工具"
+        }
     }
 }

@@ -51,6 +51,27 @@ import java.util.concurrent.atomic.AtomicInteger
 /** P6-0 thin bridge: the native runtime owns the run; RN reads snapshots and decides approvals. */
 class AgentModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
     private val packageExecutor = Executors.newSingleThreadExecutor()
+    private val personaDocuments = PersonaDocuments(react, packageExecutor)
+
+    @ReactMethod
+    fun getSoulPersona(promise: Promise) = packageExecutor.execute {
+        try {
+            val persona = AgentRuntime.get(react).soul.read()
+            promise.resolve(JSONObject().put("enabled", persona.enabled).put("text", persona.text)
+                .put("limit", com.dshpocket.agent.core.SoulPersonaPolicy.LIMIT)
+                .put("templates", JSONObject(com.dshpocket.agent.core.SoulPersonaPolicy.templates)).toString())
+        } catch (failure: Exception) { fail(promise, failure) }
+    }
+
+    @ReactMethod
+    fun saveSoulPersona(enabled: Boolean, text: String, promise: Promise) = packageExecutor.execute {
+        try { AgentRuntime.get(react).soul.save(enabled, text); promise.resolve(true) }
+        catch (failure: Exception) { fail(promise, failure) }
+    }
+
+    @ReactMethod
+    fun chooseSoulDocument(text: String?, promise: Promise) { personaDocuments.choose(text, promise) }
+
     private val acceptanceExecutor = Executors.newSingleThreadExecutor()
     init {
         AgentTouchFeedbackBridge.attach(react)
@@ -1293,6 +1314,19 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun isIgnoringBatteryOptimizations(promise: Promise) {
+        promise.resolve(react.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(react.packageName))
+    }
+
+    @ReactMethod
+    fun getRunKeepScreenOn(promise: Promise) { promise.resolve(RunWindowPower.enabled(react)) }
+
+    @ReactMethod
+    fun setRunKeepScreenOn(value: Boolean, promise: Promise) {
+        try { RunWindowPower.setEnabled(react, value); promise.resolve(value) } catch (failure: Exception) { fail(promise, failure) }
+    }
+
+    @ReactMethod
     fun getBackgroundAutoStart(promise: Promise) {
         try {
             promise.resolve(JSONObject().put("enabled", BackgroundModeStore(react).enabled()).toString())
@@ -1599,7 +1633,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     fun resumeRun(runId: String, promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {
-            promise.resolve(AgentRuntime.get(react).resumeRun(runId).toString())
+            val state = AgentRuntime.get(react).resumeRun(runId) {
+                val intent = Intent(react, AgentService::class.java).setAction(AgentService.ACTION_RUN)
+                if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)
+            }
+            promise.resolve(state.toString())
         } catch (error: Exception) {
             fail(promise, error)
         }

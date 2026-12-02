@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
+import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
 import { settingsGroups, settingsHealth, type SettingsPage } from '../core/settingsHealth';
 import { AppAccessPanel } from '../components/AppAccessPanel';
@@ -684,9 +685,10 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const configured = hasKey && model.trim().length > 0;
 
-  const health = settingsHealth(modelReady, phone?.accessibilityConnected ?? null, backgroundReady);
+  const health = settingsHealth(modelReady, phone?.accessibilityConnected ?? null, backgroundReady, phone?.ignoringBatteryOptimizations ?? null);
   const summaries: Record<SettingsPage, string> = {
     model: modelReady ? model : '待配置', phone: phone?.accessibilityConnected ? '已开启' : '待设置',
+    persona: '称呼与口吻',
     safety: APPROVAL_MODE_OPTIONS.find(option => option.value === approvalMode)?.label ?? '', access: '管理名单',
     appearance: THEME_OPTIONS.find(option => option.value === tv.mode)?.label ?? '', advanced: '版本与自检',
   };
@@ -704,7 +706,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       <View style={styles.card}>
         <Text style={styles.label}>系统健康</Text>
         <Text style={[styles.capTitle, { color: health.ready ? tv.colors.success : tv.colors.text }]}>{health.ready ? '一切就绪' : '查看手机准备情况'}</Text>
-        {health.items.map(item => <Pressable key={item.label} accessibilityRole="button" onPress={() => item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })} style={styles.healthRow}>
+        {health.items.map(item => <Pressable key={item.label} accessibilityRole="button" onPress={() => item.label === '后台保活（电池无限制）' && !item.ready ? void agentClient.openBatteryOptimizationSettings().catch(e => Alert.alert('电池设置', String(e))) : item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })} style={styles.healthRow}>
           <Text style={styles.capTitle}>{item.label}</Text>
           <Text style={{ color: item.ready ? tv.colors.success : tv.colors.warning }}>{item.ready === null ? '检查中' : item.ready ? '✓ 就绪' : '去设置  ›'}</Text>
         </Pressable>)}
@@ -724,6 +726,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   return <View style={styles.root}>
     {!guided && <Header title={settingsGroups[page][1]} />}
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {page === 'persona' && <SoulPersonaEditor />}
       {page === 'model' && <>
       {!guided && <>
         <View style={styles.noticeBox}>

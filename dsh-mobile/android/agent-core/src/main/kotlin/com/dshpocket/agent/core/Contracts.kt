@@ -28,6 +28,7 @@ data class RunSpec(
     val profileId: String? = null,
     val modelName: String? = null,
     val synthesizeOnStepLimit: Boolean = false,
+    val sessionId: String? = null,
 )
 
 data class RunCheckpoint(
@@ -70,6 +71,8 @@ data class RunSnapshot(
     val reconciledAt: Long? = null,
     val checkpoint: RunCheckpoint? = null,
     val deliverables: List<OfficeDeliverable> = emptyList(),
+    val sessionId: String? = null,
+    val interruptionReported: Boolean = false,
 )
 
 data class RunResult(

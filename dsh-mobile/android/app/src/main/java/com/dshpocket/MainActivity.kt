@@ -26,6 +26,7 @@ class MainActivity : ReactActivity() {
 
   override fun onResume() {
     super.onResume()
+    com.dshpocket.agent.RunWindowPower.resume(this)
     // A visible app is an explicit user session: keep an idle local runtime
     // (e.g. while managing memory) until the 15-minute service cap or a stop.
     RuntimeSupervisor.setAppForeground(true)
@@ -40,6 +41,7 @@ class MainActivity : ReactActivity() {
   }
 
   override fun onPause() {
+    com.dshpocket.agent.RunWindowPower.pause(this)
     RuntimeSupervisor.setAppForeground(false)
     super.onPause()
   }
