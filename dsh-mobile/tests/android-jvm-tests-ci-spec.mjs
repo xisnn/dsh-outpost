@@ -104,6 +104,7 @@ const EXPECTED = {
   'WorkspaceOutboundTest.kt': 4,
   'AppPlaybookExploreTest.kt': 6,
   'QuickPassTest.kt': 8,
+  'SplashSkipPolicyTest.kt': 9,
   'MediaPipelineTest.kt': 6,
   'PhoneGestureTest.kt': 3,
   'PipelineActionSafetyTest.kt': 4,

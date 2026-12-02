@@ -36,6 +36,7 @@ export interface QuickPassState {
   recent: QuickPassTrigger[];
   excludedPackages: string[];
   protectedPackages: string[];
+  splashMemory: { packageName: string; ids: string[] }[];
 }
 
 interface QuickPassNative {
@@ -49,6 +50,7 @@ interface QuickPassNative {
   validateQuickPassRules(json: string): Promise<number>;
   importQuickPassRules(json: string): Promise<number>;
   clearQuickPassLog(): Promise<boolean>;
+  clearQuickPassMemory(): Promise<boolean>;
 }
 
 function native(): QuickPassNative {
@@ -68,6 +70,7 @@ export const quickPassClient = {
   validateRules: async (json: string) => native().validateQuickPassRules(json),
   importRules: async (json: string) => native().importQuickPassRules(json),
   clearLog: async () => native().clearQuickPassLog(),
+  clearMemory: async () => native().clearQuickPassMemory(),
   subscribe(listener: () => void) {
     if (Platform.OS !== 'android' || typeof NativeEventEmitter !== 'function') return () => {};
     const subscription = new NativeEventEmitter().addListener('agentQuickPassChanged', listener);

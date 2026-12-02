@@ -721,6 +721,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             "excludedPackages" to (config.excludedPackages - permanent).sorted(),
             "protectedPackages" to permanent.sorted(),
             "todayCount" to activity.todayCount,
+            "splashMemory" to splashMemory.snapshot().map { (pkg, ids) -> mapOf("packageName" to pkg, "ids" to ids) },
             "recent" to activity.recent.map { item ->
                 mapOf("timeMs" to item.timeMs.toDouble(), "packageName" to item.packageName, "appName" to item.appName,
                     "ruleId" to item.ruleId, "ruleName" to item.ruleName, "text" to item.text)
@@ -768,6 +769,12 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod
     fun importQuickPassRules(json: String, promise: Promise) = quickPassRequest(promise, changed = true) { importRules(json) }
+
+    @ReactMethod
+    fun clearQuickPassMemory(promise: Promise) = quickPassRequest(promise, changed = true) {
+        synchronized(this) { splashMemory.clear() }
+        true
+    }
 
     @ReactMethod
     fun clearQuickPassLog(promise: Promise) = quickPassRequest(promise, changed = true) {

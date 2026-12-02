@@ -154,6 +154,20 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
         </View>
 
         <View style={styles.card}>
+          <View style={styles.row}>
+            <Text style={[styles.title, styles.flex]}>已记住的跳过按钮</Text>
+            {action('清除记忆', () => showDialog('清除跳过按钮记忆？', '下次遇到这些按钮时会重新学习。', [
+              { text: '取消', style: 'cancel' },
+              { text: '清除', style: 'destructive', onPress: () => void perform(() => quickPassClient.clearMemory()) },
+            ]), { danger: true, disabled: !state.splashMemory?.length })}
+          </View>
+          {state.splashMemory?.length ? state.splashMemory.map(({ packageName, ids }) => <View key={packageName} style={styles.item}>
+            <Text style={styles.label}>{packageName}</Text>
+            {ids.map((id) => <Text key={id} selectable style={styles.body}>{id}</Text>)}
+          </View>) : <Text style={styles.body}>尚未记住跳过按钮</Text>}
+        </View>
+
+        <View style={styles.card}>
           <Text style={styles.title}>通用引导模板</Text>
           {state.templates.map((rule) => <View key={rule.id} style={[styles.row, styles.item]}>
             <View style={styles.flex}>
@@ -306,7 +320,7 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
     json: { color: colors.text, fontSize: type.sm, backgroundColor: colors.fillControl, padding: space.sm, borderRadius: radius.md },
     jsonInput: { minHeight: 92, textAlignVertical: 'top' },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-    button: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44, paddingHorizontal: space.md,
+    button: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 36, paddingHorizontal: space.md,
       backgroundColor: colors.fillControl, borderRadius: radius.md },
     buttonText: { color: colors.accentBright, fontSize: type.sm, fontWeight: weight.semibold },
     primary: { backgroundColor: colors.brand },

@@ -1,103 +1,285 @@
 package com.dshpocket.agent
 
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import com.dshpocket.agent.core.QuickPassEngine
-import com.dshpocket.agent.core.QuickPassNode
-import com.dshpocket.agent.core.QuickPassScope
-import com.dshpocket.agent.core.QuickPassScreen
-import com.dshpocket.agent.core.QuickPassStore
-import com.dshpocket.agent.core.QuickPassTrigger
+import com.dshpocket.agent.core.*
+import java.util.concurrent.ConcurrentHashMap
 
 internal class QuickPassAccessibility(private val service: OutpostAccessibilityService) {
     private val store = AndroidQuickPass.store(service)
+    private val access = AgentSettingsStore(service)
     private val engine = QuickPassEngine()
-    private val handler = Handler(Looper.getMainLooper())
-    private val lastScan = LinkedHashMap<Int, Long>()
-    private val scheduled = HashSet<Int>()
+    private val thread = HandlerThread("QuickPass").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val queued = mutableMapOf<Int, Window>()
+    private val foreground = ConcurrentHashMap<Int, Foreground>()
+    private val watches = mutableMapOf<Int, Pair<Window, Long?>>()
+    private val pending = mutableMapOf<Int, Attempt>()
+    private val legacyChecks = mutableMapOf<Int, Window>()
+    @Volatile private var closed = false
 
-    fun onWindowEvent(event: AccessibilityEvent?) {
-        if (event == null || (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+    private data class Foreground(val pkg: String, val epoch: Long)
+    private data class Window(val pkg: String, val id: Int, val task: AndroidQuickPass.Task?)
+    private data class Attempt(val window: Window, val display: Int, val config: QuickPassConfig, val epoch: Long?,
+        val generation: Long, val target: QuickPassNode, val match: QuickPassEngine.Match, val appName: String,
+        var acted: Boolean, var gestures: Int = 0, var exhausted: Boolean = false, var reviewQueued: Boolean = false, var extraChecks: Int = 2)
+
+    @Synchronized fun onWindowEvent(event: AccessibilityEvent?) {
+        if (closed || event == null || (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
                 event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) return
-        val config = store.config()
-        if (!config.enabled) return
-        val task = AndroidQuickPass.task
-        if (config.scope == QuickPassScope.TASK_ONLY && task == null) return
         val pkg = event.packageName?.toString() ?: return
-        val windowId = event.windowId
-        if (windowId < 0 || !config.allows(pkg, task?.displayId) || PhoneBridge.isSensitivePackage(pkg) ||
-            (config.scope == QuickPassScope.TASK_ONLY && task?.packageName != null && task.packageName != pkg)) return
-        val now = SystemClock.uptimeMillis()
-        val after = (lastScan[windowId] ?: -EVENT_INTERVAL_MS) + EVENT_INTERVAL_MS
-        if (now >= after) {
-            if (windowId !in scheduled) scan(pkg, windowId, task)
-        } else if (scheduled.size < 4 && scheduled.add(windowId)) {
-            handler.postAtTime({
-                scheduled.remove(windowId)
-                scan(pkg, windowId, task)
-            }, after)
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val display = if (Build.VERSION.SDK_INT >= 33) event.displayId else Display.DEFAULT_DISPLAY
+            noteForeground(display, pkg)
         }
+        val window = Window(pkg, event.windowId, AndroidQuickPass.task)
+        val config = store.config()
+        if (!config.enabled || window.id < 0 || !allowed(window, config) || (queued.size >= 8 && window.id !in queued)) return
+        if (queued.put(window.id, window) != null) return
+        handler.postDelayed({
+            // Take the newest event. Events during a provider query can schedule their own trailing scan.
+            val latest = synchronized(this) { queued.remove(window.id) }
+            if (latest != null) scan(latest)
+        }, 50)
     }
 
     fun clear() {
+        closed = true
         handler.removeCallbacksAndMessages(null)
-        lastScan.clear()
-        scheduled.clear()
+        thread.quitSafely()
     }
 
-    private fun scan(pkg: String, windowId: Int, task: AndroidQuickPass.Task?) {
-        val config = store.config()
-        val taskOnly = config.scope == QuickPassScope.TASK_ONLY
-        if (!config.allows(pkg, task?.displayId) || (taskOnly && AndroidQuickPass.task !== task) ||
-            PhoneBridge.isDeviceLocked(service)) return
-        val now = SystemClock.uptimeMillis()
-        lastScan.remove(windowId)
-        lastScan[windowId] = now
-        if (lastScan.size > 32) lastScan.remove(lastScan.keys.first())
+    private fun allowed(w: Window, c: QuickPassConfig, display: Int? = null): Boolean = !closed &&
+        SplashSkipPolicy.allowsWindow(c, w.pkg, w.task?.displayId, display, AndroidQuickPass.task === w.task, w.task?.packageName,
+            w.pkg == service.packageName || PhoneBridge.isSensitivePackage(w.pkg), w.pkg in access.blockedPackages(), PhoneBridge.isDeviceLocked(service))
 
-        val (displayId, root) = runCatching { findRoot(windowId, if (taskOnly) task?.displayId else null) }.getOrNull() ?: return
+    @Synchronized private fun noteForeground(display: Int, pkg: String): Long {
+        val key = if (Build.VERSION.SDK_INT >= 33) display else Display.DEFAULT_DISPLAY
+        val previous = foreground[key]
+        if (previous?.pkg == pkg) return previous.epoch
+        val visit = Foreground(pkg, (previous?.epoch ?: 0) + 1)
+        foreground[key] = visit
+        return visit.epoch
+    }
+
+    private fun epoch(display: Int) = foreground[if (Build.VERSION.SDK_INT >= 33) display else Display.DEFAULT_DISPLAY]?.epoch
+
+    private fun watch(w: Window, display: Int) {
+        val visit = w to epoch(display)
+        if (watches[display] == visit) return
+        watches[display] = visit
+        val until = SystemClock.uptimeMillis() + 8_500
+        val poll = object : Runnable {
+            override fun run() {
+                if (closed || watches[display] !== visit || epoch(display) != visit.second || SystemClock.uptimeMillis() > until || !allowed(w, store.config(), display)) return
+                scan(w, poll = true)
+                handler.postDelayed(this, 440)
+            }
+        }
+        handler.postDelayed(poll, 440)
+    }
+
+    private fun probe(root: AccessibilityNodeInfo, w: Window, c: QuickPassConfig, remembered: List<String>, poll: Boolean, held: Attempt?): Boolean {
+        fun found(result: List<AccessibilityNodeInfo>): Boolean = try {
+            result.any { it.isVisibleToUser && it.packageName?.toString() == w.pkg && it.windowId == w.id &&
+                (held == null || !sameTarget(held.target, snapshot(it, null))) }
+        } finally { result.forEach { it.recycle() } }
+        fun id(value: String) = found(root.findAccessibilityNodeInfosByViewId(value))
+        fun text(value: String) = found(root.findAccessibilityNodeInfosByText(value))
+        if ("generic_skip" !in c.disabledTemplates && (SplashSkipPolicy.queryIds(w.pkg, remembered).any(::id) || SplashSkipPolicy.texts.any(::text))) return true
+        if (poll) return false
+        if ("generic_update_later" !in c.disabledTemplates && QuickPassEngine.updateLabels.any(::text)) return true
+        if ("generic_youth_notice" !in c.disabledTemplates && QuickPassEngine.youthLabels.any(::text)) return true
+        return c.customRules.any { it.enabled && (it.packageName == null || it.packageName == w.pkg) &&
+            (it.text?.let(::text) == true || it.resourceId?.let(::id) == true) }
+    }
+
+    // Some providers expose labels/IDs on nodes without implementing indexed queries.
+    // Coalesce misses from real events; idle startup polls never schedule a tree walk.
+    private fun checkUnindexedRules(w: Window, display: Int) {
+        if (legacyChecks[display] == w) return
+        legacyChecks[display] = w
+        handler.postDelayed({
+            if (legacyChecks[display] === w) {
+                legacyChecks.remove(display)
+                scan(w, unindexed = true)
+            }
+        }, 650)
+    }
+
+    private fun scan(w: Window, poll: Boolean = false, verify: Attempt? = null, unindexed: Boolean = false) {
+        val c = store.config()
+        if (!allowed(w, c)) return
+        var root: AccessibilityNodeInfo? = null
+        val nodes = ArrayList<AccessibilityNodeInfo>()
         try {
-            if (root.packageName?.toString() != pkg || root.windowId != windowId || !config.allows(pkg, task?.displayId, displayId)) return
-            val nodes = ArrayList<AccessibilityNodeInfo>()
+            val (display, active) = findRoot(if (verify == null) w.id else null,
+                verify?.display ?: w.task?.displayId?.takeIf { c.scope == QuickPassScope.TASK_ONLY }) ?: return
+            root = active
+            if (active.packageName?.toString() != w.pkg) {
+                if (verify != null) pending.remove(display)
+                return
+            }
+            if (!allowed(w, c, display)) return
+            val prior = pending[display]
+            if (prior != null && (prior.window.pkg != w.pkg || prior.epoch != epoch(display) || prior.config !== c ||
+                    prior.window.task !== w.task || prior.generation != store.splashMemory.generation)) pending.remove(display)
+            if (verify != null && pending[display] !== verify) return
+            if (!poll && verify == null) watch(w, display)
+            val attempt = pending[display]
+            if (verify == null && attempt != null && !attempt.exhausted) return
+            val generation = store.splashMemory.generation
+            val remembered = store.splashMemory.ids(w.pkg)
+            val held = attempt?.takeIf { it.exhausted }
+            if (!unindexed && verify == null && !probe(active, w, c, remembered, poll, held)) {
+                if (!poll) checkUnindexedRules(w, display)
+                return
+            }
+            legacyChecks.remove(display)
+            val revision = service.captureRevision
             val snapshots = ArrayList<QuickPassNode>()
-            try {
-                if (!collect(root, pkg, windowId, null, nodes, snapshots)) return
-                val screen = QuickPassScreen(pkg, displayId, snapshots)
-                val match = engine.match(config, screen, task?.displayId, now) ?: return
-                val appName = readAppName(pkg)
-                if (QuickPassStore.isFinancialAppLabel(appName)) return
-                val target = nodes[match.targetIndex]
+            if (!collect(active, w.pkg, active.windowId, null, nodes, snapshots)) return
+            if (held != null && snapshots.none { sameTarget(held.target, it) }) pending.remove(display)
+            val values = if (held == null) snapshots else snapshots.map { if (sameTarget(held.target, it)) it.copy(enabled = false) else it }
+            val screen = QuickPassScreen(w.pkg, display, values, rememberedIds = remembered)
+            if (verify != null) {
+                review(verify, active, screen, nodes, revision)
+                return
+            }
+            val match = engine.match(c, screen, w.task?.displayId, SystemClock.uptimeMillis()) ?: return
+            val appName = readAppName(w.pkg)
+            if (QuickPassStore.isFinancialAppLabel(appName)) return
+            val target = snapshots[match.targetIndex]
+            var initialEpoch: Long? = null
+            var submitted = false
+            val permitted = guarded(w, c, display, revision) {
+                if (generation != store.splashMemory.generation) return@guarded false
                 val click = nodes[match.clickIndex]
-                if (!stillMatches(target, snapshots[match.targetIndex], pkg, windowId) ||
-                    (click !== target && !stillMatches(click, snapshots[match.clickIndex], pkg, windowId))) return
-
-                val clicked = synchronized(store) {
-                    store.config() === config && AndroidQuickPass.clickIfCurrent(task, taskOnly) {
-                        !PhoneBridge.isDeviceLocked(service) && click.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    }
-                }
-                if (!clicked) return
-                engine.recordClick(screen, match, SystemClock.uptimeMillis())
-                val time = System.currentTimeMillis()
-                store.record(AndroidQuickPass.day(time), QuickPassTrigger(time, pkg, appName, match.rule.id, match.rule.name, match.text))
-                AndroidQuickPass.changed()
-            } finally {
-                nodes.drop(1).forEach { it.recycle() }
+                if (!stillMatches(nodes[match.targetIndex], target, w.pkg, w.id) ||
+                    !stillMatches(click, snapshots[match.clickIndex], w.pkg, w.id)) return@guarded false
+                // The active root can arrive before the first state-change notification on cold launch.
+                initialEpoch = noteForeground(display, w.pkg)
+                submitted = snapshots[match.clickIndex].clickable && click.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                true
+            }
+            if (!permitted) return
+            if (match.source == null) {
+                if (submitted) record(screen, match, appName)
+            } else {
+                val next = Attempt(w, display, c, initialEpoch, generation, target, match, appName, submitted)
+                pending[display] = next
+                Log.d("RureaQuickPass", "splash query=" + match.source + " action=" + submitted)
+                scheduleReview(next)
             }
         } catch (_: RuntimeException) {
-            // An accessibility provider can invalidate its tree while sending events.
+            // A provider can invalidate its window at any point. Discard incomplete observations.
         } finally {
-            root.recycle()
+            nodes.drop(1).forEach { it.recycle() }
+            root?.recycle()
         }
     }
 
-    private fun findRoot(windowId: Int, taskDisplay: Int?): Pair<Int, AccessibilityNodeInfo>? {
+    private fun sameTarget(before: QuickPassNode, after: QuickPassNode): Boolean = if (before.resourceId.isNotEmpty())
+        before.resourceId == after.resourceId else before.bounds == after.bounds && listOf(after.text, after.description).any(SplashSkipPolicy::skipLabel)
+
+
+    private fun scheduleReview(attempt: Attempt) {
+        attempt.reviewQueued = true
+        handler.postDelayed({
+            attempt.reviewQueued = false
+            if (pending[attempt.display] === attempt) {
+                scan(attempt.window, verify = attempt)
+                if (pending[attempt.display] === attempt && !attempt.reviewQueued && !attempt.exhausted) {
+                    if (attempt.extraChecks-- > 0 && epoch(attempt.display) == attempt.epoch) scheduleReview(attempt)
+                    else attempt.exhausted = true
+                }
+            }
+        }, 140)
+    }
+
+    private fun guarded(w: Window, c: QuickPassConfig, display: Int, revision: Long, action: () -> Boolean) = synchronized(store) {
+        store.config() === c && allowed(w, c, display) && AndroidQuickPass.clickIfCurrent(w.task, c.scope == QuickPassScope.TASK_ONLY) {
+            access.ifAppAccessible(w.pkg) { !closed && !PhoneBridge.isDeviceLocked(service) && service.captureRevision == revision && action() }
+        }
+    }
+
+    private fun record(screen: QuickPassScreen, match: QuickPassEngine.Match, appName: String) {
+        engine.recordClick(screen, match, SystemClock.uptimeMillis())
+        val time = System.currentTimeMillis()
+        store.record(AndroidQuickPass.day(time), QuickPassTrigger(time, screen.packageName, appName, match.rule.id, match.rule.name, match.text))
+        AndroidQuickPass.changed()
+    }
+
+    private fun review(a: Attempt, root: AccessibilityNodeInfo, screen: QuickPassScreen, nodes: List<AccessibilityNodeInfo>, revision: Long) {
+        val id = a.target.resourceId
+        val frame = screen.nodes.first().bounds ?: return
+        val present = screen.nodes.any { if (id.isNotEmpty()) it.resourceId == id else
+            it.bounds == a.target.bounds && SplashSkipPolicy.source(screen.packageName, it, emptyList(), frame) != null }
+        val match = if (present && !a.exhausted) engine.match(a.config, screen, a.window.task?.displayId, SystemClock.uptimeMillis()) else null
+        val target = match?.let { screen.nodes[it.targetIndex] }
+        val bounds = target?.bounds
+        val same = root.windowId == a.window.id && match?.source != null && target?.resourceId == id && bounds == a.target.bounds
+        when (SplashSkipPolicy.followUp(a.epoch == epoch(a.display), present, same, bounds?.badgeIn(frame) == true, a.gestures)) {
+            SplashSkipPolicy.FollowUp.FINISH -> {
+                if (!a.acted || a.exhausted || screen.nodes.any(QuickPassEngine::sensitiveNode)) {
+                    pending.remove(a.display)
+                    return
+                }
+                val verified = guarded(a.window, a.config, a.display, revision) {
+                    if (epoch(a.display) != a.epoch) return@guarded false
+                    store.splashMemory.confirm(a.window.pkg, id, screen.packageName, true, a.generation)
+                    record(screen, a.match, a.appName)
+                    true
+                }
+                if (verified) {
+                    pending.remove(a.display)
+                    Log.d("RureaQuickPass", "splash departure verified in app")
+                }
+            }
+            SplashSkipPolicy.FollowUp.GESTURE -> {
+                if (match == null || target == null || bounds == null || !SplashSkipPolicy.clearGesturePoint(screen, match.targetIndex, bounds) ||
+                    !pointInTopWindow(a.display, a.window.id, bounds)) return
+                guarded(a.window, a.config, a.display, revision) {
+                    if (epoch(a.display) != a.epoch || a.generation != store.splashMemory.generation ||
+                        !stillMatches(nodes[match.targetIndex], target, a.window.pkg, a.window.id)) return@guarded false
+                    a.gestures++
+                    val builder = GestureDescription.Builder()
+                    if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(a.display) else if (a.display != Display.DEFAULT_DISPLAY) return@guarded false
+                    val point = Path().apply { moveTo(bounds.centerX.toFloat(), bounds.centerY.toFloat()) }
+                    builder.addStroke(GestureDescription.StrokeDescription(point, 0, 32))
+                    val sent = service.dispatchGesture(builder.build(), null, handler)
+                    a.acted = a.acted || sent
+                    Log.d("RureaQuickPass", "splash gesture=" + a.gestures + " submitted=" + sent)
+                    scheduleReview(a)
+                    sent
+                }
+            }
+            SplashSkipPolicy.FollowUp.STOP -> a.exhausted = true
+        }
+    }
+
+
+    private fun pointInTopWindow(display: Int, id: Int, bounds: SplashBounds): Boolean {
+        val windows = if (Build.VERSION.SDK_INT >= 30) service.windowsOnAllDisplays[display].orEmpty() else service.windows
+        val rect = Rect()
+        for (window in windows) {
+            window.getBoundsInScreen(rect)
+            if (rect.contains(bounds.centerX, bounds.centerY)) return window.id == id
+        }
+        return false
+    }
+
+    private fun findRoot(windowId: Int?, taskDisplay: Int?): Pair<Int, AccessibilityNodeInfo>? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             if (taskDisplay != null && taskDisplay != Display.DEFAULT_DISPLAY) return null
             return findWindowRoot(service.windows, Display.DEFAULT_DISPLAY, windowId)
@@ -114,9 +296,9 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         return null
     }
 
-    private fun findWindowRoot(windows: List<AccessibilityWindowInfo>, displayId: Int, windowId: Int): Pair<Int, AccessibilityNodeInfo>? {
+    private fun findWindowRoot(windows: List<AccessibilityWindowInfo>, displayId: Int, windowId: Int?): Pair<Int, AccessibilityNodeInfo>? {
         val top = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
-        if (top.id != windowId || (displayId == Display.DEFAULT_DISPLAY && !top.isActive && !top.isFocused)) return null
+        if ((windowId != null && top.id != windowId) || (displayId == Display.DEFAULT_DISPLAY && !top.isActive && !top.isFocused)) return null
         return top.root?.let { displayId to it }
     }
 
@@ -159,6 +341,7 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         password = node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive),
         editable = node.isEditable,
         checkable = node.isCheckable,
+        bounds = Rect().apply(node::getBoundsInScreen).let { SplashBounds(it.left, it.top, it.right, it.bottom) },
     )
 
     private fun stillMatches(node: AccessibilityNodeInfo, value: QuickPassNode, pkg: String, windowId: Int) =
@@ -170,7 +353,5 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         manager.getApplicationLabel(manager.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(pkg)
 
-    private companion object {
-        const val EVENT_INTERVAL_MS = 180L
-    }
+
 }
