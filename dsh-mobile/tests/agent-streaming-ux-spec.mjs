@@ -173,7 +173,9 @@ test('chat refresh follows native thread commits and live state is scoped outsid
   assert.match(module, /if \(update\.threadChanged\) put\("threadChanged", true\)/);
   const workspace = fs.readFileSync(new URL('../src/screens/AgentWorkspaceScreen.tsx', import.meta.url), 'utf8');
   assert.match(workspace, /remindersVisible = active && foreground && tab === 'reminders'/);
-  assert.match(workspace, /if \(!remindersVisible\) return;[\s\S]*nextReminderTickMs\(reminders, now\)/);
+  assert.match(workspace, /<AgentScheduledTasksPanel visible=\{remindersVisible\}/);
+  const schedules = fs.readFileSync(new URL('../src/components/AgentScheduledTasksPanel.tsx', import.meta.url), 'utf8');
+  assert.match(schedules, /if \(!visible\) return;[\s\S]*clearTimeout\(timer\)/);
 });
 
 test('snapshotPollIntervalMs speeds up during active/stopping phases and relaxes when idle', () => {

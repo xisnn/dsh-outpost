@@ -22,6 +22,7 @@ class RunSteerInbox<T : Any>(private val idOf: (T) -> String) {
     @Synchronized fun queued(): List<T> = queue.toList()
     @Synchronized fun size(): Int = queue.size + pending.size
     @Synchronized fun clearQueue() = queue.clear()
+    @Synchronized fun removeQueuedIf(predicate: (T) -> Boolean) { queue.removeAll(predicate) }
     @Synchronized fun nextQueued(): T? = queue.removeFirstOrNull()
 
     @Synchronized fun drain(): List<T> = pending.values.toList().also { pending.clear() }

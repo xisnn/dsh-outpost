@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const native = name => read('android/app/src/main/java/com/dshpocket/agent/' + name + '.kt');
+
+test('the reminder facade, tool and Android receiver use the persistent scheduler', () => {
+  const schedules = native('AgentScheduledTasks');
+  assert.match(native('AgentReminderStore'), /AgentScheduledTasks\.get\(context\)/);
+  assert.match(native('ScheduleTaskTool'), /name = "schedule_task"/);
+  assert.match(schedules, /store\.claimDue\(now\)/);
+  assert.match(schedules, /canScheduleExactAlarms\(\)[\s\S]*setAndAllowWhileIdle/);
+  assert.match(native('AgentReminderReceiver'), /Intent\.ACTION_BOOT_COMPLETED[\s\S]*startWakeJob\(\)/);
+});
+
+test('scheduled windows get their own task and return to the originating conversation', () => {
+  const runtime = native('AgentRuntime');
+  const enqueue = runtime.slice(runtime.indexOf('internal fun enqueueScheduled'), runtime.indexOf('private fun reserveQueuedRunLocked'));
+  assert.match(enqueue, /steerInbox\.enqueue\(next\)/);
+  assert.doesNotMatch(enqueue, /steerInbox\.offer|cancelInFlight/);
+  assert.match(runtime, /schedules\.store\.start\(scheduled\.id, id,/);
+  assert.match(runtime, /targetSessionId = origin/);
+  assert.match(runtime, /thread\.priorMessagesIn\(it, attachmentStore\)/);
+  assert.match(runtime, /quiet == null && writtenScheduleSummary != null/);
+});
+
+test('assistant runs use unattended approval and handoff safeguards', () => {
+  const runtime = native('AgentRuntime');
+  assert.match(runtime, /unattended = activeUnattended/);
+  assert.match(runtime, /if \(unattended\) ApprovalDecision\.REJECT else awaitApproval/);
+  assert.match(runtime, /includeRemoteMcp = task\.scheduled == null/);
+  assert.match(native('PhoneTools'), /handoff\.unattended[\s\S]*UNATTENDED_APPROVAL_UNAVAILABLE/);
+});
+
+test('chat and settings lead to the shared workbench management panel', () => {
+  for (const screen of ['AgentButlerScreen', 'AgentSettingsScreen']) {
+    assert.match(read('src/screens/' + screen + '.tsx'), /nav\.push\('AgentWorkspace', \{ initialTab: 'reminders' \}\)/);
+  }
+  assert.match(read('src/screens/AgentWorkspaceScreen.tsx'), /<AgentScheduledTasksPanel visible=\{remindersVisible\}/);
+  const panel = read('src/components/AgentScheduledTasksPanel.tsx');
+  for (const operation of ['pause', 'resume', 'runNow', 'edit', 'delete']) assert.ok(panel.includes("'" + operation + "'"));
+  assert.match(panel, /task\.nextRunAt/);
+  assert.match(panel, /task\.lastSummary/);
+});

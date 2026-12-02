@@ -92,6 +92,21 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.time.ZonedDateTime
+import java.time.ZoneId
+import com.dshpocket.agent.core.ConditionTriggerPolicy
+import com.dshpocket.agent.core.ScheduledOutcome
+import com.dshpocket.agent.core.ScheduledTask
+import com.dshpocket.agent.core.ScheduledTaskJson
+import com.dshpocket.agent.core.ScheduledTaskKind
+import com.dshpocket.agent.core.ScheduledCondition
+import com.dshpocket.agent.core.TaskSchedule
+import com.dshpocket.agent.core.WebUrlPolicy
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
@@ -212,6 +227,8 @@ class AgentRuntime private constructor(context: Context) {
     private val mcpStore = AgentMcpStore(app)
     private val skills = AgentSkillStore(app)
     private val reminders = AgentReminderStore(app)
+    private val schedules = AgentScheduledTasks.get(app)
+    @Volatile private var activeUnattended = false
     private val localUtilityTools = LocalUtilityTools(app, memory, reminders)
     private val appPlaybooks by lazy {
         check(!isStorageDowngradeBlocked()) { "STORAGE_DOWNGRADE_BLOCKED" }
@@ -508,6 +525,7 @@ class AgentRuntime private constructor(context: Context) {
             targetInstalled = targetInstalled,
             allowWeChatFileTransfer = weChatConfirmation != null && settings.allowsWeChatFileTransfer(),
             weChatFileTransfer = weChatConfirmation,
+            unattended = activeUnattended,
         )
     }
 
@@ -534,11 +552,12 @@ class AgentRuntime private constructor(context: Context) {
     private data class QueuedTask(
         val id: String,
         val goal: String,
-        val config: ModelConfig,
+        val config: ModelConfig?,
         val backgroundExpected: Boolean,
         val profileId: String? = null,
         val attachments: List<AgentAttachmentMeta> = emptyList(),
         val forwarded: Boolean = false,
+        val scheduled: ScheduledTask? = null,
     )
 
     fun setOnFinished(callback: (() -> Unit)?) {
@@ -573,7 +592,7 @@ class AgentRuntime private constructor(context: Context) {
         val backgroundExpected = expectedBackground()
         val id = beginRun(demoGoal) ?: return snapshot()
         lock.lock()
-        try { steerInbox.clearQueue() } finally { lock.unlock() }
+        try { steerInbox.removeQueuedIf { it.scheduled == null } } finally { lock.unlock() }
         try {
             val input = workspace.resolve("input.txt")
             if (!Files.exists(input)) Files.write(input, "P6_INPUT_OK\n".toByteArray(Charsets.UTF_8))
@@ -714,9 +733,10 @@ class AgentRuntime private constructor(context: Context) {
         }
     }
 
-    private fun startRunLocked(goal: String? = null, attachmentIds: Set<String> = emptySet()): String {
-        val id = UUID.randomUUID().toString()
+    private fun startRunLocked(goal: String? = null, attachmentIds: Set<String> = emptySet(),
+        id: String = UUID.randomUUID().toString(), unattended: Boolean = false): String {
         runId = id
+        activeUnattended = unattended
         currentGoal = goal
         active = true
         activeAttachmentIds = attachmentIds
@@ -775,9 +795,49 @@ class AgentRuntime private constructor(context: Context) {
         updateQuickPassRunLocked()
     }
 
+    internal fun enqueueScheduled(task: ScheduledTask) {
+        val window = task.pending ?: return
+        val settings = AgentSettingsStore(app)
+        val next = QueuedTask(window.id, task.goal, settings.modelConfig(), expectedBackground(),
+            settings.read().optString("activeProfileId").takeIf { it.isNotBlank() }, scheduled = task)
+        lock.withLock {
+            if (runId == window.id || steerInbox.queued().any { it.id == window.id }) return
+            if (demonstrationActive || playbookLearning?.active == true) return
+            if (active) {
+                // Scheduled windows are already durable. Preserve FIFO without creating a steer revision.
+                steerInbox.enqueue(next)
+            } else {
+                reserveQueuedRunLocked(next)
+                executeQueuedRun(next)
+            }
+        }
+    }
+
+    private fun reserveQueuedRunLocked(task: QueuedTask) {
+        startRunLocked(task.goal, task.attachments.mapTo(mutableSetOf()) { it.id }, task.id, task.scheduled != null)
+    }
+
+    private fun executeQueuedRun(task: QueuedTask) = worker.execute {
+        executeRun(
+            id = task.id,
+            model = task.config?.let(::runModel),
+            goal = task.goal,
+            maxSteps = DEFAULT_CLOUD_MAX_STEPS,
+            recordThread = true,
+            backgroundExpected = task.backgroundExpected || expectedBackground(),
+            includeRemoteMcp = task.scheduled == null,
+            profileId = task.profileId,
+            modelName = task.config?.model,
+            contextWindowTokens = task.config?.contextWindowTokens,
+            attachments = task.attachments,
+            forwarded = task.forwarded,
+            scheduled = task.scheduled,
+        )
+    }
+
     private fun executeRun(
         id: String,
-        model: ModelClient,
+        model: ModelClient?,
         goal: String,
         maxSteps: Int,
         recordThread: Boolean = false,
@@ -788,21 +848,55 @@ class AgentRuntime private constructor(context: Context) {
         contextWindowTokens: Int? = null,
         attachments: List<AgentAttachmentMeta> = emptyList(),
         forwarded: Boolean = false,
+        scheduled: ScheduledTask? = null,
     ) {
+        val unattended = scheduled != null
         val stopSummary = com.dshpocket.agent.core.StopSummaryBuilder()
         val outwardCalls = mutableSetOf<String>()
-        val trackedModel = TrackedModelClient(model)
         runStartedAt = System.currentTimeMillis()
-        activeModel = trackedModel
         OutpostAccessibilityService.instance?.cancelRequested = false
         var targetSessionId: String? = null
+        var scheduledStarted: ScheduledTask? = null
+        var quietScheduleOutcome: Pair<ScheduledOutcome, String>? = null
         var result: com.dshpocket.agent.core.RunResult? = null
         var interruptedByStop = false
         var interruptedPartial: String? = null
         var recordedStopReason = "stopped-by-user"
         try {
-            targetSessionId = if (recordThread) thread.activeSessionId() else null
-            val prior = if (recordThread) thread.priorMessages(attachmentStore) else emptyList()
+            if (scheduled != null) {
+                val plan = schedules.store.start(scheduled.id, id, System.currentTimeMillis()) ?: return
+                scheduledStarted = plan
+                val origin = requireNotNull(plan.threadId)
+                if (!thread.hasSession(origin)) {
+                    quietScheduleOutcome = ScheduledOutcome.FAILED to "原对话已删除，请重新创建计划"
+                    return
+                }
+                plan.condition?.let { condition ->
+                    val check = runCatching {
+                        val value = readScheduledObservation(condition)
+                        val zone = when (val rule = plan.schedule) {
+                            is TaskSchedule.Daily -> rule.zone
+                            is TaskSchedule.Weekly -> rule.zone
+                            else -> ZoneId.systemDefault()
+                        }
+                        ConditionTriggerPolicy.evaluate(plan, value, System.currentTimeMillis(), zone)
+                    }.getOrElse { failure ->
+                        quietScheduleOutcome = ScheduledOutcome.FAILED to "条件核查失败：${failure.message}"
+                        return
+                    }
+                    schedules.store.observe(plan.id, id, check) ?: return
+                    if (!check.allowed) {
+                        quietScheduleOutcome = requireNotNull(check.outcome) to "已核查条件"
+                        return
+                    }
+                }
+                targetSessionId = origin
+            } else {
+                targetSessionId = if (recordThread) thread.activeSessionId() else null
+            }
+            val trackedModel = TrackedModelClient(requireNotNull(model) { "MODEL_NOT_CONFIGURED" })
+            activeModel = trackedModel
+            val prior = targetSessionId?.let { thread.priorMessagesIn(it, attachmentStore) }.orEmpty()
             val (attachmentAppendix, goalImages) = if (attachments.isNotEmpty()) {
                 attachmentStore.buildModelPayload(attachments, includeImages = true)
             } else {
@@ -836,7 +930,8 @@ class AgentRuntime private constructor(context: Context) {
                 lock.unlock()
             }
             if (recordThread) {
-                thread.appendToSession(targetSessionId, "user", cleanGoal, attachments, steerStatus = if (forwarded) "forwarded" else null)
+                val shownGoal = if (unattended) "定时任务 · ${scheduledStarted?.title}\n$cleanGoal" else cleanGoal
+                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, steerStatus = if (forwarded) "forwarded" else null)
                 emitThreadChanged()
             }
             val toolList = mutableListOf<AgentTool>(
@@ -853,6 +948,9 @@ class AgentRuntime private constructor(context: Context) {
                 DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
             )
             toolList += localUtilityTools.all()
+            if (recordThread && !unattended) toolList += ScheduleTaskTool { op, args ->
+                manageScheduledTasks(op, args, ownerThreadId = targetSessionId)
+            }
             toolList += workspaceDocuments.outboundTools()
             toolList += workspaceMedia.tools()
             toolList += AppCatalogSearchTool(appPlaybooks, ::installedApps)
@@ -870,7 +968,7 @@ class AgentRuntime private constructor(context: Context) {
             // vivo may report the enabled service before onServiceConnected reaches this process.
             // Wait briefly instead of removing phone tools for the entire run; every phone tool
             // still checks the live service and fails closed when binding never completes.
-            val repair = Build.VERSION.SDK_INT >= 31 && AgentSettingsStore(app).accessibilityRepairEnabled() &&
+            val repair = !unattended && Build.VERSION.SDK_INT >= 31 && AgentSettingsStore(app).accessibilityRepairEnabled() &&
                 !OutpostAccessibilityService.hasResponsiveBinding()
             if (repair) BackgroundDisplayController.get(app).requestAccessibilityRepair()
             val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && (PhoneBridge.awaitConnected(1500) || (repair && PhoneBridge.awaitConnected(5000)))
@@ -890,6 +988,7 @@ class AgentRuntime private constructor(context: Context) {
                 toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments, object : HandoffGate {
                     override fun await(reason: String): Boolean = !executingBatchChild && awaitHandoff(reason)
                     override fun lastOutcomeNote(): String? = handoffOutcomeNote
+                    override val unattended: Boolean = scheduled != null
                 }).all()
                 toolList += PhoneWaitTool(workspaceMedia, { batchInterrupt() != null }) { call ->
                     val policy = com.dshpocket.agent.core.StepWaitPolicy.parse(call.arguments)
@@ -978,7 +1077,9 @@ class AgentRuntime private constructor(context: Context) {
                 "\n\nConnected remote MCP computer/agent nodes (use these prefixed tools when computer workspace or coding tools are needed; every call goes through user approval unless marked read-only and explicitly permitted):\n" +
                     remotePromptLines.joinToString("\n")
             }
-            val gate = ApprovalGate { request -> awaitApproval(request) }
+            val gate = ApprovalGate { request ->
+                if (unattended) ApprovalDecision.REJECT else awaitApproval(request)
+            }
             val toolStartTimes = ConcurrentHashMap<String, Long>()
             val toolArgsPreviews = ConcurrentHashMap<String, String>()
             val playbookRunTracker = PlaybookRunTracker()
@@ -1188,6 +1289,17 @@ class AgentRuntime private constructor(context: Context) {
                     ToolRegistry(toolList),
                     gate,
                     preApproval = preApproval@{ tool, call ->
+                        if (unattended) {
+                            val early = evaluateActionSafety(tool, call)
+                            if (early.tier == ActionSafetyPolicy.Tier.HARD_DENY) {
+                                return@preApproval ToolOutput(ToolStatus.DENIED, "${early.code}: ${early.reason}")
+                            }
+                            if (call.name in ON_DEMAND_DISPLAY_TOOLS &&
+                                !PhoneBridge.hasBackgroundDisplay() && !BackgroundModeStore(app).enabled()) {
+                                val refusal = ActionSafetyPolicy.unattendedDenied()
+                                return@preApproval ToolOutput(ToolStatus.DENIED, "${refusal.code}: no isolated background display")
+                            }
+                        }
                         // On-demand background virtual display: only wake and bind the
                         // virtual display when the Agent actually calls a screen-control tool.
                         val paymentVerdict = if (tool is AppShortcutOpenTool) {
@@ -1278,6 +1390,8 @@ class AgentRuntime private constructor(context: Context) {
                             }
                             if (bindingFailure != null) {
                                 bindingFailure
+                            } else if (unattended && call.name in ON_DEMAND_DISPLAY_TOOLS && PhoneBridge.currentDisplayId() <= 0) {
+                                ToolOutput(ToolStatus.DENIED, ActionSafetyPolicy.UNATTENDED_APPROVAL_UNAVAILABLE)
                             } else if (tool.risk == ToolRisk.PHONE || tool.spec.name == "phone_share_file") {
                                 // Defense-in-depth: re-evaluate C2 payment hard-deny right before execution.
                                 val verdict = evaluateActionSafety(tool, call)
@@ -1293,7 +1407,7 @@ class AgentRuntime private constructor(context: Context) {
                     },
                     safetyPolicy = { tool, call ->
                         if ((call.name == "web_search" || call.name == "web_fetch") && searchCfg.mode == WebSearchMode.ASK) {
-                            ActionSafetyPolicy.Verdict(
+                            if (unattended) ActionSafetyPolicy.unattendedDenied() else ActionSafetyPolicy.Verdict(
                                 ActionSafetyPolicy.Tier.REQUIRE_APPROVAL,
                                 "WEB_SEARCH_APPROVAL",
                                 "当前联网模式设为「每次询问」，请求联网检索或读取网页",
@@ -1309,6 +1423,7 @@ class AgentRuntime private constructor(context: Context) {
                 trackedModel, executor, runs,
                 systemPrompt = AgentLoop.DEFAULT_SYSTEM_PROMPT +
                     LOCAL_TOOLS_PROMPT_ADDENDUM +
+                    (if (unattended) "\nThis is an UNATTENDED scheduled run. Collect information and keep changes in the local workspace. No approval or handoff is available. Report any refused actions accurately and finish promptly." else "") +
                     timeAndWebPromptBlock +
                     phoneCapabilityPromptBlock +
                     memory.promptBlock() +
@@ -1368,7 +1483,7 @@ class AgentRuntime private constructor(context: Context) {
             )
             bindQuickPassRun(null)
             result = runResult
-            if (runResult.phase == RunPhase.COMPLETED && !isRunStopped() && !PhoneBridge.isCancelled()) {
+            if (!unattended && runResult.phase == RunPhase.COMPLETED && !isRunStopped() && !PhoneBridge.isCancelled()) {
                 val learned = playbookRunTracker.finish(runResult.phase, appPlaybooks)
                 if (learned.saved > 0 || learned.markedStale > 0) {
                     appendEvent(id, "playbook_lifecycle", null, "OK", "应用手册更新 ${learned.saved} 份，标记过期 ${learned.markedStale} 份")
@@ -1419,6 +1534,7 @@ class AgentRuntime private constructor(context: Context) {
         } catch (error: Exception) {
             finishWithFailure(id, "agent-error: ${error.message}")
         } finally {
+            var writtenScheduleSummary: String? = null
             try {
                 bindQuickPassRun(null)
                 networkInFlight = false
@@ -1454,60 +1570,42 @@ class AgentRuntime private constructor(context: Context) {
                                 ?: "任务失败：${lastError ?: "未知错误"}$trail"
                         }
                     val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
-                    thread.appendToSession(targetSessionId, "assistant", redactRunText(answer), deliverables = documents, runId = id)
+                    val safeAnswer = redactRunText(answer)
+                    thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id)
                     emitThreadChanged()
+                    writtenScheduleSummary = safeAnswer
                 }
             } catch (failure: Exception) {
                 Log.e("DshAgentRuntime", "Run cleanup or history write failed", failure)
+            }
+            scheduledStarted?.let { plan ->
+                val quiet = quietScheduleOutcome
+                val outcome = quiet?.first ?: when {
+                    interruptedByStop || stopped -> ScheduledOutcome.INTERRUPTED
+                    result?.phase == RunPhase.COMPLETED && writtenScheduleSummary != null -> ScheduledOutcome.COMPLETED
+                    else -> ScheduledOutcome.FAILED
+                }
+                runCatching {
+                    schedules.finish(plan, outcome, quiet?.second ?: writtenScheduleSummary ?: "定时任务结果保存失败",
+                        notify = quiet == null && writtenScheduleSummary != null && outcome != ScheduledOutcome.INTERRUPTED)
+                }.onFailure { Log.e("DshAgentRuntime", "Scheduled result could not be saved", it) }
             }
             activeRedactionTokens = emptyList()
             var next: QueuedTask? = null
             lock.lock()
             try {
                 active = false
+                activeUnattended = false
+                if (quietScheduleOutcome != null || (scheduled != null && scheduledStarted == null)) {
+                    runId = null
+                    fallbackPhase = "idle"
+                }
                 closingRun = false
                 steerInbox.finish(stopped && stopReason == "stopped-by-user")
                 claimedRevision = steerInbox.revision
                 val candidate = if (demonstrationActive) null else steerInbox.nextQueued()
                 if (candidate != null) {
-                    stopped = false
-                    // Reuse the same reset path as a fresh run; this keeps the
-                    // service alive and carries the thread into the next task.
-                    runId = candidate.id
-                    currentGoal = candidate.goal
-                    active = true
-                    activeAttachmentIds = candidate.attachments.mapTo(mutableSetOf()) { it.id }
-                    currentStep = 0
-                    stopReason = "stopped-by-user"
-                    liveText.setLength(0)
-                    liveThinking.setLength(0)
-                    thinkingStartedAt = 0L
-                    thinkingFinishedAt = 0L
-                    lastThinkingText = null
-                    lastThinkingMs = 0L
-                    runUsageInput = 0
-                    runUsageOutput = 0
-                    runUsageTotal = 0
-                    lastCompactionNotice = null
-                    lastRetryNotice = null
-                    runContextWindowTokens = 0
-                    runEstimatedContextTokens = 0
-                    runProfileId = null
-                    runModelName = null
-                    liveEvents.clear()
-                    liveDeliverables = emptyList()
-                    eventSequence = 0
-                    pending = null
-                    decision = null
-                    pendingHandoff = null
-                    handoffResume = null
-                    handoffTakeover = null
-                    handoffOutcomeNote = null
-                    paused = false
-                    backgroundLost = false
-                    finalText = null
-                    lastError = null
-                    fallbackPhase = RunPhase.QUEUED.name.lowercase()
+                    reserveQueuedRunLocked(candidate)
                     next = candidate
                 }
             } finally {
@@ -1516,26 +1614,7 @@ class AgentRuntime private constructor(context: Context) {
             runCatching { emitStream(lock.withLock { buildStreamUpdateLocked(immediate = true) }) }
                 .onFailure { Log.w("DshAgentRuntime", "Final stream notification failed", it) }
             if (next != null) {
-                worker.execute {
-                    // Never downgrade a background expectation; upgrade it if
-                    // auto-start or a display is active by the time the task
-                    // actually starts.
-                    val useBackground = next!!.backgroundExpected || expectedBackground()
-                    executeRun(
-                        id = next!!.id,
-                        model = runModel(next!!.config),
-                        goal = next!!.goal,
-                        maxSteps = DEFAULT_CLOUD_MAX_STEPS,
-                        recordThread = true,
-                        backgroundExpected = useBackground,
-                        includeRemoteMcp = true,
-                        profileId = next!!.profileId,
-                        modelName = next!!.config.model,
-                        contextWindowTokens = next!!.config.contextWindowTokens,
-                        attachments = next!!.attachments,
-                        forwarded = next!!.forwarded,
-                    )
-                }
+                executeQueuedRun(next!!)
             } else {
                 // Keep the virtual display alive when it was woken on-demand so the
                 // floating PiP window in chat stays visible for the user to inspect,
@@ -2032,7 +2111,10 @@ class AgentRuntime private constructor(context: Context) {
         demonstrationActive = true
     }
 
-    internal fun releaseDemonstration() = lock.withLock { demonstrationActive = false }
+    internal fun releaseDemonstration() {
+        lock.withLock { demonstrationActive = false }
+        schedules.dispatch()
+    }
 
     internal fun saveDemonstratedSkill(draft: com.dshpocket.agent.core.DemonstrationDraft): JSONObject {
         check(!isStorageDowngradeBlocked()) { "本机技能库需要升级后才能保存" }
@@ -2173,6 +2255,7 @@ class AgentRuntime private constructor(context: Context) {
             }
             learning.error = output.takeIf { learning.phase == "failed" }
         }
+        schedules.dispatch()
     }
 
     fun saveAppPlaybook(packageName: String, patch: AppPlaybookPatch): AppPlaybook {
@@ -2190,6 +2273,80 @@ class AgentRuntime private constructor(context: Context) {
         appPlaybooks.setPinned(packageName, pinned, installedApps().firstOrNull { it.packageName == packageName })
 
     fun listReminders(): JSONArray = reminders.list()
+
+    private fun readScheduledObservation(condition: ScheduledCondition): String {
+        condition.workspacePath?.let { return readWorkspaceFile(it).getString("content") }
+        check(AgentSettingsStore(app).webSearchConfig().mode == WebSearchMode.AUTO) {
+            ActionSafetyPolicy.UNATTENDED_APPROVAL_UNAVAILABLE
+        }
+        val (_, response) = WebUrlPolicy.executeSafeGetWithRedirects(UrlConnectionTransport(::isRunStopped),
+            requireNotNull(condition.publicUrl), maxBytes = 64 * 1024)
+        check(response.status in 200..299) { "HTTP ${response.status}" }
+        val field = condition.jsonField ?: return response.body
+        val value = field.split('.').fold(Json.parseToJsonElement(response.body)) { current, key ->
+            requireNotNull(when (current) {
+                is JsonObject -> current[key]
+                is JsonArray -> key.toIntOrNull()?.let(current::getOrNull)
+                else -> null
+            }) { "JSON field not found" }
+        }
+        return requireNotNull((value as? JsonPrimitive)?.contentOrNull) { "JSON field must contain one scalar" }
+    }
+
+    internal fun manageScheduledTasks(op: String, args: JSONObject, ownerThreadId: String? = null): JSONObject {
+        check(!isStorageDowngradeBlocked()) { "STORAGE_DOWNGRADE_BLOCKED" }
+        schedules.initialize()
+        val store = schedules.store
+        val now = System.currentTimeMillis()
+        fun authorized(task: ScheduledTask) = ownerThreadId == null || ownerThreadId == task.threadId
+        fun wire(task: ScheduledTask) = JSONObject(ScheduledTaskJson.encode(task).toString())
+        if (op == "list") return JSONObject().put("tasks", JSONArray(store.list().filter(::authorized).map(::wire)))
+        val task = synchronized(store) {
+            val existing = if (op == "create") null else {
+                requireNotNull(store.get(args.getString("id"))?.takeIf(::authorized)) { "scheduled plan not found" }
+            }
+            when (op) {
+                "create", "edit" -> {
+                    val schedule = args.optJSONObject("schedule")?.let { rule ->
+                        if (rule.optString("type") == "once" && rule.has("delaySeconds")) {
+                            val delay = rule.getLong("delaySeconds")
+                            require(!rule.has("at") && delay in 5L..604800L) { "choose one future time or a 5–604800 second delay" }
+                            rule.put("at", now + delay * 1_000L)
+                        }
+                        ScheduledTaskJson.decodeSchedule(Json.parseToJsonElement(rule.toString()).jsonObject, now, ZoneId.systemDefault())
+                    } ?: requireNotNull(existing?.schedule) { "schedule is required" }
+                    if (schedule is TaskSchedule.Once) {
+                        require(schedule.at < now + 5L * 366 * 86_400_000) { "choose a date within five years" }
+                    }
+                    val condition = if (!args.has("condition")) existing?.condition else args.optJSONObject("condition")?.let { rule ->
+                        ScheduledTaskJson.decodeCondition(Json.parseToJsonElement(rule.toString()).jsonObject)
+                            .also { it.workspacePath?.let(workspace::resolve) }
+                    }
+                    val title = args.optString("title", existing?.title.orEmpty()).trim()
+                    val goal = args.optString("goal", existing?.goal.orEmpty()).trim()
+                    if (existing != null) {
+                        store.edit(existing.id, title, goal, schedule, condition, now)
+                    } else {
+                        val kind = ScheduledTaskKind.valueOf(args.optString("kind", "task").uppercase())
+                        val origin = ownerThreadId ?: thread.activeSessionId()
+                        store.create(ScheduledTask(UUID.randomUUID().toString(), title, goal, origin, schedule, now, kind,
+                            condition = condition), now)
+                    }
+                }
+                "pause", "resume" -> store.setEnabled(requireNotNull(existing).id, op == "resume", now)
+                "runNow" -> store.runNow(requireNotNull(existing).id, now)
+                "delete" -> {
+                    requireNotNull(existing)
+                    require(existing.pending?.startedAt == null) { "wait for this run to finish before deleting" }
+                    check(store.delete(existing.id)) { "scheduled plan not found" }
+                    existing
+                }
+                else -> throw IllegalArgumentException("invalid schedule operation")
+            }
+        }
+        if (op == "runNow") schedules.startWakeJob() else schedules.rearm()
+        return JSONObject().put("task", wire(task))
+    }
 
     fun scheduleReminder(title: String, body: String, delaySeconds: Long): JSONObject {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
@@ -2214,6 +2371,7 @@ class AgentRuntime private constructor(context: Context) {
             repeatDaily = repeatDaily,
             dailyHour = dailyHour,
             dailyMinute = dailyMinute,
+            threadId = thread.activeSessionId(),
         )
     }
 
@@ -2386,7 +2544,7 @@ class AgentRuntime private constructor(context: Context) {
 
     private fun stopInternalLocked(reason: String): StreamUpdate {
         stopReason = reason
-        steerInbox.clearQueue()
+        steerInbox.removeQueuedIf { it.scheduled == null }
         stopped = true
         PhoneScreenEvents.signal()
         // R17: cancelling never yanks a handed-over task off the main display.
@@ -2818,6 +2976,7 @@ class AgentRuntime private constructor(context: Context) {
                     continue
                 }
                 if (PhoneBridge.runBackgroundLost()) {
+                    if (activeUnattended) return true
                     backgroundLost = true
                     updateQuickPassRunLocked()
                     // Let an in-flight display tool return its pre-approval error before pausing.
@@ -2838,6 +2997,7 @@ class AgentRuntime private constructor(context: Context) {
     }
 
     private fun awaitHandoff(reason: String): Boolean {
+        if (activeUnattended) return false
         var update: StreamUpdate? = null
         lock.lock()
         try {

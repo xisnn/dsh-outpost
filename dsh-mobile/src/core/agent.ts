@@ -318,6 +318,41 @@ export interface AgentReminder {
   dailyMinute?: number | null;
 }
 
+export type AgentTaskSchedule =
+  | { type: 'once'; at: number }
+  | { type: 'daily'; time: string; zone?: string }
+  | { type: 'weekly'; time: string; zone?: string; weekdays: number[] }
+  | { type: 'interval'; intervalMinutes: number; anchorAt?: number };
+
+export interface AgentScheduledCondition {
+  workspacePath?: string | null;
+  publicUrl?: string | null;
+  jsonField?: string | null;
+  operator: 'above' | 'below' | 'contains' | 'changed';
+  operand: string;
+  cooldownMinutes: number;
+  maxNotificationsPerDay: number;
+}
+
+export interface AgentScheduledTask {
+  id: string;
+  title: string;
+  goal: string;
+  kind: 'task' | 'reminder';
+  threadId: string | null;
+  schedule: AgentTaskSchedule;
+  condition?: AgentScheduledCondition;
+  enabled: boolean;
+  nextRunAt: number | null;
+  pending?: { id: string; dueAt: number; startedAt: number | null };
+  lastRunAt: number | null;
+  lastOutcome: string | null;
+  lastSummary: string | null;
+  lastObservedValue: string | null;
+  lastNotifiedAt: number | null;
+  notifiedTodayCount: number;
+}
+
 export interface AgentLocalToolResult {
   ok: boolean;
   toolName: string;
@@ -731,6 +766,7 @@ interface NativeAgent {
   ): Promise<string>;
   deleteSkill(id: string): Promise<boolean>;
   listReminders(): Promise<string>;
+  manageScheduledTasks(op: string, input: string): Promise<string>;
   scheduleReminder(title: string, body: string, delaySeconds: number): Promise<string>;
   cancelReminder(id: string): Promise<boolean>;
   runLocalToolDirect(toolName: string, argsJson: string | null): Promise<string>;
@@ -1002,6 +1038,13 @@ export const agentClient = {
     ) as AgentSkill,
   deleteSkill: async (id: string) => native().deleteSkill(id),
   listReminders: async () => JSON.parse(await native().listReminders()) as AgentReminder[],
+  listScheduledTasks: async (): Promise<AgentScheduledTask[]> =>
+    JSON.parse(await native().manageScheduledTasks('list', '{}')).tasks,
+  updateScheduledTask: async (
+    op: 'create' | 'edit' | 'pause' | 'resume' | 'runNow' | 'delete',
+    input: { id?: string; title?: string; goal?: string; kind?: AgentScheduledTask['kind'];
+      schedule?: AgentTaskSchedule; condition?: AgentScheduledCondition | null },
+  ): Promise<AgentScheduledTask> => JSON.parse(await native().manageScheduledTasks(op, JSON.stringify(input))).task,
   scheduleReminder: async (title: string, body: string, delaySeconds: number) =>
     JSON.parse(await native().scheduleReminder(title, body, delaySeconds)) as AgentReminder,
   cancelReminder: async (id: string) => native().cancelReminder(id),

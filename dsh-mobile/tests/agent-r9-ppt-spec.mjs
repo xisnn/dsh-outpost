@@ -262,6 +262,7 @@ test('Workspace routes a case-insensitive PPTX file to the same preview on filen
     '../core/agentCapabilities': {},
     '../components/AgentDeliverableCard': { AgentDeliverableCard: 'DeliverableCard' },
     '../components/AgentHealthChecklistCard': { AgentHealthChecklistCard: 'Checklist' },
+    '../components/AgentScheduledTasksPanel': { AgentScheduledTasksPanel: 'ScheduledTasks' },
     '../components/Header': { Header: 'Header' },
     '../components/MarkdownView': { MarkdownView: 'MarkdownView' },
     '../components/MotionModal': { MotionModal: 'Modal' },

@@ -367,7 +367,12 @@ test('Phase R4 cross-layer wiring and isolation invariants hold across Kotlin an
   );
   assert.match(receiver, /EXTRA_SKILL_SLUG/);
   assert.match(receiver, /EXTRA_SKILL_PROMPT/);
-  assert.match(receiver, /rescheduleDailyIfNeeded/);
+  assert.match(receiver, /AgentScheduledTasks\.get\(context\)\.startWakeJob\(\)/);
+  const reminderStore = fs.readFileSync(
+    new URL('../android/app/src/main/java/com/dshpocket/agent/AgentReminderStore.kt', import.meta.url),
+    'utf8',
+  );
+  assert.match(reminderStore, /TaskSchedule\.Daily\(/);
 
   const mainActivity = fs.readFileSync(
     new URL('../android/app/src/main/java/com/dshpocket/MainActivity.kt', import.meta.url),

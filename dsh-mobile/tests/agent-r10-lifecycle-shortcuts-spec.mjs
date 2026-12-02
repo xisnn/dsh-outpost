@@ -104,7 +104,7 @@ test('verified first screens load version-aware hints and only completed runs di
   assert.match(tools, /fun openedAppResult[\s\S]+waitForPackage\(packageName, previousFingerprint = previousFingerprint[\s\S]+openScreenSensitive\(context, screen\)[\s\S]+screen\.packageName != packageName[\s\S]+fingerprintOf\(screen\) == previousFingerprint[\s\S]+appPlaybooks::getInstalled[\s\S]+book\?\.renderForPrompt\(\)/);
   const runtime = android('AgentRuntime');
   assert.match(runtime, /override fun onToolFinished[^\n]+\n\s*toolLoopRunning = false\s+playbookRunTracker\.record\(result\)/);
-  assert.match(runtime, /if \(runResult\.phase == RunPhase\.COMPLETED && !isRunStopped\(\) && !PhoneBridge\.isCancelled\(\)\) \{\s+val learned = playbookRunTracker\.finish/);
+  assert.match(runtime, /if \(!unattended && runResult\.phase == RunPhase\.COMPLETED && !isRunStopped\(\) && !PhoneBridge\.isCancelled\(\)\) \{\s+val learned = playbookRunTracker\.finish/);
   assert.match(runtime, /appendEvent\(id, "playbook_lifecycle"/);
   assert.match(android('AgentModule'), /shortcuts = fields\.optionalPlaybookStrings\("shortcuts"\)/);
   for (const field of ['stale', 'appVersion', 'shortcuts']) {

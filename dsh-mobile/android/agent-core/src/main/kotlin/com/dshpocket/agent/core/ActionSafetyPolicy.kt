@@ -68,7 +68,16 @@ object ActionSafetyPolicy {
         val screenVerified: Boolean = false,
         val selfScreen: Boolean = false,
         val blockedPackages: Set<String> = emptySet(),
+        val unattended: Boolean = false,
     )
+
+    const val UNATTENDED_APPROVAL_UNAVAILABLE = "UNATTENDED_APPROVAL_UNAVAILABLE"
+
+    fun unattendedDenied() = Verdict(Tier.HARD_DENY, UNATTENDED_APPROVAL_UNAVAILABLE,
+        "scheduled runs cannot request approval or handoff. Report the refused step and continue with safe work")
+
+    private val UNATTENDED_LOCAL_TOOLS = setOf("workspace_write", "workspace_append")
+    private val UNATTENDED_NAVIGATION_TOOLS = setOf("phone_open", "phone_scroll", "phone_key")
 
     // Dedicated payment/banking apps only; general messaging/shopping apps
     // (such as WeChat or Taobao) allow browsing and are guarded at element/screen level.
@@ -320,6 +329,21 @@ object ActionSafetyPolicy {
     }
 
     fun evaluate(ctx: ActionContext): Verdict {
+        if (ctx.unattended) {
+            val base = evaluate(ctx.copy(unattended = false, approvalMode = ApprovalMode.BALANCED,
+                allowWeChatFileTransfer = false, weChatFileTransfer = null))
+            if (base.tier == Tier.HARD_DENY) return base
+            if (ctx.arguments["requireApproval"] == true) return unattendedDenied()
+            return when {
+                ctx.toolName == "phone_do_steps" -> base
+                ctx.toolName in setOf("phone_handoff", "schedule_task", "phone_clipboard_read", "phone_remind") -> unattendedDenied()
+                ctx.toolName in UNATTENDED_LOCAL_TOOLS || createsWorkspaceDocument(ctx.toolName) ->
+                    Verdict(Tier.AUTONOMOUS, "UNATTENDED_LOCAL_WORKSPACE", "local workspace write")
+                base.tier != Tier.AUTONOMOUS -> unattendedDenied()
+                ctx.risk == ToolRisk.READ || ctx.toolName in UNATTENDED_NAVIGATION_TOOLS -> base
+                else -> unattendedDenied()
+            }
+        }
         ctx.explorePackage?.let { return explore(ctx, it) }
         // This dispatcher has no action of its own. The runner reports even the first refused child.
         if (ctx.toolName == "phone_do_steps") return Verdict(Tier.AUTONOMOUS, "BATCH_DISPATCH", "each child is independently gated")
@@ -440,6 +464,13 @@ object ActionSafetyPolicy {
 
         if (ctx.risk == ToolRisk.READ) {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
+        }
+
+        if (ctx.toolName == "schedule_task") {
+            if (ctx.approvalMode == ApprovalMode.STRICT && ctx.arguments["op"] != "list") {
+                return Verdict(Tier.REQUIRE_APPROVAL, "SCHEDULE_APPROVAL", "changing a schedule requires user approval")
+            }
+            return Verdict(Tier.AUTONOMOUS, "SCHEDULE_MANAGEMENT", "manages plans in the current conversation")
         }
 
         if (ctx.toolName == "app_playbook_save" && ctx.risk == ToolRisk.WRITE) {

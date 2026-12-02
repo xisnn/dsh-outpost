@@ -22,6 +22,6 @@ test('normal composer and native bridge expose steer, recall, and status', () =>
 test('run setup and cleanup faults still hand the worker to the next queued run', () => {
   const runtime = read('android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt');
   const body = runtime.slice(runtime.indexOf('val stopSummary ='), runtime.indexOf('fun decide('));
-  assert.match(body, /try \{\s+targetSessionId =[\s\S]*thread\.priorMessages[\s\S]*attachmentStore\.buildModelPayload/);
-  assert.match(body, /finally \{\s+try \{[\s\S]*BackgroundAudioController\.restoreAll[\s\S]*thread\.appendToSession[\s\S]*catch \(failure: Exception\)[\s\S]*active = false[\s\S]*steerInbox\.nextQueued/);
+  assert.match(body, /try \{\s+if \(scheduled != null\) \{[\s\S]*targetSessionId =[\s\S]*thread\.priorMessagesIn[\s\S]*attachmentStore\.buildModelPayload/);
+  assert.match(body, /finally \{\s+var writtenScheduleSummary:[^\n]+\s+try \{[\s\S]*BackgroundAudioController\.restoreAll[\s\S]*thread\.appendToSession[\s\S]*catch \(failure: Exception\)[\s\S]*active = false[\s\S]*steerInbox\.nextQueued/);
 });
