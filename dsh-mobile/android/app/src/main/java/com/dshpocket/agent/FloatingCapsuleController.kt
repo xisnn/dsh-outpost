@@ -2,6 +2,9 @@ package com.dshpocket.agent
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +16,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import com.dshpocket.agent.core.CapsuleEdge
 import com.dshpocket.agent.core.CapsuleSignal
 import com.dshpocket.agent.core.CapsuleTap
@@ -95,8 +100,13 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         removeWindow()
         val view = if (expanded) card(running, learning, approval, takeover, step) else pill(signal)
         val gravity = Gravity.TOP or if (dock == CapsuleEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
-        val params = ui.params(if (expanded) ui.dp(228).coerceAtMost(screenWidth) else size, gravity).apply {
-            y = offsetY.coerceIn(0, (screenHeight - ui.dp(if (expanded) 340 else 100)).coerceAtLeast(0))
+        val params = ui.params(if (expanded) ui.dp(244).coerceAtMost(screenWidth) else size, gravity).apply {
+            val reserved = if (expanded) {
+                view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.AT_MOST))
+                view.measuredHeight + ui.dp(48)
+            } else ui.dp(100)
+            y = offsetY.coerceIn(0, (screenHeight - reserved).coerceAtLeast(0))
         }
         try {
             ui.windows.addView(view, params)
@@ -182,29 +192,52 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
 
     private fun expand() { clearTap(); expanded = true; update() }
 
-    private fun card(running: Boolean, learning: Boolean, approval: Boolean, takeover: Boolean, step: Int) = LinearLayout(service).apply {
-        orientation = LinearLayout.VERTICAL
+    private fun card(running: Boolean, learning: Boolean, approval: Boolean, takeover: Boolean, step: Int) = ScrollView(service).apply {
         background = ui.rounded()
-        setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(6))
         elevation = ui.dp(5).toFloat()
-        addView(ui.button("Rurea  ·  收起") { expanded = false; update() })
-        addView(ui.label(when {
+        val content = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(10))
+        }
+        addView(content)
+        val header = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
+        val status = when {
             approval -> "有一步等待审批"
             takeover -> "任务等待你接管"
-            running -> "任务进行中 · 第 "+step+" 步"
+            running -> "任务进行中 · 第 $step 步"
             learning -> "正在学习示范"
             else -> "可以安排新任务"
-        }).apply { gravity = Gravity.CENTER; setTextColor(if (approval || takeover) ui.amber else ui.ink) })
-        if (approval || takeover) addView(ui.button(if (approval) "查看审批" else "打开接管入口") { open("attention") })
-        addView(ui.button(if (running) "快捷插话" else "写条消息") { open("compose") })
-        addView(voiceButton())
-        if (running) addView(ui.button("停止当前任务") {
-            worker.execute { AgentRuntime.get(service).stop() }
+        }
+        val heading = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ui.label("Rurea", 16f).apply { setTypeface(typeface, Typeface.BOLD) })
+            addView(ui.label(status, 12f).apply { setTextColor(if (approval || takeover) ui.amber else ui.ink) })
+        }
+        header.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ui.button("收起") { expanded = false; update() }.apply {
+            contentDescription = "Rurea  ·  收起"
+            setTextColor(ui.accent)
         })
-        if (!running && !learning) addView(ui.button("教 Rurea") { open("teach") })
-        addView(ui.button("关闭悬浮胶囊") {
+        content.addView(header)
+        fun addAction(button: TextView, destructive: Boolean = false) {
+            val color = if (destructive) ui.danger else ui.accent
+            val fill = (color and 0x00ffffff) or 0x18000000
+            button.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            button.setTextColor(color)
+            button.background = RippleDrawable(ColorStateList.valueOf((color and 0x00ffffff) or 0x32000000),
+                ui.rounded(fill, 12, android.graphics.Color.TRANSPARENT), null)
+            content.addView(button, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        }
+        if (approval || takeover) addAction(ui.button(if (approval) "查看审批" else "打开接管入口") { open("attention") })
+        addAction(ui.button(if (running) "快捷插话" else "写条消息") { open("compose") })
+        addAction(voiceButton())
+        if (running) addAction(ui.button("停止当前任务") { worker.execute { AgentRuntime.get(service).stop() } }, true)
+        if (!running && !learning) addAction(ui.button("教 Rurea") { open("teach") })
+        content.addView(View(service).apply { setBackgroundColor(ui.line) },
+            LinearLayout.LayoutParams(-1, ui.dp(1)).apply { topMargin = ui.dp(8) })
+        addAction(ui.button("关闭悬浮胶囊") {
             if (settings.setCapsuleEnabled(false)) hide() else explain("设置保存失败，请重试")
-        })
+        }, true)
     }
 
     private fun voiceButton() = ui.button("按住说话") { open("compose") }.apply {
@@ -224,6 +257,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             override fun onTouch(view: View, event: MotionEvent): Boolean {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        isPressed = true
                         usingVoice = true
                         failed = false
                         startY = event.rawY
@@ -235,6 +270,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                     MotionEvent.ACTION_MOVE -> if (!failed) move(event.rawY)
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         move(event.rawY)
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        isPressed = false
                         val send = zone == 1
                         if (event.actionMasked == MotionEvent.ACTION_CANCEL || zone == 2 || failed) {
                             voice.cancel()

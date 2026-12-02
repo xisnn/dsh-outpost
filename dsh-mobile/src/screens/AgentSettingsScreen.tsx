@@ -1,3 +1,4 @@
+import { switchColors } from '../design/switchColors';
 /**
  * Rurea 模型与设置中心：服务商预设、API Key（Android Keystore 加密）、
  * 实时连通测试、手机操控能力就绪清单与 CDS 外观切换。
@@ -1285,10 +1286,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <View style={styles.card}>
           <View style={styles.approvalHead}>
             <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
-            <Switch value={hapticsEnabled} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
-              onValueChange={next => { setHapticsEnabled(next); void setHapticEnabled(next).then(() => { if (next) haptic('tick'); }); }}
-              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
-              thumbColor={hapticsEnabled ? tv.colors.brand : tv.colors.textTertiary} />
+            <Switch value={hapticsEnabled} {...switchColors(tv.colors, hapticsEnabled)} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
+              onValueChange={next => { setHapticsEnabled(next); void setHapticEnabled(next).then(() => { if (next) haptic('tick'); }); }} />
           </View>
           {hapticsEnabled ? (
             <View style={{ marginTop: tv.space.md, gap: tv.space.sm }}>
@@ -1298,7 +1297,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
                   onPress={() => haptic('confirm')}
                   accessibilityRole="button"
                   accessibilityLabel="试震当前触感强度"
-                  style={styles.effortChip}
+                  style={[styles.effortChip, { minHeight: 44, justifyContent: 'center' }]}
                 >
                   <Text style={styles.effortChipText}>试一下</Text>
                 </Pressable>
@@ -1359,14 +1358,12 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <View style={styles.approvalHead}>
             <Text style={[styles.capTitle, { flex: 1 }]}>允许自动发送到微信文件传输助手</Text>
             <Switch
-              value={allowWeChatFileTransfer}
+              value={allowWeChatFileTransfer} {...switchColors(tv.colors, allowWeChatFileTransfer)}
               disabled={savingWeChatPermission}
               onValueChange={(allowed) => void toggleWeChatFileTransfer(allowed)}
               accessibilityLabel="允许自动发送到微信文件传输助手"
               accessibilityHint="均衡模式下，仅在核实唯一收件人为文件传输助手时自动发送文档"
               testID="agent-allow-wechat-file-transfer"
-              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
-              thumbColor={allowWeChatFileTransfer ? tv.colors.brand : tv.colors.textTertiary}
             />
           </View>
           <Text style={styles.hint}>

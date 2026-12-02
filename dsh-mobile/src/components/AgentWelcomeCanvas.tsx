@@ -160,7 +160,7 @@ export function AgentWelcomeCanvas({
                       { backgroundColor: idx % 2 === 0 ? tv.colors.brand : tv.colors.gold },
                     ]}
                   />
-                  <Text style={styles.promptTitle} numberOfLines={1}>
+                  <Text style={styles.promptTitle}>
                     {item.title}
                   </Text>
                 </View>
@@ -220,6 +220,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginBottom: tv.space.lg,
     },
     statusPill: {
+      minHeight: 44, justifyContent: 'center',
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,

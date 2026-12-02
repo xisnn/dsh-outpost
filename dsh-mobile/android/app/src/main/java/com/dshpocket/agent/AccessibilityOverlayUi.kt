@@ -14,6 +14,7 @@ internal class AccessibilityOverlayUi(private val service: AccessibilityService)
     val paper get() = Color.parseColor(if (dark) "#2B2332" else "#FFF9F0")
     val line get() = Color.parseColor(if (dark) "#756084" else "#D7C5E0")
     val accent get() = Color.parseColor(if (dark) "#C6A6DF" else "#775094")
+    val danger get() = Color.parseColor(if (dark) "#E8A1AF" else "#A64456")
     val amber get() = Color.parseColor(if (dark) "#FFC785" else "#A65D18")
 
     fun dp(value: Int): Int = (value * service.resources.displayMetrics.density + 0.5f).toInt()

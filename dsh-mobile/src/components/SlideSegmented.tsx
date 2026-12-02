@@ -219,6 +219,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   const thumbBg = (isDarkSurface ? C.bgOverlay : C.surfaceElevated) ?? C.bgRaised;
   return StyleSheet.create({
     track: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       padding: PADDING,
@@ -227,7 +228,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
-    trackCompact: { borderRadius: pillRadius, padding: 2 },
+    trackCompact: { minHeight: 36, borderRadius: pillRadius, padding: 2 },
     thumb: {
       position: 'absolute',
       top: PADDING,

@@ -1,3 +1,4 @@
+import { switchColors } from '../design/switchColors';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../design/theme';
@@ -73,15 +74,17 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
     }
   };
 
-  const action = (title: string, onPress: () => void, disabled = busy) => (
+  const action = (title: string, onPress: () => void, disabled = busy, tone: 'default' | 'primary' | 'danger' = 'default') => (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} disabled={disabled}
-      style={[styles.button, disabled && styles.disabled]}><Text style={styles.buttonText}>{title}</Text></Pressable>
+      accessibilityState={{ disabled }} hitSlop={{ top: 4, bottom: 4 }}
+      style={[styles.cardAction, tone === 'primary' && styles.primary, tone === 'danger' && styles.danger, disabled && styles.disabled]}>
+      <Text style={[styles.buttonText, tone === 'primary' && styles.onPrimary, tone === 'danger' && styles.onDanger]}>{title}</Text></Pressable>
   );
 
   return <View style={styles.section}>
     <View style={styles.row}>
       <Text style={[styles.heading, styles.flex]}>定时任务</Text>
-      {action('新建计划', () => setEditor({}))}
+      {action('新建计划', () => setEditor({}), busy, 'primary')}
     </View>
     {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
     {tasks.length === 0 && <Text style={styles.secondary}>{loading ? '正在读取计划…' : '暂无计划。你也可以在聊天中说出目标和时间。'}</Text>}
@@ -95,7 +98,7 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
             <Text style={styles.title}>{task.title}</Text>
             <Text style={styles.secondary}>{kinds[task.kind]} · {scheduleLabel(task.schedule)}</Text>
           </View>
-          <Switch accessibilityLabel={'启用 ' + task.title} value={task.enabled}
+          <Switch accessibilityLabel={'启用 ' + task.title} value={task.enabled} {...switchColors(theme.colors, task.enabled)}
             disabled={busy || (!task.enabled && expiredOnce)}
             onValueChange={value => void modify(value ? 'resume' : 'pause', task)} />
         </View>
@@ -118,7 +121,7 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
           {action('删除', () => Alert.alert('删除计划', '删除「' + task.title + '」？', [
             { text: '取消', style: 'cancel' },
             { text: '删除', style: 'destructive', onPress: () => void modify('delete', task) },
-          ]), busy || task.pending?.startedAt != null)}
+          ]), busy || task.pending?.startedAt != null, 'danger')}
         </View>
       </View>;
     })}
@@ -227,7 +230,7 @@ function ScheduleEditor({ task, onClose, onSaved }: {
           </View>}
           {kind === 'task' && <View style={styles.row}>
             <Text style={[styles.secondary, styles.flex]}>仅在条件满足时运行</Text>
-            <Switch value={conditionEnabled} onValueChange={setConditionEnabled} accessibilityLabel="仅在条件满足时运行" />
+            <Switch value={conditionEnabled} {...switchColors(theme.colors, conditionEnabled)} onValueChange={setConditionEnabled} accessibilityLabel="仅在条件满足时运行" />
           </View>}
           {kind === 'task' && conditionEnabled && <>
             <View style={styles.options}>
@@ -250,8 +253,8 @@ function ScheduleEditor({ task, onClose, onSaved }: {
         </ScrollView>
         <View style={styles.options}>
           {choice('取消', false, onClose)}
-          <Pressable accessibilityRole="button" onPress={() => void save()} disabled={busy} style={[styles.button, styles.selected]}>
-            <Text style={styles.buttonText}>{busy ? '正在保存…' : '保存计划'}</Text>
+          <Pressable accessibilityRole="button" onPress={() => void save()} disabled={busy} style={[styles.button, styles.primary, busy && styles.disabled]}>
+            <Text style={[styles.buttonText, styles.onPrimary]}>{busy ? '正在保存…' : '保存计划'}</Text>
           </Pressable>
         </View>
       </View>
@@ -270,7 +273,12 @@ function makeStyles(theme: ReturnType<typeof useTheme>) {
     title: { color: colors.text, fontSize: type.base, fontWeight: '700' },
     secondary: { color: colors.textSecondary, fontSize: type.sm },
     card: { gap: 8, padding: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.bgCard },
-    button: { minHeight: 40, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border },
+    cardAction: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: theme.radius.pill, backgroundColor: colors.fillControl },
+    primary: { minHeight: 44, backgroundColor: colors.brand, borderColor: colors.brand },
+    onPrimary: { color: colors.onBrand },
+    danger: { backgroundColor: colors.dangerWash },
+    onDanger: { color: colors.danger },
+    button: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border },
     buttonText: { color: colors.brand, fontWeight: '600', fontSize: type.sm },
     disabled: { opacity: 0.45 },
     selected: { borderColor: colors.brand },

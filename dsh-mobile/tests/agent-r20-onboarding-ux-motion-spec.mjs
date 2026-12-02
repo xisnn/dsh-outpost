@@ -75,6 +75,29 @@ test('composer expands tools, invokes a selected tool once and preserves draft t
   assert.ok(h.button('展开工具'));
   assert.equal(h.button('消息输入框').props.value, '明天的安排');
 });
+test('tool drawer keeps conditional and overflow actions reachable and resets after a choice', () => {
+  for (const count of [6, 7, 8]) {
+    const used = [];
+    const tools = Array.from({ length: count }, (_, i) => ({ title: String(i), label: 'tool ' + i, run: () => used.push(i) }));
+    const h = componentHarness('components/ChatComposer.tsx', 'ChatComposer', {
+      value: 'draft', attachments: [], maxLength: 4000, attachmentsEnabled: false, tools,
+    }, { '../core/picker': { formatBytes: String } });
+    const tap = label => { h.button(label).props.onPress(); h.render(); };
+    tap('展开工具');
+    if (count > 6) {
+      assert.equal(h.button('tool 5'), undefined);
+      tap('更多工具');
+      tap('返回常用工具');
+      assert.ok(h.button('tool 0'));
+      tap('更多工具');
+    }
+    tap('tool ' + (count - 1));
+    assert.deepEqual(used, [count - 1]);
+    tap('展开工具');
+    assert.ok(h.button('tool 0'));
+    assert.equal(h.button('消息输入框').props.value, 'draft');
+  }
+});
 test('phone guide uses Android terms and detailed connection parameters remain under diagnostics', () => {
   const bg = source('screens/BackgroundDisplayScreen.tsx');
   const guide = bg.slice(bg.indexOf('const guideItems'), bg.indexOf('const renderError'));

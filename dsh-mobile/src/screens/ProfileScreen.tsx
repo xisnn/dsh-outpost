@@ -1,3 +1,4 @@
+import { switchColors } from '../design/switchColors';
 /**
  * 我的：账户余额、token 用量、外观主题、服务信息。
  *
@@ -372,10 +373,8 @@ export function ProfileScreen({ active = true }: { active?: boolean }) {
               <ActivityIndicator size="small" color={tv.colors.textTertiary} />
             ) : (
               <Switch
-                value={butlerMode}
+                value={butlerMode} {...switchColors(tv.colors, butlerMode)}
                 onValueChange={(v: boolean) => setButlerMode(v)}
-                trackColor={{ true: tv.colors.accent, false: tv.colors.bgOverlay }}
-                thumbColor={tv.colors.bg}
               />
             )}
           </View>
@@ -438,14 +437,12 @@ export function ProfileScreen({ active = true }: { active?: boolean }) {
               </Text>
             </View>
             <Switch
-              value={notifyOn}
+              value={notifyOn} {...switchColors(tv.colors, notifyOn)}
               onValueChange={(v: boolean) => {
                 setNotifyOn(v);
                 setNotifyEnabled(v);
                 if (v) vibrateShort('done');
               }}
-              trackColor={{ true: tv.colors.accent, false: tv.colors.bgOverlay }}
-              thumbColor={tv.colors.bg}
             />
           </View>
           {/*

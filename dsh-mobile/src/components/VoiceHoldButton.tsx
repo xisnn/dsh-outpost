@@ -128,7 +128,8 @@ export function VoiceHoldButton({ enabled, onResult }: {
     }
   };
 
-  const tint = zone === 'release_to_send' ? tv.colors.success : zone === 'release_to_cancel' ? tv.colors.warning : tv.colors.accent;
+  const tint = zone === 'release_to_send' ? tv.colors.success : zone === 'release_to_cancel' ? tv.colors.danger : tv.colors.brand;
+  const ink = zone === 'idle' ? tv.colors.brand : tv.colors.onBrand;
   return <View style={styles.anchor}>
     {feedbackVisible ? <Animated.View pointerEvents="none" style={[styles.feedback, { opacity: alpha, backgroundColor: tv.colors.bgRaised, borderColor: tint }]}>
       <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600' }}>{finishing ? '正在转写…' : prompts[zone] || notice}</Text>
@@ -142,8 +143,13 @@ export function VoiceHoldButton({ enabled, onResult }: {
       onResponderRelease={event => { move(event.nativeEvent.pageY); void end(false); }}
       onResponderTerminationRequest={() => false}
       onResponderTerminate={() => { void end(true); }}
-      style={[styles.control, { backgroundColor: zone === 'idle' ? tv.colors.bgCard : tint }]}>
-      <Text style={{ color: zone === 'idle' ? tv.colors.textSecondary : tv.colors.bgRaised, fontSize: 14, fontWeight: '600' }}>语音</Text>
+      style={[styles.control, { backgroundColor: zone === 'idle' ? tv.colors.brandWash : tint, opacity: enabled ? 1 : 0.5 }]}>
+      <View pointerEvents="none" style={styles.mic}>
+        <View style={[styles.capsule, { backgroundColor: ink }]} />
+        <View style={[styles.arc, { borderColor: ink }]} />
+        <View style={[styles.stem, { backgroundColor: ink }]} />
+        <View style={[styles.foot, { backgroundColor: ink }]} />
+      </View>
     </View>
   </View>;
 }
@@ -151,5 +157,10 @@ export function VoiceHoldButton({ enabled, onResult }: {
 const styles = StyleSheet.create({
   anchor: { zIndex: 10 },
   control: { minWidth: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  mic: { width: 20, height: 22, alignItems: 'center' },
+  capsule: { width: 8, height: 13, borderRadius: 4 },
+  arc: { position: 'absolute', top: 8, width: 16, height: 10, borderWidth: 2, borderTopWidth: 0, borderBottomLeftRadius: 8, borderBottomRightRadius: 8 },
+  stem: { position: 'absolute', top: 17, width: 2, height: 4 },
+  foot: { position: 'absolute', bottom: 0, width: 10, height: 2, borderRadius: 1 },
   feedback: { position: 'absolute', bottom: 52, right: 0, width: 218, padding: 12, borderRadius: 14, borderWidth: 1, elevation: 5 },
 });

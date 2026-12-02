@@ -1,3 +1,4 @@
+import { switchColors } from '../design/switchColors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
@@ -103,8 +104,8 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
   }
 
   function toggle(label: string, value: boolean, onValueChange: (next: boolean) => void) {
-    return <Switch accessibilityLabel={label} accessibilityRole="switch" value={value} onValueChange={onValueChange}
-      disabled={busy} trackColor={{ false: colors.border, true: colors.accent }} />;
+    return <Switch accessibilityLabel={label} accessibilityRole="switch" value={value} {...switchColors(colors, value)} onValueChange={onValueChange}
+      disabled={busy} />;
   }
 
   function input(label: string, value: string, change: (next: string) => void, maxLength: number, placeholder?: string, numeric = false) {
@@ -305,8 +306,8 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
     button: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44, paddingHorizontal: space.md,
       backgroundColor: colors.fillControl, borderRadius: radius.md },
     buttonText: { color: colors.accentBright, fontSize: type.sm, fontWeight: weight.semibold },
-    primary: { backgroundColor: colors.accent },
-    primaryText: { color: colors.onAccent },
+    primary: { backgroundColor: colors.brand },
+    primaryText: { color: colors.onBrand },
     disabled: { opacity: 0.5 },
   });
 }
