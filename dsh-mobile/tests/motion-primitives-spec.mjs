@@ -28,7 +28,11 @@ function fixture() {
     Pressable:'Pressable',Modal:'Modal',View:'View',
     StyleSheet:{flatten(value){if(!Array.isArray(value))return value;return Object.assign({},...value.filter(Boolean).map(v=>this.flatten(v)));}},
     Easing:{quad:'quad',cubic:'cubic',out:x=>x,in:x=>x},
-    Animated:{Value,View:'AnimatedView',createAnimatedComponent:x=>x,multiply:(a,b)=>({a,b}),timing(value,config){
+    Animated:{Value,View:'AnimatedView',createAnimatedComponent:x=>x,multiply:(a,b)=>({a,b}),spring(value,config){
+      const animation = this.timing(value, config);
+      animation.kind = 'spring';
+      return animation;
+    },timing(value,config){
       const animation={value,config,start(callback){this.callback=callback;animations.push(this);},stop(){this.stopped=true;this.callback?.({finished:false});},finish(){value.value=config.toValue;this.callback?.({finished:true});}};
       return animation;
     }},
@@ -44,6 +48,7 @@ function fixture() {
     vm.runInNewContext(code+extra,{exports,require(name){
       if(name==='react')return {...react,default:react};
       if(name==='react-native')return native;
+      if(name==='../design/haptics')return {haptic() {}};
       if(name==='../design/motion')return {MOTION:{press:100,enter:160,exit:120},useMotionPreference:()=>env.reduced};
       throw new Error('Unexpected import '+name);
     }});
@@ -62,6 +67,9 @@ test('press feedback preserves the root target, styles, children and callbacks',
   assert.equal(tree.props.style[0].flex,1);assert.equal(tree.props.style[1].transform[0].translateX,4);
   tree.props.onPressIn('down');tree=h.render(MotionPressable,props);
   assert.equal(tree.props.style[0].opacity,0.7);
+  assert.equal(h.animations.at(-1).kind,'spring');
+  assert.equal(h.animations.at(-1).config.toValue,1);
+  assert.deepEqual([...tree.props.style[1].transform[1].scale.outputRange],[1,0.985]);
   tree.props.onPressOut('up');assert.deepEqual(calls,['down','up']);
   assert.equal(h.animations.at(-1).config.toValue,0);
 });

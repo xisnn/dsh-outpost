@@ -52,7 +52,9 @@ function parseOptionalPort(raw: string): number {
   const parsed = Number.parseInt(digits, 10);
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : -1;
 }
-export function BackgroundDisplayScreen() {
+export function BackgroundDisplayScreen({ diagnostics = false, embedded = false, guideOnly = false, phoneReady = false, onFinish }: {
+  diagnostics?: boolean; embedded?: boolean; guideOnly?: boolean; phoneReady?: boolean; onFinish?: () => void;
+} = {}) {
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -67,7 +69,7 @@ export function BackgroundDisplayScreen() {
   const [connectPortInput, setConnectPortInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(diagnostics);
   const errorSource = useRef<'read' | 'action' | 'pairing' | null>(null);
 
   const refresh = useCallback(async () => {
@@ -365,9 +367,40 @@ export function BackgroundDisplayScreen() {
   const showWifiWarning = !connected && status.wifiConnected === false && !offlineReady;
   const needsAttention = Boolean(error || needsAuthorize);
 
+  const [manualStep, setManualStep] = useState(0);
+  const paired = Boolean(status.builtinPaired || status.connected);
+  const detected = paired ? 2 : status.wirelessDebugging ? 1 : 0;
+  const current = Math.max(manualStep, detected);
+  const guideItems = [
+    ['打开无线调试', '连接 Wi-Fi，在「开发者选项」里打开「无线调试」。找不到开发者选项时，在「关于手机」里连续点版本号。'],
+    ['输入 6 位配对码', '点「使用配对码配对设备」。保留系统弹窗，下拉通知栏，在 Rurea 的通知里输入 6 位配对码。'],
+    ['打开无障碍开关', '在系统无障碍设置里选择 Rurea，打开「使用 Rurea」。需要代点或读屏时再开启也可以。'],
+  ];
+  const wizard = <View style={styles.card}>
+    <Text style={styles.heroTitle}>手机操作向导</Text>
+    {guideItems.map(([title, body], i) => {
+      const confirmed = i === 2 ? phoneReady : i < detected;
+      const expanded = !confirmed && current === i;
+      return <View key={title} style={styles.steps}>
+        <Text style={styles.stepTitle}>{confirmed ? '✓' : i + 1}  {title}</Text>
+        {expanded && <>
+          <Text style={styles.stepBody}>{body}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={i === 2 ? '打开无障碍设置' : '开始通知栏配对并打开无线调试'}
+            style={styles.secondaryBtn} onPress={() => i === 2 ? void agentClient.openAccessibilitySettings().catch(e => setError(failureText(e))) : void openWirelessSettings()}>
+            <Text style={styles.secondaryText}>{i === 2 ? '打开无障碍设置' : '打开无线调试设置'}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" style={styles.secondaryBtn} onPress={() => setManualStep(i + 1)}>
+            <Text style={styles.secondaryText}>我已打开，下一步</Text>
+          </Pressable>
+        </>}
+      </View>;
+    })}
+    {onFinish && (current >= 3 || (current >= 2 && phoneReady)) && <Pressable accessibilityRole="button" style={styles.primaryBtn} onPress={onFinish}><Text style={styles.primaryText}>进入对话</Text></Pressable>}
+    {!onFinish && current >= 3 && !paired && <Pressable accessibilityRole="button" onPress={() => setManualStep(0)}><Text style={styles.secondaryText}>重新查看配对步骤</Text></Pressable>}
+  </View>;
   const renderError = error ? (
     <View style={styles.errorBox} accessibilityLiveRegion="polite">
-      <Text style={styles.error}>{error}</Text>
+      <Text style={styles.error}>这一步没有完成，可以重试或查看诊断。</Text>
       <Pressable
         onPress={() => setAdvancedOpen(true)}
         accessibilityRole="button"
@@ -379,39 +412,19 @@ export function BackgroundDisplayScreen() {
     </View>
   ) : null;
 
+  if (guideOnly) return <ScrollView contentContainerStyle={styles.content}>{wizard}{error && <Text style={styles.error}>暂时无法打开，请在系统设置中手动操作。</Text>}</ScrollView>;
+  const Container = embedded ? View : ScrollView;
   return (
     <View style={styles.root}>
-      <Header title="后台虚拟屏" subtitle="免电脑无线配对 · 独立后台运行" />
-      <ScrollView contentContainerStyle={styles.content}>
+      {!embedded && <Header title="后台副屏" subtitle="无线配对与后台小窗" />}
+      <Container {...(embedded ? {} : { contentContainerStyle: styles.content })}>
         {authNotice ? (
           <View style={styles.card}>
             <Text style={styles.hint}>{authNotice}</Text>
           </View>
         ) : null}
-        {!status.builtinPaired ? (
-          <View style={styles.card}>
-            <Text style={styles.eyebrow}>首次使用 · 只需配对一次</Text>
-            <Text style={styles.heroTitle}>免电脑通知栏配对</Text>
-            <Text style={styles.heroBody}>三步完成，之后无需电脑，也不用反复输入配对码。</Text>
-            <View style={styles.steps}>
-              <Step number="1" title="打开无线调试" body="点下方按钮进入系统设置。" styles={styles} />
-              <Step number="2" title="点「无线调试」文字进入二级页" body="点「使用配对码配对设备」，保持弹窗不关。" styles={styles} />
-              <Step number="3" title="不要切回 Rurea" body="直接下拉通知栏，填入 6 位码并点发送。" styles={styles} />
-            </View>
-            <Pressable
-              onPress={() => void openWirelessSettings()}
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="开始通知栏配对并打开无线调试"
-              style={[styles.primaryBtn, styles.fullButton, busy ? styles.muted : null]}
-            >
-              <Text style={styles.primaryText}>开始通知栏配对 · 打开无线调试</Text>
-            </Pressable>
-            {status.pairingGuideActive ? (
-              <Text style={styles.guideActiveHint}>配对通知已就绪。请留在系统配对弹窗，直接下拉通知栏输入。</Text>
-            ) : null}
-            {renderError}
-          </View>
+        {!paired ? (
+          <>{wizard}{renderError}</>
         ) : (
           <View style={styles.card}>
             <View style={styles.heroStatusRow}>
@@ -419,11 +432,11 @@ export function BackgroundDisplayScreen() {
                 <View style={[styles.statusDot, { backgroundColor: connected ? tv.colors.success : tv.colors.brand }]} />
                 <Text style={[styles.statusBadgeText, { color: connected ? tv.colors.success : tv.colors.brand }]}>
                   {connected
-                    ? `${backendLabel} · 运行中`
+                    ? '后台副屏运行中'
                     : needsAuthorize ? '需要重新授权' : '已配对 · 待命中'}
                 </Text>
               </View>
-              {offlineReady ? <Text style={styles.lightTag}>5G 保活已就绪</Text> : null}
+              {offlineReady ? <Text style={styles.lightTag}>移动数据可用</Text> : null}
             </View>
             <Text style={styles.heroTitle}>{connected ? '副屏此刻，清晰可见' : '随时唤醒你的第二块屏幕'}</Text>
             <Text style={styles.heroBody}>
@@ -503,7 +516,7 @@ export function BackgroundDisplayScreen() {
                 <Text style={styles.progressText}>{status.state === 'retrying' ? '连接已断开，正在自动重试…' : '正在启动后台守护服务…'}</Text>
               </View>
             ) : null}
-            {needsAuthorize ? <Text style={styles.error}>Shizuku 授权需要更新。请重新授权，或展开高级选项使用内置通道。</Text> : null}
+            {needsAuthorize ? <Text style={styles.error}>后台副屏需要重新授权，请按系统提示确认。</Text> : null}
             {renderError}
             {canRetry ? (
               <Pressable onPress={() => void retry()} disabled={busy} accessibilityRole="button" accessibilityLabel="重试连接后台屏" style={[styles.secondaryBtn, styles.retryButton, busy ? styles.muted : null]}>
@@ -525,18 +538,18 @@ export function BackgroundDisplayScreen() {
           <View style={styles.divider} />
           <View style={styles.preferenceRow}>
             <View style={styles.preferenceText}>
-              <Text style={styles.preferenceTitle}>5G 离线保活（本机 5555 端口）</Text>
-              <Text style={styles.preferenceBody}>离开 Wi-Fi 也能使用副屏。公共 Wi-Fi 下端口可能被扫描，可随时关闭自动开启。</Text>
+              <Text style={styles.preferenceTitle}>离开 Wi-Fi 后继续使用</Text>
+              <Text style={styles.preferenceBody}>离开 Wi-Fi 也能使用副屏。同一公共网络上的其他设备可能发现此连接，可随时关闭。</Text>
             </View>
-            <Switch value={keepaliveEnabled} disabled={!status.supported || savingKeepalive} onValueChange={toggleTcpKeepalive} trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }} thumbColor={keepaliveEnabled ? tv.colors.brand : tv.colors.textTertiary} accessibilityLabel="5G 离线副屏保活（本机 5555 端口）" />
+            <Switch value={keepaliveEnabled} disabled={!status.supported || savingKeepalive} onValueChange={toggleTcpKeepalive} trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }} thumbColor={keepaliveEnabled ? tv.colors.brand : tv.colors.textTertiary} accessibilityLabel="离开 Wi-Fi 后继续使用副屏" />
           </View>
-          {!keepaliveEnabled && status.tcpKeepaliveActive ? <Text style={styles.portNotice}>已停止自动开启。旧端口会在重启手机或关闭无线调试后彻底关闭。</Text> : null}
+          {!keepaliveEnabled && status.tcpKeepaliveActive ? <Text style={styles.portNotice}>已停止自动开启。已有连接会在重启手机或关闭无线调试后彻底关闭。</Text> : null}
         </View>
 
         {showWifiWarning ? (
           <View style={styles.wifiBanner}>
             <Text style={styles.wifiBannerTitle}>当前仅使用移动数据</Text>
-            <Text style={styles.wifiBannerBody}>{keepaliveEnabled ? '请连接 Wi-Fi 或热点并开启无线调试，激活后断开 Wi-Fi 也能启动副屏。' : '5G 保活已关闭，请连接 Wi-Fi 或热点并开启无线调试。'}</Text>
+            <Text style={styles.wifiBannerBody}>{keepaliveEnabled ? '请连接 Wi-Fi 或热点并开启无线调试，激活后断开 Wi-Fi 也能启动副屏。' : '移动数据连接已关闭，请连接 Wi-Fi 或热点并开启无线调试。'}</Text>
             <Pressable onPress={() => void openWifi()} disabled={busy} accessibilityRole="button" accessibilityLabel="去连接 Wi-Fi" style={[styles.secondaryBtn, styles.wifiButton, busy ? styles.muted : null]}>
               <Text style={styles.secondaryText}>去连接 Wi-Fi</Text>
             </Pressable>
@@ -569,6 +582,7 @@ export function BackgroundDisplayScreen() {
                 <Pressable onPress={() => void connectBuiltin()} disabled={busy} accessibilityRole="button" accessibilityLabel="使用指定端口连接后台虚拟屏" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>{busy ? '连接中…' : '自定义连接'}</Text></Pressable>
               </View>
               <Text style={styles.advancedSectionTitle}>底层诊断</Text>
+              {error && <Text style={styles.error}>{error}</Text>}
               <Row styles={styles} label="Android" value={status.supported ? '支持' : '需要 Android 12+'} />
               <Row styles={styles} label="当前通道" value={backendLabel} good={status.backend !== 'none'} />
               <Row styles={styles} label="Shizuku" value={!status.installed ? '未安装' : status.shizukuRunning ? '运行中' : '未运行'} good={status.shizukuRunning} />
@@ -579,7 +593,7 @@ export function BackgroundDisplayScreen() {
               <Row styles={styles} label="state" value={status.state} />
               <Row styles={styles} label="配对服务" value={pairingPortLabel} />
               <Row styles={styles} label="调试端口" value={connectPortLabel} good={status.builtinAvailable} />
-              <Row styles={styles} label="5G 保活端口" value={status.tcpKeepaliveActive ? '仍在监听' : keepaliveEnabled ? '待激活' : '未检测到监听'} good={offlineReady} />
+              <Row styles={styles} label="5G 保活端口（本机 5555）" value={status.tcpKeepaliveActive ? '仍在监听' : keepaliveEnabled ? '待激活' : '未检测到监听'} good={offlineReady} />
               <Text style={styles.advancedSectionTitle}>兼容与准备</Text>
               {status.installed && !status.shizukuRunning ? <Pressable onPress={() => void openShizuku()} disabled={busy} accessibilityRole="button" accessibilityLabel="打开外置 Shizuku" style={[styles.secondaryBtn, styles.shizukuButton, busy ? styles.muted : null]}><Text style={styles.secondaryText}>打开外置 Shizuku</Text></Pressable> : null}
               <Text style={styles.hint}>1. 首次激活先连接 Wi-Fi 或热点，使用通知栏完成一次配对。</Text>
@@ -590,19 +604,7 @@ export function BackgroundDisplayScreen() {
             </View>
           ) : null}
         </View>
-      </ScrollView>
-    </View>
-  );
-}
-
-function Step({ number, title, body, styles }: { number: string; title: string; body: string; styles: ReturnType<typeof makeStyles> }) {
-  return (
-    <View style={styles.step}>
-      <View style={styles.stepNumber}><Text style={styles.stepNumberText}>{number}</Text></View>
-      <View style={styles.stepText}>
-        <Text style={styles.stepTitle}>{title}</Text>
-        <Text style={styles.stepBody}>{body}</Text>
-      </View>
+      </Container>
     </View>
   );
 }

@@ -226,7 +226,7 @@ test('R6 switch shows saved preference separately from an already-listening port
     '../core/agentCapabilities': {},
     '../core/agentRecovery': agentRecovery,
   });
-  const keepaliveSwitch = () => h.nodes().find((node) => node.type === 'Switch' && node.props.accessibilityLabel === '5G 离线副屏保活（本机 5555 端口）');
+  const keepaliveSwitch = () => h.nodes().find((node) => node.type === 'Switch' && node.props.accessibilityLabel === '离开 Wi-Fi 后继续使用副屏');
   assert.equal(keepaliveSwitch().props.disabled, true);
   h.effects[0]();
   const cleanup = h.effects[1]();
@@ -240,14 +240,14 @@ test('R6 switch shows saved preference separately from an already-listening port
   h.render();
   assert.equal(keepaliveSwitch().props.disabled, false);
   assert.equal(keepaliveSwitch().props.value, true);
-  assert.match(h.text(), /5G 保活已就绪/);
-  assert.match(h.text(), /公共 Wi-Fi.*端口可能被扫描/);
+  assert.match(h.text(), /移动数据可用/);
+  assert.match(h.text(), /公共网络.*其他设备可能发现此连接/);
 
   await keepaliveSwitch().props.onValueChange(false);
   h.render();
   assert.equal(keepaliveSwitch().props.value, false);
-  assert.match(h.text(), /已停止自动开启。旧端口会在重启手机或关闭无线调试后彻底关闭/);
-  assert.doesNotMatch(h.text(), /5G 保活已就绪/);
+  assert.match(h.text(), /已停止自动开启。已有连接会在重启手机或关闭无线调试后彻底关闭/);
+  assert.doesNotMatch(h.text(), /移动数据可用/);
 
   await keepaliveSwitch().props.onValueChange(true);
   h.render();
@@ -711,7 +711,7 @@ test('Zero-PC notification-shade RemoteInput pairing and local 5555 5G keepalive
 
   const screenTsx = read('src/screens/BackgroundDisplayScreen.tsx');
   assert.ok(screenTsx.includes('去连接 Wi-Fi'));
-  assert.ok(screenTsx.includes('开始通知栏配对 · 打开无线调试'));
+  assert.ok(screenTsx.includes('开始通知栏配对并打开无线调试'));
   assert.ok(screenTsx.includes('5G 保活'));
 
   // Wi-Fi-off recovery plans give explicit zero-PC Wi-Fi + 5G keepalive guidance without breaking titles.
@@ -755,6 +755,6 @@ test('Zero-PC notification-shade RemoteInput pairing and local 5555 5G keepalive
     },
   });
   assert.equal(wifiOffConnect.title, '需要开启无线调试开关');
-  assert.match(wifiOffConnect.hint, /5555/);
+  assert.match(wifiOffConnect.hint, /无线调试.*移动数据/);
   assert.ok(wifiOffConnect.actions.some((a) => a.id === 'disable_auto_start'));
 });

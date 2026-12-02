@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  AppState,
   Platform,
   ScrollView,
   StyleSheet,
@@ -18,6 +19,8 @@ import {
 } from 'react-native';
 
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
+import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
+import { settingsGroups, settingsHealth, type SettingsPage } from '../core/settingsHealth';
 import { AppAccessPanel } from '../components/AppAccessPanel';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { Header } from '../components/Header';
@@ -97,7 +100,7 @@ function cloudBaseUrlAllowed(value: string): boolean {
   }
 }
 
-export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: boolean }) {
+export function AgentSettingsScreen({ showDshEntry = false, page, active = true, onModelSaved }: { showDshEntry?: boolean; page?: SettingsPage; active?: boolean; onModelSaved?: () => void }) {
   const tv = useTheme();
   const nav = useNav();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -108,6 +111,8 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>('balanced');
   const [allowWeChatFileTransfer, setAllowWeChatFileTransfer] = useState(false);
   const [savingWeChatPermission, setSavingWeChatPermission] = useState(false);
+  const [customSelected, setCustomSelected] = useState(false);
+  const [showProviders, setShowProviders] = useState(false);
   const [protocol, setProtocol] = useState<AgentProtocol>('OPENAI_COMPAT');
   const [baseUrl, setBaseUrl] = useState(PROTOCOL_DEFAULT_BASE.OPENAI_COMPAT);
   const [model, setModel] = useState('');
@@ -122,6 +127,18 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
 
+  const [modelReady, setModelReady] = useState<boolean | null>(null);
+  const [backgroundReady, setBackgroundReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!active || page) return;
+    let live = true;
+    const refresh = () => {
+      void agentClient.backgroundStatus().then(status => { if (live) setBackgroundReady(status.connected || Boolean(status.builtinPaired && status.builtinAvailable)); }).catch(() => { if (live) setBackgroundReady(null); });
+    };
+    refresh();
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    return () => { live = false; sub.remove(); };
+  }, [active, page]);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
   // 联网搜索设置（独立 Keystore 凭据）
@@ -139,6 +156,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   const [webProbeResult, setWebProbeResult] = useState<AgentWebSearchTestResult | null>(null);
 
   const applyProfileToForm = useCallback((profile: AgentModelProfile) => {
+    setCustomSelected(false);
     setEditingProfileId(profile.id);
     setProfileName(profile.name);
     setProtocol(profile.protocol);
@@ -159,6 +177,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
         agentClient.listModelProfiles().catch(() => null),
         agentClient.getWebSearchSettings().catch(() => null),
       ]);
+      setModelReady(settings.hasKey && Boolean(settings.model.trim()));
       loadHapticPreference().then(setHapticsEnabled).catch(() => undefined);
       setAllowWeChatFileTransfer(settings.allowWeChatFileTransfer === true);
       if (searchCfg) {
@@ -208,6 +227,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     void load();
     return subscribeLivePhoneCapabilities({
       onUpdate: (cap) => {
@@ -216,11 +236,11 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
       },
       onError: (failure) => setPhoneError(String((failure as Error)?.message ?? failure)),
     });
-  }, [load]);
+  }, [load, active]);
 
   const activePresetId = useMemo(
-    () => detectProviderPreset(protocol, baseUrl),
-    [protocol, baseUrl],
+    () => customSelected ? 'custom' : detectProviderPreset(protocol, baseUrl),
+    [protocol, baseUrl, customSelected],
   );
   const activePreset = useMemo(
     () =>
@@ -234,9 +254,8 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
       setSaved(false);
       setProbeResult(null);
       setError(null);
-      if (preset.id === 'custom') {
-        return;
-      }
+      setCustomSelected(preset.id === 'custom');
+      if (preset.id === 'custom') return;
       const oldPresetModelMatch = MODEL_PROVIDER_PRESETS.some(
         (item) => item.models.includes(model.trim()) || item.defaultModel === model.trim(),
       );
@@ -574,13 +593,14 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
         setSaved(false);
       } else {
         setSaved(true);
+        if (savedHasKey) onModelSaved?.();
       }
     } catch (failure) {
       setError(String((failure as Error)?.message ?? failure));
     } finally {
       setBusy(false);
     }
-  }, [apiKey, baseUrl, editingProfileId, hasKey, model, profileName, protocol, thinkingEffort]);
+  }, [apiKey, baseUrl, editingProfileId, hasKey, model, profileName, protocol, thinkingEffort, onModelSaved]);
 
   const testConnection = useCallback(async () => {
     const url = baseUrl.trim();
@@ -664,18 +684,48 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
 
   const configured = hasKey && model.trim().length > 0;
 
-  return (
-    <View style={styles.root}>
-      <Header title="模型与设置" subtitle="Rurea" />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  const health = settingsHealth(modelReady, phone?.accessibilityConnected ?? null, backgroundReady);
+  const summaries: Record<SettingsPage, string> = {
+    model: modelReady ? model : '待配置', phone: phone?.accessibilityConnected ? '已开启' : '待设置',
+    safety: APPROVAL_MODE_OPTIONS.find(option => option.value === approvalMode)?.label ?? '', access: '管理名单',
+    appearance: THEME_OPTIONS.find(option => option.value === tv.mode)?.label ?? '', advanced: '版本与自检',
+  };
+  const groupLink = (key: SettingsPage) => (
+    <Pressable key={key} onPress={() => nav.push('AgentSettings', { page: key })} accessibilityRole="button"
+      accessibilityLabel={settingsGroups[key][1]} style={styles.groupRow}>
+      <Text style={styles.groupIcon}>{settingsGroups[key][0]}</Text>
+      <Text style={[styles.capTitle, { flex: 1 }]}>{settingsGroups[key][1]}</Text>
+      <Text style={[styles.hint, { maxWidth: '32%' }]} numberOfLines={1}>{summaries[key]}  ›</Text>
+    </Pressable>
+  );
+  if (!page) return <View style={styles.root}>
+    <Header title="设置" subtitle="Rurea" />
+    <ScrollView contentContainerStyle={styles.content}>
+      <View style={styles.card}>
+        <Text style={styles.label}>系统健康</Text>
+        <Text style={[styles.capTitle, { color: health.ready ? tv.colors.success : tv.colors.text }]}>{health.ready ? '一切就绪' : '查看手机准备情况'}</Text>
+        {health.items.map(item => <Pressable key={item.label} accessibilityRole="button" onPress={() => item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })} style={styles.healthRow}>
+          <Text style={styles.capTitle}>{item.label}</Text>
+          <Text style={{ color: item.ready ? tv.colors.success : tv.colors.warning }}>{item.ready === null ? '检查中' : item.ready ? '✓ 就绪' : '去设置  ›'}</Text>
+        </Pressable>)}
+      </View>
+      <View style={styles.card}>{(Object.keys(settingsGroups) as SettingsPage[]).map(groupLink)}</View>
+    </ScrollView>
+  </View>;
+  const guided = Boolean(onModelSaved);
+  return <View style={styles.root}>
+    {!guided && <Header title={settingsGroups[page][1]} />}
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {page === 'model' && <>
+      {!guided && <>
         <View style={styles.noticeBox}>
           <View style={styles.noticeDot} />
           <Text style={styles.notice}>
-            API Key 仅加密保存在 Android Keystore，保存后永不回显到界面。仅在你发起对话或主动点击「测试连接」时才会请求模型服务商。
+            密钥加密保存在这台手机上，保存后无法在设置中查看原文。仅在你发起对话或主动点击「测试连接」时才会请求模型服务商。
           </Text>
         </View>
 
-        <SectionLabel text="多模型方案（Multi-Profile）" />
+        <SectionLabel text="模型方案" />
         <View style={styles.card}>
           <View style={styles.profileRowHeader}>
             <Text style={styles.capTitle}>已保存方案（{(profilesState?.profiles ?? []).length}）</Text>
@@ -739,11 +789,11 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             每个方案独立保管自己的协议、模型、推理强度与加密 API Key，聊天底部可一键秒切。
           </Text>
         </View>
-
+      </>}
         <SectionLabel text="快速选择服务商" />
         <View style={styles.card}>
           <View style={styles.presetGrid}>
-            {MODEL_PROVIDER_PRESETS.map((preset) => {
+            {MODEL_PROVIDER_PRESETS.filter((preset, i) => !guided || showProviders || i < 2 || preset.id === activePresetId || preset.id === 'custom').map((preset) => {
               const selected = activePresetId === preset.id;
               return (
                 <Pressable
@@ -757,18 +807,17 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
                   <Text style={[styles.presetName, selected ? styles.presetNameActive : null]}>
                     {preset.name}
                   </Text>
-                  <Text style={[styles.presetBadge, selected ? styles.presetBadgeActive : null]}>
-                    {preset.badge}
-                  </Text>
+                  {!guided && <Text style={[styles.presetBadge, selected ? styles.presetBadgeActive : null]}>{preset.badge}</Text>}
                 </Pressable>
               );
             })}
           </View>
-          <Text style={styles.hint}>{activePreset.description}</Text>
+          {guided ? <Pressable accessibilityRole="button" onPress={() => setShowProviders(value => !value)}><Text style={styles.softCardBtnText}>{showProviders ? '收起服务商列表' : '更多服务商'}</Text></Pressable> : <Text style={styles.hint}>{activePreset.description}</Text>}
         </View>
 
-        <SectionLabel text="接口协议、模型与推理强度" />
+        <SectionLabel text="模型" />
         <View style={styles.card}>
+      {(!guided || activePresetId === 'custom') && <>
           <Text style={styles.label}>方案名称（便于快速识别）</Text>
           <TextInput
             style={styles.input}
@@ -809,6 +858,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             accessibilityLabel="模型服务地址"
           />
 
+      </>}
           <Text style={styles.label}>模型名</Text>
           <TextInput
             style={styles.input}
@@ -849,8 +899,9 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
               })}
             </View>
           ) : null}
+      {!guided && <>
 
-          <Text style={styles.label}>默认推理深度（Thinking Effort）</Text>
+          <Text style={styles.label}>推理深度</Text>
           <View style={styles.effortRow}>
             {THINKING_EFFORT_OPTIONS.map((opt) => {
               const selected = thinkingEffort === opt.value;
@@ -872,9 +923,10 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
           <Text style={styles.hint}>
             {(THINKING_EFFORT_OPTIONS.find((item) => item.value === thinkingEffort) ?? THINKING_EFFORT_OPTIONS[0]).hint}
           </Text>
+      </>}
         </View>
 
-        <SectionLabel text="API Key 凭据" />
+        <SectionLabel text="服务商密钥" />
         <View style={styles.card}>
           <View style={styles.keyRow}>
             <Text style={styles.label}>API Key</Text>
@@ -886,7 +938,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
                 ]}
               />
               <Text style={[styles.keyState, hasKey ? styles.keySaved : null]}>
-                {hasKey ? '已加密保存在本机 Keystore' : '未保存'}
+                {hasKey ? '已加密保存在本机' : '未保存'}
               </Text>
             </View>
           </View>
@@ -958,7 +1010,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             accessibilityState={{ disabled: busy }}
             style={[styles.primaryBtn, busy ? styles.muted : null]}
           >
-            <Text style={styles.primaryText}>{busy ? '保存中…' : '保存设置'}</Text>
+            <Text style={styles.primaryText}>{busy ? '保存中…' : guided ? '保存并继续' : '保存设置'}</Text>
           </Pressable>
           <Pressable
             onPress={() => void testConnection()}
@@ -970,6 +1022,7 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
           >
             <Text style={styles.secondaryText}>{probing ? '测试中…' : '测试连接'}</Text>
           </Pressable>
+      {!guided && <>
           <Pressable
             onPress={confirmClear}
             disabled={busy}
@@ -979,87 +1032,9 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
           >
             <Text style={styles.dangerText}>清除</Text>
           </Pressable>
+      </>}
         </View>
-
-        <SectionLabel text="外观主题" />
-        <View style={styles.card}>
-          <SlideSegmented<ThemeMode>
-            options={THEME_OPTIONS}
-            value={tv.mode}
-            onChange={(next) => tv.setMode(next)}
-            accessibilityLabel="选择应用外观主题"
-          />
-          <Text style={styles.hint}>暖白采用宣纸微粉底色与紫藤墨调，与 Rurea 开屏视觉同源，长时间阅读更柔和。</Text>
-        </View>
-
-        <SectionLabel text="交互手感" />
-        <View style={styles.card}>
-          <View style={styles.approvalHead}>
-            <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
-            <Switch value={hapticsEnabled} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
-              onValueChange={next => { setHapticsEnabled(next); haptic('tick'); void setHapticEnabled(next); }}
-              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
-              thumbColor={hapticsEnabled ? tv.colors.brand : tv.colors.textTertiary} />
-          </View>
-          <Text style={styles.hint}>开关、按钮、审批与副屏拖动采用分级触感。关闭后不影响视觉反馈。</Text>
-        </View>
-
-        <SectionLabel text="自主决策与审批策略" />
-        <View style={styles.card}>
-          <View style={styles.approvalList}>
-            {APPROVAL_MODE_OPTIONS.map((option) => {
-              const selected = approvalMode === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => void chooseApprovalMode(option.value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`切换审批策略为 ${option.label}`}
-                  accessibilityState={{ selected }}
-                  style={[styles.approvalCard, selected ? styles.presetChipActive : null]}
-                >
-                  <View style={styles.approvalHead}>
-                    <View
-                      style={[
-                        styles.statusDot,
-                        { backgroundColor: selected ? tv.colors.brand : tv.colors.textFaint },
-                      ]}
-                    />
-                    <Text style={[styles.capTitle, selected ? styles.presetNameActive : null]}>
-                      {option.label}
-                    </Text>
-                  </View>
-                  <Text style={styles.capSub}>{option.summary}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.hint}>
-            三档模式都永不执行真实付钱：支付/银行 App 与付款动作双层硬禁止，密码框永远禁填与脱敏，且绝不改写 Rurea 自身界面。检测到真敏感页面时，读取与页面内操作会被拒绝，可按返回键或打开其他安全应用离开。
-          </Text>
-          {approvalMode === 'full_access' ? (
-            <Text style={[styles.hint, { color: tv.colors.danger }]}>
-              完全访问已开启：外发、分享、删除等动作将不再逐次询问，请确认当前任务可信。如需收回，随时切回均衡或严格。
-            </Text>
-          ) : null}
-          <View style={styles.approvalHead}>
-            <Text style={[styles.capTitle, { flex: 1 }]}>允许自动发送到微信文件传输助手</Text>
-            <Switch
-              value={allowWeChatFileTransfer}
-              disabled={savingWeChatPermission}
-              onValueChange={(allowed) => void toggleWeChatFileTransfer(allowed)}
-              accessibilityLabel="允许自动发送到微信文件传输助手"
-              accessibilityHint="均衡模式下，仅在核实唯一收件人为文件传输助手时自动发送文档"
-              testID="agent-allow-wechat-file-transfer"
-              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
-              thumbColor={allowWeChatFileTransfer ? tv.colors.brand : tv.colors.textTertiary}
-            />
-          </View>
-          <Text style={styles.hint}>
-            均衡模式下核实唯一收件人为文件传输助手时自动发送文档；严格模式逐次确认；完全访问模式按完全访问策略自主执行。
-          </Text>
-        </View>
-
+      {!guided && <>
         <SectionLabel text="联网搜索与网页精读（Web Search）" />
         <View style={styles.card}>
           <Text style={[styles.label, { marginTop: 0 }]}>触发模式（也可在聊天点模型胶囊快速切换）</Text>
@@ -1262,7 +1237,110 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
             ) : null}
           </View>
         </View>
+      </>}
+      </>}
+      {page === 'appearance' && <>
+        <SectionLabel text="外观主题" />
+        <View style={styles.card}>
+          <SlideSegmented<ThemeMode>
+            options={THEME_OPTIONS}
+            value={tv.mode}
+            onChange={(next) => tv.setMode(next)}
+            accessibilityLabel="选择应用外观主题"
+          />
+          <Text style={styles.hint}>暖白采用宣纸微粉底色与紫藤墨调，与 Rurea 开屏视觉同源，长时间阅读更柔和。</Text>
+        </View>
 
+        <SectionLabel text="交互手感" />
+        <View style={styles.card}>
+          <View style={styles.approvalHead}>
+            <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
+            <Switch value={hapticsEnabled} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
+              onValueChange={next => { setHapticsEnabled(next); haptic('tick'); void setHapticEnabled(next); }}
+              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
+              thumbColor={hapticsEnabled ? tv.colors.brand : tv.colors.textTertiary} />
+          </View>
+          <Text style={styles.hint}>开关、按钮、审批与副屏拖动采用分级触感。关闭后不影响视觉反馈。</Text>
+        </View>
+      </>}
+      {page === 'safety' && <>
+        <SectionLabel text="自主决策与审批策略" />
+        <View style={styles.card}>
+          <View style={styles.approvalList}>
+            {APPROVAL_MODE_OPTIONS.map((option) => {
+              const selected = approvalMode === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  onPress={() => void chooseApprovalMode(option.value)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`切换审批策略为 ${option.label}`}
+                  accessibilityState={{ selected }}
+                  style={[styles.approvalCard, selected ? styles.presetChipActive : null]}
+                >
+                  <View style={styles.approvalHead}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: selected ? tv.colors.brand : tv.colors.textFaint },
+                      ]}
+                    />
+                    <Text style={[styles.capTitle, selected ? styles.presetNameActive : null]}>
+                      {option.label}
+                    </Text>
+                  </View>
+                  <Text style={styles.capSub}>{option.summary}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>
+            三档模式都永不执行真实付钱：支付/银行 App 与付款动作双层硬禁止，密码框永远禁填与脱敏，且绝不改写 Rurea 自身界面。检测到真敏感页面时，读取与页面内操作会被拒绝，可按返回键或打开其他安全应用离开。
+          </Text>
+          {approvalMode === 'full_access' ? (
+            <Text style={[styles.hint, { color: tv.colors.danger }]}>
+              完全访问已开启：外发、分享、删除等动作将不再逐次询问，请确认当前任务可信。如需收回，随时切回均衡或严格。
+            </Text>
+          ) : null}
+          <View style={styles.approvalHead}>
+            <Text style={[styles.capTitle, { flex: 1 }]}>允许自动发送到微信文件传输助手</Text>
+            <Switch
+              value={allowWeChatFileTransfer}
+              disabled={savingWeChatPermission}
+              onValueChange={(allowed) => void toggleWeChatFileTransfer(allowed)}
+              accessibilityLabel="允许自动发送到微信文件传输助手"
+              accessibilityHint="均衡模式下，仅在核实唯一收件人为文件传输助手时自动发送文档"
+              testID="agent-allow-wechat-file-transfer"
+              trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
+              thumbColor={allowWeChatFileTransfer ? tv.colors.brand : tv.colors.textTertiary}
+            />
+          </View>
+          <Text style={styles.hint}>
+            均衡模式下核实唯一收件人为文件传输助手时自动发送文档；严格模式逐次确认；完全访问模式按完全访问策略自主执行。
+          </Text>
+        </View>
+      </>}
+      {page === 'access' && <>
+        <Pressable accessibilityRole="button" onPress={() => nav.push('QuickPass')} style={styles.groupRow}><Text style={styles.capTitle}>管理快捷通过  ›</Text></Pressable>
+        <AppAccessPanel />
+      </>}
+      {page === 'phone' && <>
+        <BackgroundDisplayScreen embedded phoneReady={Boolean(phone?.accessibilityConnected)} />
+        <AppAccessPanel section="phone" />
+        {phoneError && <Text style={styles.inlineError}>{phoneError}</Text>}
+        <View style={styles.checklistWrap}>
+          <AgentHealthChecklistCard
+            modelConfigured={configured}
+            modelSummary={
+              configured ? `${profileName || model.trim()} · ${PROTOCOL_LABELS[protocol]}` : null
+            }
+            phone={phone}
+            onAction={handleHealthAction}
+            onRefresh={() => void loadPhone()}
+          />
+        </View>
+      </>}
+      {page === 'advanced' && <>
         <SectionLabel text="电脑协同（MCP 节点）" />
         <View style={styles.card}>
           <View style={styles.capRow}>
@@ -1281,40 +1359,6 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
               <Text style={styles.softCardBtnText}>管理节点</Text>
             </Pressable>
           </View>
-        </View>
-
-        <SectionLabel text="手机操控与独立运行自检" />
-        <AppAccessPanel />
-        <View style={styles.checklistWrap}>
-          <AgentHealthChecklistCard
-            modelConfigured={configured}
-            modelSummary={
-              configured ? `${profileName || model.trim()} · ${PROTOCOL_LABELS[protocol]}` : null
-            }
-            phone={phone}
-            onAction={handleHealthAction}
-            onRefresh={() => void loadPhone()}
-          />
-        </View>
-        <View style={[styles.card, { marginTop: tv.space.sm }]}>
-          <View style={styles.capRow}>
-            <View style={styles.capMain}>
-              <Text style={styles.capTitle}>后台虚拟屏</Text>
-              <Text style={styles.capSub}>
-                让目标应用在独立副屏运行，不打断主屏操作
-                {phone?.screenLocked ? ' · 当前已锁屏' : ''}
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => nav.push('BackgroundDisplay')}
-              accessibilityRole="button"
-              accessibilityLabel="打开后台屏实验"
-              style={styles.softCardBtn}
-            >
-              <Text style={styles.softCardBtnText}>查看</Text>
-            </Pressable>
-          </View>
-          {phoneError ? <Text style={styles.inlineError}>{phoneError}</Text> : null}
         </View>
         <View style={[styles.card, { marginTop: tv.space.sm }]}>
           <View style={styles.capRow}>
@@ -1360,14 +1404,19 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
         <Text style={styles.footnote}>
           当前状态：{configured ? `已配置（${model.trim()}），可运行云端任务` : '尚未完成模型与 Key 配置'}。
         </Text>
+        <Pressable accessibilityRole="button" onPress={() => nav.push('BackgroundDisplay', { diagnostics: true })} style={styles.groupRow}><Text style={styles.capTitle}>查看副屏连接参数与诊断  ›</Text></Pressable>
+        <Text style={styles.footnote}>界面版本 {require('../../package.json').version}</Text>
+      </>}
       </ScrollView>
-    </View>
-  );
+    </View>;
 }
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
+    groupRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 10 },
+    groupIcon: { color: C.brand, backgroundColor: C.brandWash, width: 32, lineHeight: 32, textAlign: 'center', borderRadius: 8, fontSize: 17 },
+    healthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 42 },
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
     noticeBox: {

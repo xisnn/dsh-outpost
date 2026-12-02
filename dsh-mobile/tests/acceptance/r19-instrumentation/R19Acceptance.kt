@@ -1,5 +1,6 @@
 package com.dshpocket.agent
 
+import androidx.test.uiautomator.By
 import android.app.UiAutomation
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -47,6 +48,22 @@ class R19Acceptance {
         ui.executeShellCommand("am start -W -n " + fixtures + "/.FixtureActivity --ez canvas " + canvas + " --ez review " + review)
         until("fixture visible") { PhoneBridge.snapshot().let { it.packageName == fixtures && (canvas || it.elements.any { e -> e.text == "Ready" }) } }
         ui.waitForIdle(1000)
+        if (canvas) {
+            // A tree with zero text can also belong to the activity's launch window.
+            // Wait for the canvas window and its bounds to settle before the OCR capture.
+            var lastWindow: Pair<Int, Rect>? = null
+            var stableSince = SystemClock.elapsedRealtime()
+            until("canvas window settled") {
+                val screen = PhoneBridge.snapshot()
+                val window = OutpostAccessibilityService.instance?.unobscuredBounds(0, screen.windowId)
+                    ?.takeIf { screen.packageName == fixtures && screen.elements.isEmpty() }
+                    ?.let { screen.windowId to it }
+                val now = SystemClock.elapsedRealtime()
+                if (window != lastWindow || window == null) stableSince = now
+                lastWindow = window
+                now - stableSince >= 1000
+            }
+        }
     }
     private fun waiting() = until("second child waiting") { events().any { it.optString("type") == "tool_started" && it.optString("toolName") == "phone_wait_for" && it.optString("detail").endsWith("/2") } }
     private fun assertBatch(name: String, expected: List<String>, code: String? = null) {
@@ -157,17 +174,34 @@ class R19Acceptance {
         // The final two runs exercise the production RN composer, chat history and Stop control.
         runtime.createSession("R19 对话验收")
         ui.executeShellCommand("am start -W -n " + app.packageName + "/com.dshpocket.SplashActivity")
-        until("chat composer",30000) { control("消息输入框") != null }
-        ui.swipe(ui.displayWidth/2,ui.displayHeight/4,ui.displayWidth/2,ui.displayHeight*2/3,12)
-        Thread.sleep(250)
-        if (control("同意数据发送说明") != null) tapControl("同意数据发送说明")
+        var composerSamples = 0
+        until("chat composer after phone setup", 30000) {
+            val defer = control("稍后设置")
+            if (defer != null) {
+                composerSamples = 0
+                if (!defer.performAction(AccessibilityNodeInfo.ACTION_CLICK)) tapControl("稍后设置")
+            } else if (control("消息输入框") != null) {
+                composerSamples++
+            } else {
+                composerSamples = 0
+            }
+            Thread.sleep(200)
+            composerSamples >= 3
+        }
         fun send(value: String) {
             val editor = checkNotNull(control("消息输入框"))
             val input = android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value) }
             check(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,input))
             tapControl("发送消息")
         }
-        send("R19 network"); until("network fragment") { runtime.snapshot().optString("streamText").contains("Working fragment") }
+        send("R19 network")
+        until("consent or network fragment") { ui.hasObject(By.text("同意")) || runtime.snapshot().optString("streamText").contains("Working fragment") }
+        ui.findObject(By.text("同意"))?.let {
+            it.click()
+            until("consent dismissed") { !ui.hasObject(By.text("同意")) && control("消息输入框") != null }
+            tapControl("发送消息")
+        }
+        until("network fragment") { runtime.snapshot().optString("streamText").contains("Working fragment") }
         tapControl("下一轮处理"); send("R19 queued")
         until("queue") { runtime.snapshot().getJSONArray("queue").length() == 1 }
         tapControl("插话到当前轮"); send("R19 adjust")

@@ -344,16 +344,16 @@ export function classifyAgentFailure(input: AgentFailureInput): AgentRecoveryPla
           ? '请先连接 Wi-Fi，在「后台屏设置」通过通知栏输入系统的 6 位配对码。'
           : bg.wifiConnected === false && !bg.tcpKeepaliveActive
             ? '首次免电脑激活需先连接 Wi-Fi，在「后台屏设置」通过通知栏直接输入一次 6 位配对码；激活后切回 5G 流量也能继续使用。'
-            : '当前未安装 Shizuku，内置后台通道只需在「后台屏设置」通过通知栏输入一次系统无线调试 6 位配对码即可免电脑使用。';
+            : '在「后台副屏」打开无线调试，通过通知栏输入系统显示的 6 位配对码。';
       actions.push({ id: 'open_background', label: '后台屏设置', emphasis: 'primary' });
     } else if (bg && bg.state === 'wireless_connect_required') {
       title = '需要开启无线调试开关';
       hint =
         wifiRequired
-          ? '5G 保活已关闭。请连接 Wi-Fi 并开启系统「无线调试」，也可使用 Shizuku。'
+          ? '移动数据连接已关闭。请连上 Wi-Fi 并打开无线调试。'
           : bg.wifiConnected === false && !bg.tcpKeepaliveActive
-            ? '当前处于移动数据且本机 5555 保活尚未激活（如刚重启手机）；请临时连一次 Wi-Fi 开启「无线调试」激活保活，之后切回 5G 也能继续用。'
-            : '已完成内置配对，但当前未检测到无线调试端口；请在系统开发者选项中开启「无线调试」后重试后台屏。';
+            ? '请先连上 Wi-Fi，在开发者选项里打开无线调试。连接成功后，切回移动数据也能继续使用。'
+            : '这台手机已经配对。请在开发者选项里打开无线调试后重试。';
       actions.push(
         { id: 'retry_background', label: '重试后台屏', emphasis: 'primary' },
         { id: 'open_background', label: '后台屏设置', emphasis: 'secondary' },

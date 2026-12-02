@@ -5,9 +5,10 @@
  * - 隐藏态化为与 Rurea 顶栏视觉一致的贴边书签胶囊（紫藤左折角 + 光晕状态点 + 萤火微金活跃徽标）。
  * - 平时纯聊天完全隐藏；仅当 Agent 按需唤醒副屏或副屏处于活动连接时浮出。
  */
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
   StyleSheet,
   Text,
@@ -32,12 +33,16 @@ import {
 } from '../core/agentPip';
 import { AgentTouchFeedbackOverlay } from './AgentTouchFeedbackOverlay';
 import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
+import { pipLight, softenEdge, springProgress, springRect } from '../core/pipPhysics';
+import { useMotionPreference } from '../design/motion';
 import { haptic } from '../design/haptics';
 
 export interface AgentFloatingPipProps {
   model: AgentPipViewModel;
   frame: string | null;
   busy?: boolean;
+  attention?: 'approval' | 'handoff' | null;
+  onOpenAttention?: () => void;
   onChangeMode: (nextMode: AgentPipSizeMode) => void;
   onOpenSettings: () => void;
   onStop: () => void;
@@ -192,6 +197,7 @@ export function AgentFloatingPip({
   model,
   frame,
   busy = false,
+  attention, onOpenAttention,
   onChangeMode,
   onOpenSettings,
   onStop,
@@ -211,19 +217,68 @@ export function AgentFloatingPip({
     ...model.dimensions,
     viewportHeight: Math.round(model.dimensions.cardWidth * (frameAspect ?? clampPipAspectRatio())),
   };
-  const rect = savedRect && savedRect.width > 0 ? clampPipRect({ ...savedRect, height: frameAspect ? savedRect.width * frameAspect : savedRect.height }, bounds) : defaultPipRect(liveDimensions, bounds);
-  const latest = useRef({ rect, bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode });
-  latest.current = { rect, bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode };
+  const target = savedRect && savedRect.width > 0 ? clampPipRect({ ...savedRect, height: frameAspect ? savedRect.width * frameAspect : savedRect.height }, bounds) : defaultPipRect(liveDimensions, bounds);
+  const [transient, setTransient] = useState<PipRect | null>(null);
+  const rect = transient ?? target;
+  const displayed = useRef(rect);
+  displayed.current = rect;
+  const present = (value: PipRect) => { displayed.current = value; setTransient(value); };
+  const reduce = useMotionPreference();
+  const raf = useRef<number | null>(null);
+  const interrupt = () => {
+    if (raf.current !== null) cancelAnimationFrame(raf.current);
+    raf.current = null;
+  };
+  const latest = useRef({ bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode, reduce });
+  latest.current = { bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode, reduce };
+  const settle = (destination: PipRect) => {
+    interrupt();
+    latest.current.onChangeRect?.(destination);
+    if (latest.current.reduce) { setTransient(null); return; }
+    const from = displayed.current;
+    present(from);
+    const start = performance.now();
+    const tick = () => {
+      const seconds = (performance.now() - start) / 1000;
+      if (springProgress(seconds) >= 0.999) { raf.current = null; setTransient(null); return; }
+      present(springRect(from, destination, seconds));
+      raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+  };
+  const zoom = () => {
+    const next = nextPipModeOnToggleZoom(latest.current.mode);
+    const current = displayed.current;
+    if (current.width > 0) {
+      const width = next === 'expanded' ? 232 : 118;
+      settle(clampPipRect({ ...current, width, height: width * current.height / current.width }, latest.current.bounds));
+    }
+    latest.current.onChangeMode(next);
+  };
+  useEffect(() => {
+    interrupt();
+    setTransient(null);
+    return () => { interrupt(); if (longPressTimer.current) clearTimeout(longPressTimer.current); };
+  }, [reduce, model.visible, bounds.width, bounds.height, frameAspect]);
+  const light = pipLight(model.isAgentOperating, attention === 'approval', attention === 'handoff');
+  const pulse = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (reduce || light !== 'attention' || !model.visible) { pulse.setValue(1); return; }
+    const breathe = Animated.loop(Animated.sequence([0.42, 1].map(toValue => Animated.timing(pulse, { toValue, duration: 900, useNativeDriver: true, isInteraction: false }))));
+    breathe.start();
+    return () => breathe.stop();
+  }, [light, model.visible, pulse, reduce]);
   const movePan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: event => {
+      interrupt();
       gesture.current.active = false;
       gesture.current.moved = false;
       const startX = event.nativeEvent.pageX;
       const startY = event.nativeEvent.pageY;
       longPressTimer.current = setTimeout(() => {
-        gesture.current = { active: true, moved: false, startX, startY, corner: 'topRight', rect: latest.current.rect };
+        gesture.current = { active: true, moved: false, startX, startY, corner: 'topRight', rect: displayed.current };
         setMoving(true);
         haptic('longPress');
       }, 220);
@@ -232,7 +287,10 @@ export function AgentFloatingPip({
       if (!gesture.current.active) return;
       gesture.current.moved = true;
       const current = gesture.current;
-      latest.current.onChangeRect?.(dragPip(current.rect, event.nativeEvent.pageX - current.startX, event.nativeEvent.pageY - current.startY, latest.current.bounds));
+      const dx = event.nativeEvent.pageX - current.startX;
+      const dy = event.nativeEvent.pageY - current.startY;
+      const edge = dragPip(current.rect, dx, dy, latest.current.bounds);
+      present(latest.current.reduce ? edge : { ...edge, x: softenEdge(current.rect.x + dx, edge.x), y: softenEdge(current.rect.y + dy, edge.y) });
     },
     onPanResponderRelease: () => {
       const wasMoving = gesture.current.active;
@@ -240,33 +298,28 @@ export function AgentFloatingPip({
       longPressTimer.current = null;
       gesture.current.active = false;
       setMoving(false);
-      if (!wasMoving && !gesture.current.moved) {
-        const next = nextPipModeOnToggleZoom(latest.current.mode);
-        const current = latest.current.rect;
-        if (current.width > 0) {
-          const width = next === 'expanded' ? 232 : 118;
-          latest.current.onChangeRect?.(clampPipRect({ ...current, width, height: width * current.height / current.width }, latest.current.bounds));
-        }
-        latest.current.onChangeMode(next);
-      }
+      if (wasMoving) settle(clampPipRect(displayed.current, latest.current.bounds));
+      else if (!gesture.current.moved) zoom();
     },
-    onPanResponderTerminate: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); gesture.current.active = false; setMoving(false); },
+    onPanResponderTerminate: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); gesture.current.active = false; setMoving(false); settle(clampPipRect(displayed.current, latest.current.bounds)); },
   })).current;
   const createResizePan = (corner: 'bottomLeft' | 'topRight') => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: event => {
-      gesture.current = { active: true, moved: false, startX: event.nativeEvent.pageX, startY: event.nativeEvent.pageY, corner, rect: latest.current.rect };
+      interrupt();
+      gesture.current = { active: true, moved: false, startX: event.nativeEvent.pageX, startY: event.nativeEvent.pageY, corner, rect: displayed.current };
     },
     onPanResponderMove: event => {
       const current = gesture.current;
       const result = resizePip(current.rect, current.corner, event.nativeEvent.pageX - current.startX, event.nativeEvent.pageY - current.startY,
         latest.current.frameAspect ?? current.rect.height / current.rect.width, latest.current.bounds);
-      latest.current.onChangeRect?.(result.rect);
+      present(result.rect);
       if (result.limited && !gesture.current.moved) haptic('tick');
       gesture.current.moved = result.limited;
     },
-    onPanResponderRelease: () => { gesture.current.active = false; },
+    onPanResponderRelease: () => { gesture.current.active = false; settle(displayed.current); },
+    onPanResponderTerminate: () => { gesture.current.active = false; settle(displayed.current); },
   });
   const resizePans = useRef({ bottomLeft: createResizePan('bottomLeft'), topRight: createResizePan('topRight') }).current;
 
@@ -274,13 +327,13 @@ export function AgentFloatingPip({
     return null;
   }
 
-  const dotColor = model.connecting
+  const dotColor = light === 'attention' ? tv.colors.warning : model.connecting
     ? tv.colors.warning
     : model.isAgentOperating
-      ? tv.colors.gold
+      ? tv.colors.brand
       : tv.colors.success;
 
-  const dotHaloColor = model.connecting
+  const dotHaloColor = light === 'attention' ? tv.colors.warningWash : model.connecting
     ? tv.colors.warningWash
     : model.isAgentOperating
       ? tv.colors.goldWash
@@ -293,22 +346,22 @@ export function AgentFloatingPip({
     return (
       <View style={styles.floatingAnchorHidden} pointerEvents="box-none">
         <Pressable
-          onPress={() => onChangeMode('compact')}
+          onPress={() => attention ? onOpenAttention?.() : onChangeMode('compact')}
           accessibilityRole="button"
-          accessibilityLabel="展开副屏悬浮窗"
+          accessibilityLabel={attention ? '等你处理，查看待办' : '展开副屏悬浮窗'}
           style={[
             styles.hiddenEdgeTab,
-            model.isAgentOperating ? styles.hiddenEdgeTabOperating : null,
+            light !== 'idle' && { borderColor: dotColor },
           ]}
         >
           <ChevronLeftGlyph size={6.5} color={tv.colors.brand} />
           <View style={[styles.statusHalo, { backgroundColor: dotHaloColor }]}>
-            <View style={[styles.statusDot, { backgroundColor: dotColor }]} />
+            <Animated.View style={[styles.statusDot, { backgroundColor: dotColor, opacity: pulse }]} />
           </View>
           <Text style={styles.hiddenTabTitle} numberOfLines={1}>
-            {model.connected ? '副屏' : '启动中'}
+            {attention ? '等你处理' : model.connected ? '副屏' : '启动中'}
           </Text>
-          {model.isAgentOperating ? (
+          {!attention && model.isAgentOperating ? (
             <View style={styles.hiddenTabLivePill}>
               <Text style={styles.hiddenTabLive}>工作中</Text>
             </View>
@@ -322,6 +375,8 @@ export function AgentFloatingPip({
   const cornerRadius = isExpanded ? 22 : 18;
   const inset = isExpanded ? 10 : 7;
   return (
+    <>
+    {isExpanded && <Pressable accessibilityRole="button" accessibilityLabel="收起放大预览" onPress={zoom} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.12)', zIndex: 9 }]} />}
     <View style={[styles.floatingAnchor, { top: rect.y, left: rect.x, right: undefined }, moving ? { opacity: 0.9 } : null]} pointerEvents="box-none">
       {/* 外层纯粹负责圆角柔和浮影（零padding、零外框线） */}
       <View
@@ -369,6 +424,7 @@ export function AgentFloatingPip({
           <AgentTouchFeedbackOverlay events={touchEvents} width={rect.width} height={rect.height} />
           </View>
 
+          {light !== 'idle' && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 2, borderColor: dotColor, opacity: pulse, borderRadius: cornerRadius }]} />}
           {/* 放大态顶部居中的紫藤微调握持条 */}
           {isExpanded ? <View style={styles.topGrabber} pointerEvents="none" /> : null}
 
@@ -430,7 +486,7 @@ export function AgentFloatingPip({
           <View accessibilityLabel="右上角缩放副屏" {...resizePans.topRight.panHandlers} hitSlop={12} style={[styles.resizeHandle, { right: -4, top: -4, borderRightWidth: 2, borderTopWidth: 2 }]} />
 
           {/* 左下角：仅 Agent 操作副屏时显示半透明状态微胶囊，平时 100% 干净无字 */}
-          {model.isAgentOperating ? (
+          {!attention && model.isAgentOperating ? (
             <View
               pointerEvents="none"
               style={[styles.liveBadge, { bottom: inset, left: inset }]}
@@ -460,6 +516,7 @@ export function AgentFloatingPip({
         </View>
       </View>
     </View>
+    </>
   );
 }
 
@@ -517,10 +574,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       shadowOpacity: isDark ? 0.34 : 0.12,
       shadowRadius: 12,
       shadowOffset: { width: -2, height: 4 },
-    },
-    hiddenEdgeTabOperating: {
-      borderColor: C.gold,
-      backgroundColor: C.bgRaised,
     },
     statusHalo: {
       width: 14,

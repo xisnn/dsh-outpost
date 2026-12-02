@@ -559,6 +559,7 @@ export interface BackgroundDisplayStatus {
   tcpKeepaliveEnabled?: boolean;
   tcpKeepaliveActive?: boolean;
   pairingGuideActive?: boolean;
+  wirelessDebugging?: boolean;
   notificationsEnabled?: boolean;
 }
 

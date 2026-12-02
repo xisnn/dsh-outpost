@@ -129,6 +129,7 @@ class BackgroundDisplayController private constructor(
     private data class DeviceStatus(
         val wifiConnected: Boolean = true,
         val notificationsEnabled: Boolean = true,
+        val wirelessDebugging: Boolean = false,
     )
 
     @Volatile private var shizukuStatus = ShizukuStatus()
@@ -370,6 +371,7 @@ class BackgroundDisplayController private constructor(
                 .put("tcpKeepaliveActive", tcpKeepaliveActive)
                 .put("pairingGuideActive", pairingGuideActive)
                 .put("notificationsEnabled", device.notificationsEnabled)
+                .put("wirelessDebugging", device.wirelessDebugging)
         }
     }
 
@@ -424,9 +426,14 @@ class BackgroundDisplayController private constructor(
     fun submitNotificationPairCode(rawCode: String, onComplete: (() -> Unit)? = null) {
         daemonExecutor.execute {
             try {
-                val cleaned = rawCode.filter { it.isDigit() }
-                val pairingPort = mdns.currentState().pairing?.port ?: lastNotifiedPairingPort
-                if (cleaned.length != 6) {
+                if (!pairingGuideActive) return@execute
+                // Android may show the pairing dialog before advertising it on the local network.
+                // Only accept the port the user read alongside the code on this phone.
+                val parts = rawCode.trim().split(Regex("\\s+"), limit = 2)
+                val cleaned = parts.first()
+                val suppliedPort = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65535 }
+                val pairingPort = suppliedPort ?: mdns.currentState().pairing?.port ?: lastNotifiedPairingPort
+                if (cleaned.length != 6 || !cleaned.all { it in '0'..'9' } || (parts.size > 1 && suppliedPort == null)) {
                     if (pairingPort > 0) {
                         BackgroundPairingNotification.showPortReadyForInput(
                             react,
@@ -443,7 +450,7 @@ class BackgroundDisplayController private constructor(
                     return@execute
                 }
 
-                BackgroundPairingNotification.showSubmitting(react, pairingPort)
+                BackgroundPairingNotification.showSubmitting(react)
                 pairWireless(cleaned, pairingPort)
 
                 // Wait briefly for NsdManager / local probe to expose the Wireless Debugging connect port.
@@ -787,7 +794,9 @@ class BackgroundDisplayController private constructor(
         try {
             daemonExecutor.execute {
                 try {
-                    deviceStatus = DeviceStatus(isWifiConnected(), areNotificationsAllowed())
+                    deviceStatus = DeviceStatus(isWifiConnected(), areNotificationsAllowed(), runCatching {
+                        android.provider.Settings.Global.getInt(react.contentResolver, "adb_wifi_enabled", 0) == 1
+                    }.getOrDefault(false))
                     if (synchronized(lock) { service == null } && mdnsStatus.connect == null) {
                         refreshLocalEndpointsBlocking()
                     } else {

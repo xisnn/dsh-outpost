@@ -41,7 +41,8 @@ function harness(patch = {}) {
   };
   const { ChatComposer } = load('components/ChatComposer.tsx', {
     react: { ...react, default: react },
-    'react-native': { ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Text', 'TextInput', 'View'].map(name => [name, name])), Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale: 1}), StyleSheet: { create: value => value, hairlineWidth: 1 } },
+    'react-native': { Animated: { Value: class { interpolate() { return 0; } } }, ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Text', 'TextInput', 'View'].map(name => [name, name])), Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale: 1}), StyleSheet: { create: value => value, hairlineWidth: 1 } },
+    '../design/motion': { useMotionPreference: () => true },
     './MotionPressable': { MotionPressable: 'Pressable' },
     './FileTypeBadge': { FileTypeBadge: 'FileTypeBadge' },
     '../design/theme': { useTheme: () => theme },

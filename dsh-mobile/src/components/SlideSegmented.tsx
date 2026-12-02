@@ -20,7 +20,7 @@ import {
   View,
 } from 'react-native';
 
-import { MOTION, useMotionPreference } from '../design/motion';
+import { decelerate, MOTION, useMotionPreference } from '../design/motion';
 import { haptic } from '../design/haptics';
 import { useTheme } from '../design/theme';
 
@@ -72,7 +72,8 @@ export function SlideSegmented<T extends string>({
     }
     Animated.timing(slide, {
       toValue: target,
-      duration: MOTION.layout,
+      duration: MOTION.toggle,
+      easing: decelerate,
       useNativeDriver: true,
     }).start();
   }, [reduceMotion, slide]);

@@ -74,6 +74,7 @@ import { TaskBoardScreen } from './screens/TaskBoardScreen';
 import { ButlerTasksScreen } from './screens/ButlerTasksScreen';
 import { ButlerMemoryScreen } from './screens/ButlerMemoryScreen';
 import { AgentDemoScreen } from './screens/AgentDemoScreen';
+import { settingsPage } from './core/settingsHealth';
 import { AgentSettingsScreen } from './screens/AgentSettingsScreen';
 import { AgentMemoryScreen } from './screens/AgentMemoryScreen';
 import { AgentHistoryScreen } from './screens/AgentHistoryScreen';
@@ -1634,7 +1635,7 @@ function renderScreen(screen: Screen, active: boolean) {
     case 'AgentDemo':
       return <AgentDemoScreen active={active} />;
     case 'AgentSettings':
-      return <AgentSettingsScreen />;
+      return <AgentSettingsScreen page={settingsPage(screen.params?.page)} active={active} />;
     case 'AgentMemory':
       return <AgentMemoryScreen active={active} />;
     case 'AgentPlaybooks': {
@@ -1660,7 +1661,7 @@ function renderScreen(screen: Screen, active: boolean) {
         />
       );
     case 'BackgroundDisplay':
-      return <BackgroundDisplayScreen />;
+      return <BackgroundDisplayScreen diagnostics={screen.params?.diagnostics === true} />;
     case 'Subagent':
       // 队员事件流：只读，用 subagent 地址才读得到
       return (

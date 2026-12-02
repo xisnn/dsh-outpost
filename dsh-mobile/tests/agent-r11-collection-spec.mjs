@@ -34,7 +34,8 @@ test('WeChat opt-in defaults off and renders native preference and saved toggle 
     '../core/agentCapabilities': { subscribeLivePhoneCapabilities: () => () => {} },
   };
   function openSettings() {
-    return componentHarness('screens/AgentSettingsScreen.tsx', 'AgentSettingsScreen', {}, {
+    return componentHarness('screens/AgentSettingsScreen.tsx', 'AgentSettingsScreen', { page: 'safety' }, {
+      './BackgroundDisplayScreen': { BackgroundDisplayScreen: 'BackgroundDisplayScreen' },
       ...components,
       'react-native': {
         NativeModules: { OutpostAgent: bridge }, Platform: { OS: 'android' },
@@ -44,7 +45,7 @@ test('WeChat opt-in defaults off and renders native preference and saved toggle 
     });
   }
   async function load(harness) {
-    harness.effects[0]();
+    harness.effects.forEach(effect => effect());
     await turn();
     harness.render();
     const toggle = harness.button(label);

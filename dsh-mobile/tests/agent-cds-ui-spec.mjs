@@ -216,7 +216,7 @@ test('AgentExecutionTimeline toggles collapsed finished runs and exposes accessi
   assert.equal(openedA11y, 1);
 });
 
-test('AgentWelcomeCanvas switches between 3-step onboarding and ready prompt grid', () => {
+test('AgentWelcomeCanvas shows greetings and editable examples before and after model setup', () => {
   let settingsCalls = 0;
   let promptGoal = null;
   const h = componentHarness('components/AgentWelcomeCanvas.tsx', 'AgentWelcomeCanvas', {
@@ -228,8 +228,9 @@ test('AgentWelcomeCanvas switches between 3-step onboarding and ready prompt gri
     onSelectPrompt: (goal) => { promptGoal = goal; },
   });
 
-  assert.match(h.text(), /3 步开始使用/);
-  h.button('配置 API Key 开始使用').props.onPress();
+  assert.match(h.text(), /早上好|下午好|晚上好/);
+  assert.ok(h.button('尝试任务：查看工作区'));
+  h.button('当前模型 配置模型，点击进入设置').props.onPress();
   assert.equal(settingsCalls, 1);
 
   h.render({

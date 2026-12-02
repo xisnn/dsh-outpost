@@ -121,9 +121,9 @@ object BackgroundPairingNotification {
                 "请先连接 Wi-Fi 再开启「无线调试」"
             }
             val body = if (wifiConnected) {
-                "请在系统「开发者选项 → 无线调试」开启开关并点「使用配对码配对设备」。发现端口后本通知会自动出现输入框（切勿关闭系统弹窗）。"
+                "点系统的「使用配对码配对设备」。若一直停在这里，在下方输入 6 位配对码、空格和系统弹窗地址冒号后的数字。保留弹窗直到配对完成。"
             } else {
-                "首次免电脑配对需要连接 Wi-Fi，之后可在 Rurea 的后台屏设置中管理 5G 保活。"
+                "首次配对需要连接 Wi-Fi。"
             }
             val notification = newBuilder(context)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
@@ -135,6 +135,7 @@ object BackgroundPairingNotification {
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(contentTapIntent(context))
+                .apply { if (wifiConnected) addAction(remoteInputAction(context)) }
                 .addAction(cancelAction(context))
                 .build()
             nm.notify(NOTIFICATION_ID, notification)
@@ -146,9 +147,9 @@ object BackgroundPairingNotification {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             ensureChannel(nm)
             val title = if (errorHint.isNullOrBlank()) {
-                "已发现配对端口 $port · 点下方填入 6 位配对码"
+                "已找到这台手机，填入 6 位配对码"
             } else {
-                "配对未成功 · 请重输端口 $port 的 6 位配对码"
+                "配对未成功，请重新输入 6 位配对码"
             }
             val body = errorHint?.takeIf { it.isNotBlank() }
                 ?: "请保持下方系统「无线调试配对码」弹窗开启，点「填入 6 位配对码」直接发送，无需切回 Rurea。"
@@ -169,12 +170,12 @@ object BackgroundPairingNotification {
         }
     }
 
-    fun showSubmitting(context: Context, port: Int) {
+    fun showSubmitting(context: Context) {
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             ensureChannel(nm)
             val title = "正在验证配对码并启动后台副屏…"
-            val body = "正在连接无线调试配对端口 $port，请稍候…"
+            val body = "保持系统配对弹窗开启，请稍候…"
             val notification = newBuilder(context)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentTitle(title)
@@ -197,9 +198,9 @@ object BackgroundPairingNotification {
             ensureChannel(nm)
             val title = "✓ 后台副屏免电脑激活成功"
             val body = if (tcpKeepaliveActive) {
-                "本机 5555 保活已就绪，现在切到 5G 也能启动副屏。点击返回 Rurea。"
+                "配对已完成，切换到移动数据也能使用副屏。点击返回 Rurea。"
             } else {
-                "内置免 Shizuku 副屏通道已连接就绪，点击返回 Rurea 查看。"
+                "已保存配对，点击返回 Rurea 查看后台副屏。"
             }
             val notification = newBuilder(context)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
