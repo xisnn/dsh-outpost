@@ -1,5 +1,7 @@
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Header } from '../components/Header';
 import { AppPlaybookIcon } from '../components/AppPlaybookIcon';
@@ -78,6 +80,7 @@ const toLines = (value: string) => value.split(/\r?\n/).map((line) => line.trim(
 const errorMessage = (failure: unknown) => String((failure as Error)?.message ?? failure);
 
 export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [tab, setTab] = useState<Tab>('playbooks');
@@ -262,7 +265,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
   };
 
   const confirmDelete = (book: AgentAppPlaybook) => {
-    Alert.alert('删除应用手册？', book.appName, [
+    showDialog('删除应用手册？', book.appName, [
       { text: '取消', style: 'cancel' },
       {
         text: '删除', style: 'destructive', onPress: () => {

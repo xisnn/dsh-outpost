@@ -5,9 +5,9 @@
  * - 无外框 Markdown 助手正文（支持代码块一键复制、表格、列表）+ 复制/存为记忆轻量行；
  * - 可折叠 TurnStatus 执行步骤时间线 + McpToolDecisionCard 安全审批卡 + 回到底部悬浮按钮。
  */
+import { useDialog } from '../components/RureaDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   AppState,
   DeviceEventEmitter,
   KeyboardAvoidingView,
@@ -147,6 +147,7 @@ interface ButlerActionError {
 }
 
 export function AgentButlerScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
   const insets = useSafeAreaInsets();
@@ -583,7 +584,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         return;
       }
       if (!consent) {
-        Alert.alert('发送前，请确认数据说明', dataNotice, [{ text: '稍后', style: 'cancel' }, { text: '同意', onPress: agreeConsent }]);
+        showDialog('发送前，请确认数据说明', dataNotice, [{ text: '稍后', style: 'cancel' }, { text: '同意', onPress: agreeConsent }]);
         return;
       }
       if (!settings?.hasKey || !settings.model) {
@@ -619,6 +620,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       })();
     },
     [
+      showDialog,
       busy,
       clearError,
       consent,
@@ -792,7 +794,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
 
   const confirmDeleteMessage = useCallback(
     (index: number, message: AgentThreadMessage) => {
-      Alert.alert(
+      showDialog(
         '删除这条消息？',
         '仅从当前对话移除这一条记录与后续模型上下文，不影响其他消息与任务历史。',
         [
@@ -817,12 +819,12 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         ],
       );
     },
-    [clearError, refresh, refreshSessions, reportError],
+    [showDialog, clearError, refresh, refreshSessions, reportError],
   );
 
   const clearThread = useCallback(() => {
     setMenuOpen(false);
-    Alert.alert('清空当前对话？', '当前会话消息与后续模型上下文会清空，任务历史与其它会话会保留。', [
+    showDialog('清空当前对话？', '当前会话消息与后续模型上下文会清空，任务历史与其它会话会保留。', [
       { text: '取消', style: 'cancel' },
       {
         text: '清空',
@@ -841,7 +843,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         },
       },
     ]);
-  }, [clearError, refreshSessions, refreshThread, reportError]);
+  }, [showDialog, clearError, refreshSessions, refreshThread, reportError]);
 
   const createNewSession = useCallback(async () => {
     if (sessionBusy) return;
@@ -898,7 +900,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, [clearError, renameTitle, renamingSessionId, reportError, sessionBusy]);
 
   const confirmDeleteSession = useCallback((session: AgentSessionSummary) => {
-    Alert.alert('删除这段对话？', `「${session.title}」的上下文将被移除，任务执行历史会保留。`, [
+    showDialog('删除这段对话？', `「${session.title}」的上下文将被移除，任务执行历史会保留。`, [
       { text: '取消', style: 'cancel' },
       {
         text: '删除',
@@ -921,7 +923,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         },
       },
     ]);
-  }, [clearError, refresh, refreshThread, renamingSessionId, reportError]);
+  }, [showDialog, clearError, refresh, refreshThread, renamingSessionId, reportError]);
 
   const openSaveToMemory = useCallback((message: AgentThreadMessage) => {
     setMemoryToast(null);

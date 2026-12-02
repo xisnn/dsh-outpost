@@ -2,14 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, StyleSheet, type ViewProps, type ScrollViewProps, type ColorValue, type ModalProps } from 'react-native';
 import { continuity, MOTION, useMotionPreference } from '../design/motion';
 
-type MotionModalProps = ModalProps & { sheet?: boolean };
+type MotionModalProps = ModalProps & { sheet?: boolean; onAfterClose?: () => void };
 const SheetProgress = React.createContext<Animated.Value | null>(null);
 
-function usePanelStyle() {
+function usePanelStyle(dialog = false) {
   const progress = React.useContext(SheetProgress);
   const reduced = useMotionPreference();
   if (!progress) return undefined;
-  return { opacity: progress, transform: reduced ? [] : [
+  return { opacity: progress, transform: reduced ? [] : dialog ? [
+    { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }) },
+  ] : [
     { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [28, 0] }) },
     { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) },
   ] };
@@ -17,6 +19,10 @@ function usePanelStyle() {
 
 export function SheetPanel({ style, ...props }: ViewProps) {
   return <Animated.View {...props} style={[style, usePanelStyle()]} />;
+}
+
+export function DialogPanel({ style, ...props }: ViewProps) {
+  return <Animated.View {...props} style={[style, usePanelStyle(true)]} />;
 }
 
 export function SheetScrollPanel({ style, ...props }: ScrollViewProps) {
@@ -29,13 +35,13 @@ export function SheetScrim({ color }: { color?: ColorValue }) {
 }
 
 /** Full-screen viewers retain native presentation; overlays share a reversible fade. */
-export function MotionModal({ sheet, ...props }: MotionModalProps) {
+export function MotionModal({ sheet, onAfterClose, ...props }: MotionModalProps) {
   const reduced = useMotionPreference();
-  if (props.transparent && props.animationType !== 'none') return <FadingModal sheet={sheet} {...props} />;
+  if (props.transparent && props.animationType !== 'none') return <FadingModal sheet={sheet} onAfterClose={onAfterClose} {...props} />;
   return <Modal {...props} animationType={reduced ? 'none' : props.animationType} />;
 }
 
-function FadingModal({ sheet, visible = true, children, onShow, onRequestClose, ...props }: MotionModalProps) {
+function FadingModal({ sheet, visible = true, children, onShow, onRequestClose, onAfterClose, ...props }: MotionModalProps) {
   const reduced = useMotionPreference();
   const [presented, setPresented] = useState(visible);
   const opacity = useRef(new Animated.Value(0)).current;
@@ -81,6 +87,10 @@ function FadingModal({ sheet, visible = true, children, onShow, onRequestClose, 
     }
     return () => { generation.current += 1; running.current?.stop(); };
   }, [visible, reduced, opacity, sheet]);
+
+  useEffect(() => {
+    if (!presented && !visible) onAfterClose?.();
+  }, [presented, visible, onAfterClose]);
 
   if (!presented) return null;
   return (

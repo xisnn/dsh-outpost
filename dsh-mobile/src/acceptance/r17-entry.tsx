@@ -4,6 +4,7 @@
 // skip/reset paths, the system-authorization display release guard, and the
 // main-screen spill policy (ordinary pull-back vs system chooser leave).
 import 'react-native-gesture-handler';
+import { DialogProvider } from '../components/RureaDialog';
 import React, { useEffect, useState } from 'react';
 import { AppRegistry, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -298,7 +299,9 @@ function AcceptanceApp() {
       <SafeAreaProvider>
         <ThemeProvider>
           <MotionProvider>
-            <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status ?? ''}</Text></>} />
+            <DialogProvider>
+              <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status ?? ''}</Text></>} />
+            </DialogProvider>
           </MotionProvider>
         </ThemeProvider>
       </SafeAreaProvider>

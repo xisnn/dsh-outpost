@@ -1,5 +1,6 @@
 // Isolated R18 end-to-end entry. Production code drives the tools and audio transitions.
 import 'react-native-gesture-handler';
+import { DialogProvider } from '../components/RureaDialog';
 import React, { useEffect, useState } from 'react';
 import { AppRegistry, NativeModules, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -228,7 +229,9 @@ function AcceptanceApp() {
       <SafeAreaProvider>
         <ThemeProvider>
           <MotionProvider>
-            <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status}</Text></>} />
+            <DialogProvider>
+              <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status}</Text></>} />
+            </DialogProvider>
           </MotionProvider>
         </ThemeProvider>
       </SafeAreaProvider>

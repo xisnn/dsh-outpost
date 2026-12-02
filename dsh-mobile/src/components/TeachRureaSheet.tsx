@@ -1,6 +1,7 @@
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { animateListEdit, useMotionPreference } from '../design/motion';
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MotionModal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
@@ -73,8 +74,8 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
   const inputStyle = [styles.input, { color: tv.colors.text, backgroundColor: tv.colors.bgCard, borderColor: tv.colors.borderStrong }];
 
   return <MotionModal visible={visible} animationType="slide" sheet transparent onRequestClose={onClose}>
-    <KeyboardAvoidingView behavior="height" style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
-        <SheetScrim color={styles.backdrop?.backgroundColor} />
+    <KeyboardAvoidingView behavior="height" style={styles.backdrop}>
+      <SheetScrim color={tv.colors.scrim} />
       <SheetPanel style={[styles.sheet, { backgroundColor: tv.colors.bgRaised }]}>
         <View style={styles.heading}>
           <Text accessibilityRole="header" style={[styles.title, { color: tv.colors.text }]}>{state.phase === 'review' ? '复盘示范' : '教 Rurea'}</Text>
@@ -127,7 +128,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(30,21,37,0.28)' },
+  backdrop: { flex: 1, justifyContent: 'flex-end' },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '86%', paddingHorizontal: 18, paddingTop: 8 },
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   title: { fontSize: 22, fontWeight: '600' },

@@ -1,15 +1,15 @@
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import { switchColors } from '../design/switchColors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  Alert,
   Image,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
@@ -55,6 +55,7 @@ function parseOptionalPort(raw: string): number {
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : -1;
 }
 function RunPowerPreferences() {
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [battery, setBattery] = useState<boolean | null>(null);
@@ -70,14 +71,14 @@ function RunPowerPreferences() {
     return () => { live = false; sub.remove(); };
   }, []);
   return <>
-    <Pressable style={styles.preferenceRow} accessibilityRole="button" onPress={() => void agentClient.openBatteryOptimizationSettings().catch(e => Alert.alert('电池设置', String(e)))}>
+    <Pressable style={styles.preferenceRow} accessibilityRole="button" onPress={() => void agentClient.openBatteryOptimizationSettings().catch(e => showDialog('电池设置', String(e)))}>
       <View style={styles.preferenceText}><Text style={styles.preferenceTitle}>后台保活（电池无限制）</Text>
         <Text style={styles.preferenceBody}>{battery === null ? '检查中' : battery ? '已放行' : '去系统设置放行'} ›</Text>
         <Text style={styles.preferenceBody}>小米 HyperOS 和 vivo 手机还可在最近任务里给 Rurea 加锁，避免一键清理时被关闭。</Text></View>
     </Pressable>
     <View style={styles.preferenceRow}><Text style={[styles.preferenceTitle, styles.preferenceText]}>任务运行期间保持屏幕常亮</Text>
       <Switch accessibilityLabel="任务运行期间保持屏幕常亮" value={keepScreen === true} {...switchColors(tv.colors, keepScreen === true)} disabled={keepScreen === null}
-        onValueChange={value => void agentClient.setRunKeepScreenOn(value).then(setKeepScreen).catch(e => Alert.alert('常亮设置', String(e)))} /></View>
+        onValueChange={value => void agentClient.setRunKeepScreenOn(value).then(setKeepScreen).catch(e => showDialog('常亮设置', String(e)))} /></View>
   </>;
 }
 
@@ -85,6 +86,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
   diagnostics?: boolean; embedded?: boolean; guideOnly?: boolean; phoneReady?: boolean; onFinish?: () => void;
 } = {}) {
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [status, setStatus] = useState<BackgroundDisplayStatus>(EMPTY);
@@ -472,7 +474,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
               {connected ? '应用运行在独立后台屏，不占用当前聊天画面。' : '配对凭据已保存，轻点即可连接。'}
             </Text>
             {(status.accessibilityRepairStatus === 'USER_CONFIRMATION' || status.accessibilityRepairStatus === 'GAVE_UP') && (
-              <Pressable accessibilityRole="button" onPress={() => void agentClient.openAccessibilitySettings().catch(e => Alert.alert("无障碍设置", String(e)))} style={styles.secondaryBtn}>
+              <Pressable accessibilityRole="button" onPress={() => void agentClient.openAccessibilitySettings().catch(e => showDialog("无障碍设置", String(e)))} style={styles.secondaryBtn}>
                 <Text style={styles.secondaryText}>无障碍需要确认，打开 Android 设置</Text>
               </Pressable>
             )}

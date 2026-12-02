@@ -18,6 +18,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ThemeProvider, useTheme } from '../design/theme';
+import { DialogProvider, LegacyDialogScope } from '../components/RureaDialog';
 import { MotionProvider } from '../design/motion';
 import { themeLabels, type ThemeMode } from '../design/tokens';
 import { agentClient } from '../core/agent';
@@ -94,7 +95,7 @@ function renderScreen(screen: Screen, active: boolean) {
     case 'DshClient': {
       // Evaluate the legacy client on first entry. Metro caches the loaded module.
       const { default: DshApp } = require('../App') as typeof import('../App');
-      return <DshApp />;
+      return <LegacyDialogScope><DshApp /></LegacyDialogScope>;
     }
     default:
       return <AgentButlerScreen active={active} />;
@@ -127,14 +128,16 @@ export default function RureaApp() {
       <SafeAreaProvider>
         <ThemeProvider initial="warm" onChange={onThemeChange}>
           <MotionProvider>
-            <BottomSheetModalProvider>
-              <ThemeHydrator onReady={handleHydrated} />
-              <ThemedStatusBar splashActive={showSplash} />
-              <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} />
-              {showSplash ? (
-                <RureaSplashOverlay ready={themeHydrated} onFinished={handleSplashFinished} />
-              ) : null}
-            </BottomSheetModalProvider>
+            <DialogProvider>
+              <BottomSheetModalProvider>
+                <ThemeHydrator onReady={handleHydrated} />
+                <ThemedStatusBar splashActive={showSplash} />
+                <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} />
+                {showSplash ? (
+                  <RureaSplashOverlay ready={themeHydrated} onFinished={handleSplashFinished} />
+                ) : null}
+              </BottomSheetModalProvider>
+            </DialogProvider>
           </MotionProvider>
         </ThemeProvider>
       </SafeAreaProvider>

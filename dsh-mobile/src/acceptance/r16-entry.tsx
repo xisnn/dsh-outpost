@@ -2,6 +2,7 @@
 // via -PDSH_TEST_ENTRY_FILE. Two sequential runs on the built-in secondary
 // display: BALANCED (default) then FULL_ACCESS, against the R16 fixture app.
 import 'react-native-gesture-handler';
+import { DialogProvider } from '../components/RureaDialog';
 import React, { useEffect, useState } from 'react';
 import { AppRegistry, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -148,7 +149,9 @@ function AcceptanceApp() {
       <SafeAreaProvider>
         <ThemeProvider>
           <MotionProvider>
-            <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status ?? ''}</Text></>} />
+            <DialogProvider>
+              <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status ?? ''}</Text></>} />
+            </DialogProvider>
           </MotionProvider>
         </ThemeProvider>
       </SafeAreaProvider>

@@ -1,10 +1,12 @@
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import { animateListEdit, useMotionPreference } from '../design/motion';
 /**
  * Rurea C3 本机显式用户记忆：只接受用户主动保存的 key/value，不会自动
  * 从聊天或屏幕提取；支持偏好/项目/事实分类、置顶优先级、停用开关与 2400 字注入预算视图。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
@@ -29,6 +31,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   const mayAnimate = useRef(false);
   mayAnimate.current = active && !reduced;
   useEffect(() => () => { mayAnimate.current = false; }, []);
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [entries, setEntries] = useState<AgentMemoryEntry[]>([]);
@@ -146,7 +149,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
 
   const remove = useCallback((entry: AgentMemoryEntry) => {
     if (downgradeBlocked) return;
-    Alert.alert('删除这条记忆？', `${entry.key} 只保存在本机。`, [
+    showDialog('删除这条记忆？', `${entry.key} 只保存在本机。`, [
       { text: '取消', style: 'cancel' },
       {
         text: '删除',
@@ -169,7 +172,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
         },
       },
     ]);
-  }, [downgradeBlocked, editing?.id, load]);
+  }, [showDialog, downgradeBlocked, editing?.id, load]);
 
   return (
     <View style={styles.root}>

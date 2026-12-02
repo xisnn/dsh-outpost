@@ -3,8 +3,9 @@
  * - 图片展示自适应单图/多图缩略网格，点击拉起全屏双指缩放与左右滑动的 ImageViewer；
  * - 文件展示 FileTypeBadge + 名称/大小/状态，点击打开内置 DocumentViewer 或原生 PdfRenderer 预览。
  */
+import { useDialog } from './RureaDialog';
 import React, { useMemo, useState } from 'react';
-import { Alert, Image, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { DocumentViewer } from './DocumentViewer';
 import { FileTypeBadge } from './FileTypeBadge';
@@ -28,6 +29,7 @@ export function AgentMessageAttachments({
 }: {
   attachments: readonly AgentAttachment[];
 }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [imageIndex, setImageIndex] = useState<number | null>(null);
@@ -55,7 +57,7 @@ export function AgentMessageAttachments({
       setDocFile({ uri: file.uri, name: file.name });
       return;
     }
-    Alert.alert(
+    showDialog(
       file.name,
       file.workspacePath
         ? `该格式暂不支持纯文本直览，已自动存入工作区 ${file.workspacePath}，可直接让 Rurea 读取分析。`

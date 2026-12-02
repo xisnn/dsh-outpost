@@ -3,14 +3,14 @@
  * - 100% 脱离电脑与大模型 API Key，直接真机可用；
  * - 四个分段面板：沙箱文件浏览/Markdown 预览与编辑、`/` 快捷技能库、离线定时提醒、本机工具直测。
  */
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   AppState,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
@@ -74,6 +74,7 @@ export function AgentWorkspaceScreen({
   active?: boolean;
   initialTab?: WorkspaceTab;
 }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -246,7 +247,7 @@ export function AgentWorkspaceScreen({
 
   const confirmDeleteFile = useCallback((target: string) => {
     if (!target) return;
-    Alert.alert('删除工作区文件', `确认删除「${target}」？此操作不可恢复。`, [
+    showDialog('删除工作区文件', `确认删除「${target}」？此操作不可恢复。`, [
       { text: '取消', style: 'cancel' },
       {
         text: '删除',
@@ -268,7 +269,7 @@ export function AgentWorkspaceScreen({
         },
       },
     ]);
-  }, [cwd, loadFiles, showToast]);
+  }, [showDialog, cwd, loadFiles, showToast]);
 
   const openSkillEditor = useCallback((skill?: AgentSkill) => {
     setEditingSkill(skill ?? null);
@@ -329,7 +330,7 @@ export function AgentWorkspaceScreen({
   }, [loadSkills]);
 
   const removeSkill = useCallback((skill: AgentSkill) => {
-    Alert.alert('删除技能', `确认删除技能「/${skill.slug} · ${skill.title}」？`, [
+    showDialog('删除技能', `确认删除技能「/${skill.slug} · ${skill.title}」？`, [
       { text: '取消', style: 'cancel' },
       {
         text: '删除',
@@ -347,7 +348,7 @@ export function AgentWorkspaceScreen({
         },
       },
     ]);
-  }, [loadSkills, showToast]);
+  }, [showDialog, loadSkills, showToast]);
 
   const useSkillInChat = useCallback((skill: AgentSkill) => {
     setPendingSkillDraft(skill.prompt);

@@ -1,7 +1,9 @@
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
+import { useDialog } from './RureaDialog';
 import { animateListEdit, useMotionPreference } from '../design/motion';
 import { switchColors } from '../design/switchColors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useTheme } from '../design/theme';
 import { agentClient, type AgentScheduledCondition, type AgentScheduledTask, type AgentTaskSchedule } from '../core/agent';
 import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
@@ -36,6 +38,7 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
   const mayAnimate = useRef(false);
   mayAnimate.current = visible && !reduced;
   useEffect(() => () => { mayAnimate.current = false; }, []);
+  const showDialog = useDialog();
   const theme = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [tasks, setTasks] = useState<AgentScheduledTask[]>([]);
@@ -154,7 +157,7 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
         <View style={styles.options}>
           {action('立即运行', () => void modify('runNow', task), busy || busyTask)}
           {action('编辑', () => setEditor({ task }), busy || busyTask)}
-          {action('删除', () => Alert.alert('删除计划', '删除「' + task.title + '」？', [
+          {action('删除', () => showDialog('删除计划', '删除「' + task.title + '」？', [
             { text: '取消', style: 'cancel' },
             { text: '删除', style: 'destructive', onPress: () => void modify('delete', task) },
           ]), busy || task.pending?.startedAt != null, 'danger')}
@@ -244,8 +247,8 @@ function ScheduleEditor({ task, onClose, onSaved }: {
   );
 
   return (
-    <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
-        <SheetScrim color={styles.backdrop?.backgroundColor} />
+    <View style={styles.backdrop}>
+      <SheetScrim color={theme.colors.scrim} />
       <SheetPanel style={styles.sheet}>
         <Text style={styles.heading}>{task ? '编辑定时任务' : '新建计划'}</Text>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.section}>
@@ -321,7 +324,7 @@ function makeStyles(theme: ReturnType<typeof useTheme>) {
     buttonText: { color: colors.brand, fontWeight: '600', fontSize: type.sm },
     disabled: { opacity: 0.45 },
     selected: { borderColor: colors.brand },
-    backdrop: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)', padding: 16 },
+    backdrop: { flex: 1, justifyContent: 'center', padding: 16 },
     sheet: { maxHeight: '90%', padding: 16, borderRadius: 18, gap: 12, backgroundColor: colors.bgCard },
     field: { gap: 5 },
     input: { minHeight: 44, borderWidth: 1, borderColor: colors.border, borderRadius: 10, color: colors.text, paddingHorizontal: 10 },

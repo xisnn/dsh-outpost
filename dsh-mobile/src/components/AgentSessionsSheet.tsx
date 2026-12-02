@@ -1,5 +1,6 @@
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import React from 'react';
-import { ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
+import { ScrollView, Text, View, StyleSheet } from 'react-native';
 
 import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';

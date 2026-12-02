@@ -1,6 +1,8 @@
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import { switchColors } from '../design/switchColors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
@@ -32,6 +34,7 @@ function ruleDraft(rule?: QuickPassRule) {
 }
 
 export function QuickPassScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const theme = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const { colors } = theme;
@@ -227,7 +230,7 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
             </View>
             <View style={styles.actions}>
               {action('编辑', () => editRule(rule), { id: '编辑规则 ' + rule.name })}
-              {action('删除', () => Alert.alert('删除规则', rule.name, [
+              {action('删除', () => showDialog('删除规则', rule.name, [
                 { text: '取消', style: 'cancel' },
                 { text: '删除', style: 'destructive', onPress: () => void perform(() => quickPassClient.deleteRule(rule.id)) },
               ]), { id: '删除规则 ' + rule.name, danger: true })}
@@ -238,7 +241,7 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
         <View style={styles.card}>
           <View style={styles.row}>
             <Text style={[styles.title, styles.flex]}>最近触发记录</Text>
-            {state.recent.length > 0 ? action('清空记录', () => Alert.alert('清空触发记录', '同时清零今日计数。', [
+            {state.recent.length > 0 ? action('清空记录', () => showDialog('清空触发记录', '同时清零今日计数。', [
               { text: '取消', style: 'cancel' },
               { text: '清空', style: 'destructive', onPress: () => void perform(() => quickPassClient.clearLog()) },
             ])) : null}

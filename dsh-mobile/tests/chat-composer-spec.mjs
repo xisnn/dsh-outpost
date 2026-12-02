@@ -43,6 +43,7 @@ function harness(patch = {}) {
     react: { ...react, default: react },
     'react-native': { Animated: { Value: class { interpolate() { return 0; } } }, ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Text', 'TextInput', 'View'].map(name => [name, name])), Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale: 1}), StyleSheet: { create: value => value, hairlineWidth: 1 } },
     '../design/motion': { useMotionPreference: () => true },
+    './ThemedTextInput': { ThemedTextInput: 'TextInput' },
     './MotionCollapse': { MotionCollapse: 'MotionCollapse' },
     './MotionPressable': { MotionPressable: 'Pressable' },
     './FileTypeBadge': { FileTypeBadge: 'FileTypeBadge' },
