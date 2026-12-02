@@ -46,7 +46,7 @@ class VirtualDisplayTakeover(
         val outcome: Outcome? = null,
     )
 
-    var state: State = State()
+    @Volatile var state: State = State()
         private set
 
     /** The app is intentionally on the main display in the user's hands. */

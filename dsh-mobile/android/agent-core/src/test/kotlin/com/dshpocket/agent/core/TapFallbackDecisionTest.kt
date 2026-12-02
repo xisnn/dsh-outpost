@@ -13,11 +13,17 @@ class TapFallbackDecisionTest {
 
     @Test
     fun gestureFailureOnlyEscalatesToShellOnAVirtualDisplay() {
-        assertEquals(Next.DONE, TapFallbackDecision.afterGesture(true, 0))
-        assertEquals(Next.DONE, TapFallbackDecision.afterGesture(true, 2))
-        assertEquals(Next.SHELL, TapFallbackDecision.afterGesture(false, 2))
-        assertEquals(Next.FAILED, TapFallbackDecision.afterGesture(false, 0))
-        assertEquals(Next.FAILED, TapFallbackDecision.afterGesture(false, -1))
+        assertEquals(Next.DONE, TapFallbackDecision.afterGesture("OK_GESTURE", 0))
+        assertEquals(Next.DONE, TapFallbackDecision.afterGesture("OK_GESTURE", 2))
+        assertEquals(Next.SHELL, TapFallbackDecision.afterGesture("GESTURE_FAILED", 2))
+        assertEquals(Next.FAILED, TapFallbackDecision.afterGesture("GESTURE_FAILED", 0))
+        assertEquals(Next.FAILED, TapFallbackDecision.afterGesture("GESTURE_FAILED", -1))
+    }
+
+    @Test fun acceptedOrUncertainGestureNeverInjectsAgain() {
+        for (result in listOf("GESTURE_TIMEOUT", "GESTURE_CANCELLED", "CANCELLED", "SCREEN_LOCKED")) {
+            assertEquals(Next.FAILED, TapFallbackDecision.afterGesture(result, 7))
+        }
     }
 
     @Test

@@ -5,6 +5,8 @@ import { AppRegistry, NativeModules, Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { agentClient, type BackgroundDisplayStatus } from '../core/agent';
+import { subscribeAgentTouchFeedback } from '../core/agentTouchFeedback';
+import type { AgentTouchFeedbackEvent } from '../core/touchFeedback';
 import { MotionProvider } from '../design/motion';
 import { ThemeProvider } from '../design/theme';
 import { NavHost } from '../nav/NavHost';
@@ -86,9 +88,11 @@ async function runOnce(
   return summary;
 }
 
-async function runAcceptance(onDisplayReady: () => void): Promise<Record<string, unknown>[]> {
+async function runAcceptance(): Promise<Record<string, unknown>[]> {
   await agentClient.saveModelSettings('OPENAI_COMPAT', `http://${HOST}/v1`, 'rurea-acceptance-stub', 'stub-key');
+  await report({ kind: 'marker', name: 'entry_mounted' });
   const access = JSON.parse(await NativeModules.OutpostAgent.getAppAccess());
+  await report({ kind: 'marker', name: 'access_read', blocked: access.apps?.some((app: any) => app.packageName === FIXTURE && app.blocked) });
   if (access.apps?.some((app: any) => app.packageName === FIXTURE && app.blocked)) {
     const native = NativeModules.OutpostAgent;
     let ledger = JSON.parse(await native.r18Acceptance('ledger')).result;
@@ -105,7 +109,6 @@ async function runAcceptance(onDisplayReady: () => void): Promise<Record<string,
   if (!displayReady(background)) {
     return [{ goal: "R18 setup", phase: 'failed', error: 'BACKGROUND_DISPLAY_NOT_READY', background }];
   }
-  onDisplayReady();
   let connected = false;
   const a11yDeadline = Date.now() + 90000;
   while (Date.now() < a11yDeadline) {
@@ -161,6 +164,10 @@ async function runAcceptance(onDisplayReady: () => void): Promise<Record<string,
   await native.setAppAccess(FIXTURE, false);
   await agentClient.backgroundStop();
   const audioDisplay = await waitDisplay();
+  const swipes: AgentTouchFeedbackEvent[] = [];
+  const unsubscribe = subscribeAgentTouchFeedback(event => {
+    if (event.kind === 'scroll' && event.displayId === audioDisplay.displayId) swipes.push(event);
+  });
   const audio = await runOnce('R18 audio handover', {
     drive: async snap => {
       const handoff = snap.pendingHandoff;
@@ -173,7 +180,8 @@ async function runAcceptance(onDisplayReady: () => void): Promise<Record<string,
       await marker('takeover_handed_back', { ...(await agentClient.backgroundTaskInfo(taskId)), taskId, secondary: audioDisplay.displayId });
       return true;
     },
-  });
+  }).finally(unsubscribe);
+  await report({kind: 'evidence', name: 'scroll_feedback', displayId: audioDisplay.displayId, swipe: swipes.at(-1)});
   await marker('audio_finished', { ledger: await probe('ledger') });
   await agentClient.backgroundStop();
   await marker('rotate_main');
@@ -186,34 +194,41 @@ async function runAcceptance(onDisplayReady: () => void): Promise<Record<string,
     frame = await agentClient.backgroundFrame();
   }
   await marker('landscape_preview', { frame });
+  // Rotation and launcher transitions can legitimately restore audio. Establish
+  // the cold-start precondition on the settled display using the normal launch path.
+  await agentClient.backgroundLaunch(FIXTURE);
   await marker('before_cold_start', { ledger: await probe('ledger') });
   await native.setAppAccess(FIXTURE, true);
   return [blocked, audio];
 }
 
+// Returning from a system dialog can remount the RN surface in the same process.
+// A real cold start recreates this module and runs the persisted-ledger phase.
+let acceptanceResult: Promise<string> | undefined;
+async function runAndReport() {
+  try {
+    const summaries = await runAcceptance();
+    for (const summary of summaries) await report(summary);
+    return summaries.map(s => s.phase).join(' / ');
+  } catch (error) {
+    await report({goal: 'R18 error', phase: 'failed', error: String(error)});
+    return 'failed';
+  }
+}
 function AcceptanceApp() {
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState('Running R18…');
   useEffect(() => {
-    let done = false;
-    (async () => {
-      const summaries = await runAcceptance(() => {
-        if (!done) setStatus('Running R18…');
-      });
-      for (const summary of summaries) {
-        await report(summary);
-      }
-      if (!done) setStatus(summaries.map((s) => s.phase).join(' / '));
-    })().catch(async error => { await report({ goal: "R18 error", phase: "failed", error: String(error) }); });
-    return () => {
-      done = true;
-    };
+    let mounted = true;
+    acceptanceResult ??= runAndReport();
+    acceptanceResult.then(result => { if (mounted) setStatus(result); });
+    return () => { mounted = false; };
   }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <ThemeProvider>
           <MotionProvider>
-            <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status ?? ''}</Text></>} />
+            <NavHost initial={{ name: 'BackgroundDisplay' }} render={() => <><BackgroundDisplayScreen /><Text>{status}</Text></>} />
           </MotionProvider>
         </ThemeProvider>
       </SafeAreaProvider>

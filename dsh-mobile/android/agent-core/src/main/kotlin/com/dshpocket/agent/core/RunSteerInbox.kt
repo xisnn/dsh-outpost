@@ -17,6 +17,7 @@ class RunSteerInbox<T : Any>(private val idOf: (T) -> String) {
 
     @Synchronized fun enqueue(message: T) { queue.addLast(message) }
     @Synchronized fun withdraw(id: String): Boolean = pending.remove(id) != null
+    @Synchronized fun hasPending(): Boolean = pending.isNotEmpty()
     @Synchronized fun pending(): List<T> = pending.values.toList()
     @Synchronized fun queued(): List<T> = queue.toList()
     @Synchronized fun size(): Int = queue.size + pending.size

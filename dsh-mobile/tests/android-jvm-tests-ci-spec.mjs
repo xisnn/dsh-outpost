@@ -52,7 +52,7 @@ const testRoot = path.join(androidDir, 'agent-core', 'src', 'test', 'kotlin', 'c
 const EXPECTED = {
   'AccessibilityRepairPolicyTest.kt': 3,
   'AppAccessPolicyTest.kt': 3,
-  'AudioMuteLedgerTest.kt': 2,
+  'AudioMuteLedgerTest.kt': 4,
   'ScrollFallbackPolicyTest.kt': 2,
   // C2 安全门与 R11 微信单收件人审批、文档出站审批。
   // AgentLoopTest +2（在途取消写 INTERRUPTED / hard-deny 不问批）；
@@ -110,18 +110,18 @@ const EXPECTED = {
   'AgentTouchFeedbackTest.kt': 2,
   // R16：敏感边界重构（单节点脱敏 vs 真敏感分级）/敏感页逃离/元素微变重定位/
   // 三层点击兜底决策/完全访问三档自主（支付·密码·自身写操作铁律恒硬拒）。
-  'ScreenSensitivityTest.kt': 8,
+  'ScreenSensitivityTest.kt': 9,
   'SensitiveEscapePolicyTest.kt': 4,
   'ElementRelocatorTest.kt': 5,
-  'TapFallbackDecisionTest.kt': 3,
+  'TapFallbackDecisionTest.kt': 4,
   'FullAccessModeTest.kt': 7,
   // R17：真·副屏人工接管状态机（21）/ 主屏溢出拉回策略（13）/ 系统弹窗让位守卫（8）。
   'VirtualDisplayTakeoverTest.kt': 21,
   'MainScreenSpillPolicyTest.kt': 13,
   'DisplayDialogGuardTest.kt': 8,
   'BatchStepRunnerTest.kt': 5,
-  'StepWaitPolicyTest.kt': 4,
-  'RunSteerInboxTest.kt': 5,
+  'StepWaitPolicyTest.kt': 5,
+  'RunSteerInboxTest.kt': 6,
   'StopSummaryBuilderTest.kt': 2,
   'ScreenOcrFallbackPolicyTest.kt': 3,
 };

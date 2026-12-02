@@ -13,6 +13,7 @@ import com.dshpocket.agent.core.ToolStatus
 
 /** Binds exploration to the display acquired for this run. Every device operation takes that ID. */
 internal class PlaybookLearningPhone(
+    private val settings: AgentSettingsStore,
     private val controller: BackgroundDisplayController,
     private val displayId: Int,
     private val packageName: String,
@@ -35,6 +36,7 @@ internal class PlaybookLearningPhone(
         val target = screen?.elements?.firstOrNull { it.id == call.arguments["element"] }
         return ActionSafetyPolicy.ActionContext(
             toolName = call.name, risk = risk, arguments = call.arguments, explorePackage = packageName,
+            blockedPackages = settings.blockedPackages(),
             screenPackage = screen?.packageName, screenVerified = screen != null && screen.error == null,
             screenSensitive = screen?.sensitive == true, screenSensitiveReason = screen?.sensitiveReason,
             targetResolved = target?.enabled == true, targetClickable = target != null,
@@ -45,6 +47,7 @@ internal class PlaybookLearningPhone(
     }
 
     fun execute(tool: AgentTool, call: ToolCall): ToolOutput {
+        if (packageName in settings.blockedPackages()) return failure("APP_BLOCKED")
         if (!ready()) return failure(if (cancelled()) "CANCELLED" else "BACKGROUND_DISPLAY_LOST")
         val verdict = ActionSafetyPolicy.evaluate(context(call, tool.risk))
         if (verdict.tier != ActionSafetyPolicy.Tier.AUTONOMOUS) return failure(verdict.code)
@@ -81,6 +84,7 @@ internal class PlaybookLearningPhone(
         // Starting an activity can return before its accessibility window appears.
         repeat(attempts) {
             Thread.sleep(300)
+            if (packageName in settings.blockedPackages()) return failure("APP_BLOCKED")
             if (!ready()) return failure(if (cancelled()) "CANCELLED" else "BACKGROUND_DISPLAY_LOST")
             val screen = snapshot()
             if (screen?.packageName == packageName && loginWall(screen)) return failure("EXPLORE_SAVE_REQUIRED")
@@ -106,23 +110,28 @@ internal class PlaybookLearningPhone(
 
     private fun screenshot(): ToolOutput {
         val before = verified(snapshot()) ?: return failure(ActionSafetyPolicy.EXPLORE_WRITE_DENIED)
+        val reader = service ?: return failure("ACCESSIBILITY_NOT_CONNECTED")
+        val revision = reader.windowRevision
+        val visible = reader.unobscuredBounds(displayId, before.windowId, false) ?: return failure("SCREEN_REDACTION_UNAVAILABLE")
         val shot = controller.captureScreenshotJpeg(displayId) ?: service?.captureDisplayJpeg(displayId)?.getOrNull()
             ?: return failure("EXPLORE_SCREENSHOT_UNAVAILABLE")
         val after = verified(snapshot()) ?: return failure(ActionSafetyPolicy.EXPLORE_WRITE_DENIED)
-        if (OutpostAccessibilityService.fingerprintOf(before) != OutpostAccessibilityService.fingerprintOf(after)) {
+        if (service !== reader || revision != reader.windowRevision || visible != reader.unobscuredBounds(displayId, after.windowId, false) ||
+            before.windowId != after.windowId || OutpostAccessibilityService.fingerprintOf(before) != OutpostAccessibilityService.fingerprintOf(after)) {
             return failure("SCREEN_CHANGED_DURING_CAPTURE")
         }
         val (bytes, dimensions) = shot
         val displaySize = service?.resolveDisplaySize(displayId) ?: dimensions
-        val marked = SomScreenshotRenderer.render(PhoneScreenshotResult(
+        val safe = SomScreenshotRenderer.redact(PhoneScreenshotResult(
             jpegBytes = bytes, width = dimensions.first, height = dimensions.second, displayId = displayId,
             displayWidth = displaySize.first, displayHeight = displaySize.second,
-        ), after)
+        ), after, visible) ?: return failure("SCREEN_REDACTION_UNAVAILABLE")
+        val marked = SomScreenshotRenderer.render(safe, after)
         published = if (marked != null) after else null
         markedElements = marked?.elementIds
         return ToolOutput(
             ToolStatus.OK, marked?.legend ?: "Captured target window. Use phone_screen to find element IDs.",
-            images = listOf(ModelImagePart("image/jpeg", Base64.encodeToString(marked?.jpegBytes ?: bytes, Base64.NO_WRAP))),
+            images = listOf(ModelImagePart("image/jpeg", Base64.encodeToString(marked?.jpegBytes ?: safe.jpegBytes ?: return failure("SCREENSHOT_EMPTY"), Base64.NO_WRAP))),
         )
     }
 
@@ -133,7 +142,7 @@ internal class PlaybookLearningPhone(
     }
 
     private fun failure(code: String) = ToolOutput(
-        if (code == ActionSafetyPolicy.EXPLORE_WRITE_DENIED || code == "PAYMENT_HARD_DENIED") ToolStatus.DENIED else ToolStatus.ERROR,
+        if (code == ActionSafetyPolicy.EXPLORE_WRITE_DENIED || code == "PAYMENT_HARD_DENIED" || code == "APP_BLOCKED") ToolStatus.DENIED else ToolStatus.ERROR,
         code,
     )
 

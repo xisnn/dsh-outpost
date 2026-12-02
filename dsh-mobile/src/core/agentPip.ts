@@ -23,6 +23,10 @@ export interface PipPlacement { rect: PipRect; limited: boolean }
 
 export const MIN_PIP_WIDTH = 96;
 export function clampPipRect(rect: PipRect, viewport: PipViewport): PipRect {
+  const roomWidth = Math.max(0, viewport.width - (viewport.left ?? 0) - (viewport.right ?? 0));
+  const roomHeight = Math.max(0, viewport.height - viewport.top - viewport.bottom);
+  const scale = Math.min(1, roomWidth / Math.max(1, rect.width), roomHeight / Math.max(1, rect.height));
+  rect = { ...rect, width: rect.width * scale, height: rect.height * scale };
   const maxX = Math.max(viewport.left ?? 0, viewport.width - (viewport.right ?? 0) - rect.width);
   const maxY = Math.max(viewport.top, viewport.height - viewport.bottom - rect.height);
   return { ...rect, x: Math.min(maxX, Math.max(viewport.left ?? 0, rect.x)), y: Math.min(maxY, Math.max(viewport.top, rect.y)) };

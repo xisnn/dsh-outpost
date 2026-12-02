@@ -229,7 +229,18 @@ async function onMarker(marker) {
       const output = mode();
       evidence('audio_main_restored', { restored: output === originalMode && marker.taskId === audioTask && marker.packageName === FIXTURE && marker.displayId === 0, output, raw: rawMode });
       screenshot('04-fixture-on-main');
-      adb(['shell', 'monkey', '-p', OWN, '-c', 'android.intent.category.LAUNCHER', '1']);
+      adb(['shell', 'am', 'start', '-W', '--display', '0', '-n', OWN + '/com.dshpocket.SplashActivity']);
+      // The real UI sends hand-back after the user returns to Rurea. The launcher
+      // splash or an unrelated permission prompt can still own the main window.
+      const deadline = Date.now() + 30000;
+      let focused = false;
+      do {
+        focused = adb(['shell', 'dumpsys', 'window', 'displays']).split('\n').some(line =>
+          line.includes('mCurrentFocus=') && line.includes(OWN + '/com.dshpocket.MainActivity'));
+        if (!focused) await sleep(250);
+      } while (!focused && Date.now() < deadline);
+      evidence('handback_ui_ready', { focused });
+      if (!focused) throw new Error('Rurea did not regain main-window focus before hand-back');
       break;
     }
     case 'takeover_handed_back': {

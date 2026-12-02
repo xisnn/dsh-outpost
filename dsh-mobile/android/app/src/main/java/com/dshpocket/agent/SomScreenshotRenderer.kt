@@ -13,7 +13,44 @@ import kotlin.math.abs
 internal object SomScreenshotRenderer {
     data class Annotated(val jpegBytes: ByteArray, val legend: String, val elementIds: Set<String>)
 
-    /** Null leaves the caller's original JPEG and its dimensions intact. */
+    /** An unmarked image is still an observation and must carry the same privacy masks. */
+    fun redact(shot: PhoneScreenshotResult, screen: PhoneSnapshot, visible: android.graphics.Rect): PhoneScreenshotResult? {
+        if (screen.sensitive || screen.locked || screen.truncated) return null
+        val protected = screen.elements.filter { it.masked || it.isPassword }
+        if (screen.windowId < 0 || screen.error != null || screen.displayId != shot.displayId || visible.isEmpty) return null
+        val bytes = shot.jpegBytes ?: return null
+        if (shot.displayWidth <= 0 || shot.displayHeight <= 0) return null
+        val sx = shot.width.toFloat() / shot.displayWidth
+        val sy = shot.height.toFloat() / shot.displayHeight
+        val aspect = shot.displayWidth.toDouble() / shot.displayHeight
+        if (abs(shot.width - shot.height * aspect) > maxOf(2.0, aspect * 2)) return null
+        val full = android.graphics.Rect(0, 0, shot.displayWidth, shot.displayHeight)
+        if (!full.contains(visible)) return null
+        if (protected.isEmpty() && visible == full) return shot
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inMutable = true }) ?: return null
+        return try {
+            if (!bitmap.isMutable || bitmap.width != shot.width || bitmap.height != shot.height) return null
+            val canvas = Canvas(bitmap)
+            val paint = Paint().apply { color = Color.BLACK }
+            // Preserve coordinate space while excluding pixels belonging to other windows.
+            val w = bitmap.width.toFloat()
+            val h = bitmap.height.toFloat()
+            canvas.drawRect(0f, 0f, w, kotlin.math.ceil(visible.top * sy), paint)
+            canvas.drawRect(0f, kotlin.math.floor(visible.bottom * sy), w, h, paint)
+            canvas.drawRect(0f, 0f, kotlin.math.ceil(visible.left * sx), h, paint)
+            canvas.drawRect(kotlin.math.floor(visible.right * sx), 0f, w, h, paint)
+            for (element in protected) {
+                val r = element.bounds
+                canvas.drawRect(kotlin.math.floor(r.left * sx), kotlin.math.floor(r.top * sy),
+                    kotlin.math.ceil(r.right * sx), kotlin.math.ceil(r.bottom * sy), paint)
+            }
+            ByteArrayOutputStream().use { out ->
+                if (bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) shot.copy(jpegBytes = out.toByteArray()) else null
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    /** Null leaves the caller's privacy-filtered JPEG and its dimensions intact. */
     fun render(shot: PhoneScreenshotResult, screen: PhoneSnapshot): Annotated? = runCatching {
         val original = shot.jpegBytes ?: return null
         if (shot.displayWidth <= 0 || shot.displayHeight <= 0) return null

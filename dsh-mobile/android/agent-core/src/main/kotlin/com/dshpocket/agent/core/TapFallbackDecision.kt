@@ -15,9 +15,9 @@ object TapFallbackDecision {
     fun afterClick(actionClickSucceeded: Boolean): Next =
         if (actionClickSucceeded) Next.DONE else Next.GESTURE
 
-    fun afterGesture(gestureSucceeded: Boolean, displayId: Int): Next = when {
-        gestureSucceeded -> Next.DONE
-        displayId > 0 -> Next.SHELL
+    fun afterGesture(result: String, displayId: Int): Next = when {
+        result == "OK_GESTURE" -> Next.DONE
+        result == "GESTURE_FAILED" && displayId > 0 -> Next.SHELL
         else -> Next.FAILED
     }
 

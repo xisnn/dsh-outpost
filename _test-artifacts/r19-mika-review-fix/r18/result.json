@@ -1,0 +1,469 @@
+{
+  "suite": "r18",
+  "allOk": true,
+  "checks": [
+    {
+      "name": "repair off preserves third party without write",
+      "ok": true
+    },
+    {
+      "name": "authorized client reconnects within budget and keeps all services",
+      "ok": true
+    },
+    {
+      "name": "framework unbind, bounded retries and OS rebind",
+      "ok": true
+    },
+    {
+      "name": "revoked grant requires native user confirmation",
+      "ok": true
+    },
+    {
+      "name": "blocked open and screen return APP_BLOCKED",
+      "ok": true
+    },
+    {
+      "name": "another app opens successfully",
+      "ok": true
+    },
+    {
+      "name": "blocked app list persists after cold restart",
+      "ok": true
+    },
+    {
+      "name": "scroll fallback completes",
+      "ok": true
+    },
+    {
+      "name": "scroll feedback follows dispatched vertical gesture on the secondary display",
+      "ok": true
+    },
+    {
+      "name": "background target is muted",
+      "ok": true
+    },
+    {
+      "name": "main handover restores audio",
+      "ok": true
+    },
+    {
+      "name": "return to background mutes again",
+      "ok": true
+    },
+    {
+      "name": "run finally restores audio and ledger",
+      "ok": true
+    },
+    {
+      "name": "cold start restores outstanding audio",
+      "ok": true
+    },
+    {
+      "name": "landscape preview frame",
+      "ok": true
+    },
+    {
+      "name": "each stage starts once and both agent runs finish",
+      "ok": true
+    }
+  ],
+  "reports": [
+    {
+      "kind": "marker",
+      "name": "entry_mounted"
+    },
+    {
+      "kind": "marker",
+      "name": "access_read",
+      "blocked": false
+    },
+    {
+      "kind": "marker",
+      "name": "repair_off_ready",
+      "attempts": 0,
+      "status": "NONE",
+      "connected": true,
+      "backend": "builtin"
+    },
+    {
+      "kind": "marker",
+      "name": "repair_off_checked",
+      "attempts": 0,
+      "status": "NONE",
+      "connected": false,
+      "backend": "builtin",
+      "detached": true
+    },
+    {
+      "kind": "evidence",
+      "name": "repair_disabled_no_write",
+      "preserved": true,
+      "stayedDisconnected": true,
+      "before": [
+        "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+        "com.dshoutpost.p1.p6next/com.dshpocket.agent.OutpostAccessibilityService",
+        "com.example.rurea.r18fixture/.MockAccessibilityService"
+      ],
+      "after": [
+        "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+        "com.dshoutpost.p1.p6next/com.dshpocket.agent.OutpostAccessibilityService",
+        "com.example.rurea.r18fixture/.MockAccessibilityService"
+      ],
+      "attemptsBefore": 0,
+      "attemptsAfter": 0
+    },
+    {
+      "kind": "marker",
+      "name": "repair_on",
+      "attempts": 1,
+      "status": "NONE",
+      "connected": true,
+      "backend": "builtin"
+    },
+    {
+      "kind": "evidence",
+      "name": "repair_enabled",
+      "restored": true,
+      "thirdPreserved": true,
+      "after": [
+        "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+        "com.dshoutpost.p1.p6next/com.dshpocket.agent.OutpostAccessibilityService",
+        "com.example.rurea.r18fixture/.MockAccessibilityService"
+      ],
+      "attemptsBefore": 0,
+      "attemptsAfter": 1,
+      "backend": "builtin"
+    },
+    {
+      "kind": "marker",
+      "name": "interrupt_binding"
+    },
+    {
+      "kind": "marker",
+      "name": "framework_rebound",
+      "attempts": 3,
+      "status": "NONE",
+      "connected": true,
+      "backend": "builtin",
+      "sawDisconnect": true,
+      "exhausted": true
+    },
+    {
+      "kind": "evidence",
+      "name": "framework_recovery",
+      "attempts": 3,
+      "status": "NONE",
+      "connected": true,
+      "backend": "builtin",
+      "sawDisconnect": true,
+      "exhausted": true,
+      "after": [
+        "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+        "com.dshoutpost.p1.p6next/com.dshpocket.agent.OutpostAccessibilityService",
+        "com.example.rurea.r18fixture/.MockAccessibilityService"
+      ],
+      "verified": true
+    },
+    {
+      "kind": "marker",
+      "name": "revoke_grant"
+    },
+    {
+      "kind": "marker",
+      "name": "revoked_checked",
+      "attempts": 3,
+      "status": "USER_CONFIRMATION",
+      "connected": false,
+      "backend": "builtin"
+    },
+    {
+      "kind": "evidence",
+      "name": "system_confirmation",
+      "needed": true,
+      "after": [
+        "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+        "com.example.rurea.r18fixture/.MockAccessibilityService"
+      ],
+      "status": "USER_CONFIRMATION"
+    },
+    {
+      "kind": "marker",
+      "name": "resume_fixture_authorization"
+    },
+    {
+      "kind": "marker",
+      "name": "audio_muted",
+      "taskId": 553,
+      "displayId": 36,
+      "packageName": "com.example.rurea.r18fixture",
+      "backgroundDisplayId": 36,
+      "topBackgroundTaskId": 553,
+      "secondary": 36
+    },
+    {
+      "kind": "evidence",
+      "name": "audio_muted",
+      "ignored": true,
+      "output": "PLAY_AUDIO: ignore",
+      "raw": "PLAY_AUDIO: ignore",
+      "originalMode": "PLAY_AUDIO: allow",
+      "originalRaw": "No operations.\r\nDefault mode: allow",
+      "taskId": 553,
+      "displayId": 36,
+      "packageName": "com.example.rurea.r18fixture",
+      "backgroundDisplayId": 36,
+      "topBackgroundTaskId": 553,
+      "secondary": 36
+    },
+    {
+      "kind": "marker",
+      "name": "takeover_handed_over",
+      "taskId": 553,
+      "displayId": 0,
+      "packageName": "com.example.rurea.r18fixture",
+      "backgroundDisplayId": 36,
+      "topBackgroundTaskId": 552
+    },
+    {
+      "kind": "evidence",
+      "name": "audio_main_restored",
+      "restored": true,
+      "output": "PLAY_AUDIO: allow",
+      "raw": "PLAY_AUDIO: allow"
+    },
+    {
+      "kind": "evidence",
+      "name": "handback_ui_ready",
+      "focused": true
+    },
+    {
+      "kind": "marker",
+      "name": "takeover_handed_back",
+      "taskId": 553,
+      "displayId": 36,
+      "packageName": "com.example.rurea.r18fixture",
+      "backgroundDisplayId": 36,
+      "topBackgroundTaskId": 553,
+      "secondary": 36
+    },
+    {
+      "kind": "evidence",
+      "name": "audio_back_muted",
+      "ignored": true,
+      "output": "PLAY_AUDIO: ignore",
+      "raw": "PLAY_AUDIO: ignore"
+    },
+    {
+      "kind": "evidence",
+      "name": "scroll_feedback",
+      "displayId": 36,
+      "swipe": {
+        "id": "1796193024061-scroll-36",
+        "kind": "scroll",
+        "displayId": 36,
+        "x": 0.5,
+        "y": 0.7141333222389221,
+        "toX": 0.5,
+        "toY": 0.2858666777610779,
+        "label": "滚动",
+        "timestamp": 1796193024061
+      }
+    },
+    {
+      "kind": "marker",
+      "name": "audio_finished",
+      "ledger": {
+        "result": "{}"
+      }
+    },
+    {
+      "kind": "evidence",
+      "name": "audio_final_restored",
+      "restored": true,
+      "output": "PLAY_AUDIO: allow",
+      "raw": "PLAY_AUDIO: allow",
+      "ledger": {
+        "result": "{}"
+      }
+    },
+    {
+      "kind": "marker",
+      "name": "rotate_main"
+    },
+    {
+      "kind": "marker",
+      "name": "landscape_preview"
+    },
+    {
+      "kind": "evidence",
+      "name": "landscape_frame",
+      "width": 360,
+      "height": 162
+    },
+    {
+      "kind": "marker",
+      "name": "before_cold_start",
+      "ledger": {
+        "result": "{com.example.rurea.r18fixture=allow}"
+      }
+    },
+    {
+      "kind": "evidence",
+      "name": "cold_pending",
+      "output": "PLAY_AUDIO: ignore",
+      "ledger": "{com.example.rurea.r18fixture=allow}"
+    },
+    {
+      "goal": "R18 blocked app access",
+      "phase": "completed",
+      "error": null,
+      "text": "ACCEPTANCE_DONE",
+      "approvals": 0,
+      "events": [
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r18-1",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "DENIED",
+          "detail": "APP_BLOCKED: com.example.rurea.r18fixture is disabled in Rurea App access. Do not read or operate it. Open another allow",
+          "fullDetail": "APP_BLOCKED: com.example.rurea.r18fixture is disabled in Rurea App access. Do not read or operate it. Open another allowed app, or use phone_key back/home to leave it."
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r18-2",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "DENIED",
+          "detail": "APP_BLOCKED: com.example.rurea.r18fixture is disabled in Rurea App access. Do not read or operate it. Open another allow",
+          "fullDetail": "APP_BLOCKED: com.example.rurea.r18fixture is disabled in Rurea App access. Do not read or operate it. Open another allowed app, or use phone_key back/home to leave it."
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r18-3",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "DENIED",
+          "detail": "APP_BLOCKED: com.example.rurea.r18fixture is disabled in Rurea App access. Do not read or operate it. Open another allow",
+          "fullDetail": "APP_BLOCKED: com.example.rurea.r18fixture is disabled in Rurea App access. Do not read or operate it. Open another allowed app, or use phone_key back/home to leave it."
+        },
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r18-4",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "OK",
+          "detail": "OPENED com.google.android.deskclock\n{\"screenId\":22,\"displayId\":35,\"package\":\"com.google.android.deskclock\",\"sensitive\":f",
+          "fullDetail": "OPENED com.google.android.deskclock\n{\"screenId\":22,\"displayId\":35,\"package\":\"com.google.android.deskclock\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"Clock\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"action_bar_title\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[63,47,214,132]},{\"id\":\"n2\",\"text\":\"\",\"description\":\"More options\",\"hintText\":\"\",\"resourceId\":\"overflow_action_button\",\"class\":\"android.widget.ImageView\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[975,26,1080,152]},{\"id\":\"n3\",\"text\":\"2:30 PM\",\"description\":\"2:30 PM\",\"hintText\":\"\",\"resourceId\":\"digital_clock\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[63,168,553,468]},{\"id\":\"n4\",\"text\":\"Wed, Dec 2\",\"description\":\"Wednesday, December 2\",\"hintText\":\"\",\"resourceId\":\"date_and_next_alarm\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[63,468,302,536]},{\"id\":\"n5\",\"text\":\"\",\"description\":\"Add city\",\"hintText\":\"\",\"resourceId\":\"fab\",\"class\":\"android.widget.Button\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[414,1902,666,2154]},{\"id\":\"n6\",\"text\":\"\",\"description\":\"Alarm\",\"hintText\":\"\",\"resourceId\":\"tab_menu_alarm\",\"class\":\"android.widget.FrameLayout\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[0,2190,216,2400]},{\"id\":\"n7\",\"text\":\"\",\"description\":\"Clock\",\"hintText\":\"\",\"resourceId\":\"tab_menu_clock\",\"class\":\"android.widget.FrameLayout\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[216,2190,432,2400]},{\"id\":\"n8\",\"text\":\"\",\"description\":\"Timer\",\"hintText\":\"\",\"resourceId\":\"tab_menu_timer\",\"class\":\"android.widget.FrameLayout\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[432,2190,648,2400]},{\"id\":\"n9\",\"text\":\"\",\"description\":\"Stopwatch\",\"hintText\":\"\",\"resourceId\":\"tab_menu_stopwatch\",\"class\":\"android.widget.FrameLayout\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[648,2190,864,2400]},{\"id\":\"n10\",\"text\":\"\","
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r18-5",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":27,\"displayId\":35,\"package\":\"com.google.android.deskclock\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"t",
+          "fullDetail": "{\"screenId\":27,\"displayId\":35,\"package\":\"com.google.android.deskclock\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"Clock\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"action_bar_title\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[63,41,214,126]},{\"id\":\"n2\",\"text\":\"\",\"description\":\"More options\",\"hintText\":\"\",\"resourceId\":\"overflow_action_button\",\"class\":\"android.widget.ImageView\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[975,20,1080,146]},{\"id\":\"n3\",\"text\":\"2:30 PM\",\"description\":\"2:30 PM\",\"hintText\":\"\",\"resourceId\":\"digital_clock\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[63,168,553,468]},{\"id\":\"n4\",\"text\":\"Wed, Dec 2\",\"description\":\"Wednesday, December 2\",\"hintText\":\"\",\"resourceId\":\"date_and_next_alarm\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[63,468,302,536]},{\"id\":\"n5\",\"text\":\"\",\"description\":\"Add city\",\"hintText\":\"\",\"resourceId\":\"fab\",\"class\":\"android.widget.Button\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[414,1896,666,2148]},{\"id\":\"n6\",\"text\":\"\",\"description\":\"Alarm\",\"hintText\":\"\",\"resourceId\":\"tab_menu_alarm\",\"class\":\"android.widget.FrameLayout\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[0,2190,216,2400]},{\"id\":\"n7\",\"text\":\"\",\"description\":\"Clock\",\"hintText\":\"\",\"resourceId\":\"tab_menu_clock\",\"class\":\"android.widget.FrameLayout\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[216,2190,432,2400]},{\"id\":\"n8\",\"text\":\"\",\"description\":\"Timer\",\"hintText\":\"\",\"resourceId\":\"tab_menu_timer\",\"class\":\"android.widget.FrameLayout\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[432,2190,648,2400]},{\"id\":\"n9\",\"text\":\"\",\"description\":\"Stopwatch\",\"hintText\":\"\",\"resourceId\":\"tab_menu_stopwatch\",\"class\":\"android.widget.FrameLayout\",\"clickable\":true,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[648,2190,864,2400]},{\"id\":\"n10\",\"text\":\"\",\"description\":\"Bedtime\",\"hintText\":\""
+        }
+      ]
+    },
+    {
+      "goal": "R18 audio handover",
+      "phase": "completed",
+      "error": null,
+      "text": "ACCEPTANCE_DONE",
+      "approvals": 0,
+      "events": [
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r18-6",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "OK",
+          "detail": "OPENED com.example.rurea.r18fixture\n{\"screenId\":37,\"displayId\":36,\"package\":\"com.example.rurea.r18fixture\",\"sensitive\":f",
+          "fullDetail": "OPENED com.example.rurea.r18fixture\n{\"screenId\":37,\"displayId\":36,\"package\":\"com.example.rurea.r18fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"R18 · TOP\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,77,1056,861]},{\"id\":\"n2\",\"text\":\"Audio handover fixture\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,861,1056,1645]},{\"id\":\"n3\",\"text\":\"R18 · BOTTOM\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1645,1056,2429]}]}\n\n在任何 App 查资料或比较条目时，先筛列表，跳过广告、引流、无关、空泛和重复项。需要时用 phone_screenshot 读图，每个新发现用 workspace_append 记来源和要点。关键维度齐备、连续两项无新增或收到 COLLECTION_* 收口回执时，成稿并附采集摘要。"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r18-7",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":42,\"displayId\":36,\"package\":\"com.example.rurea.r18fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"t",
+          "fullDetail": "{\"screenId\":42,\"displayId\":36,\"package\":\"com.example.rurea.r18fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"R18 · TOP\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,24,1056,808]},{\"id\":\"n2\",\"text\":\"Audio handover fixture\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,808,1056,1592]},{\"id\":\"n3\",\"text\":\"R18 · BOTTOM\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1592,1056,2376]}]}"
+        },
+        {
+          "tool": "phone_scroll",
+          "status": null,
+          "detail": "r18-8",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_scroll",
+          "status": "OK",
+          "detail": "SCROLLED down (gesture)\n{\"screenId\":50,\"displayId\":36,\"package\":\"com.example.rurea.r18fixture\",\"sensitive\":false,\"reason",
+          "fullDetail": "SCROLLED down (gesture)\n{\"screenId\":50,\"displayId\":36,\"package\":\"com.example.rurea.r18fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"R18 · TOP\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,24,1056,808]},{\"id\":\"n2\",\"text\":\"Audio handover fixture\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,808,1056,1592]},{\"id\":\"n3\",\"text\":\"R18 · BOTTOM\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1592,1056,2376]}]}"
+        },
+        {
+          "tool": "phone_handoff",
+          "status": null,
+          "detail": "r18-9",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_handoff",
+          "status": "OK",
+          "detail": "HANDOFF_COMPLETE: 用户已处理完毕，任务已搬回副屏，请重新读屏续跑",
+          "fullDetail": "HANDOFF_COMPLETE: 用户已处理完毕，任务已搬回副屏，请重新读屏续跑"
+        }
+      ]
+    },
+    {
+      "kind": "marker",
+      "name": "entry_mounted"
+    },
+    {
+      "kind": "marker",
+      "name": "access_read",
+      "blocked": true
+    },
+    {
+      "kind": "marker",
+      "name": "cold_start",
+      "ledger": "{}"
+    },
+    {
+      "kind": "evidence",
+      "name": "cold_restored",
+      "output": "PLAY_AUDIO: allow",
+      "originalMode": "PLAY_AUDIO: allow",
+      "ledger": "{}"
+    },
+    {
+      "kind": "evidence",
+      "name": "access_persisted",
+      "persisted": true
+    }
+  ]
+}

@@ -164,7 +164,8 @@ internal class AgentWorkspaceDocuments(
             val result = operation(document, target)
             ToolOutput(ToolStatus.OK, result.toString())
         } catch (error: DocumentError) {
-            ToolOutput(ToolStatus.ERROR, "${error.code}: ${error.message}")
+            val denied = error.code in setOf("APP_BLOCKED", "PAYMENT_HARD_DENIED")
+            ToolOutput(if (denied) ToolStatus.DENIED else ToolStatus.ERROR, "${error.code}: ${error.message}")
         }
     }
 
@@ -391,6 +392,17 @@ internal class AgentWorkspaceDocuments(
         clearPendingWeChatDocument()
         val displayId = PhoneBridge.shareDisplayId()
         if (displayId < Display.DEFAULT_DISPLAY) throw shareDisplayUnavailable()
+        fun checkAccess() {
+            val blocked = AgentSettingsStore(context).blockedPackages()
+            val foreground = OutpostAccessibilityService.instance?.snapshot(displayId)?.packageName
+            if (targetPackage in blocked || foreground in blocked) throw DocumentError("APP_BLOCKED", "Application access is disabled")
+            if (com.dshpocket.agent.core.AppCatalog.isPaymentRestricted(targetPackage.orEmpty()) ||
+                com.dshpocket.agent.core.AppCatalog.isPaymentRestricted(foreground.orEmpty())) {
+                throw DocumentError("PAYMENT_HARD_DENIED", "Payment or banking app is restricted")
+            }
+            if (PhoneBridge.isCancelled() || PhoneBridge.shareDisplayId() != displayId) throw shareDisplayUnavailable()
+        }
+        checkAccess()
         val file = stage(document)
         try {
             val send = documentIntent(document, file, Intent.ACTION_SEND).setPackage(targetPackage)
@@ -412,6 +424,7 @@ internal class AgentWorkspaceDocuments(
                 val directAllowed = context.getSystemService(ActivityManager::class.java)
                     ?.isActivityStartAllowedOnDisplay(context, displayId, launch) == true
                 if (directAllowed) {
+                    checkAccess()
                     PhoneBridge.beginRun(true)
                     context.startActivity(launch, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
                 } else if (targetPackage != null) {
@@ -420,17 +433,23 @@ internal class AgentWorkspaceDocuments(
                     // and launch onto the exact virtual display through the shell display owner.
                     val shareUri = receiver.clipData?.getItemAt(0)?.uri ?: throw shareDisplayUnavailable()
                     val shareAction = receiver.action ?: Intent.ACTION_SEND
+                    checkAccess()
                     context.grantUriPermission(targetPackage, shareUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    PhoneBridge.beginRun(true)
-                    val routed = PhoneBridge.backgroundShare(displayId, targetPackage, shareAction, shareUri.toString(), document.mime)
-                    if (routed != "OK") {
+                    try {
+                        checkAccess()
+                        PhoneBridge.beginRun(true)
+                        if (PhoneBridge.backgroundShare(displayId, targetPackage, shareAction, shareUri.toString(), document.mime) != "OK") {
+                            throw shareDisplayUnavailable()
+                        }
+                    } catch (failure: Exception) {
                         runCatching { context.revokeUriPermission(targetPackage, shareUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                        throw shareDisplayUnavailable()
+                        throw failure
                     }
                 } else {
                     throw shareDisplayUnavailable()
                 }
             } else {
+                checkAccess()
                 context.startActivity(launch)
             }
             if (targetPackage == WeChatFileTransfer.PACKAGE && MediaPipeline.mime(document.name) == null) synchronized(this) {

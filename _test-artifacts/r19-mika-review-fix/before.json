@@ -1,0 +1,12 @@
+{
+    "packages":  [
+                     "package:com.example.r16fixture"
+                 ],
+    "services":  "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+    "enabled":  "1",
+    "routes":  [
+                   ""
+               ],
+    "rotation":  "0",
+    "auto":  "1"
+}

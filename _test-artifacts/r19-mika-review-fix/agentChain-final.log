@@ -1,0 +1,605 @@
+> dsh-outpost@0.18.3 test:agentChain
+> npm run test:agentCoreCi && npm run test:screenOff && npm run test:agentStream && npm run test:agentC2 && npm run test:agentC3 && npm run test:agentC4 && npm run test:agentB4 && npm run test:agentUi && npm run test:agentR1 && npm run test:agentR2 && npm run test:agentR3 && npm run test:agentR4 && npm run test:agentR5 && npm run test:agentR6 && npm run test:agentR7 && npm run test:agentR8 && npm run test:agentR9Docs && npm run test:agentR9Ppt && npm run test:agentR9EditPdf && npm run test:agentR10Playbooks && npm run test:agentR10SomAutonomy && npm run test:agentR10LifecycleShortcuts && npm run test:agentR11 && npm run test:agentR13 && npm run test:agentR15 && npm run test:agentR16 && npm run test:agentR17 && npm run test:agentR18 && npm run test:agentR19
+
+
+> dsh-outpost@0.18.3 test:agentCoreCi
+> node tests/android-jvm-tests-ci-spec.mjs
+
+  OK    test job runs the standalone Rurea MCP node tests
+  OK    jvm-tests executes :adb-pairing:testDebugUnitTest
+  OK    jvm-tests executes :app:compileDebugKotlin
+  OK    jvm-tests requires nonempty reports with zero failures, errors and skips
+  OK    manual Android APK builds depend on jvm-tests
+
+── 1. 基线：核对 506 个 agent-core JVM 测试 ──
+  OK    settings.gradle 里 include ':agent-core'
+  OK    agent-core 是纯 JVM 模块（kotlin.jvm）
+  OK    agent-core 应用了 java-library
+  OK    agent-core 声明了 JUnit 4 测试依赖
+  OK    agent-core 的 test 任务用 useJUnit()
+  OK    agent-core 钉住了 JVM toolchain 17（可复现）
+  OK    测试类文件数为 55
+  OK    AccessibilityRepairPolicyTest.kt 有 3 个 @Test
+  OK    AppAccessPolicyTest.kt 有 3 个 @Test
+  OK    AudioMuteLedgerTest.kt 有 4 个 @Test
+  OK    ScrollFallbackPolicyTest.kt 有 2 个 @Test
+  OK    ActionSafetyPolicyTest.kt 有 15 个 @Test
+  OK    AgentLoopTest.kt 有 20 个 @Test
+  OK    CloudModelClientTest.kt 有 18 个 @Test
+  OK    FileRunStoreTest.kt 有 13 个 @Test
+  OK    RunRecoveryTest.kt 有 7 个 @Test
+  OK    StorageMigratorTest.kt 有 8 个 @Test
+  OK    ScreenGuardTest.kt 有 19 个 @Test
+  OK    PhoneOpenPolicyTest.kt 有 5 个 @Test
+  OK    ApprovalNodeBindingTest.kt 有 9 个 @Test
+  OK    TypeFallbackDecisionTest.kt 有 12 个 @Test
+  OK    SensitiveWordMatchTest.kt 有 10 个 @Test
+  OK    ApprovalTtlTest.kt 有 9 个 @Test
+  OK    RunDeadlineTest.kt 有 8 个 @Test
+  OK    InterruptPolicyTest.kt 有 6 个 @Test
+  OK    KeyOutcomeDecisionTest.kt 有 5 个 @Test
+  OK    McpClientTest.kt 有 14 个 @Test
+  OK    LocalAssistantPolicyTest.kt 有 10 个 @Test
+  OK    PhaseR4ModelAndPolicyTest.kt 有 14 个 @Test
+  OK    PhaseR5HarnessHardeningTest.kt 有 18 个 @Test
+  OK    PhaseR7WebSearchTest.kt 有 14 个 @Test
+  OK    PhaseR8AttachmentsTest.kt 有 26 个 @Test
+  OK    AttachmentStorageTest.kt 有 11 个 @Test
+  OK    OfficeDocumentToolsTest.kt 有 13 个 @Test
+  OK    PowerPointDocumentToolsTest.kt 有 11 个 @Test
+  OK    OfficeEditAndPdfToolsTest.kt 有 10 个 @Test
+  OK    AppCatalogAndPlaybookTest.kt 有 14 个 @Test
+  OK    SomOverlayPlannerTest.kt 有 6 个 @Test
+  OK    BalancedPhoneAutonomyTest.kt 有 8 个 @Test
+  OK    AppShortcutPolicyTest.kt 有 13 个 @Test
+  OK    PlaybookRunTrackerTest.kt 有 8 个 @Test
+  OK    CollectionBudgetGuardTest.kt 有 15 个 @Test
+  OK    WorkspaceOutboundTest.kt 有 4 个 @Test
+  OK    AppPlaybookExploreTest.kt 有 6 个 @Test
+  OK    QuickPassTest.kt 有 8 个 @Test
+  OK    MediaPipelineTest.kt 有 6 个 @Test
+  OK    PhoneGestureTest.kt 有 3 个 @Test
+  OK    PipelineActionSafetyTest.kt 有 4 个 @Test
+  OK    AgentTouchFeedbackTest.kt 有 2 个 @Test
+  OK    ScreenSensitivityTest.kt 有 9 个 @Test
+  OK    SensitiveEscapePolicyTest.kt 有 4 个 @Test
+  OK    ElementRelocatorTest.kt 有 5 个 @Test
+  OK    TapFallbackDecisionTest.kt 有 4 个 @Test
+  OK    FullAccessModeTest.kt 有 7 个 @Test
+  OK    VirtualDisplayTakeoverTest.kt 有 21 个 @Test
+  OK    MainScreenSpillPolicyTest.kt 有 13 个 @Test
+  OK    DisplayDialogGuardTest.kt 有 8 个 @Test
+  OK    BatchStepRunnerTest.kt 有 5 个 @Test
+  OK    StepWaitPolicyTest.kt 有 5 个 @Test
+  OK    RunSteerInboxTest.kt 有 6 个 @Test
+  OK    StopSummaryBuilderTest.kt 有 2 个 @Test
+  OK    ScreenOcrFallbackPolicyTest.kt 有 3 个 @Test
+  OK    @Test 总数为 506（不得被静默缩减）
+
+── 2. CI 接入：必须有 job 真的执行 :agent-core:test ──
+  OK    android.yml 里恰好有一个 job 通过 gradlew 执行 :agent-core:test
+  （执行 job：jvm-tests）
+  OK    jvm-tests 没有 job 级 if: 条件（否则几乎不会执行 —— build-test 就是只在 workflow_dispatch 时跑）
+  OK    jvm-tests 配置了 actions/setup-java（Gradle 需要 JDK）
+  OK    jvm-tests 先跑 npm ci（settings.gradle includeBuild 了 node_modules 里的 RN gradle 插件，缺它连配置阶段都过不去）
+  OK    jvm-tests needs: test（在 JS 套件之后跑，且与现有 job 图一致）
+  OK    jvm-tests 设了 timeout-minutes（Gradle 卡死时不占满默认 6 小时额度）
+  OK    jvm-tests 用 --no-daemon（与 build-test / release 一致，CI 上不留驻留进程）
+  OK    jvm-tests 不执行 assembleRelease（不打正式包）
+  OK    jvm-tests 不执行 assembleDebug（不打测试包）
+
+── 3. 门禁：release 必须依赖这个 job ──
+  OK    android.yml 里有 release job
+  OK    release 的 needs 包含 jvm-tests（否则 JVM 测试失败不会阻止发版，接入等于装饰）
+  OK    release 原有的 needs（test、desktop）未被削弱
+  OK    release 的 tag 触发条件未被改动（不改变发布时机）
+
+── 4. 边界：不得触碰签名材料与发布动作 ──
+  OK    jvm-tests 不引用任何 secrets（不触碰签名材料）
+  OK    jvm-tests 不含任何发布动作（不自动发布版本）
+  OK    jvm-tests 不引用 keystore / 证书相关变量
+  OK    jvm-tests 不声明任何 job 级 permissions（沿用顶层只读默认）
+  OK    android.yml 顶层仍有 permissions 块
+  OK    顶层 permissions 未把 contents 放宽到 write（写权限只在 release job 内单独声明）
+
+结果：87 通过，0 失败
+
+> dsh-outpost@0.18.3 test:screenOff
+> node --test tests/agent-screen-off-notice-spec.mjs
+
+✔ AgentScreenOffNotice renders the screen-off semantics verbatim (121.6782ms)
+✔ AgentButlerScreen wires AgentScreenOffNotice (2.0084ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 990.3578
+
+> dsh-outpost@0.18.3 test:agentStream
+> node --test tests/agent-streaming-ux-spec.mjs
+
+✔ foreground polling chooses slower idle cadences and never overlaps its reads (9.8252ms)
+✔ thread refresh retains identical rows and detects same-length edits and attachment changes (2.0866ms)
+✔ reminder clock only wakes at the next displayed countdown change (0.6584ms)
+✔ chat refresh follows native thread commits and live state is scoped outside memoized history (7.2064ms)
+✔ snapshotPollIntervalMs speeds up during active/stopping phases and relaxes when idle (0.2357ms)
+✔ advanceRevealedLength paces typewriter smoothly, catches up on bursts, and honors reduceMotion (0.1722ms)
+✔ safeSlice never splits UTF-16 surrogate pairs (emoji safety) (0.123ms)
+✔ applyStreamEvent updates streamText immediately and blocks stale/regressing events (0.2783ms)
+✔ resolveStreamingBubble models working, streaming, stopping, settling, and hidden states (0.4401ms)
+✔ AgentStreamingBubble renders incremental text, cursor, and interruptible stop action (104.0983ms)
+✔ end-to-end streaming wiring spans CloudModel (4/4 protocols), AgentRuntime, AgentModule, and AgentButlerScreen (3.3687ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1029.7488
+
+> dsh-outpost@0.18.3 test:agentC2
+> node --test tests/agent-c2-safety-gates-spec.mjs
+
+✔ agentApproval computes TTL remaining time, expiry, and disable state accurately (1.661ms)
+✔ AgentRuntime wires ActionSafetyPolicy, bounded TTL/RunDeadline waits, and InterruptPolicy flight state (4.8614ms)
+✔ PhoneBridge, PhoneTools, and AgentService enforce C2 safety invariants and cancellable waits (5.4165ms)
+✔ Approval UI surfaces (overlay + RN screens) enforce expiresAt countdown and disable on expiry (3.7469ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1137.8686
+
+> dsh-outpost@0.18.3 test:agentC3
+> node --test tests/agent-c3-persistence-spec.mjs
+
+✔ agentPersistence sorts by pinned then updatedAt and filters by kind and query (2.4982ms)
+✔ computeMemoryBudgetView tracks included, truncated, and disabled entries under 2400-char cap (0.9347ms)
+✔ buildMemoryDraftFromMessage generates explicit editable draft without persistence side effects (0.3922ms)
+✔ history formatters, filters, session titles, and storage notices cover normal, downgrade, and quarantine states (1.7175ms)
+✔ agentRecovery classifies STORAGE_DOWNGRADE_BLOCKED and RUN_ACTIVE cleanly (1.7337ms)
+✔ C3 wiring spans StorageMigrator, RunStore/RunRecovery, native stores/runtime/module, JS client, screens, and Rurea/App routes (14.7759ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1245.1558
+
+> dsh-outpost@0.18.3 test:agentC4
+> node --test tests/agent-c4-error-recovery-spec.mjs
+
+✔ classifyAgentFailure handles model config, auth (401 vs 403), rate limit, network, and provider faults (3.3895ms)
+✔ hasRunSideEffects enforces side-effect warning before retry on mutating tools (0.9069ms)
+✔ background display faults adapt to Shizuku state and expose escape hatches without main-screen fallback (0.5702ms)
+✔ accessibility, approvals, step limit, interruptions, snapshot reads, crash recovery, and timeline formatters work accurately (0.8644ms)
+✔ AgentRecoveryCard renders plan copy, collapsible technical details, and keeps dismiss enabled while busy (102.0347ms)
+✔ C4 wiring spans AgentRuntime, AgentService, agent.ts, and all three Agent UI screens (3.2336ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1213.1833
+
+> dsh-outpost@0.18.3 test:agentB4
+> node --test tests/agent-b4-acceptance-ci-spec.mjs
+
+✔ c3-stub-server serves tool SSE, final text SSE, /report, and /reset cleanly (287.4334ms)
+✔ C4 stub exhausts native retries and exercises on-demand background opening (526.9639ms)
+✔ run-rurea-acceptance --dry-run locks isolated package for b2, c1c2c4, and c3 and fails closed on unknown suite (937.3404ms)
+✔ B2 requires successful receipts for all gestures even when the model declares completion (1.6989ms)
+✔ B4 workflow and runbook isolate verification app, drop secrets, and list explicit BLOCKED items (3.0396ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2026.0598
+
+> dsh-outpost@0.18.3 test:agentUi
+> node --test tests/agent-cds-ui-spec.mjs
+
+✔ MODEL_PROVIDER_PRESETS enforce HTTPS and resolve accurately via detectProviderPreset (1.982ms)
+✔ describeAgentTool, summarizeApprovalAction, summarizeTimelineSteps, and formatModelBadge map all 11 tools (1.676ms)
+✔ AgentApprovalCard folds raw parameters/digest by default, disables allow on expiry, and supports all palettes (322.1668ms)
+✔ AgentExecutionTimeline toggles collapsed finished runs and exposes accessibility shortcut on error (228.9274ms)
+✔ AgentWelcomeCanvas switches between 3-step onboarding and ready prompt grid (207.0224ms)
+✔ CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell isolation hold across layers (166.1884ms)
+✔ RureaApp defers loading the legacy app until the DshClient route renders (38.0946ms)
+✔ RureaLiveAvatar motion helpers, WebP assets, reduceMotion fallback, and welcome tap whisper work end-to-end (302.9345ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2340.5884
+
+> dsh-outpost@0.18.3 test:agentR1
+> node --test tests/agent-r1-mcp-spec.mjs
+
+✔ mcpEndpointAllowed enforces HTTPS and opt-in private LAN HTTP fail-closed policy (2.6654ms)
+✔ parseMcpQualifiedToolName, describeAgentTool, summarizeApprovalAction, and summarizeMcpNodes handle remote MCP tools (1.6403ms)
+✔ R1 native Keystore store, runtime injection, bridge, overlay, and CDS screen isolation hold across layers (10.0314ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 875.0889
+
+> dsh-outpost@0.18.3 test:agentR2
+> node --test tests/agent-r2-mcp-node-spec.mjs
+
+✔ parseMcpNodePairingText handles rurea-mcp:// URIs, strips inline tokens, and fails closed on public HTTP (2.508ms)
+✔ cross-package integration: rurea-mcp-node pairing URI parses cleanly and serves Streamable HTTP MCP round-trip (76.4799ms)
+✔ R2 QR scan, clipboard import, and strict UI isolation hold across AgentNodesScreen and ScanSheet (2.3118ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 920.2508
+
+> dsh-outpost@0.18.3 test:agentR3
+> node --test tests/agent-r3-standalone-spec.mjs
+
+✔ agentSkills handles slash query parsing, filtering, draft composition, and countdown formatting (2.9451ms)
+✔ agentUi maps all 8 R3 local tools, pairs TurnStatus steps, and formats approval summaries (0.8225ms)
+✔ AgentExecutionTimeline expands per-step TurnStatus disclosure with args and full output (153.1471ms)
+✔ AgentSlashSkillsTray filters skills by slash query and triggers callbacks cleanly (48.2589ms)
+✔ Phase R3 cross-layer Kotlin, AndroidManifest, RN bridge, and useApp isolation checks (7.5233ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1082.3362
+
+> dsh-outpost@0.18.3 test:agentR4
+> node --test tests/agent-r4-polish-spec.mjs
+
+✔ agentR4 formats durations, token usage, daily clocks, and 5-item health checklist (4.2894ms)
+✔ applyStreamEvent carries thinking state and token usage without cross-run bleed (0.7639ms)
+✔ AgentThinkingAccordion stays expanded while live, collapses when finished, and toggles cleanly (156.473ms)
+✔ AgentModelEffortSheet switches effort tiers and profiles and forwards navigation (190.6359ms)
+✔ AgentHealthChecklistCard summarizes readiness count and fires per-item setting actions (57.2899ms)
+✔ Phase R4 cross-layer wiring and isolation invariants hold across Kotlin and RN (11.6416ms)
+✔ subscribeLivePhoneCapabilities refreshes on mount, native push, focus/active return with follow-ups, and drops stale resolutions (174.4827ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1625.5983
+
+> dsh-outpost@0.18.3 test:agentR5
+> node --test tests/agent-r5-harness-spec.mjs
+
+✔ agentR5 computes context window labels, meters, shrink warnings, checkpoints, and failover eligibility (2.6194ms)
+✔ applyStreamEvent merges compactionNotice and retryNotice and resets them when runId changes (0.5401ms)
+✔ AgentModelEffortSheet displays context meter, small-window shrink warning, failover hint, and fires compaction (172.6012ms)
+✔ Phase R5 cross-layer wiring and isolation invariants hold across Kotlin and RN (10.9268ms)
+✔ rureaSplash timing helpers and RureaSplashOverlay tap-to-dismiss work without AppContext (66.6007ms)
+✔ Rurea brand icons, Android SplashActivity theme, and RN splash overlay assets are wired intact (5.1394ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 990.0062
+
+> dsh-outpost@0.18.3 test:agentR6
+> node --test tests/agent-r6-builtin-display-spec.mjs
+
+✔ Gradle & native :adb-pairing module configuration matches BoringSSL Prefab requirements (11.7075ms)
+✔ App dependencies, Manifest provider, and ProGuard keep rules are wired safely (0.9607ms)
+✔ BackgroundDisplayBinderProvider enforces UID gate, constant-time token compare, and single-use consumption (3.6499ms)
+✔ Minimal-privilege daemon, ADB key storage, pairing client, and mDNS discovery are complete (7.4788ms)
+✔ Controller, RN bridge, TypeScript types, and UI isolate useApp() while preserving C4 controls (4.8313ms)
+✔ Shizuku status reads cached snapshots and delegates probes and teardown to the bind worker (0.9122ms)
+✔ R6 gates 5555 promotion and connection on the preference while still reporting a listening port (4.9576ms)
+✔ R6 switch shows saved preference separately from an already-listening port (137.1229ms)
+✔ background poll retains a manual pairing failure until built-in pairing recovers (91.2047ms)
+✔ agentRecovery classifies built-in setup states without regressing C4 Shizuku rules (1.6041ms)
+✔ agentPip models on-demand visibility, compact/expanded/hidden modes, and frame polling (0.5037ms)
+✔ AgentFloatingPip switches between compact, expanded, and hidden modes and triggers stop/settings (82.3469ms)
+✔ On-demand lazy background display activation is wired in AgentRuntime and AgentButlerScreen (2.288ms)
+✔ Zero-PC notification-shade RemoteInput pairing and local 5555 5G keepalive are wired end-to-end (2.5382ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 936.196
+
+> dsh-outpost@0.18.3 test:agentR7
+> node --test tests/agent-r7-web-search-spec.mjs
+
+✔ agentUi and agentRecovery cover web_search / web_fetch metadata, presets, and read-only classification (1.9583ms)
+✔ AgentModelEffortSheet houses quick web search mode toggle across themes with zero input bar bloat (117.9083ms)
+✔ Phase R7 zero composer clutter invariant and cross-layer security wiring hold (5.7875ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 766.8095
+
+> dsh-outpost@0.18.3 test:agentR8
+> node --test tests/agent-r8-attachments-spec.mjs
+
+✔ R8 AgentAttachmentSheet renders picker options across palettes and forwards picked items (169.8549ms)
+✔ MP4 from the Android share inbox retains the file kind and video MIME type (11.9728ms)
+✔ R8 AgentMessageAttachments renders single image, multi-image grid, PDF/DOCX cards and opens viewers (141.4675ms)
+✔ R8 AgentPdfViewerModal renders metadata header across palettes (97.3568ms)
+✔ R8 classifyAgentFailure flags vision-unsupported HTTP 400 and docx supports source files (2.2593ms)
+✔ R8 Kotlin, Native Bridge, RN integration and Rurea isolation invariants hold (9.5076ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1064.727
+
+> dsh-outpost@0.18.3 test:agentR9Docs
+> node --test tests/agent-r9-documents-spec.mjs
+
+✔ Mammoth reads generated Word headings, escaped text and table cells (41.9025ms)
+✔ SheetJS reads generated Excel values, formula, filter and frozen header (16.595ms)
+✔ Office delivery card uses each theme and only acts on a user press (89.7315ms)
+✔ Word preview delegates document bytes to the controlled workspace reader (63.1155ms)
+✔ Download storage permission is requested only on Android API 26–28 saves (27.3966ms)
+✔ A live delivery stays visible until its own final reply is persisted (27.3052ms)
+✔ Agent screens and components keep document delivery independent of application context (9.6082ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1100.4416
+
+> dsh-outpost@0.18.3 test:agentR9Ppt
+> node --test tests/agent-r9-ppt-spec.mjs
+
+✔ The JVM PowerPoint package contains seven 16:9 layouts, an editable table, a linked PNG and notes (8.6235ms)
+✔ PowerPoint delivery uses the outline preview and first-party file actions (144.4202ms)
+✔ Preview renders the JVM outline in every palette with notes collapsed by default (56.6916ms)
+✔ Outline failures preserve file actions and can be retried (14.039ms)
+✔ Workspace routes a case-insensitive PPTX file to the same preview on filename press (143.4567ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1007.7482
+
+> dsh-outpost@0.18.3 test:agentR9EditPdf
+> node --test tests/agent-r9-edit-pdf-spec.mjs
+
+✔ Mammoth reads the edited JVM Word document and its appended blocks (66.4691ms)
+✔ The mobile Excel reader sees edited cells, the retained formula and the new sheet (18.0077ms)
+✔ The edited PowerPoint package and the extracted outline agree on slide order and content (10.4692ms)
+✔ PDF cards show their badge and page summary in each palette and reuse document actions (145.9139ms)
+✔ A workspace .PDF file opens the PDF viewer on filename press and Preview (175.2135ms)
+✔ Android PDF preview clears a translucent status bar when the modal inherits zero top inset (17.3638ms)
+✔ Workspace PDF rendering requests zero-based batches, retries, and shows the final page (46.9254ms)
+✔ PDF attachments still use the attachment renderer and show its original page limit (25.5267ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1387.3771
+
+> dsh-outpost@0.18.3 test:agentR10Playbooks
+> node --test tests/agent-r10-playbooks-spec.mjs
+
+✔ learned manuals render their sources, hints, pitfalls and pin state in all CDS palettes (136.41ms)
+✔ the catalog searches installed apps through native and blocks creation on payment rows (773.4045ms)
+✔ create, edit, lock, unlock and delete manuals through the actual screen and native bridge (73.915ms)
+✔ the workbench menu opens the playbook route in the standalone and legacy shells (83.822ms)
+✔ learning picker filters installed entries, confirms one app, and shows progress, stop and the refreshed book (384.4642ms)
+✔ app icon resolves a cached file URI and falls back for missing or unreadable images (7.946ms)
+✔ PhoneOpenTool reads playbooks only on the successful phone_open path (1.4759ms)
+✔ all tracked React Native Agent files stay isolated from dsh app state (64.3921ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2137.6068
+
+> dsh-outpost@0.18.3 test:agentR10SomAutonomy
+> tsx --test tests/agent-r10-som-autonomy-spec.mjs
+
+✔ approval settings describe browsing autonomy, restricted actions, and strict confirmation (2.5365ms)
+✔ only a successfully rendered SoM image publishes the same screen fingerprint as phone_screen (4.1556ms)
+✔ live target metadata feeds both policy checks and autonomy stays on the verified node (1.9569ms)
+✔ every Agent TSX file stays isolated from the DSH AppContext (7.1849ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 249.9134
+
+> dsh-outpost@0.18.3 test:agentR10LifecycleShortcuts
+> node --test tests/agent-r10-lifecycle-shortcuts-spec.mjs
+
+✔ stale state and version are visible and HTTPS shortcuts can be edited or removed (122.3804ms)
+✔ shortcut launch stays bound to the validated Android package and display (1.9818ms)
+✔ verified first screens load version-aware hints and only completed runs distill tool receipts (1.7823ms)
+✔ Agent React Native screens stay isolated from DSH app state (5.7789ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 613.021
+
+> dsh-outpost@0.18.3 test:agentR11
+> node --test tests/agent-r11-collection-spec.mjs
+
+✔ WeChat opt-in defaults off and renders native preference and saved toggle values (384.7024ms)
+✔ outbound tools use MediaStore and a display-scoped FileProvider grant (2.1675ms)
+✔ a delayed vivo accessibility bind does not remove phone tools for an entire run (1.0529ms)
+✔ vivo URI grant handoff failure cannot crash the launcher (0.3563ms)
+✔ Android 12 virtual display share falls back to explicit URI grant through shell display owner (0.553ms)
+✔ AgentButlerScreen renders approval and handoff cards after timeline so scrollToEnd keeps them visible (0.4952ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 855.7071
+
+> dsh-outpost@0.18.3 test:agentR13
+> node --test tests/agent-r13-quick-pass-spec.mjs
+
+✔ defaults to disabled in task scope and independently toggles the three templates (78.3084ms)
+✔ creates, edits, toggles and deletes rules, exports JSON and shows import results (45.0671ms)
+✔ refreshes trigger history, excludes its app and disables the triggering rule (58.2561ms)
+✔ the more menu displays live status and opens the screen in both application shells (56.222ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 737.6071
+
+> dsh-outpost@0.18.3 test:agentR15
+> tsx --test tests/agent-r15-feedback-pip-spec.mjs
+
+✔ bottom-left resize pins top-right and preserves display ratio (0.7073ms)
+✔ top-right resize pins bottom-left and reports width clamp (0.1814ms)
+✔ minimum width and viewport clamp prevent off-screen rectangles (0.3377ms)
+✔ telemetry normalizes, deduplicates, isolates displays and expires (0.2386ms)
+✔ haptic switch defaults enabled and is independent from reduced motion (0.1107ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 210.9661
+
+> dsh-outpost@0.18.3 test:agentR16
+> tsx --test tests/agent-r16-safety-tap-fullaccess-spec.mjs
+
+✔ R16 exposes three approval modes with balanced default and full-access risk copy (3.496ms)
+✔ R16 policy keeps the three iron rules hard-denied in every mode (1.5578ms)
+✔ R16 sensitive screens refuse reads with recovery guidance and allow verified escapes (2.3217ms)
+✔ R16 masks ordinary sensitive wording per node instead of locking the feed (1.0128ms)
+✔ R16 relocates lightly refreshed browsing targets and falls back through three tap layers (2.2332ms)
+✔ R16 runtime downgrades only capability gaps, never risk findings, for autonomous taps (1.3817ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 239.4509
+
+> dsh-outpost@0.18.3 test:agentR17
+> tsx --test tests/agent-r17-takeover-spill-spec.mjs
+
+✔ R17 shell host exposes task queries and cross-display moves with structured degrade (5.3007ms)
+✔ R17 takeover state machine covers every stage and terminal outcome (2.723ms)
+✔ R17 in-app and overlay cards offer the two-stage takeover interaction (1.5959ms)
+✔ R17 system authorization jumps release idle displays and never bypass dialogs (2.3968ms)
+✔ R17 spill detection pulls ordinary arrivals back and leaves system windows for the user (1.7893ms)
+✔ R17 keeps the three iron rules intact while adding takeover (0.9182ms)
+✔ handoff completion owns its slot through the move and spill rechecks the live display window (1.1821ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 244.2704
+
+> dsh-outpost@0.18.3 test:agentR18
+> tsx --test tests/agent-r18-repair-access-polish-spec.mjs
+
+✔ R18 AIDL stays compatible and shell host is package constrained (2.6997ms)
+✔ R18 consent, application block and escape paths are wired (4.3672ms)
+✔ R18 mute ledger, scroll fallback and landscape preview are wired (3.011ms)
+✔ rotation and keyboard resize fit a saved PiP inside the measured chat body (0.8614ms)
+✔ main-window changes and loss of visibility reconcile audio, and failed shares revoke explicit grants (4.8629ms)
+✔ repair switch stays off when saving fails and updates on a successful retry (42.3762ms)
+✔ scroll feedback uses the successful swipe and its original display (1.0158ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1135.3818
+
+> dsh-outpost@0.18.3 test:agentR19
+> tsx --test tests/agent-r19-batch-steer-ocr-spec.mjs
+
+✔ fixture batches use observed IDs, conditions and a distinct final step (1.1294ms)
+✔ latest user direction supersedes prior tool results and queued history (0.1187ms)
+✔ normal composer and native bridge expose steer, recall, and status (1.3805ms)
+✔ run setup and cleanup faults still hand the worker to the next queued run (0.9852ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 217.7748

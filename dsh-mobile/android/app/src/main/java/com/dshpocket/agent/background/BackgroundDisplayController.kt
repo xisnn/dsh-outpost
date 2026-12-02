@@ -1460,6 +1460,7 @@ class BackgroundDisplayController private constructor(
             } else {
                 val component = react.packageManager.getLaunchIntentForPackage(packageName)?.component
                     ?.takeIf { it.packageName == packageName } ?: return "APP_NOT_LAUNCHABLE"
+                if (packageName in AgentSettingsStore(react).blockedPackages()) return "APP_BLOCKED"
                 remote.launchComponent(expectedDisplayId, component.flattenToString())
             }
             "OK"

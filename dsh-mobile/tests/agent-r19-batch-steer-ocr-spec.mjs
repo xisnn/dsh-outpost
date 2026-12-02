@@ -18,3 +18,10 @@ test('normal composer and native bridge expose steer, recall, and status', () =>
   assert.match(read('src/components/AgentThreadMessageRow.tsx'),/当前任务已结束，已排到下一件/);
   const module = read('android/app/src/main/java/com/dshpocket/agent/AgentModule.kt'); assert.match(module,/fun steer\(/); assert.match(module,/fun withdrawSteer\(/);
 });
+
+test('run setup and cleanup faults still hand the worker to the next queued run', () => {
+  const runtime = read('android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt');
+  const body = runtime.slice(runtime.indexOf('val stopSummary ='), runtime.indexOf('fun decide('));
+  assert.match(body, /try \{\s+targetSessionId =[\s\S]*thread\.priorMessages[\s\S]*attachmentStore\.buildModelPayload/);
+  assert.match(body, /finally \{\s+try \{[\s\S]*BackgroundAudioController\.restoreAll[\s\S]*thread\.appendToSession[\s\S]*catch \(failure: Exception\)[\s\S]*active = false[\s\S]*steerInbox\.nextQueued/);
+});

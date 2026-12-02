@@ -47,14 +47,16 @@ interface RunStore {
     fun list(): List<RunSnapshot>
 }
 
-internal fun sanitizeRunEventDetail(raw: String, maxLen: Int = 120): String {
+internal fun sanitizeRunEventDetail(raw: String, maxLen: Int = 120): String = redactRunCredentials(raw).take(maxLen)
+
+fun redactRunCredentials(raw: String): String {
     if (raw.isEmpty()) return ""
     val redacted = raw
         .replace(Regex("""\bsk-[A-Za-z0-9_-]{8,}"""), "[REDACTED]")
         .replace(Regex("""\bAIza[A-Za-z0-9_-]{8,}"""), "[REDACTED]")
         .replace(Regex("""(?i)\bBearer\s+[A-Za-z0-9._-]{8,}"""), "Bearer [REDACTED]")
         .replace(Regex("""(?i)\b(api[_-]?key|token|secret)\s*[:=]\s*\S+"""), "$1=[REDACTED]")
-    return redacted.take(maxLen)
+    return redacted
 }
 
 internal fun appendBoundedRunEvent(

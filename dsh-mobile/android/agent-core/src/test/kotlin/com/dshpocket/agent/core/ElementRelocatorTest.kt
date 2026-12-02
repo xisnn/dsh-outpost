@@ -18,10 +18,10 @@ class ElementRelocatorTest {
     }
 
     @Test
-    fun resourceIdIdentifiesTheControlEvenWhenTheLabelChanged() {
+    fun recycledResourceIdWithDifferentLabelDoesNotRelocate() {
         val published = listOf(element("n4", text = "旧标题", resourceId = "video_title"))
         val live = listOf(element("n2", text = "新标题", resourceId = "video_title", centerX = 180, centerY = 240))
-        assertEquals("n2", ElementRelocator.relocate("com.example.feed", "com.example.feed", published, live, "n4"))
+        assertNull(ElementRelocator.relocate("com.example.feed", "com.example.feed", published, live, "n4"))
     }
 
     @Test

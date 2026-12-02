@@ -35,8 +35,8 @@ test('only a successfully rendered SoM image publishes the same screen fingerpri
   const tool = section(android('PhoneTools'), 'private class PhoneScreenshotTool', 'private class PhoneTapXyTool');
   assert.match(tool, /"annotate"\s+to\s+mapOf\("type"\s+to\s+"boolean",\s+"default"\s+to\s+true\)/);
   assert.match(tool, /call\.arguments\["annotate"\] as\? Boolean \?: true/);
-  assert.match(tool, /captureGuard\(screen\)[\s\S]*captureScreenshot\(context\)[\s\S]*captureGuard\(after\)/);
-  assert.match(tool, /if \(annotate && screen\.error == null &&[\s\S]*fingerprintOf\(screen\) == [\w.]+fingerprintOf\(after\)[\s\S]*SomScreenshotRenderer\.render\(shot, screen\)/);
+  assert.match(tool, /captureGuard\(screen\)[\s\S]*captureScreenshot\(context, recordCoordinates = false\)[\s\S]*captureGuard\(after\)[\s\S]*SomScreenshotRenderer\.redact[\s\S]*PhoneBridge\.rememberShot/);
+  assert.match(tool, /fingerprintOf\(screen\) != [\w.]+fingerprintOf\(after\)[\s\S]*return ToolOutput\(ToolStatus.ERROR, "SCREEN_CHANGED_DURING_CAPTURE[\s\S]*if \(annotate && screen\.error == null\)[\s\S]*SomScreenshotRenderer\.render\(shot, screen\)/);
   assert.match(tool, /annotated\?\.jpegBytes \?: original/);
   assert.match(tool, /if \(annotated != null\)\s*\{\s*PhoneBridge\.publishScreen\(screen, annotated\.elementIds\)[\s\S]*annotated\.legend/);
   assert.match(tool, /isPaymentPackage\(screen\.packageName\)[\s\S]*PAYMENT_HARD_DENIED/);

@@ -96,6 +96,9 @@ object ScreenSensitivity {
         return Verdict(null, masked)
     }
 
+    /** Once a node is classified, its label, value and hint share the same privacy boundary. */
+    fun maskedField(value: String): String = if (value.isEmpty()) value else MASK
+
     /** Replace a single node's sensitive wording without touching anything else. */
     fun mask(value: String): String =
         if (SensitiveWordMatch.anySensitive(value, SENSITIVE_KEYWORDS)) MASK else value

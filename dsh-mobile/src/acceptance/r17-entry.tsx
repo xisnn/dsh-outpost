@@ -63,12 +63,14 @@ async function runOnce(
 ): Promise<Record<string, unknown>> {
   const summary: Record<string, unknown> = { goal };
   try {
-    await agentClient.startCloud(goal);
+    const started = await agentClient.startCloud(goal);
+    const expectedRun = started.queue?.find(item => item.goal === goal)?.id ?? started.runId;
     const deadline = Date.now() + 240000;
     let last: Snap = null;
     const decided = new Set<string>();
     while (Date.now() < deadline) {
       const snap = await agentClient.snapshot();
+      if (snap.runId !== expectedRun) { await sleep(150); continue; }
       last = snap;
       const pa = snap.pendingApproval;
       if (pa && !decided.has(pa.callId)) {
@@ -86,7 +88,7 @@ async function runOnce(
         continue;
       }
       if (opts.onPoll) await opts.onPoll(snap);
-      if (['completed', 'failed', 'interrupted'].includes(snap.phase)) break;
+      if (['completed', 'failed', 'interrupted'].includes(snap.phase) && !(snap as Snap).active) break;
       await sleep(250);
     }
     await sleep(600);

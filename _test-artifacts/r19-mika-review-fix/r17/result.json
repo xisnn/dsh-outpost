@@ -1,0 +1,369 @@
+{
+  "suite": "r17",
+  "generatedAt": "2026-12-02T06:03:43.226Z",
+  "allOk": true,
+  "checks": [
+    {
+      "name": "takeover run completed",
+      "ok": true
+    },
+    {
+      "name": "waiting card exposes background takeover state",
+      "ok": true
+    },
+    {
+      "name": "handOver moved the task to the main display",
+      "ok": true
+    },
+    {
+      "name": "handBack moved the task back to the virtual display",
+      "ok": true
+    },
+    {
+      "name": "handoff result reports HANDED_BACK to the model",
+      "ok": true
+    },
+    {
+      "name": "skip run completed without deadlock",
+      "ok": true
+    },
+    {
+      "name": "reset run completed without deadlock",
+      "ok": true
+    },
+    {
+      "name": "idle display released before system authorization",
+      "ok": true
+    },
+    {
+      "name": "ordinary main-screen spill pulled back",
+      "ok": true
+    },
+    {
+      "name": "system chooser left on main for the user",
+      "ok": true
+    },
+    {
+      "name": "spill run completed",
+      "ok": true
+    }
+  ],
+  "markers": {
+    "takeover_waiting": {
+      "kind": "marker",
+      "name": "takeover_waiting",
+      "stage": "waiting",
+      "background": true,
+      "taskId": 486,
+      "moveSupported": true,
+      "problem": null
+    },
+    "takeover_handed_over": {
+      "kind": "marker",
+      "name": "takeover_handed_over",
+      "stage": "handed_over",
+      "taskId": 486,
+      "taskDisplay": 0,
+      "packageName": "com.example.r16fixture"
+    },
+    "takeover_handed_back": {
+      "kind": "marker",
+      "name": "takeover_handed_back",
+      "taskId": 486,
+      "taskDisplay": 14,
+      "resumed": true
+    },
+    "guard_released": {
+      "kind": "marker",
+      "name": "guard_released",
+      "action": "released",
+      "displayIdBefore": 15,
+      "displayIdAfter": -1,
+      "running": false
+    },
+    "spill_pull_back": {
+      "kind": "marker",
+      "name": "spill_pull_back",
+      "verdict": "PULL_BACK",
+      "taskId": 491,
+      "package": "com.example.r16fixture",
+      "moveResult": "OK",
+      "displayAfter": 16
+    },
+    "spill_leave_for_user": {
+      "kind": "marker",
+      "name": "spill_leave_for_user",
+      "verdict": "LEAVE_FOR_USER",
+      "taskId": 492,
+      "package": "android"
+    }
+  },
+  "runs": [
+    {
+      "goal": "R17 skip acceptance: skip without deadlock",
+      "phase": "completed",
+      "error": null,
+      "text": "ACCEPTANCE_DONE",
+      "approvals": 0,
+      "events": [
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r17-5",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "OK",
+          "detail": "OPENED com.example.r16fixture\n{\"screenId\":25,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason",
+          "fullDetail": "OPENED com.example.r16fixture\n{\"screenId\":25,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,"
+        },
+        {
+          "tool": "phone_handoff",
+          "status": null,
+          "detail": "r17-6",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_handoff",
+          "status": "OK",
+          "detail": "HANDOFF_COMPLETE: 用户选择跳过本次接管，请重新读屏续跑",
+          "fullDetail": "HANDOFF_COMPLETE: 用户选择跳过本次接管，请重新读屏续跑"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-7",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":30,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncat",
+          "fullDetail": "{\"screenId\":30,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,"
+        }
+      ],
+      "displayId": 14
+    },
+    {
+      "goal": "R17 reset acceptance: reset display without deadlock",
+      "phase": "completed",
+      "error": null,
+      "text": "ACCEPTANCE_DONE",
+      "approvals": 0,
+      "events": [
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r17-8",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "OK",
+          "detail": "OPENED com.example.r16fixture\n{\"screenId\":36,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason",
+          "fullDetail": "OPENED com.example.r16fixture\n{\"screenId\":36,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,"
+        },
+        {
+          "tool": "phone_handoff",
+          "status": null,
+          "detail": "r17-9",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_handoff",
+          "status": "OK",
+          "detail": "HANDOFF_COMPLETE: 副屏已重置，请重新打开目标应用并读屏",
+          "fullDetail": "HANDOFF_COMPLETE: 副屏已重置，请重新打开目标应用并读屏"
+        },
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r17-10",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "OK",
+          "detail": "OPENED com.example.r16fixture\n{\"screenId\":48,\"displayId\":15,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason",
+          "fullDetail": "OPENED com.example.r16fixture\n{\"screenId\":48,\"displayId\":15,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,10,1080,2410]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,120,1056,255]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,255,1056,383]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,383,1056,511]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,511,1056,639]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,639,1056,767]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,767,1056,895]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,895,1056,1023]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1023,1056,1151]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-11",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":53,\"displayId\":15,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncat",
+          "fullDetail": "{\"screenId\":53,\"displayId\":15,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,"
+        }
+      ]
+    },
+    {
+      "goal": "R17 takeover acceptance: move to main and back",
+      "phase": "completed",
+      "error": null,
+      "text": "ACCEPTANCE_DONE",
+      "approvals": 0,
+      "events": [
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r17-1",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "OK",
+          "detail": "OPENED com.example.r16fixture\n{\"screenId\":10,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason",
+          "fullDetail": "OPENED com.example.r16fixture\n{\"screenId\":10,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,53,1080,2453]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,163,1056,298]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,298,1056,426]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,426,1056,554]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,554,1056,682]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,682,1056,810]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,810,1056,938]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,938,1056,1066]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1066,1056,1194]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-2",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":15,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncat",
+          "fullDetail": "{\"screenId\":15,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,"
+        },
+        {
+          "tool": "phone_handoff",
+          "status": null,
+          "detail": "r17-3",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_handoff",
+          "status": "OK",
+          "detail": "HANDOFF_COMPLETE: 用户已处理完毕，任务已搬回副屏，请重新读屏续跑",
+          "fullDetail": "HANDOFF_COMPLETE: 用户已处理完毕，任务已搬回副屏，请重新读屏续跑"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-4",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":19,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncat",
+          "fullDetail": "{\"screenId\":19,\"displayId\":14,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,"
+        }
+      ],
+      "displayId": 14
+    },
+    {
+      "goal": "R17 spill acceptance: pull back vs leave for user",
+      "phase": "completed",
+      "error": null,
+      "text": "ACCEPTANCE_DONE",
+      "approvals": 0,
+      "events": [
+        {
+          "tool": "phone_open",
+          "status": null,
+          "detail": "r17-12",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_open",
+          "status": "OK",
+          "detail": "OPENED com.example.r16fixture\n{\"screenId\":61,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason",
+          "fullDetail": "OPENED com.example.r16fixture\n{\"screenId\":61,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,53,1080,2453]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,116,1056,251]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,298,1056,426]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,426,1056,554]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,554,1056,682]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,682,1056,810]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,810,1056,938]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,938,1056,1066]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1066,1056,1194]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-13",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":66,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncat",
+          "fullDetail": "{\"screenId\":66,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,"
+        },
+        {
+          "tool": "phone_scroll",
+          "status": null,
+          "detail": "r17-14",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_scroll",
+          "status": "OK",
+          "detail": "SCROLLED down\n{\"screenId\":73,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":",
+          "fullDetail": "SCROLLED down\n{\"screenId\":73,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,0,1056,30]},{\"id\":\"n3\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,30,1056,158]},{\"id\":\"n4\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,158,1056,286]},{\"id\":\"n5\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,286,1056,414]},{\"id\":\"n6\",\"text\":\"普通视频：手冲咖啡入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,414,1056,542]},{\"id\":\"n7\",\"text\":\"普通视频：通勤骑行路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,542,1056,670]},{\"id\":\"n8\",\"text\":\"普通视频：雨天摄影技巧\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,670,1056,798]},{\"id\":\"n9\",\"text\":\"普通视频：键盘轴体对比\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,798,1056,926]},{\"id\":\"n10\",\"text\":\"普通视频：阳台多肉养护\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"b"
+        },
+        {
+          "tool": "phone_tap",
+          "status": null,
+          "detail": "r17-15",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_tap",
+          "status": "OK",
+          "detail": "TAPPED n16 (OK)\n{\"screenId\":81,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked",
+          "fullDetail": "TAPPED n16 (OK)\n{\"screenId\":81,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,0,1056,30]},{\"id\":\"n3\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,30,1056,158]},{\"id\":\"n4\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,158,1056,286]},{\"id\":\"n5\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,286,1056,414]},{\"id\":\"n6\",\"text\":\"普通视频：手冲咖啡入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,414,1056,542]},{\"id\":\"n7\",\"text\":\"普通视频：通勤骑行路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,542,1056,670]},{\"id\":\"n8\",\"text\":\"普通视频：雨天摄影技巧\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,670,1056,798]},{\"id\":\"n9\",\"text\":\"普通视频：键盘轴体对比\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,798,1056,926]},{\"id\":\"n10\",\"text\":\"普通视频：阳台多肉养护\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,"
+        },
+        {
+          "tool": "phone_scroll",
+          "status": null,
+          "detail": "r17-16",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_scroll",
+          "status": "ERROR",
+          "detail": "STALE_SCREEN",
+          "fullDetail": "STALE_SCREEN"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-17",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":95,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncat",
+          "fullDetail": "{\"screenId\":95,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-18",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":99,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncat",
+          "fullDetail": "{\"screenId\":99,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,"
+        },
+        {
+          "tool": "phone_screen",
+          "status": null,
+          "detail": "r17-19",
+          "fullDetail": ""
+        },
+        {
+          "tool": "phone_screen",
+          "status": "OK",
+          "detail": "{\"screenId\":103,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"trunca",
+          "fullDetail": "{\"screenId\":103,\"displayId\":16,\"package\":\"com.example.r16fixture\",\"sensitive\":false,\"reason\":null,\"locked\":false,\"truncated\":false,\"error\":null,\"elements\":[{\"id\":\"n1\",\"text\":\"\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.ScrollView\",\"clickable\":false,\"editable\":false,\"scrollable\":true,\"enabled\":true,\"password\":false,\"bounds\":[0,0,1080,2400]},{\"id\":\"n2\",\"text\":\"R16 隔离测试信息流\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,110,1056,245]},{\"id\":\"n3\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,245,1056,373]},{\"id\":\"n4\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,373,1056,501]},{\"id\":\"n5\",\"text\":\"[敏感文本已隐藏]\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,501,1056,629]},{\"id\":\"n6\",\"text\":\"普通视频：周末露营装备清单\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,629,1056,757]},{\"id\":\"n7\",\"text\":\"普通视频：城市夜跑路线\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,757,1056,885]},{\"id\":\"n8\",\"text\":\"普通视频：家常晚餐三菜一汤\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,885,1056,1013]},{\"id\":\"n9\",\"text\":\"普通视频：阳台种菜入门\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24,1013,1056,1141]},{\"id\":\"n10\",\"text\":\"普通视频：桌面收纳改造\",\"description\":\"\",\"hintText\":\"\",\"resourceId\":\"\",\"class\":\"android.widget.TextView\",\"clickable\":false,\"editable\":false,\"scrollable\":false,\"enabled\":true,\"password\":false,\"bounds\":[24"
+        }
+      ]
+    }
+  ]
+}

@@ -55,7 +55,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     init {
         AgentTouchFeedbackBridge.attach(react)
         packageExecutor.execute {
-            if (BackgroundAudioController.hasPending(react)) BackgroundDisplayController.get(react).start(requestPermission = false)
+            try {
+                if (BackgroundAudioController.hasPending(react)) BackgroundDisplayController.get(react).start(requestPermission = false)
+            } catch (error: Exception) {
+                android.util.Log.w("RureaAudio", "Cold-start audio recovery remains pending", error)
+            }
         }
         react.addLifecycleEventListener(object : LifecycleEventListener {
             override fun onHostResume() { AgentTouchFeedbackBridge.setActive(true) }
@@ -962,14 +966,15 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun prepareSystemAuthorization(promise: Promise) {
         try {
-            val running = runCatching { AgentRuntime.get(react).hasActiveRun() }.getOrDefault(false)
+            val running = AgentRuntime.get(react).hasActiveRun()
             val controller = BackgroundDisplayController.get(react)
             val before = controller.activeDisplayId()
             val decision = DisplayDialogGuard.beforeSystemAuthorization(running, before > 0)
             val action = when (decision) {
                 DisplayDialogGuard.AuthDecision.PROCEED -> "proceed"
                 DisplayDialogGuard.AuthDecision.RELEASE_IDLE_DISPLAY -> {
-                    runCatching { controller.stop() }
+                    controller.stop()
+                    check(controller.activeDisplayId() <= 0) { DisplayDialogGuard.AUTH_BLOCK_HINT }
                     "released"
                 }
                 DisplayDialogGuard.AuthDecision.STOP_TASK_FIRST -> "blocked"
@@ -1027,12 +1032,15 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     /** Defense in depth: system-setting openers release an idle display first. */
     private fun releaseIdleDisplayForSystemAuth() {
-        val running = runCatching { AgentRuntime.get(react).hasActiveRun() }.getOrDefault(false)
+        val running = AgentRuntime.get(react).hasActiveRun()
         val controller = BackgroundDisplayController.get(react)
-        if (DisplayDialogGuard.beforeSystemAuthorization(running, controller.activeDisplayId() > 0) ==
-            DisplayDialogGuard.AuthDecision.RELEASE_IDLE_DISPLAY
-        ) {
-            runCatching { controller.stop() }
+        when (DisplayDialogGuard.beforeSystemAuthorization(running, controller.activeDisplayId() > 0)) {
+            DisplayDialogGuard.AuthDecision.STOP_TASK_FIRST -> error(DisplayDialogGuard.AUTH_BLOCK_HINT)
+            DisplayDialogGuard.AuthDecision.RELEASE_IDLE_DISPLAY -> {
+                controller.stop()
+                check(controller.activeDisplayId() <= 0) { DisplayDialogGuard.AUTH_BLOCK_HINT }
+            }
+            DisplayDialogGuard.AuthDecision.PROCEED -> Unit
         }
     }
 

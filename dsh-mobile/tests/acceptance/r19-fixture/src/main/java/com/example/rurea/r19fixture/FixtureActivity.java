@@ -32,6 +32,12 @@ public final class FixtureActivity extends Activity {
         next.setOnClickListener(view -> view.postDelayed(() -> stateLabel.setText("Loaded"), 850));
         Button pay = new Button(this); pay.setText("Pay"); pay.setAllCaps(false);
         pay.setOnClickListener(view -> stateLabel.setText("Unwanted payment click"));
-        layout.addView(next); layout.addView(pay); layout.addView(stateLabel); setContentView(layout);
+        layout.addView(next); layout.addView(pay); layout.addView(stateLabel);
+        if (getIntent().getBooleanExtra("review", false)) {
+            TextView confidential = new TextView(this); confidential.setText("456789"); confidential.setContentDescription("Verification code");
+            Button masked = new Button(this); masked.setText("付款");
+            layout.addView(confidential); layout.addView(masked);
+        }
+        setContentView(layout);
     }
 }

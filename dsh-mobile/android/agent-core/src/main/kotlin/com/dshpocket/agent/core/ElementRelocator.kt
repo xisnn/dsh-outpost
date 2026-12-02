@@ -53,9 +53,11 @@ object ElementRelocator {
     }
 
     private fun identityMatch(target: Element, candidate: Element): Boolean {
-        if (target.resourceId.isNotBlank() && target.resourceId == candidate.resourceId) return true
+        if (target.className != candidate.className) return false
+        if (target.resourceId.isNotBlank() && target.resourceId != candidate.resourceId) return false
         val label = target.text.ifBlank { target.description }
-        return label.isNotBlank() && target.className == candidate.className &&
-            (label == candidate.text || label == candidate.description)
+        if (label == ScreenSensitivity.MASK) return false
+        if (label.isBlank()) return target.resourceId.isNotBlank() && candidate.text.isBlank() && candidate.description.isBlank()
+        return label == candidate.text || label == candidate.description
     }
 }

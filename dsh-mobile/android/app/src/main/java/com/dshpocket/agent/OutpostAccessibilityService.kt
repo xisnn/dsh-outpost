@@ -55,7 +55,10 @@ data class PhoneElement(
     val resourceId: String = "",
     val textIsHint: Boolean = false,
     val browsingContent: Boolean = false,
-)
+    val paymentTarget: Boolean = false,
+) {
+    val masked get() = ScreenSensitivity.MASK in listOf(text, description, hintText)
+}
 
 data class PhoneSnapshot(
     val screenId: Int,
@@ -267,7 +270,11 @@ class OutpostAccessibilityService : AccessibilityService() {
         PhoneBridge.notifyCapabilitiesChanged("accessibility_connected")
     }
 
+    @Volatile internal var windowRevision = 0L
+        private set
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowRevision++
         if (event != null) PhoneScreenEvents.signal()
         quickPass?.onWindowEvent(event)
         com.dshpocket.agent.background.MainScreenSpillMonitor.onAccessibilityEvent(this, event)
@@ -283,6 +290,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             frameworkBinding = null
             instance = null
         }
+        com.dshpocket.agent.background.MainScreenSpillMonitor.onMainWindowChange(applicationContext)
         com.dshpocket.agent.background.BackgroundDisplayController.onAccessibilityBindingChanged()
     }
 
@@ -308,14 +316,14 @@ class OutpostAccessibilityService : AccessibilityService() {
         }
         val root = rootFor(displayId)
             ?: return PhoneSnapshot(id, null, emptyList(), false, null, false, false, "ACCESSIBILITY_NO_ACTIVE_WINDOW", displayId)
-        val foreground = root.packageName?.toString()
-        if (foreground != null && foreground in AgentSettingsStore(this).blockedPackages()) {
-            return PhoneSnapshot(id, foreground, emptyList(), true, "APP_BLOCKED", false, false, null, displayId)
-        }
         return snapshotOf(root, id, displayId)
     }
 
     private fun snapshotOf(root: AccessibilityNodeInfo, id: Int, displayId: Int): PhoneSnapshot {
+        val foreground = root.packageName?.toString()
+        if (foreground in AgentSettingsStore(this).blockedPackages()) {
+            return PhoneSnapshot(id, foreground, emptyList(), true, "APP_BLOCKED", false, false, null, displayId, windowId = root.windowId)
+        }
         val elements = mutableListOf<PhoneElement>()
         var truncated = false
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
@@ -349,6 +357,8 @@ class OutpostAccessibilityService : AccessibilityService() {
                     resourceId = resourceIdOf(node),
                     textIsHint = textIsHint(node),
                     browsingContent = isBrowsingContent(node),
+                    paymentTarget = listOf(text, description, hintTextOf(node), resourceIdOf(node).substringAfterLast('/'))
+                        .any(ActionSafetyPolicy::isPaymentText),
                 )
             }
             for (index in 0 until node.childCount) {
@@ -383,9 +393,9 @@ class OutpostAccessibilityService : AccessibilityService() {
         )
         val visibleElements = elements.mapIndexed { index, element ->
             if (index !in sensitivity.maskedIndexes) element else element.copy(
-                text = ScreenSensitivity.mask(element.text),
-                description = ScreenSensitivity.mask(element.description),
-                hintText = ScreenSensitivity.mask(element.hintText),
+                text = ScreenSensitivity.maskedField(element.text),
+                description = ScreenSensitivity.maskedField(element.description),
+                hintText = ScreenSensitivity.maskedField(element.hintText),
             )
         }
         return PhoneSnapshot(
@@ -408,6 +418,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         autonomous: Boolean = false,
         pendingWeChatDocument: (() -> String?)? = null,
         consumeWeChatDocument: ((String) -> Boolean)? = null,
+        onTouch: ((Rect) -> Unit)? = null,
         onNavigation: ((PlaybookObservation.Navigated) -> Unit)? = null,
     ): String {
         if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
@@ -417,6 +428,11 @@ class OutpostAccessibilityService : AccessibilityService() {
         if (!node.isEnabled) return "ELEMENT_DISABLED"
         if (node.isPassword) return "PASSWORD_FIELD_BLOCKED"
         var target = if (node.isClickable) node else clickableAncestor(node)
+        fun captureBounds() = Rect().also(node::getBoundsInScreen)
+        fun report(result: String, bounds: Rect): String {
+            if (result in setOf("OK", "OK_GESTURE", "OK_SHELL")) onTouch?.invoke(bounds)
+            return result
+        }
         if (autonomous) {
             val initial = autonomousContext(root, displayId, "phone_tap", elementId)
             val ctx = if (initial == null && pendingWeChatDocument == null) {
@@ -458,7 +474,8 @@ class OutpostAccessibilityService : AccessibilityService() {
                 if (ActionSafetyPolicy.evaluate(current).code != ActionSafetyPolicy.WECHAT_FILE_TRANSFER_AUTONOMOUS ||
                     cancelRequested || consumeWeChatDocument?.invoke(name) != true
                 ) return "OUTWARD_ACTION_APPROVAL"
-                return if (currentNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "OK" else "OUTWARD_ACTION_APPROVAL"
+                val bounds = captureBounds()
+                return if (currentNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) report("OK", bounds) else "OUTWARD_ACTION_APPROVAL"
             }
             autonomousVeto(ctx, node)?.let { return it }
             val restriction = tapActionRestriction(ctx, target ?: node)
@@ -466,46 +483,31 @@ class OutpostAccessibilityService : AccessibilityService() {
             if (cancelRequested) return "CANCELLED"
             // The policy already verified this exact target; the R16 fallback
             // layers below can never run for an unapproved or risky tap.
+            val bounds = captureBounds()
             val observation = tapObservation(onNavigation, node, target) { ctx }
             if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 observation?.let { onNavigation?.invoke(it) }
-                return "OK"
+                return report("OK", bounds)
             }
             val fallback = tapWithFallback(node, displayId)
             if (fallback == "OK_GESTURE" || fallback == "OK_SHELL") {
                 observation?.let { onNavigation?.invoke(it) }
             }
-            return fallback
+            return report(fallback, bounds)
         }
         if (target?.isPassword == true) return "PASSWORD_FIELD_BLOCKED"
         if (tapActionRestriction(paymentContext(root, "phone_tap"), target)?.tier == ActionSafetyPolicy.Tier.HARD_DENY) {
             return "PAYMENT_HARD_DENIED"
         }
+        val bounds = captureBounds()
         val observation = tapObservation(onNavigation, node, target) {
             autonomousContext(root, displayId, "phone_tap", elementId)
         }
         if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             observation?.let { onNavigation?.invoke(it) }
-            return "OK"
+            return report("OK", bounds)
         }
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
-        if (bounds.width() <= 0 || bounds.height() <= 0) return "ELEMENT_HAS_NO_BOUNDS"
-        val path = Path().apply {
-            moveTo(bounds.exactCenterX(), bounds.exactCenterY())
-        }
-        val gesture = GestureDescription.Builder()
-            .setDisplayId(displayId)
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
-            .build()
-        if (dispatchGesture(gesture, null, null)) return "OK_GESTURE"
-        // R16.3 third layer: the built-in shell host taps the SAME verified
-        // coordinates on the virtual display when gestures are unavailable.
-        if (displayId > 0) {
-            val shell = PhoneBridge.backgroundTap(displayId, bounds.exactCenterX().toInt(), bounds.exactCenterY().toInt())
-            if (shell == "OK") return "OK_SHELL"
-        }
-        return "GESTURE_FAILED"
+        return report(tapWithFallback(node, displayId), bounds)
     }
 
     fun resolveDisplaySize(displayId: Int): Pair<Int, Int>? {
@@ -538,6 +540,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         }
         val screen = snapshotSummary(displayId) ?: return failed("STALE_SCREEN")
         val ctx = ActionSafetyPolicy.ActionContext("phone_gesture", ToolRisk.PHONE,
+            blockedPackages = AgentSettingsStore(this).blockedPackages(),
             screenPackage = screen.packageName, screenSensitive = screen.sensitive,
             screenSensitiveReason = screen.sensitiveReason, sensitiveScreenPackage = PhoneBridge.isSensitivePackage(screen.packageName))
         var verdict = ActionSafetyPolicy.evaluate(ctx)
@@ -559,7 +562,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         for (element in screen.elements) {
             val bounds = element.bounds
             if (!point.crosses(bounds.left, bounds.top, bounds.right, bounds.bottom)) continue
-            val target = ActionSafetyPolicy.evaluate(ctx.copy(targetText = element.text, targetDescription = element.description,
+            val target = ActionSafetyPolicy.evaluate(ctx.copy(targetText = if (element.paymentTarget) "Pay" else element.text, targetDescription = element.description,
                 targetHintText = element.hintText, targetResourceId = element.resourceId, targetPassword = element.isPassword))
             if (target.tier == ActionSafetyPolicy.Tier.HARD_DENY) return GestureBinding(displayId, verdict = target)
             if (target.code == "OUTWARD_ACTION_APPROVAL") verdict = target
@@ -570,8 +573,23 @@ class OutpostAccessibilityService : AccessibilityService() {
     internal fun dispatchTouchGesture(touch: TouchGesture): String =
         dispatchTouch(touch.start.x, touch.start.y, touch.end.x, touch.end.y, touch.durationMs.toLong(), Display.DEFAULT_DISPLAY)
 
-    fun tapCoordinates(x: Float, y: Float, displayId: Int = Display.DEFAULT_DISPLAY): String =
-        dispatchTouch(x, y, x, y, 60, displayId)
+    private fun tapPointRefusal(live: PhoneSnapshot, x: Float, y: Float): String? {
+        if (live.sensitiveReason == "APP_BLOCKED") return "APP_BLOCKED"
+        if (live.packageName == packageName) return "SELF_UI_WRITE_DENIED"
+        if (ActionSafetyPolicy.isPaymentPackage(live.packageName) || live.elements.any {
+                it.paymentTarget && it.bounds.contains(x.toInt(), y.toInt())
+            }) return "PAYMENT_HARD_DENIED"
+        if (live.locked || live.sensitive || live.truncated) return "SENSITIVE_SCREEN"
+        return live.error
+    }
+
+    fun tapCoordinates(x: Float, y: Float, displayId: Int = Display.DEFAULT_DISPLAY): String {
+        val live = snapshot(displayId)
+        tapPointRefusal(live, x, y)?.let { refusal ->
+            if (!(displayId > 0 && refusal == "ACCESSIBILITY_NO_ACTIVE_WINDOW")) return refusal
+        }
+        return dispatchTouch(x, y, x, y, 60, displayId)
+    }
 
     private fun dispatchTouch(x: Float, y: Float, toX: Float, toY: Float, durationMs: Long, displayId: Int): String {
         if (cancelRequested) return "CANCELLED"
@@ -990,7 +1008,8 @@ class OutpostAccessibilityService : AccessibilityService() {
         return null
     }
 
-    fun scroll(direction: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+    fun scroll(direction: String, displayId: Int = Display.DEFAULT_DISPLAY,
+               onSwipe: ((ScrollFallbackPolicy.Swipe) -> Unit)? = null): String {
         if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
         val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         if (isStaleScreen(displayId)) return "STALE_SCREEN"
@@ -1002,9 +1021,21 @@ class OutpostAccessibilityService : AccessibilityService() {
             else -> return "INVALID_DIRECTION"
         }
         val foreground = root.packageName?.toString() ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        if (ActionSafetyPolicy.isPaymentPackage(foreground)) return "PAYMENT_HARD_DENIED"
         if (foreground == packageName) return "SELF_UI_WRITE_DENIED"
         if (foreground in AgentSettingsStore(this).blockedPackages()) return "APP_BLOCKED"
-        if (findScrollable(root)?.performAction(action) == true) return "OK"
+        val scrollable = findScrollable(root)
+        if (scrollable != null) {
+            val bounds = Rect().also(scrollable::getBoundsInScreen)
+            if (scrollable.performAction(action)) {
+                // Accessibility performs a semantic scroll; show the direction inside its actual container.
+                ScrollFallbackPolicy.swipe(direction, bounds.width(), bounds.height())?.let { swipe ->
+                    onSwipe?.invoke(swipe.copy(fromX = swipe.fromX + bounds.left, fromY = swipe.fromY + bounds.top,
+                        toX = swipe.toX + bounds.left, toY = swipe.toY + bounds.top))
+                }
+                return "OK"
+            }
+        }
         val screen = snapshotSummary(displayId) ?: return "SCROLL_FAILED"
         if (screen.packageName != foreground || screen.error != null || screen.locked || screen.truncated ||
             !ScrollFallbackPolicy.shouldFallback("SCROLL_FAILED", screen.sensitive, screen.elements.any { it.isPassword },
@@ -1012,14 +1043,21 @@ class OutpostAccessibilityService : AccessibilityService() {
         val (width, height) = resolveDisplaySize(displayId) ?: return "SCROLL_FAILED"
         val swipe = ScrollFallbackPolicy.swipe(direction, width, height, ScrollFallbackPolicy.Insets(8, 32, 8, 32)) ?: return "SCROLL_FAILED"
         val dispatched = dispatchTouch(swipe.fromX, swipe.fromY, swipe.toX, swipe.toY, swipe.durationMs, displayId)
-        if (dispatched == "OK_GESTURE") return dispatched
+        if (dispatched == "OK_GESTURE") {
+            onSwipe?.invoke(swipe)
+            return dispatched
+        }
         if (displayId <= 0 || dispatched != "GESTURE_FAILED" || cancelRequested) return dispatched
         val fresh = snapshotSummary(displayId) ?: return "SCROLL_FAILED"
         if (fresh.packageName != foreground || fresh.locked || fresh.sensitive || fresh.truncated || fresh.error != null ||
             fresh.elements.any { it.isPassword }) return "SCROLL_FAILED"
         val shell = PhoneBridge.gesture(displayId, TouchGesture(com.dshpocket.agent.core.GesturePoint(swipe.fromX, swipe.fromY),
             com.dshpocket.agent.core.GesturePoint(swipe.toX, swipe.toY), swipe.durationMs.toInt(), false))
-        return if (shell == "OK") "OK_GESTURE" else shell
+        if (shell == "OK" || shell == "OK_GESTURE") {
+            onSwipe?.invoke(swipe)
+            return "OK_GESTURE"
+        }
+        return shell
     }
 
     fun key(key: String, displayId: Int = Display.DEFAULT_DISPLAY, escape: Boolean = false): String {
@@ -1060,12 +1098,12 @@ class OutpostAccessibilityService : AccessibilityService() {
      * rootInActiveWindow only follows the default display. Background tools
      * must select the application window on the requested virtual display.
      */
-    internal fun unobscuredBounds(display: Int, windowId: Int): Rect? {
+    internal fun unobscuredBounds(display: Int, windowId: Int, windowOnlyCapture: Boolean = Build.VERSION.SDK_INT >= 34): Rect? {
         val activeRoot = rootFor(display)?.takeIf { it.windowId == windowId } ?: return null
         val bounds = Rect().also(activeRoot::getBoundsInScreen)
         if (bounds.isEmpty) return null
         // Window-only capture cannot include pixels from an IME, notification, or another app.
-        if (Build.VERSION.SDK_INT >= 34) return bounds
+        if (windowOnlyCapture) return bounds
         val windows = windowsOnAllDisplays.get(display) ?: return null
         val target = windows.firstOrNull { it.id == windowId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
         if (!bounds.intersect(Rect().also(target::getBoundsInScreen))) return null
@@ -1075,13 +1113,19 @@ class OutpostAccessibilityService : AccessibilityService() {
             // System bars may cover app-edge pixels in edge-to-edge apps. Crop those strips.
             if (other.type != AccessibilityWindowInfo.TYPE_SYSTEM) return null
             when {
-                overlap.top == bounds.top -> bounds.top = overlap.bottom
-                overlap.bottom == bounds.bottom -> bounds.bottom = overlap.top
+                overlap.width() == bounds.width() && overlap.top == bounds.top -> bounds.top = overlap.bottom
+                overlap.width() == bounds.width() && overlap.bottom == bounds.bottom -> bounds.bottom = overlap.top
                 else -> return null
             }
         }
         return bounds.takeUnless { it.isEmpty }
     }
+
+    internal fun visibleMainAppPackages(): Set<String>? = runCatching {
+        val apps = windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY)?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        if (apps.isNullOrEmpty()) return null
+        apps.map { it.root?.packageName?.toString() ?: return null }.toSet()
+    }.getOrNull()
 
     private fun rootFor(displayId: Int): AccessibilityNodeInfo? {
         if (displayId == Display.DEFAULT_DISPLAY) return rootInActiveWindow
@@ -1158,6 +1202,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             approvalMode = AgentSettingsStore(this).approvalMode(),
             screenSensitive = screen.sensitive,
             sensitiveScreenPackage = PhoneBridge.isSensitivePackage(screen.packageName),
+            blockedPackages = AgentSettingsStore(this).blockedPackages(),
             screenVerified = !screen.truncated,
             selfScreen = screen.packageName == this.packageName,
         )
@@ -1165,7 +1210,8 @@ class OutpostAccessibilityService : AccessibilityService() {
 
     private fun relocateBrowsingTarget(root: AccessibilityNodeInfo, displayId: Int, elementId: String): String? {
         val published = PhoneBridge.publishedSnapshot() ?: return null
-        if (published.displayId != displayId || published.sensitive || published.locked) return null
+        if (published.displayId != displayId || published.windowId != root.windowId || published.sensitive || published.locked ||
+            ScreenGuard.isStaleForElement(fingerprintOf(published), elementId)) return null
         val live = snapshotOf(root, 0, displayId)
         if (live.error != null || live.locked || live.sensitive) return null
         fun convert(elements: List<PhoneElement>) = elements.map {
@@ -1198,10 +1244,21 @@ class OutpostAccessibilityService : AccessibilityService() {
         if (bounds.width() <= 0 || bounds.height() <= 0) return "ELEMENT_HAS_NO_BOUNDS"
         val x = bounds.exactCenterX()
         val y = bounds.exactCenterY()
+        val context = paymentContext(node, "phone_tap")
+        val identity = context.forNode(node)
+        fun recheck(): String? {
+            val live = snapshot(displayId)
+            tapPointRefusal(live, x, y)?.let { return it }
+            if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || live.windowId != node.windowId ||
+                context.forNode(node) != identity || Rect().also(node::getBoundsInScreen) != bounds) return "STALE_SCREEN"
+            return null
+        }
+        recheck()?.let { return it }
         val gestureResult = dispatchTouch(x, y, x, y, 60, displayId)
-        return when (TapFallbackDecision.afterGesture(gestureResult == "OK_GESTURE", displayId)) {
+        return when (TapFallbackDecision.afterGesture(gestureResult, displayId)) {
             TapFallbackDecision.Next.DONE -> "OK_GESTURE"
             TapFallbackDecision.Next.SHELL -> {
+                recheck()?.let { return it }
                 val shell = PhoneBridge.backgroundTap(displayId, x.toInt(), y.toInt())
                 if (TapFallbackDecision.afterShell(shell == "OK") == TapFallbackDecision.Next.DONE) "OK_SHELL" else shell
             }
@@ -1252,7 +1309,9 @@ class OutpostAccessibilityService : AccessibilityService() {
             toolName = call.name, risk = ToolRisk.PHONE, arguments = call.arguments,
             screenPackage = screen.packageName, screenSensitive = screen.sensitive,
             screenSensitiveReason = screen.sensitiveReason, explorePackage = packageName, screenVerified = true,
+            blockedPackages = AgentSettingsStore(this).blockedPackages(),
         )
+        if (packageName in context.blockedPackages) return "APP_BLOCKED"
         if (published?.displayId != displayId || fingerprintOf(published) != fingerprintOf(screen)) return "STALE_SCREEN"
         if (call.name == "phone_scroll") {
             val decision = ActionSafetyPolicy.evaluate(context)

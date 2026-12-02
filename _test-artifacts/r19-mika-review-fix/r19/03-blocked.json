@@ -1,0 +1,1 @@
+{"steps":[{"step":1,"tool":"phone_wait_for","status":"completed","executed":true,"reason":null},{"step":2,"tool":"phone_wait_for","status":"aborted","executed":false,"reason":"APP_BLOCKED"},{"step":3,"tool":"phone_wait_for","status":"skipped","executed":false,"reason":"APP_BLOCKED"}],"reason":"APP_BLOCKED","screen":{"code":"APP_BLOCKED"}}

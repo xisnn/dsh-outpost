@@ -18,10 +18,21 @@ class AudioMuteLedger(private val load: () -> String = { "" }, private val save:
         modes.remove(packageName)
         return true
     }
-    fun restoreAll(write: (String, String) -> Boolean): Boolean {
+    fun restoreAll(write: (String, String) -> Boolean): Boolean = restoreVisible(null, write)
+
+    /** Without trustworthy window ownership, give every tracked app its original mode. */
+    fun restoreVisible(visible: Set<String>?, write: (String, String) -> Boolean): Boolean {
         var ok = true
-        modes.keys.toList().forEach { if (!restore(it, write)) ok = false }
-        return ok && modes.isEmpty()
+        for (pkg in modes.keys.toList()) {
+            if (visible != null && pkg !in visible) continue
+            try {
+                if (!restore(pkg, write)) ok = false
+            } catch (_: Exception) {
+                // A failed Binder or disk write keeps the original mode for the next retry.
+                ok = false
+            }
+        }
+        return ok && (visible != null || modes.isEmpty())
     }
     fun snapshot(): Map<String, String> = modes.toMap()
     companion object {

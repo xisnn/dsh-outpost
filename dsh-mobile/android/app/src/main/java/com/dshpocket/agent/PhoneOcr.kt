@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import com.dshpocket.agent.core.ScreenOcrFallbackPolicy as Policy
-import com.dshpocket.agent.core.ScreenSensitivity
 import com.googlecode.tesseract.android.TessBaseAPI
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,7 +48,7 @@ internal object PhoneOcr {
                     val x = cropX(bounds.left); val y = cropY(bounds.top)
                     val crop = Bitmap.createBitmap(full, x, y, cropX(bounds.right) - x, cropY(bounds.bottom) - y)
                     try {
-                        val masked = screen.elements.filter { it.isPassword || listOf(it.text,it.description,it.hintText).contains(ScreenSensitivity.MASK) }
+                        val masked = screen.elements.filter { it.isPassword || it.masked }
                             .map { region(it.bounds, dims.first, dims.second) }
                         val lines = recognize(context, crop) { r ->
                             fun dx(px: Int) = source.left + (px + x) * source.width() / full.width

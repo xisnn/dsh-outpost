@@ -1,0 +1,16 @@
+{
+  "udid": "EDF194E5-1D51-4C72-AF6A-C09BFD030477",
+  "serial": "emulator-5554",
+  "avd": "cindy_EDF194E51D514C72AF6AC09BFD030477",
+  "packages": [
+    "package:com.example.r16fixture"
+  ],
+  "services": "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+  "enabled": "1",
+  "routes": [],
+  "rotation": "0",
+  "auto": "1",
+  "activeProductDisplays": [],
+  "matchingProcesses": [],
+  "matchesBefore": true
+}

@@ -66,6 +66,28 @@ class RunSteerInboxTest {
         assertEquals("skipped_for_new_message", result.toolResults.last().content)
         assertEquals(listOf("original", "new direction", "after action"), requests.last().messages.filterIsInstance<AgentMessage.User>().map { it.text })
     }
+    @Test fun finalReplyRechecksInboxBeforeCommitting() {
+        val inbox = RunSteerInbox(Message::id)
+        var finals = 0
+        val control = object : RunControl {
+            override fun beforeStep() = true
+            override fun claimSteers() = inbox.drain().map { it.text }
+            override fun acceptFinalReply(): Boolean {
+                if (++finals == 1) inbox.offer(Message("s", "change"))
+                return !inbox.hasPending()
+            }
+        }
+        val model = object : ModelClient {
+            override fun complete(request: ModelRequest) = ModelReply.Text(request.messages.filterIsInstance<AgentMessage.User>().last().text)
+        }
+        val result = AgentLoop(model, ActionExecutor(ToolRegistry(emptyList()), ApprovalGate { error("approval") }),
+            MemoryRunStore(), control = control).run(RunSpec("r", "first", maxSteps = 1))
+        assertEquals("change", result.finalText)
+        assertEquals(2, finals)
+        inbox.offer(Message("recalled", "obsolete"))
+        assertTrue(inbox.withdraw("recalled"))
+        assertFalse(inbox.hasPending())
+    }
     @Test fun concurrentRecallOrDrainHasOneWinner() {
         repeat(50) {
             val inbox = RunSteerInbox(Message::id); inbox.offer(Message("1","go"))

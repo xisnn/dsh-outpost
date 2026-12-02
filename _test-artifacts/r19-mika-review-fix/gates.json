@@ -1,0 +1,32 @@
+{
+  "agent-core": {
+    "tests": 506,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "adb-pairing": {
+    "tests": 4,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "compileDebugKotlin": {
+    "task": ":app:compileDebugKotlin",
+    "exit": 0,
+    "result": "BUILD SUCCESSFUL"
+  },
+  "typecheck": {
+    "command": "npm run typecheck",
+    "exit": 0,
+    "errors": 0
+  },
+  "agentChain": {
+    "tests": 164,
+    "pass": 164,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0
+  },
+  "ciAssertions": "结果：87 通过，0 失败"
+}

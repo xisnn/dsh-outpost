@@ -183,6 +183,7 @@ class AgentLoop(
                     request = buildRequest(recompacted)
                     continue
                 }
+                if (reply is ModelReply.Text && !control.acceptFinalReply()) continue
                 break
             }
 

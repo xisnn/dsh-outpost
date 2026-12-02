@@ -358,7 +358,6 @@ export function AgentSettingsScreen({ showDshEntry = false }: { showDshEntry?: b
   );
 
   const chooseApprovalMode = useCallback(async (nextMode: AgentApprovalMode) => {
-    setApprovalMode(nextMode);
     setError(null);
     try {
       const next = await agentClient.setApprovalMode(nextMode);
