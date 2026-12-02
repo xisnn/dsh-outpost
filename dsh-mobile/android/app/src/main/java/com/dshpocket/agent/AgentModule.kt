@@ -1437,6 +1437,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             .put("overlayAllowed", PhoneBridge.canDrawOverlays(react))
             .put("screenLocked", keyguard?.isKeyguardLocked == true)
             .put("notificationsEnabled", notificationsEnabled)
+            .put("phoneData", AndroidPhoneData(react).run { JSONObject()
+                .put("calendarRead", granted(android.Manifest.permission.READ_CALENDAR))
+                .put("calendarWrite", granted(android.Manifest.permission.WRITE_CALENDAR))
+                .put("contacts", granted(android.Manifest.permission.READ_CONTACTS))
+                .put("images", granted(imagePermission)).put("selectedImages", partialImages()) })
             .put("ignoringBatteryOptimizations", ignoringBatteryOptimizations)
     }
 

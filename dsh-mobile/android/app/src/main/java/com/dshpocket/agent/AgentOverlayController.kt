@@ -297,7 +297,8 @@ class AgentOverlayController(
             val humanTool = toolDisplayName(rawToolName)
             cardTitle?.text = "需要你确认 · $humanTool"
             val reason = approval.optString("reason")
-            val args = approval.optJSONObject("arguments")?.toString().orEmpty()
+            val arguments = approval.optJSONObject("arguments")
+            val args = arguments?.toString().orEmpty()
             cardBody?.text = buildString {
                 if (reason.isNotBlank()) append(reason).append('\n')
                 val diff = approval.optJSONObject("fileDiff")
@@ -310,6 +311,12 @@ class AgentOverlayController(
                         append('\n').append(when (row.optString("kind")) { "add" -> "+ "; "del" -> "− "; else -> "  " }).append(row.optString("text").take(90))
                     }
                     if (diff.has("note") || lines.length() > 5) append("\n").append(diff.optString("note", "更多改动请打开 Rurea"))
+                } else if (rawToolName == "phone_calendar_create" && arguments != null) {
+                    val format = java.text.DateFormat.getDateTimeInstance()
+                    append("标题：").append(arguments.optString("title")).append('\n')
+                    append("开始：").append(format.format(java.util.Date(arguments.getLong("startMs")))).append('\n')
+                    append("结束：").append(format.format(java.util.Date(arguments.getLong("endMs")))).append('\n')
+                    append("地点：").append(arguments.optString("location").ifBlank { "未指定" })
                 } else if (args.isNotBlank() && args != "{}") {
                     append(args.take(220))
                     if (args.length > 220) append("…")
@@ -731,6 +738,7 @@ class AgentOverlayController(
     }
 
     private fun toolDisplayName(toolName: String): String = when (toolName) {
+        "phone_calendar_create" -> "创建日程"
         "phone_screen" -> "读取当前屏幕"
         "phone_screenshot" -> "截取当前屏幕"
         "phone_apps" -> "查看已安装应用"
