@@ -68,6 +68,8 @@ class AgentSettingsStore(context: Context) {
     fun setAccessibilityRepairEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_ACCESSIBILITY_REPAIR, value).commit()
     fun backgroundAutoMuteEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_MUTE, true)
     fun setBackgroundAutoMuteEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MUTE, value).commit()
+    fun overlayDataConsent() = prefs.getBoolean("overlayDataConsent", false)
+    fun confirmOverlayDataNotice() = prefs.edit().putBoolean("overlayDataConsent", true).apply()
     fun capsuleEnabled(): Boolean = prefs.getBoolean("floatingCapsule", false)
     fun setCapsuleEnabled(value: Boolean): Boolean = prefs.edit().putBoolean("floatingCapsule", value).commit()
     fun blockedPackages(): Set<String> = AppAccessPolicy.normalizeBlocked(prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet()).orEmpty())

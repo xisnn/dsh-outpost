@@ -382,6 +382,7 @@ export interface AgentAttachment {
   pageCount?: number;
   workspacePath?: string;
   screenSourcePackage?: string;
+  screenSummary?: string;
 }
 
 export interface AgentPdfPage {

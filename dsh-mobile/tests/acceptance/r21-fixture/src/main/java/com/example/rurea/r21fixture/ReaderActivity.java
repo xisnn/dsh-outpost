@@ -28,6 +28,10 @@ public final class ReaderActivity extends Activity {
         for (String article : new String[] {"Garden journal", "Moon atlas", "Train notes", "Coast walk", "Morning pages", "Window garden", "Rainy market", "Paper folding", "Forest trail", "Orchard diary", "River maps", "Mountain herbs", "Reading index"}) {
             addButton(column, article, view -> title.setText(article + " opened"));
         }
+        addButton(column, "Open protected article", view -> startActivity(new Intent(this, PrivateActivity.class).putExtra("article", true)));
+        for (String article : new String[] {"Field guide", "Winter birds", "Town library", "Lake walk", "Shelf notes", "Dawn chorus"}) {
+            addButton(column, article, view -> title.setText(article + " opened"));
+        }
         scroll.addView(column);
         setContentView(scroll);
     }

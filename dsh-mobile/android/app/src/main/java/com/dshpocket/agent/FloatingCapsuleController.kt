@@ -27,7 +27,14 @@ import com.dshpocket.agent.core.DemonstrationDraftBuilder
 import com.dshpocket.agent.core.FloatingCapsulePolicy
 import com.dshpocket.agent.core.FloatingCapsuleState
 import java.util.concurrent.Executors
-import kotlin.math.abs
+import com.dshpocket.agent.core.CaptureTray
+import com.dshpocket.agent.core.CapsuleCaptureSafety
+import com.dshpocket.agent.core.CapsuleGesture
+import com.dshpocket.agent.core.CapsuleGesture.Companion.Zone
+import android.net.Uri
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal class FloatingCapsuleController(private val service: OutpostAccessibilityService) {
     private val ui = AccessibilityOverlayUi(service)
@@ -49,12 +56,25 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private var expanded = false
     private var dragging = false
     private var usingVoice = false
-    private var capturing = false
+    private var pendingCaptures = 0
     private var closed = false
     private var launchUntil = 0L
     private var signature: List<Any?> = emptyList()
     private val size = ui.dp(48)
     private val slop = ViewConfiguration.get(service).scaledTouchSlop
+    private val tray = CaptureTray(service.cacheDir.resolve("capsule-tray"))
+    private val gesture = CapsuleGesture(slop)
+    private var generation = 0L
+    private var dispatching = false
+    private var startY = 0f
+    private var voiceAt = 0L
+    private var zone = Zone.DRAFT
+    private val hold = Runnable {
+        if (!closed && !expanded && window != null && gesture.hold(SystemClock.uptimeMillis())) {
+            clearTap()
+            startVoice(requireNotNull(pillView), startY)
+        }
+    }
     private val screenWidth get() = service.resources.displayMetrics.widthPixels
     private val screenHeight get() = service.resources.displayMetrics.heightPixels
 
@@ -72,7 +92,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     fun close() {
         closed = true
         main.removeCallbacksAndMessages(null)
-        worker.shutdownNow()
+        discardTray()
+        worker.shutdown()
         hide()
     }
 
@@ -88,10 +109,14 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     )
 
     private fun update() {
-        if (closed || !settings.capsuleEnabled()) { if (window != null) hide(); return }
+        if (closed) return
+        if (!settings.capsuleEnabled()) {
+            if (window != null || tray.items.isNotEmpty()) { discardTray(); hide() }
+            return
+        }
         val state = state()
         if (!FloatingCapsulePolicy.visible(state)) { if (window != null) hide(); return }
-        if (capturing || usingVoice || dragging || SystemClock.uptimeMillis() < launchUntil) return
+        if (usingVoice || gesture.phase != CapsuleGesture.Phase.IDLE || dragging || SystemClock.uptimeMillis() < launchUntil) return
         val runtime = AgentRuntime.get(service).overlaySnapshot()
         val running = runtime.optBoolean("active")
         val learning = runtime.optBoolean("learning")
@@ -101,9 +126,17 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         val step = runtime.optInt("step")
         val hasPanel = expanded || progress > 0f
         val next = listOf(hasPanel, dock, signal, if (hasPanel) step else null, if (hasPanel) approval else null,
-            if (hasPanel) takeover else null, if (hasPanel) learning else null, ui.paper, screenWidth, screenHeight)
+            if (hasPanel) takeover else null, if (hasPanel) learning else null, tray.items, ui.paper, screenWidth, screenHeight)
         if (signature == next && window != null) return
-        val host = window ?: FrameLayout(service)
+        val host = window ?: object : FrameLayout(service) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && expanded) {
+                    setExpanded(false)
+                    return true
+                }
+                return super.dispatchTouchEvent(event)
+            }
+        }
         val side = if (dock == CapsuleEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
         val width = if (hasPanel) ui.dp(244).coerceAtMost(screenWidth) else size
         val pillTop = offsetY.coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
@@ -121,7 +154,10 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         pillView = pill(signal).also { pill ->
             host.addView(pill, FrameLayout.LayoutParams(size, size, Gravity.TOP or side).apply { topMargin = pillTop - top })
         }
-        val params = ui.params(width, Gravity.TOP or side).apply { y = top }
+        val params = ui.params(width, Gravity.TOP or side).apply {
+            y = top
+            if (hasPanel) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        }
         try {
             if (window == null) ui.windows.addView(host, params) else ui.windows.updateViewLayout(host, params)
             window = host
@@ -176,49 +212,73 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }
     }
 
-    private fun pill(signal: CapsuleSignal) = ui.label(if (signal == CapsuleSignal.IDLE) "◉" else "●", 21f).apply {
-        gravity = Gravity.CENTER
-        minimumHeight = size
-        contentDescription = "Rurea 悬浮胶囊"
-        isFocusable = true
-        setTextColor(if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.accent)
+    private fun pill(signal: CapsuleSignal) = FrameLayout(service).apply {
+        val color = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.accent
         background = ui.rounded(border = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.line)
-        alpha = 0.91f
+        addView(ui.label(if (signal == CapsuleSignal.IDLE) "◉" else "●", 21f).apply {
+            gravity = Gravity.CENTER
+            setTextColor(color)
+        }, FrameLayout.LayoutParams(-1, -1))
+        val count = tray.items.size
+        contentDescription = if (count == 0) "Rurea 悬浮胶囊" else "Rurea 悬浮胶囊 · 已收集 $count 项"
+        if (count > 0) addView(ui.label(count.toString(), 11f).apply {
+            gravity = Gravity.CENTER
+            background = ui.rounded(ui.accent, 10, ui.accent)
+            setTextColor(ui.paper)
+        }, FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.TOP or Gravity.END))
+        isFocusable = true
+        // A drag that begins on the docked pill must remain with this touch target at the screen edge.
+        if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, size, size))
         setOnClickListener { expand() }
         setOnTouchListener(object : View.OnTouchListener {
-            private var x = 0f
-            private var y = 0f
-            private var top = 0
+            var top = 0
             override fun onTouch(view: View, event: MotionEvent): Boolean {
                 if (expanded) return false
+                if (dispatching) return true
                 if (panelView != null) {
                     if (event.actionMasked == MotionEvent.ACTION_UP) expand()
                     return true
                 }
                 val lp = this@FloatingCapsuleController.layout ?: return false
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { x = event.rawX; y = event.rawY; top = lp.y }
+                    MotionEvent.ACTION_DOWN -> {
+                        if (usingVoice) return true
+                        main.removeCallbacks(singleTap)
+                        startY = event.rawY
+                        top = lp.y
+                        gesture.down(event.eventTime, event.rawX, startY)
+                        main.postAtTime(hold, event.eventTime + CapsuleGesture.HOLD_MS)
+                    }
                     MotionEvent.ACTION_MOVE -> {
-                        if (abs(event.rawX - x) > slop || abs(event.rawY - y) > slop) {
-                            dragging = true
-                            clearTap()
-                        }
-                        if (dragging) {
-                            lp.gravity = Gravity.TOP or Gravity.LEFT
-                            lp.x = (event.rawX.toInt() - size / 2).coerceIn(0, (screenWidth - size).coerceAtLeast(0))
-                            lp.y = (top + (event.rawY - y).toInt()).coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
-                            runCatching { ui.windows.updateViewLayout(window, lp) }
+                        gesture.move(event.rawX, event.rawY)
+                        when (gesture.phase) {
+                            CapsuleGesture.Phase.DRAG -> {
+                                dragging = true
+                                clearTap()
+                                main.removeCallbacks(hold)
+                                lp.gravity = Gravity.TOP or Gravity.LEFT
+                                lp.x = (event.rawX.toInt() - size / 2).coerceIn(0, (screenWidth - size).coerceAtLeast(0))
+                                lp.y = (top + event.rawY.toInt() - startY.toInt()).coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
+                                runCatching { ui.windows.updateViewLayout(window, lp) }
+                            }
+                            CapsuleGesture.Phase.VOICE -> moveVoice(view, event.rawY)
+                            else -> Unit
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (dragging) {
-                            dragging = false
-                            dock = FloatingCapsulePolicy.dock(lp.x + size / 2f, screenWidth)
-                            offsetY = lp.y
-                            signature = emptyList()
-                            update()
-                        } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-                            tap(event.eventTime)
+                        main.removeCallbacks(hold)
+                        val cancel = event.actionMasked == MotionEvent.ACTION_CANCEL
+                        when (gesture.release()) {
+                            CapsuleGesture.Phase.DRAG -> {
+                                dragging = false
+                                dock = FloatingCapsulePolicy.dock(lp.x + size / 2f, screenWidth)
+                                offsetY = lp.y
+                                signature = emptyList()
+                                update()
+                            }
+                            CapsuleGesture.Phase.VOICE -> finishVoice(view, event.rawY, cancel)
+                            CapsuleGesture.Phase.PRESSED -> if (cancel) clearTap() else tap(event.eventTime)
+                            else -> Unit
                         }
                     }
                 }
@@ -240,7 +300,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 if (same) captureScreen() else explain("前台应用已切换，请重试")
             }
             CapsuleTap.EXPAND -> expand()
-            CapsuleTap.IGNORE -> Unit
+            CapsuleTap.IGNORE -> main.postAtTime(singleTap, (lastTap ?: now) + FloatingCapsulePolicy.DOUBLE_TAP_MS + 1)
         }
     }
 
@@ -282,6 +342,34 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 ui.rounded(fill, 12, android.graphics.Color.TRANSPARENT), null)
             content.addView(button, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
         }
+        if (tray.items.isNotEmpty()) {
+            val basket = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
+            basket.addView(ui.label("已收集 "+tray.items.size+" 项"), LinearLayout.LayoutParams(0, -2, 1f))
+            basket.addView(ui.button("清空") { if (!dispatching) { discardTray(); update() } }.apply { setTextColor(ui.danger) })
+            content.addView(basket)
+            for (item in tray.items) {
+                val row = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
+                val title = item.summary.lineSequence().first()
+                row.addView(ui.label(item.label+" · "+title, 12f).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(ui.button("×") { if (!dispatching) { tray.remove(item); update() } }.apply {
+                    setTextColor(ui.danger)
+                    contentDescription = "移除 "+item.label+" · "+title
+                })
+                content.addView(row)
+            }
+            val actions = listOf("总结要点", "提炼待办", "帮我拟回复", "带素材进草稿")
+            for (pair in actions.chunked(2)) {
+                val row = LinearLayout(service)
+                for (label in pair) row.addView(ui.button(label) {
+                    val draft = label == "带素材进草稿"
+                    dispatch(if (draft) "" else label, draft)
+                }.apply { setTextColor(ui.accent); textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
+                content.addView(row)
+            }
+        }
         if (approval || takeover) addAction(ui.button(if (approval) "查看审批" else "打开接管入口") { open("attention") })
         addAction(ui.button(if (running) "快捷插话" else "写条消息") { open("compose") })
         addAction(voiceButton())
@@ -290,97 +378,192 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         content.addView(View(service).apply { setBackgroundColor(ui.line) },
             LinearLayout.LayoutParams(-1, ui.dp(1)).apply { topMargin = ui.dp(8) })
         addAction(ui.button("关闭悬浮胶囊") {
-            if (settings.setCapsuleEnabled(false)) hide() else explain("设置保存失败，请重试")
+            if (settings.setCapsuleEnabled(false)) { discardTray(); hide() } else explain("设置保存失败，请重试")
         }, true)
     }
 
     private fun voiceButton() = ui.button("按住说话") { open("compose") }.apply {
-        setOnTouchListener(object : View.OnTouchListener {
-            var startY = 0f
-            var zone = 0
-            var failed = false
-            fun move(y: Float) {
-                val rise = startY - y
-                val next = when { rise >= ui.dp(136) -> 2; rise >= ui.dp(56) -> 1; else -> 0 }
-                if (zone == next) return
-                zone = next
-                text = when (zone) { 2 -> "松开 取消"; 1 -> "松开 发送"; else -> "正在聆听" }
-                setTextColor(if (zone == 2) ui.amber else ui.accent)
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            }
-            override fun onTouch(view: View, event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        parent?.requestDisallowInterceptTouchEvent(true)
-                        isPressed = true
-                        usingVoice = true
-                        failed = false
-                        startY = event.rawY
-                        zone = 0
-                        text = "正在聆听"
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        voice.start({ partial -> if (zone == 0) text = partial.take(34) }, { reason -> failed = true; explain(reason) })
-                    }
-                    MotionEvent.ACTION_MOVE -> if (!failed) move(event.rawY)
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        move(event.rawY)
-                        parent?.requestDisallowInterceptTouchEvent(false)
-                        isPressed = false
-                        val send = zone == 1
-                        if (event.actionMasked == MotionEvent.ACTION_CANCEL || zone == 2 || failed) {
-                            voice.cancel()
-                            usingVoice = false
-                            text = "按住说话"
-                        } else {
-                            voice.stop { transcript ->
-                                usingVoice = false
-                                text = "按住说话"
-                                if (transcript.isNotBlank() && window != null) open(if (send) "voice_send" else "voice_draft", transcript)
-                            }
-                        }
-                    }
+        setOnTouchListener { view, event ->
+            if (!dispatching) when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    startVoice(view, event.rawY)
                 }
-                return true
+                MotionEvent.ACTION_MOVE -> moveVoice(view, event.rawY)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    finishVoice(view, event.rawY, event.actionMasked == MotionEvent.ACTION_CANCEL)
+                }
             }
+            true
+        }
+    }
+
+    private fun startVoice(view: View, y: Float) {
+        generation++ // A capture still being verified is outside this spoken batch.
+        startY = y
+        voiceAt = SystemClock.uptimeMillis()
+        zone = Zone.DRAFT
+        usingVoice = true
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        voiceHint()
+        voice.start({}, { reason ->
+            usingVoice = false
+            setExpanded(false)
+            explain(reason)
         })
     }
 
+    private fun voiceHint() {
+        val count = tray.items.size
+        val action = when (zone) {
+            Zone.DRAFT -> "正在聆听"
+            Zone.SEND -> "松手发送"
+            Zone.CANCEL -> "松手取消"
+        }
+        explain(action + (if (count > 0 && zone != Zone.CANCEL) " · 将附带收集篮 $count 项" else ""),
+            0, if (zone == Zone.CANCEL) ui.amber else ui.accent)
+    }
+
+    private fun moveVoice(view: View, y: Float) {
+        val next = CapsuleGesture.zone((startY - y) / service.resources.displayMetrics.density)
+        if (!usingVoice || next == zone) return
+        zone = next
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        voiceHint()
+    }
+
+    private fun finishVoice(view: View, y: Float, cancelled: Boolean) {
+        if (!usingVoice) return
+        moveVoice(view, y)
+        val duration = SystemClock.uptimeMillis() - voiceAt
+        val target = zone
+        removeNotice()
+        if (cancelled || duration < 400 || target == Zone.CANCEL) {
+            usingVoice = false
+            voice.cancel()
+            setExpanded(false)
+            return
+        }
+        voice.stop { transcript ->
+            usingVoice = false
+            if (window != null && !closed) {
+                when (CapsuleGesture.outcome(target, duration, transcript)) {
+                    Zone.CANCEL -> setExpanded(false)
+                    Zone.DRAFT -> dispatch(transcript, true)
+                    Zone.SEND -> dispatch(transcript, false, steer = true)
+                }
+            }
+        }
+    }
+
+    private fun PhoneSnapshot.forbidsPixels(): Boolean {
+        val filtered = elements.any { element -> element.isPassword || element.masked || element.paymentTarget ||
+            (element.editable && element.text.isNotBlank() && !element.textIsHint) ||
+            listOf(element.text, element.description, element.hintText).any { it.isNotBlank() && !DemonstrationDraftBuilder.safe(it) } }
+        return !CapsuleCaptureSafety.allowsPixels(Build.VERSION.SDK_INT, windowId, error == null && !truncated,
+            sensitive || locked, filtered)
+    }
+
     private fun captureScreen() {
+        if (dispatching) return
+        if (tray.full) { explain("收集篮已满（6/6），单击胶囊处理或删掉一项"); return }
         val before = state()
         val pkg = before.foregroundPackage
         val blocked = FloatingCapsulePolicy.captureBlock(before, pkg !in settings.blockedPackages(), PhoneBridge.isSensitivePackage(pkg), true)
         if (blocked != null || pkg == null) { explainCaptureBlock(blocked); return }
-        capturing = true
-        val requestedAtRevision = service.windowRevision
+        if (pendingCaptures + tray.items.size >= CaptureTray.LIMIT) { explain("请等本屏校验完成"); return }
+        pendingCaptures++
+        val ticket = generation
+        val revision = service.captureRevision
         worker.execute {
-            val outcome = runCatching {
+            var reason = FloatingCapsulePolicy.CaptureBlock.UNVERIFIED
+            val capture = runCatching {
                 val screen = service.snapshot()
-                val block = FloatingCapsulePolicy.captureBlock(before, pkg !in settings.blockedPackages(), screen.sensitive || screen.locked,
-                    screen.error == null && !screen.truncated && screen.windowId >= 0 && screen.packageName == pkg &&
-                        requestedAtRevision == service.windowRevision)
-                if (block != null) return@runCatching block to null
-                // Window-only verification rejects secure surfaces. The captured pixels are never attached.
-                if (!service.verifyWindowCapture(screen.windowId)) {
-                    return@runCatching FloatingCapsulePolicy.CaptureBlock.UNVERIFIED to null
-                }
+                if (screen.sensitive || screen.locked) reason = FloatingCapsulePolicy.CaptureBlock.SENSITIVE
+                if (screen.packageName != pkg || revision != service.captureRevision || screen.forbidsPixels()) return@runCatching null
+                val jpeg = service.captureCapsuleWindow(screen.windowId) ?: return@runCatching null
                 val after = service.snapshot()
-                if (after.sensitive || after.locked) return@runCatching FloatingCapsulePolicy.CaptureBlock.SENSITIVE to null
-                val verified = after.error == null && !after.truncated && after.packageName == pkg && after.windowId == screen.windowId &&
-                    requestedAtRevision == service.windowRevision && OutpostAccessibilityService.fingerprintOf(after) == OutpostAccessibilityService.fingerprintOf(screen)
-                val text = screen.elements.asSequence().filter { !it.editable && !it.isPassword && !it.masked && !it.paymentTarget }
-                    .flatMap { sequenceOf(it.text, it.description) }.map(String::trim)
-                    .filter { it.isNotBlank() && DemonstrationDraftBuilder.safe(it) }.distinct().take(20).toList()
-                if (!verified || text.isEmpty()) FloatingCapsulePolicy.CaptureBlock.UNVERIFIED to null
-                else null to ("当前屏幕摘要 · "+pkg+"\n"+text.joinToString("\n"))
-            }.getOrDefault(FloatingCapsulePolicy.CaptureBlock.UNVERIFIED to null)
+                if (after.sensitive || after.locked) reason = FloatingCapsulePolicy.CaptureBlock.SENSITIVE
+                val verified = !after.forbidsPixels() && after.packageName == pkg && after.windowId == screen.windowId &&
+                    revision == service.captureRevision && OutpostAccessibilityService.fingerprintOf(after) == OutpostAccessibilityService.fingerprintOf(screen)
+                if (!verified) return@runCatching null
+                val nodes = screen.elements.filter { !it.editable }
+                val summary = (nodes.asSequence().map { it.text } + nodes.asSequence().map { it.description })
+                    .map(String::trim).filter(String::isNotBlank).distinct().take(20).joinToString("\n").take(4000)
+                if (summary.isBlank()) null else summary to jpeg
+            }.getOrNull()
             main.post {
-                capturing = false
-                if (closed) return@post
-                val text = outcome.second
-                val latest = FloatingCapsulePolicy.captureBlock(state(), pkg !in settings.blockedPackages(), false,
-                    requestedAtRevision == service.windowRevision && service.mainApplicationPackage() == pkg)
-                if (text == null || latest != null) explainCaptureBlock(outcome.first ?: latest) else open("screen", text, pkg)
+                pendingCaptures--
+                if (closed || ticket != generation) return@post
+                val latest = FloatingCapsulePolicy.captureBlock(state(), pkg !in settings.blockedPackages(), PhoneBridge.isSensitivePackage(pkg),
+                    revision == service.captureRevision && service.mainApplicationPackage() == pkg)
+                if (capture == null || latest != null) explainCaptureBlock(latest ?: reason)
+                else {
+                    val label = runCatching { service.packageManager.getApplicationLabel(service.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+                    runCatching { tray.add(pkg, label, capture.first, capture.second) }.onSuccess {
+                        pillView?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        explain("已收第 "+tray.items.size+" 屏 · 单击胶囊处理", 1200, ui.accent)
+                    }.onFailure { explain("无法保存本屏，请重试") }
+                }
                 update()
+            }
+        }
+    }
+
+    private fun discardTray() {
+        generation++
+        RureaOverlayInbox.cancel()
+        tray.clear()
+    }
+
+    private fun dispatch(text: String, draft: Boolean, steer: Boolean = false) {
+        if (dispatching || closed) return
+        if (pendingCaptures > 0) { explain("正在校验屏幕，完成后即可处理"); return }
+        if (!draft && !settings.overlayDataConsent()) { explain("请先在 Rurea 中确认发送数据说明"); return }
+        val batch = tray.items
+        val ticket = generation
+        val runtime = AgentRuntime.get(service)
+        dispatching = true
+        worker.execute {
+            val staged = runCatching {
+                val items = JSONArray()
+                for ((i, screen) in batch.withIndex()) items.put(JSONObject()
+                    .put("name", "屏幕 "+(i+1)+" · "+screen.label+".jpg").put("uri", Uri.fromFile(screen.image))
+                    .put("kind", "image").put("mime", "image/jpeg"))
+                if (batch.isEmpty()) JSONArray() else runtime.stageAttachments(items.toString(), batch)
+            }
+            main.post {
+                val attachments = staged.getOrNull()
+                fun complete(accepted: Boolean) {
+                    if (accepted) batch.forEach(tray::remove)
+                    else if (attachments != null) {
+                        for (i in 0 until attachments.length()) runtime.removeStagedAttachment(attachments.getJSONObject(i).getString("id"))
+                    }
+                    dispatching = false
+                    if (!closed) update()
+                }
+                if (closed || ticket != generation || !settings.capsuleEnabled()) { complete(false); return@post }
+                if (attachments == null || batch.any { it.source in settings.blockedPackages() }) {
+                    complete(false); explain("无法交付素材，请检查应用访问及附件状态"); return@post
+                }
+                if (draft) {
+                    launchUntil = SystemClock.uptimeMillis() + 1000
+                    hide()
+                    RureaOverlayInbox.open(service, "tray_draft", text, attachments, ::complete)
+                } else {
+                    val result = runCatching {
+                        val steerId = if (steer && batch.isEmpty()) runtime.overlaySnapshot().let {
+                            if (it.optBoolean("active")) it.optString("runId").takeIf(String::isNotBlank) else null
+                        } else null
+                        AgentService.launchCloud(service, text, attachments.toString(), steerId)
+                    }.getOrNull()
+                    val accepted = result != null && result.optBoolean("ok", true)
+                    complete(accepted)
+                    if (accepted) setExpanded(false)
+                    explain(if (accepted) "已交给 Rurea 后台处理" else "后台任务未接收 · "+(result?.optString("code") ?: "请重试"),
+                        2400, if (accepted) ui.accent else ui.amber)
+                }
             }
         }
     }
@@ -392,20 +575,21 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         else -> "无法验证当前屏幕，未添加附件"
     })
 
-    private fun open(route: String, text: String? = null, pkg: String? = null) {
+    private fun open(route: String) {
+        if (dispatching) return
         // Foreground accessibility events arrive after startActivity returns.
         launchUntil = SystemClock.uptimeMillis() + 1_000
         hide()
-        RureaOverlayInbox.open(service, route, text, pkg)
+        RureaOverlayInbox.open(service, route)
     }
 
-    private fun explain(text: String) {
+    private fun explain(text: String, duration: Long = 3500, color: Int = ui.amber) {
         removeNotice()
         val message = ui.label(text).apply {
             gravity = Gravity.CENTER
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            setTextColor(ui.amber)
-            background = ui.rounded(border = ui.amber)
+            setTextColor(color)
+            background = ui.rounded(border = color)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val width = ui.dp(284).coerceAtMost((screenWidth - ui.dp(24)).coerceAtLeast(1))
@@ -415,7 +599,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }
         runCatching { ui.windows.addView(message, params) }.onSuccess {
             notice = message
-            main.postDelayed(dismissNotice, 3_500)
+            if (duration > 0) main.postDelayed(dismissNotice, duration)
         }
     }
 
@@ -426,7 +610,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     }
 
     private fun clearTap() { lastTap = null; tapPackage = null; main.removeCallbacks(singleTap) }
-    private fun hide() { clearTap(); expanded = false; dragging = false; usingVoice = false; voice.cancel(); removeWindow(); removeNotice() }
+    private fun hide() { main.removeCallbacks(hold); gesture.release(); clearTap(); expanded = false; dragging = false; usingVoice = false; voice.cancel(); removeWindow(); removeNotice() }
     private fun removeWindow() {
         animator?.removeAllListeners()
         animator?.cancel()

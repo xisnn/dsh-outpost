@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import com.dshpocket.agent.core.CollectedScreen
 import com.dshpocket.agent.core.AttachmentWorkspaceCopies
 import com.dshpocket.agent.core.ModelImagePart
 import com.dshpocket.agent.core.PdfPreviewCache
@@ -45,6 +46,7 @@ data class AgentAttachmentMeta(
     val pageCount: Int? = null,
     val workspacePath: String? = null,
     val screenSourcePackage: String? = null,
+    val screenSummary: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -59,6 +61,7 @@ data class AgentAttachmentMeta(
             if (height != null && height > 0) put("height", height)
             if (pageCount != null && pageCount > 0) put("pageCount", pageCount)
             if (!workspacePath.isNullOrBlank()) put("workspacePath", workspacePath)
+            if (!screenSummary.isNullOrBlank()) put("screenSummary", screenSummary)
             if (!screenSourcePackage.isNullOrBlank()) put("screenSourcePackage", screenSourcePackage)
         }
 
@@ -89,6 +92,7 @@ data class AgentAttachmentMeta(
                 height = height,
                 pageCount = pageCount,
                 workspacePath = workspacePath,
+                screenSummary = obj.optString("screenSummary").takeIf { it.isNotBlank() },
                 screenSourcePackage = obj.optString("screenSourcePackage").takeIf { it.isNotBlank() },
             )
         }
@@ -119,7 +123,7 @@ class AgentAttachmentStore(
     private val pdfCache = PdfPreviewCache(File(app.cacheDir, "agent-pdf-pages"))
 
     @Synchronized
-    fun stageItems(sessionId: String, items: JSONArray, screenSourcePackage: String? = null): JSONArray {
+    fun stageItems(sessionId: String, items: JSONArray, screens: List<CollectedScreen> = emptyList()): JSONArray {
         require(items.length() <= MAX_ATTACHMENTS_PER_MESSAGE) {
             "ATTACHMENTS_LIMIT_EXCEEDED: 单条消息最多上传 $MAX_ATTACHMENTS_PER_MESSAGE 个附件"
         }
@@ -129,6 +133,8 @@ class AgentAttachmentStore(
             for (i in 0 until items.length()) {
                 val obj = items.optJSONObject(i)
                     ?: throw IllegalArgumentException("INVALID_ATTACHMENT_ITEM")
+                val screen = screens.getOrNull(i)
+                val screenSourcePackage = screen?.source
                 val rawUri = obj.optString("uri").trim()
                 require(rawUri.isNotEmpty()) { "MISSING_ATTACHMENT_URI" }
 
@@ -160,6 +166,7 @@ class AgentAttachmentStore(
                     pageCount = pageCount,
                     workspacePath = workspacePath,
                     screenSourcePackage = screenSourcePackage,
+                    screenSummary = screen?.summary,
                 ).toJson())
             }
             result
@@ -243,7 +250,10 @@ class AgentAttachmentStore(
             if (att.kind == "image") {
                 val wsHint = att.workspacePath?.takeIf { it.isNotBlank() }?.let { " (workspacePath=\"$it\")" }.orEmpty()
                 notes += "[已附图片: ${att.name}$wsHint]"
-                if (includeImages && file != null) {
+                att.screenSummary?.let { notes += "当前屏幕摘要 · "+att.screenSourcePackage+"\n"+it }
+                if (att.screenSummary != null && includeImages) {
+                    imageParts += requireNotNull(file?.let { encodeModelImage(it, att.id) }) { "无法读取收集图片" }
+                } else if (includeImages && file != null) {
                     encodeModelImage(file, att.id)?.let { imageParts += it }
                 }
                 continue

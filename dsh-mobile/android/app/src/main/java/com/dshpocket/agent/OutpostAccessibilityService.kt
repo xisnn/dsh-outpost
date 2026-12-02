@@ -276,7 +276,15 @@ class OutpostAccessibilityService : AccessibilityService() {
     @Volatile internal var windowRevision = 0L
         private set
 
+    @Volatile internal var captureRevision = 0L
+        private set
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOWS_CHANGED -> captureRevision++
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> if (event.packageName != packageName) captureRevision++
+        }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             windowRevision++
             capsule?.onWindowChanged()
@@ -1533,23 +1541,10 @@ class OutpostAccessibilityService : AccessibilityService() {
         return captureDisplayJpegApi30(displayId, maxSidePx, timeoutMs)
     }
 
-    /** A capsule summary needs the platform's secure-window verdict, without copying frame bytes. */
-    internal fun verifyWindowCapture(windowId: Int): Boolean {
-        if (Build.VERSION.SDK_INT < 34) return false
-        val latch = CountDownLatch(1)
-        var verified = false
-        return runCatching {
-            takeScreenshotOfWindow(windowId, { it.run() }, object : TakeScreenshotCallback {
-                override fun onSuccess(screenshot: ScreenshotResult) {
-                    try {
-                        screenshot.hardwareBuffer.use { frame -> verified = frame.width > 0 && frame.height > 0 }
-                    } finally { latch.countDown() }
-                }
-
-                override fun onFailure(errorCode: Int) { latch.countDown() }
-            })
-            latch.await(3_000, TimeUnit.MILLISECONDS) && verified
-        }.getOrDefault(false)
+    /** Capture exactly the application window whose accessibility tree the capsule checked. */
+    internal fun captureCapsuleWindow(windowId: Int): ByteArray? {
+        if (Build.VERSION.SDK_INT < 34 || windowId < 0) return null
+        return captureDisplayJpegApi30(Display.DEFAULT_DISPLAY, 1280, 3000, windowId).getOrNull()?.first
     }
 
     internal fun captureOcrWindow(displayId: Int, windowId: Int): Pair<ByteArray, Rect>? {
@@ -1635,8 +1630,9 @@ class OutpostAccessibilityService : AccessibilityService() {
                         latch.countDown()
                     }
                 }
-            if (windowId != null && Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, { it.run() }, callback)
-            else takeScreenshot(displayId, { it.run() }, callback)
+            if (windowId == null) takeScreenshot(displayId, { it.run() }, callback)
+            else if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, { it.run() }, callback)
+            else return Result.failure(IllegalStateException("WINDOW_CAPTURE_UNSUPPORTED"))
             if (!latch.await(timeoutMs.coerceAtLeast(500L), TimeUnit.MILLISECONDS)) {
                 return Result.failure(IllegalStateException("SCREENSHOT_TIMEOUT"))
             }

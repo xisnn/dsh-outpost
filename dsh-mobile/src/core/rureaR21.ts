@@ -8,11 +8,12 @@ export type TeachState =
 export type OverlayAction =
   | { route: 'teach' | 'attention' | 'compose' }
   | { route: 'voice_draft' | 'voice_send'; text: string }
-  | { route: 'screen'; attachment: AgentAttachment };
+  | { route: 'tray_draft'; text?: string; attachments: AgentAttachment[] };
 
 const bridge = NativeModules.OutpostAgent as {
   teachRurea?(action: string, value: string | null, edits: string | null): Promise<string>;
-  takeRureaOverlayAction?(canStage: boolean): Promise<string | null>;
+  confirmOverlayDataNotice?(): void;
+  takeRureaOverlayAction?(room: number, textRoom: number): Promise<string | null>;
 } | undefined;
 
 export const supportsTeachRurea = Boolean(bridge?.teachRurea);
@@ -28,8 +29,9 @@ export const rureaR21 = {
   finishTeach: () => teach<TeachState>('finish'),
   discardTeach: () => teach<TeachState>('discard'),
   saveTeach: (id: string, edits: (string | null)[]) => teach<AgentSkill>('save', id, JSON.stringify(edits)),
-  takeOverlayAction: async (canStage: boolean): Promise<OverlayAction | null> => {
-    const raw = await bridge?.takeRureaOverlayAction?.(canStage);
+  confirmOverlayDataNotice: () => bridge?.confirmOverlayDataNotice?.(),
+  takeOverlayAction: async (room: number, textRoom: number): Promise<OverlayAction | null> => {
+    const raw = await bridge?.takeRureaOverlayAction?.(room, textRoom);
     return raw ? JSON.parse(raw) as OverlayAction : null;
   },
 };
