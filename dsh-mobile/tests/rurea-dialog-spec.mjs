@@ -78,7 +78,7 @@ test('dialog renders labeled 44dp actions with semantic colors in each palette a
   }
 });
 
-test('every module reachable from the Rurea shell uses the dialog provider for alerts', () => {
+test('active Rurea modules use themed alerts, switches and text inputs', () => {
   const src = fileURLToPath(new URL('../src/', import.meta.url));
   const legacy = path.resolve(src, 'App.tsx');
   const adapter = path.resolve(src, 'components/RureaDialog.tsx');
@@ -87,6 +87,27 @@ test('every module reachable from the Rurea shell uses the dialog provider for a
     if (file === legacy || seen.has(file)) return;
     seen.add(file);
     const source = fs.readFileSync(file, 'utf8');
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const switches = new Set();
+    for (const declaration of tree.statements.filter(ts.isImportDeclaration)) {
+      if (declaration.moduleSpecifier.text !== 'react-native') continue;
+      for (const item of declaration.importClause?.namedBindings?.elements ?? []) {
+        const name = (item.propertyName ?? item.name).text;
+        if (name === 'Switch') switches.add(item.name.text);
+        if (name === 'TextInput' && !item.isTypeOnly && !declaration.importClause?.isTypeOnly && file.endsWith('.tsx')) {
+          assert.ok(file.endsWith('ThemedTextInput.tsx') || !source.includes('<' + item.name.text), file);
+        }
+      }
+    }
+    function checkControl(node) {
+      if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && switches.has(node.tagName.getText(tree))) {
+        assert.ok(node.attributes.properties.some(p => ts.isJsxSpreadAttribute(p) && ts.isCallExpression(p.expression)
+          && p.expression.expression.getText(tree) === 'switchColors'), file);
+        assert.match(source, /from ['"][^'"]*\/switchColors['"]/);
+      }
+      ts.forEachChild(node, checkControl);
+    }
+    checkControl(tree);
     if (file !== adapter) assert.doesNotMatch(source, /\bAlert\s*\.\s*alert\b|import\s*\{[^}]*\bAlert\b[^}]*\}\s*from\s*['"]react-native['"]/, path.relative(src, file));
     for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
       if (!fileName.startsWith('.')) continue;

@@ -1,7 +1,7 @@
 export type CallState = 'Idle' | 'Connecting' | 'Listening' | 'Thinking' | 'Speaking' | 'Ended' | 'Error';
 export interface VoiceSnapshot {
   id: number; state: CallState; muted: boolean; speaker: boolean; elapsed: number; level: number;
-  partial: string; captions: string[]; status: string; sessionId: string;
+  partial: string; spokenLine?: string; captions: string[]; status: string; sessionId: string;
 }
 export function callActive(state: CallState) { return ['Connecting', 'Listening', 'Thinking', 'Speaking'].includes(state); }
 export function showsCallButton(available: boolean, text: string, attachments: number, sending: boolean) {

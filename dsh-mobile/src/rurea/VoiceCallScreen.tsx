@@ -1,13 +1,15 @@
-import React, {useEffect, useRef} from 'react';
-import {Animated, Easing, Image, Linking, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
+import React, {memo, useEffect, useRef, useState} from 'react';
+import {Animated, AppState, Easing, Image, Linking, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {MotionPressable as Pressable} from '../components/MotionPressable';
-import {callActive, callLabels, callTime} from '../core/voiceCall';
+import {useDialog} from '../components/RureaDialog';
+import {callActive, callLabels, callTime, type CallState} from '../core/voiceCall';
 import {agentClient} from '../core/agent';
 import {useTheme} from '../design/theme';
 import {useMotionPreference} from '../design/motion';
 import {useNav} from '../nav/NavHost';
 import {useCall, callCommand, startCall} from './voiceCallStore';
+import {CallPortrait} from './CallPortrait';
 
 export function CallBanner() {
   const nav = useNav();
@@ -31,70 +33,118 @@ export function CallBanner() {
   </Pressable>;
 }
 
+const icons = {mute: require('./assets/call-mic.png'), end: require('./assets/call-hangup.png'), speaker: require('./assets/call-speaker.png')};
+const Wave = memo(function Wave({state, muted, animate, energy, ink}: {
+  state: CallState; muted: boolean; animate: boolean; energy: Animated.Value; ink: string;
+}) {
+  const phase = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    phase.setValue(0);
+    if (!animate || muted) return;
+    const sweep = Animated.loop(Animated.timing(phase, {toValue: 1, duration: state === 'Speaking' ? 1250 : state === 'Thinking' ? 2200 : 3400,
+      easing: Easing.linear, useNativeDriver: true, isInteraction: false}));
+    sweep.start(); return () => sweep.stop();
+  }, [animate, muted, state, phase]);
+  // A repeated strip draws all 23 columns in one pass. The measured level sets their amplitude.
+  const scaleY = muted || !callActive(state) ? 0.1 : animate ? Animated.add(state === 'Speaking' ? 0.62 : 0.32, Animated.multiply(energy, 0.62)) : 0.49;
+  return <View style={styles.wave} importantForAccessibility="no-hide-descendants"><Animated.Image accessible={false} fadeDuration={0}
+    source={require('./assets/call-wave.png')} resizeMode="stretch" style={{width: 184, height: 22, tintColor: ink, transform: [
+      {translateX: animate && !muted ? phase.interpolate({inputRange: [0, 1], outputRange: [0, -92]}) : 0}, {scaleY}]}} /></View>;
+});
+
 export function VoiceCallScreen() {
   const call = useCall();
   const nav = useNav();
-  const {colors} = useTheme();
+  const dialog = useDialog();
+  const {colors, isDark} = useTheme();
   const reduced = useMotionPreference();
-  const breath = useRef(new Animated.Value(0)).current;
-  const volume = useRef(new Animated.Value(0)).current;
-  const scroll = useRef<ScrollView>(null);
+  const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
+  const [size, setSize] = useState({width: window.width, height: window.height});
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => sub.remove();
+  }, []);
   const active = callActive(call.state);
+  const animate = !reduced && active && foreground;
+  const energy = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    breath.setValue(0);
-    if (reduced || !active || call.muted) return;
-    const duration = call.state === 'Speaking' ? 540 : call.state === 'Thinking' ? 900 : 1350;
-    const cycle = Animated.loop(Animated.sequence([1, 0].map(toValue => Animated.timing(breath,
-      {toValue, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false}))));
-    cycle.start(); return () => cycle.stop();
-  }, [active, reduced, call.muted, call.state, breath]);
-  useEffect(() => {
-    if (reduced) { volume.setValue(0); return; }
-    const change = Animated.timing(volume, {toValue: call.level * 0.12, duration: 130, useNativeDriver: true});
-    change.start(); return () => change.stop();
-  }, [call.level, volume, reduced]);
-  const label = call.muted && call.state === 'Listening' ? '麦克风已静音' : callLabels[call.state];
-  const control = (title: string, action: string, selected: boolean, danger = false) => <Pressable accessibilityRole="button" accessibilityLabel={title}
-    accessibilityState={{selected, disabled: !active && !danger}} disabled={!active && !danger} style={styles.control} onPress={() => {
-      if (danger && (!active || !call.id)) { void callCommand('end'); nav.popToRoot(); }
-      else void callCommand(action);
-    }}>
-    <View style={[styles.circle, {backgroundColor: danger ? colors.danger : selected ? colors.brand : colors.fillControl}]}>
-      <Text style={{fontWeight: '600', color: danger || selected ? colors.onBrand : colors.text}}>{title}</Text>
-    </View>
-  </Pressable>;
-  return <SafeAreaView style={[styles.page, {backgroundColor: colors.bg}]}>
-    <View style={styles.top}><Text style={{color: colors.textSecondary}}>语音通话 · {callTime(call.elapsed)}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="收起通话" onPress={nav.pop} style={styles.collapse}><Text style={{color: colors.brand}}>收起</Text></Pressable></View>
-    <View style={styles.center}>
-      <Pressable accessibilityRole="button" accessibilityLabel="打断播报" disabled={call.state !== 'Speaking'} onPress={() => void callCommand('interrupt')}>
-        <Animated.View style={[styles.halo, {backgroundColor: colors.brandWash, borderColor: colors.accentDim, transform: [{scale: reduced ? 1 : Animated.add(volume, breath.interpolate({inputRange: [0,1], outputRange:[1,1.08]}))}]}]}>
-          <View style={[styles.ring, {borderColor: colors.accentDim, backgroundColor: colors.brandWash}]}>
-            <Image accessible={false} source={require('./assets/voice-orb-light.png')} style={[styles.orb, {backgroundColor: call.muted ? colors.textTertiary : colors.brand}]} />
-          </View>
-        </Animated.View>
+    if (!animate || call.muted) { energy.setValue(0); return; }
+    const ramp = Animated.timing(energy, {toValue: call.level, duration: 140, useNativeDriver: true, isInteraction: false});
+    ramp.start(); return () => ramp.stop();
+  }, [energy, call.level, call.muted, animate]);
+  const ink = isDark ? '#FFF5FF' : '#483B53';
+  const violet = isDark ? '#E8D8F6' : '#67517E';
+  const paper = isDark ? 'rgba(48,35,62,0.86)' : 'rgba(255,249,247,0.82)';
+  const line = call.partial || call.spokenLine || (call.state === 'Thinking' ? call.captions.at(-1) : '');
+  const label = call.muted && call.state === 'Listening' ? '已静音' : callLabels[call.state];
+  function control(title: string, action: keyof typeof icons, selected = false) {
+    const end = action === 'end';
+    const color = end ? '#FFFFFF' : selected ? colors.onBrand : violet;
+    return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{selected: end ? undefined : selected, disabled: !active && !end}}
+      disabled={!active && !end} feedback="button" style={styles.control} onPress={() => {
+        if (end && (!active || !call.id)) { void callCommand('end'); nav.popToRoot(); }
+        else void callCommand(action);
+      }}>
+      <View style={[styles.circle, end && styles.endCircle, {backgroundColor: end ? '#D48C94' : selected ? colors.brand : paper,
+        borderColor: 'rgba(255,255,255,0.78)'}]}>
+        <Image accessible={false} source={icons[action]} style={{width: end ? 30 : 24, height: end ? 30 : 24, tintColor: color}} />
+        {action === 'mute' && selected && <View style={[styles.slash, {backgroundColor: color}]} />}
+      </View>
+      <Text style={[styles.buttonLabel, {color: ink}]}>{title}</Text>
+    </Pressable>;
+  }
+  const fog = isDark ? 'linear-gradient(to bottom, transparent, rgba(35,23,48,0.86))' : 'linear-gradient(to bottom, transparent, rgba(251,240,242,0.94))';
+  return <View onLayout={({nativeEvent: {layout}}) => setSize(prev => prev.width === layout.width && prev.height === layout.height ? prev : {width: layout.width, height: layout.height})}
+    style={[styles.page, {backgroundColor: colors.bg}]}>
+    <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} />
+    <View style={[styles.header, {paddingTop: insets.top + 2}]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="收起通话" onPress={nav.pop} style={styles.topButton}>
+        <View style={[styles.topDisc, {backgroundColor: paper}]}><View style={[styles.chevron, {borderColor: ink}]} /></View>
       </Pressable>
-      <Text accessibilityLiveRegion="polite" style={[styles.state, {color: colors.text}]}>{label}</Text>
-      {call.state === 'Speaking' && <Text style={{color: colors.textSecondary}}>开口或轻点光球即可打断</Text>}
+      <View style={styles.titleBlock}>
+        <View style={styles.wordmark}><Text style={[styles.title, {color: ink}]}>Rurea</Text><Text accessible={false} style={[styles.star, {color: violet}]}>✧</Text></View>
+        <Wave state={call.state} muted={call.muted} animate={animate} energy={energy} ink={violet} />
+        <View style={styles.stateRow}><Text accessibilityLiveRegion="polite" style={[styles.state, {color: ink}]}>{label}</Text>
+          <Text style={[styles.time, {color: ink}]}>{callTime(call.elapsed)}</Text></View>
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="更多通话选项" style={styles.topButton} onPress={() => dialog('通话字幕',
+        [...call.captions, call.partial, call.status].filter(Boolean).join('\n\n') || '说话后，可以在这里回看本次通话的字幕。',
+        [{text: '关闭', style: 'cancel'}, {text: '回到聊天', onPress: nav.pop}])}>
+        <View style={[styles.topDisc, styles.dots, {backgroundColor: paper}]}>{[0, 1, 2].map(i => <View key={i} style={[styles.dot, {backgroundColor: ink}]} />)}</View>
+      </Pressable>
     </View>
-    {call.state === 'Error' ? <View style={[styles.error, {backgroundColor: colors.bgRaised}]}>
-      <Text style={{color: colors.text}}>{call.status}</Text>
-      <View style={styles.buttons}><Pressable accessibilityRole="button" onPress={() => void Linking.openSettings()} style={styles.collapse}><Text style={{color: colors.brand}}>去设置</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => void startCall()} style={styles.collapse}><Text style={{color: colors.brand}}>就地重试</Text></Pressable></View>
-    </View> : <View style={styles.subtitles}><ScrollView ref={scroll} onContentSizeChange={() => scroll.current?.scrollToEnd({animated: !reduced})}>
-      {call.captions.map((line, i) => <Text key={i} style={[styles.line, {color: colors.text}]}>{line}</Text>)}
-      {!!call.partial && <Text style={[styles.line,{color: colors.textSecondary}]}>{call.partial}</Text>}
-    </ScrollView>{!!call.status && <Text numberOfLines={2} style={{color: colors.brand}}>{call.status}</Text>}</View>}
-    <View style={styles.buttons}>{control('静音', 'mute', call.muted)}{control('免提', 'speaker', call.speaker)}{control('挂断', 'end', false, true)}</View>
-  </SafeAreaView>;
+    <Pressable accessibilityRole="button" accessible={call.state === 'Speaking'} accessibilityLabel="打断播报" disabled={call.state !== 'Speaking'}
+      onPress={() => void callCommand('interrupt')} feedback="none" style={styles.portraitTarget} />
+    <View style={[styles.footer, {paddingBottom: Math.max(18, insets.bottom + 8), experimental_backgroundImage: fog}]} pointerEvents="box-none">
+      {call.state === 'Error' ? <View style={[styles.caption, {backgroundColor: paper}]}>
+        <Text style={{color: ink}}>{call.status}</Text>
+        <View style={styles.recovery}>
+          <Pressable accessibilityRole="button" onPress={() => void Linking.openSettings()} style={styles.topButton}><Text style={{color: violet}}>去设置</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void startCall()} style={styles.topButton}><Text style={{color: violet}}>就地重试</Text></Pressable>
+        </View>
+      </View> : (!!line || !!call.status) && <View style={[styles.caption, {backgroundColor: paper}]}>
+        {!!line && <Text numberOfLines={3} ellipsizeMode="tail" style={[styles.subtitle, {color: ink}]}>{line}</Text>}
+        {!!call.status && <Text style={{color: violet}}>{call.status}</Text>}
+      </View>}
+      <View style={styles.buttons}>{control('静音', 'mute', call.muted)}{control('挂断', 'end')}{control('扬声器', 'speaker', call.speaker)}</View>
+    </View>
+  </View>;
 }
 const styles = StyleSheet.create({
-  page: {flex: 1, paddingHorizontal: 22}, top: {flexDirection:'row', justifyContent:'space-between', alignItems:'center'},
-  collapse: {minHeight:48, minWidth:56, alignItems:'center', justifyContent:'center'}, center: {flex: 1.4, minHeight:120, alignItems:'center', justifyContent:'center', gap:8},
-  halo: {height:144,width:144,borderRadius:72,borderWidth:1,alignItems:'center',justifyContent:'center'},
-  ring: {height:112,width:112,borderRadius:56,borderWidth:1,alignItems:'center',justifyContent:'center'}, orb: {height:84,width:84,borderRadius:42},
-  state: {fontSize:23,fontWeight:'600',marginTop:12}, subtitles: {flex:0.65,minHeight:40,gap:6}, line: {fontSize:16,lineHeight:24,marginBottom:6},
-  error: {borderRadius:18,padding:16}, buttons: {flexDirection:'row',justifyContent:'space-evenly',alignItems:'center',paddingVertical:16},
-  control: {minHeight:56,minWidth:56}, circle:{height:60,width:60,borderRadius:30,alignItems:'center',justifyContent:'center'},
-  banner:{alignSelf:'center',borderRadius:24,minHeight:44,justifyContent:'center',paddingHorizontal:18,marginVertical:3},
+  page: {flex: 1, overflow: 'hidden'}, header: {flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12},
+  topButton: {minWidth: 48, minHeight: 48, alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6},
+  topDisc: {width: 31, height: 31, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
+  chevron: {width: 12, height: 12, borderRightWidth: 1.7, borderBottomWidth: 1.7, transform: [{rotate: '45deg'}]},
+  titleBlock: {alignItems: 'center', flexShrink: 1, paddingTop: 9}, wordmark: {alignItems: 'center', justifyContent: 'center'},
+  title: {fontSize: 42, fontFamily: 'serif', fontStyle: 'italic', includeFontPadding: false}, star: {position: 'absolute', right: -19, top: 0, fontSize: 21},
+  dots: {flexDirection: 'row', gap: 3}, dot: {width: 3.5, height: 3.5, borderRadius: 2}, wave: {width: 92, height: 23, overflow: 'hidden', justifyContent: 'center'},
+  stateRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap'}, state: {fontSize: 14, fontWeight: '500'}, time: {fontSize: 14, fontVariant: ['tabular-nums']},
+  portraitTarget: {flex: 1}, footer: {paddingTop: 20, paddingHorizontal: 18, alignItems: 'center'}, buttons: {width: '100%', maxWidth: 360, flexDirection: 'row', alignItems: 'flex-end'},
+  control: {flex: 1, alignItems: 'center', justifyContent: 'flex-end', gap: 7}, circle: {width: 56, height: 56, borderRadius: 28, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
+  endCircle: {width: 64, height: 64, borderRadius: 32}, slash: {position: 'absolute', width: 27, height: 2, transform: [{rotate: '45deg'}]},
+  buttonLabel: {fontSize: 14, fontWeight: '500'}, caption: {maxWidth: 440, width: '100%', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 16, marginBottom: 14},
+  subtitle: {fontSize: 15, lineHeight: 22}, recovery: {flexDirection: 'row', justifyContent: 'space-around'},
+  banner: {alignSelf: 'center', borderRadius: 24, minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, marginVertical: 3},
 });

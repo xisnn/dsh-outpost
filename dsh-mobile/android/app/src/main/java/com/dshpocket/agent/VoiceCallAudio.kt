@@ -2,12 +2,14 @@ package com.dshpocket.agent
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.dshpocket.agent.core.VoiceCallAudioRoute
@@ -16,6 +18,7 @@ import java.util.Locale
 
 /** One utterance at a time. The controller owns segmentation and cancellation. */
 internal interface CallVoice {
+    val playbackLevel: Float get() = 0f
     fun speak(text: String, done: (Boolean) -> Unit)
     fun stop()
     fun close()
@@ -24,6 +27,8 @@ internal interface CallVoice {
 internal class SystemCallVoice(context: Context, ready: (String?) -> Unit) : CallVoice {
     private val main = Handler(Looper.getMainLooper())
     private var sequence = 0L
+    private val envelope = SpeechEnvelope()
+    override val playbackLevel get() = envelope.current()
     private var completion: ((Boolean) -> Unit)? = null
     private val engine: TextToSpeech = TextToSpeech(context) { status -> main.post { initialize(status, ready) } }
 
@@ -35,7 +40,9 @@ internal class SystemCallVoice(context: Context, ready: (String?) -> Unit) : Cal
         engine.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) = Unit
+            override fun onStart(id: String) = envelope.started(id)
+            override fun onBeginSynthesis(id: String, rate: Int, format: Int, channels: Int) = envelope.format(id, rate, format, channels)
+            override fun onAudioAvailable(id: String, audio: ByteArray) = envelope.append(id, audio)
             override fun onDone(id: String) = finish(id, true)
             @Deprecated("Platform callback") override fun onError(id: String) = finish(id, false)
         })
@@ -47,10 +54,57 @@ internal class SystemCallVoice(context: Context, ready: (String?) -> Unit) : Cal
     override fun speak(text: String, done: (Boolean) -> Unit) {
         completion = done
         val id = (++sequence).toString()
+        envelope.reset(id)
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) finish(id, false)
     }
-    override fun stop() { sequence++; completion = null; engine.stop() }
+    override fun stop() { sequence++; completion = null; envelope.reset(""); engine.stop() }
     override fun close() { stop(); engine.shutdown() }
+}
+
+/** Synthesis can run ahead of playback. Keep one RMS value per 50 ms, then sample at playback time. */
+private class SpeechEnvelope {
+    private var utterance = ""
+    private var startedAt = -1L
+    private var format = 0
+    private var window = 0
+    private var sum = 0.0
+    private var count = 0
+    private val levels = ArrayList<Float>()
+
+    @Synchronized fun reset(id: String) {
+        utterance = id; startedAt = -1L; window = 0; levels.clear(); sum = 0.0; count = 0
+    }
+    @Synchronized fun started(id: String) { if (id == utterance) startedAt = SystemClock.elapsedRealtime() }
+    @Synchronized fun format(id: String, rate: Int, encoding: Int, channels: Int) {
+        if (id != utterance) return
+        window = rate * channels / 20; format = encoding
+    }
+    @Synchronized fun append(id: String, audio: ByteArray) {
+        if (id != utterance || window <= 0) return
+        val buffer = java.nio.ByteBuffer.wrap(audio).order(java.nio.ByteOrder.nativeOrder())
+        val bytes = when (format) {
+            AudioFormat.ENCODING_PCM_8BIT -> 1
+            AudioFormat.ENCODING_PCM_16BIT -> 2
+            AudioFormat.ENCODING_PCM_FLOAT -> 4
+            else -> return
+        }
+        while (buffer.remaining() >= bytes) {
+            val sample = when (bytes) {
+                1 -> ((buffer.get().toInt() and 255) - 128) / 128.0
+                2 -> buffer.short / 32768.0
+                else -> buffer.float.toDouble()
+            }
+            sum += sample * sample
+            if (++count >= window) {
+                levels.add((kotlin.math.sqrt(sum / count) * 4).coerceIn(0.0, 1.0).toFloat())
+                sum = 0.0; count = 0
+            }
+        }
+    }
+    @Synchronized fun current(): Float {
+        if (startedAt < 0) return 0f
+        return levels.getOrNull(((SystemClock.elapsedRealtime() - startedAt) / 50).toInt()) ?: 0f
+    }
 }
 
 @Suppress("DEPRECATION")
