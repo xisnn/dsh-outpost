@@ -111,7 +111,7 @@ class AgentLoopTest {
         assertEquals(ToolStatus.OK, result.toolResults[1].status)
         assertEquals(1, gate.requests.size)
         assertEquals("c2", gate.requests[0].call.id)
-        assertEquals(digestArguments(gate.requests[0].call.arguments), gate.requests[0].digest)
+        assertEquals(digestArguments(mapOf("call" to gate.requests[0].call.arguments, "base" to "missing")), gate.requests[0].digest)
         assertTrue(result.messages.any { it is AgentMessage.Tool && it.content == "hello" })
         assertEquals(RunPhase.COMPLETED, store.snapshot("run-1")?.phase)
         assertEquals("workspace_write", store.snapshot("run-1")?.lastToolName)

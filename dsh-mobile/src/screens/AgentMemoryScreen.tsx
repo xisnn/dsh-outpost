@@ -33,6 +33,8 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');
   const [kind, setKind] = useState<AgentMemoryKind>('fact');
+  const [projectName, setProjectName] = useState('');
+  const [scopeProject, setScopeProject] = useState<string>();
   const [pinned, setPinned] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [filterKind, setFilterKind] = useState<'all' | AgentMemoryKind>('all');
@@ -61,6 +63,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   }, [active, load]);
 
   const reset = () => {
+    setScopeProject(undefined);
     setEditing(null);
     setKey('');
     setValue('');
@@ -99,6 +102,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
         kind,
         pinned,
         enabled,
+        scopeProject ? 'project' : 'global', scopeProject,
       );
       reset();
       await load();
@@ -107,7 +111,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
     } finally {
       setBusy(false);
     }
-  }, [downgradeBlocked, editing, enabled, key, kind, load, pinned, value]);
+  }, [downgradeBlocked, editing, enabled, key, kind, load, pinned, scopeProject, value]);
 
   const toggleFlag = useCallback(
     async (entry: AgentMemoryEntry, field: 'pinned' | 'enabled') => {
@@ -164,6 +168,18 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header title="Rurea 记忆" subtitle="显式偏好与事实笔记" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>当前对话的项目{budget?.project ? ' · ' + budget.project : ''}</Text>
+          {budget?.project ? <Text style={styles.hint}>切换对话可进入其他项目。</Text> : <>
+            <Text style={styles.hint}>同名项目共享限定记忆。每个对话可绑定一个项目。</Text>
+            <TextInput accessibilityLabel="项目名称" placeholder="项目名称" placeholderTextColor={tv.colors.textFaint} maxLength={80}
+              style={styles.input} value={projectName} onChangeText={setProjectName} />
+            <Pressable style={styles.smallBtn} accessibilityRole="button" accessibilityLabel="绑定项目" disabled={busy || downgradeBlocked || !projectName.trim() || !budget?.sessionId}
+              onPress={async () => { if (!budget?.sessionId) return; setBusy(true); try {
+                await agentClient.bindMemoryProject(budget.sessionId, projectName.trim()); await load();
+              } catch (e) { setError(String(e)); } finally { setBusy(false); } }}><Text style={styles.smallBtnText}>绑定项目</Text></Pressable>
+          </>}
+        </View>
         <View style={styles.noticeBox}>
           <View style={styles.noticeDot} />
           <Text style={styles.notice}>
@@ -242,6 +258,16 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
               </Text>
             </Pressable>
           </View>
+          <View style={styles.chipRow}>
+            {([['全局使用', undefined], ['仅本项目', budget?.project]] as const).map(([label, project]) => {
+              const disabled = label === '仅本项目' && !project;
+              const selected = !disabled && project === scopeProject;
+              return <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected, disabled}}
+                disabled={disabled} onPress={() => setScopeProject(project)} style={[styles.smallBtn, selected && styles.chipSelected]}>
+                <Text style={styles.smallBtnText}>{label}</Text></Pressable>;
+            })}
+          </View>
+          {!!scopeProject && <Text style={styles.hint}>范围 · {scopeProject}</Text>}
           <TextInput
             style={styles.input}
             value={key}
@@ -324,7 +350,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
             const status = budgetView.statusOf(entry.id);
             const entryKind = entry.kind ?? 'fact';
             const statusLabel =
-              status === 'disabled'
+              entry.scope === 'project' && entry.project !== budget?.project ? '当前项目不使用' : status === 'disabled'
                 ? '已停用'
                 : status === 'truncated'
                   ? '超额未注入'
@@ -334,6 +360,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
                 <Pressable
                   onPress={() => {
                     setEditing(entry);
+                    setScopeProject(entry.scope === 'project' ? entry.project : undefined);
                     setKey(entry.key);
                     setValue(entry.value);
                     setKind(entryKind);
@@ -345,6 +372,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
                   style={styles.entryBody}
                 >
                   <View style={styles.badgeRow}>
+                    <View style={[styles.tag, styles.chipSelected]}><Text style={styles.tagText}>{entry.scope === 'project' ? '仅项目 · ' + entry.project : '全局使用'}</Text></View>
                     <View style={styles.tag}>
                       <Text style={styles.tagText}>{MEMORY_KIND_LABELS[entryKind]}</Text>
                     </View>
@@ -575,9 +603,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     entryKey: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
     entryValue: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: 3 },
     rowActions: { alignItems: 'flex-end', gap: 4, marginLeft: tv.space.sm },
-    smallBtn: { paddingHorizontal: 8, paddingVertical: 4 },
+    smallBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: tv.radius.pill, backgroundColor: C.fillControl },
     smallBtnText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '500' },
-    deleteBtn: { paddingHorizontal: 8, paddingVertical: 4 },
+    deleteBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: tv.radius.pill, backgroundColor: C.dangerWash },
     deleteText: { color: C.danger, fontSize: tv.type.xs },
   });
 }

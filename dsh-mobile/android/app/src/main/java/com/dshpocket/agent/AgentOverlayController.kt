@@ -296,7 +296,17 @@ class AgentOverlayController(
             val args = approval.optJSONObject("arguments")?.toString().orEmpty()
             cardBody?.text = buildString {
                 if (reason.isNotBlank()) append(reason).append('\n')
-                if (args.isNotBlank() && args != "{}") {
+                val diff = approval.optJSONObject("fileDiff")
+                if (diff != null) {
+                    append(diff.optString("path"))
+                    if (diff.has("added")) append("  +").append(diff.getInt("added")).append(" / −").append(diff.getInt("removed"))
+                    val lines = diff.getJSONArray("lines")
+                    for (index in 0 until minOf(lines.length(), 5)) {
+                        val row = lines.getJSONObject(index)
+                        append('\n').append(when (row.optString("kind")) { "add" -> "+ "; "del" -> "− "; else -> "  " }).append(row.optString("text").take(90))
+                    }
+                    if (diff.has("note") || lines.length() > 5) append("\n").append(diff.optString("note", "更多改动请打开 Rurea"))
+                } else if (args.isNotBlank() && args != "{}") {
                     append(args.take(220))
                     if (args.length > 220) append("…")
                 }

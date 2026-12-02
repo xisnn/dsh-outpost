@@ -79,12 +79,12 @@ object OfficeFiles {
     fun resolveOutbound(workspace: Workspace, relativePath: String): Path =
         existing(workspace, relativePath, documentExtensions + setOf("md", "txt"), MAX_FILE_BYTES)
 
-    internal fun textAppendPath(workspace: Workspace, relativePath: String): Path {
+    internal fun textAppendPath(workspace: Workspace, relativePath: String, createParents: Boolean = true): Path {
         val parts = officePathParts(relativePath)
         require(parts.last().substringAfterLast('.', "").lowercase() in setOf("md", "txt")) {
             "workspace_append supports .md and .txt files"
         }
-        return checkedPath(workspace, parts, createParents = true)
+        return checkedPath(workspace, parts, createParents = createParents)
     }
 
     internal fun existing(workspace: Workspace, relativePath: String, extensions: Set<String>, maxBytes: Long): Path {

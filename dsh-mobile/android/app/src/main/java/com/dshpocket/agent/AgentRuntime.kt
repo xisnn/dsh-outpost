@@ -231,7 +231,6 @@ class AgentRuntime private constructor(context: Context) {
     private val reminders = AgentReminderStore(app)
     private val schedules = AgentScheduledTasks.get(app)
     @Volatile private var activeUnattended = false
-    private val localUtilityTools = LocalUtilityTools(app, memory, reminders)
     private val appPlaybooks by lazy {
         check(!isStorageDowngradeBlocked()) { "STORAGE_DOWNGRADE_BLOCKED" }
         AppPlaybookStore(File(app.filesDir, "agent-app-playbooks"))
@@ -572,7 +571,7 @@ class AgentRuntime private constructor(context: Context) {
         val scheduled: ScheduledTask? = null,
     )
 
-    fun setOnFinished(callback: (() -> Unit)?) {
+    fun setOnFinished(callback: (() -> Unit)?) = lock.withLock {
         finished = callback
         // The bridge starts the run right after startForegroundService, so a
         // fast finish (a workspace error, or the demo model) can precede
@@ -656,7 +655,7 @@ class AgentRuntime private constructor(context: Context) {
      */
     fun startCloud(goal: String): JSONObject = startCloudWithAttachments(goal, null)
 
-    fun startCloudWithAttachments(goal: String, attachmentsJson: String?, steerRunId: String? = null): JSONObject = synchronized(attachmentLifecycle) {
+    fun startCloudWithAttachments(goal: String, attachmentsJson: String?, steerRunId: String? = null, startService: (() -> Unit)? = null): JSONObject = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) return@synchronized error("STORAGE_DOWNGRADE_BLOCKED")
         val attachments = if (!attachmentsJson.isNullOrBlank()) {
             AgentAttachmentMeta.listFromJsonArray(JSONArray(attachmentsJson))
@@ -686,8 +685,14 @@ class AgentRuntime private constructor(context: Context) {
             if (demonstrationActive) return@synchronized error("DEMONSTRATION_ACTIVE")
             if (playbookLearning?.active == true) return@synchronized error("PLAYBOOK_LEARNING_ACTIVE")
             if (steerRunId != null && steerRunId == runId && stopped && stopReason == "stopped-by-user") return@synchronized error("RUN_STOPPED")
+            if (active && steerInbox.size() >= MAX_QUEUED_TASKS) return@synchronized error("QUEUE_FULL")
+            // Register the service for this accepted request under the same lock as its
+            // completion callback. A previous scheduled window may have finished without a service.
+            if (startService != null) {
+                finishUnobserved = false
+                startService()
+            }
             if (active) {
-                if (steerInbox.size() >= MAX_QUEUED_TASKS) return@synchronized error("QUEUE_FULL")
                 if (steerRunId != null && steerRunId == runId && !closingRun && !stopped && attachments.isEmpty()) {
                     steerInbox.offer(QueuedTask(UUID.randomUUID().toString(), cleanGoal, config, backgroundExpected, activeProfileId, forwarded = true))
                     if (networkInFlight) activeModel?.cancelInFlight()
@@ -963,6 +968,8 @@ class AgentRuntime private constructor(context: Context) {
                 DocEditPptTool(workspace),
                 DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
             )
+            val memoryProject = thread.projectOf(targetSessionId)
+            val localUtilityTools = LocalUtilityTools(app, memory, reminders, memoryProject)
             toolList += localUtilityTools.all()
             if (recordThread && !unattended) toolList += ScheduleTaskTool { op, args ->
                 manageScheduledTasks(op, args, ownerThreadId = targetSessionId)
@@ -1450,7 +1457,7 @@ class AgentRuntime private constructor(context: Context) {
                     timeAndWebPromptBlock +
                     phoneCapabilityPromptBlock +
                     runCatching { soul.read().let { com.dshpocket.agent.core.SoulPersonaPolicy.prompt(it.enabled, it.text) } }.getOrDefault("") +
-                    memory.promptBlock() +
+                    memory.promptBlock(project = memoryProject) +
                     mcpPromptBlock,
                 control = object : RunControl {
                     override fun directionChanged() = this@AgentRuntime.directionChanged()
@@ -1646,8 +1653,12 @@ class AgentRuntime private constructor(context: Context) {
                 // Keep the virtual display alive when it was woken on-demand so the
                 // floating PiP window in chat stays visible for the user to inspect,
                 // zoom, hide, or continue follow-up tasks; user can close it anytime.
-                val callback = finished
-                if (callback != null) main.post(callback) else finishUnobserved = true
+                lock.withLock {
+                    if (!active) {
+                        val callback = finished
+                        if (callback != null) main.post(callback) else finishUnobserved = !unattended
+                    }
+                }
             }
         }
     }
@@ -1702,6 +1713,12 @@ class AgentRuntime private constructor(context: Context) {
         }
         return snapshot()
     }
+
+    private fun approvalDiffJson(diff: com.dshpocket.agent.core.FileChangePreview) = JSONObject()
+        .put("path", redactRunText(diff.path)).put("added", diff.added).put("removed", diff.removed)
+        .put("note", diff.note).put("lines", JSONArray(diff.lines.map { line ->
+            JSONObject().put("kind", line.kind).put("text", redactRunText(line.text).take(240))
+        }))
 
     private fun redactRunText(raw: String): String {
         var safe = raw
@@ -1996,7 +2013,16 @@ class AgentRuntime private constructor(context: Context) {
 
     fun getMemory(): JSONArray = memory.list()
 
-    fun getMemoryBudget(): JSONObject = memory.promptBudget()
+    fun getMemoryBudget(): JSONObject {
+        val id = thread.activeSessionId()
+        val project = thread.projectOf(id)
+        return memory.promptBudget(project = project).put("sessionId", id).put("project", project)
+    }
+
+    fun bindMemoryProject(id: String, name: String) {
+        check(!isStorageDowngradeBlocked()) { "STORAGE_DOWNGRADE_BLOCKED" }
+        thread.bindProject(id, name)
+    }
 
     fun saveMemory(id: String?, key: String, value: String): JSONObject {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
@@ -2010,9 +2036,11 @@ class AgentRuntime private constructor(context: Context) {
         kind: String,
         pinned: Boolean,
         enabled: Boolean,
+        scope: String? = null,
+        project: String? = null,
     ): JSONObject {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        return memory.save(id, key, value, kind, pinned, enabled)
+        return memory.save(id, key, value, kind, pinned, enabled, scope, project)
     }
 
     fun deleteMemory(id: String): Boolean {
@@ -2352,6 +2380,8 @@ class AgentRuntime private constructor(context: Context) {
         val now = System.currentTimeMillis()
         fun authorized(task: ScheduledTask) = ownerThreadId == null || ownerThreadId == task.threadId
         fun wire(task: ScheduledTask) = JSONObject(ScheduledTaskJson.encode(task).toString())
+        if (ownerThreadId == null && op == "quietHours") return schedules.quietSettings()
+        if (ownerThreadId == null && op == "saveQuietHours") return schedules.quietSettings(args)
         if (op == "list") return JSONObject().put("tasks", JSONArray(store.list().filter(::authorized).map(::wire)))
         val task = synchronized(store) {
             val existing = if (op == "create") null else {
@@ -2468,7 +2498,7 @@ class AgentRuntime private constructor(context: Context) {
                 .put("content", safeContent)
                 .put("latencyMs", latencyMs)
         }
-        return localUtilityTools.runDirect(cleanName, args)
+        return LocalUtilityTools(app, memory, reminders, thread.projectOf(thread.activeSessionId())).runDirect(cleanName, args)
     }
 
     fun history(): JSONArray {
@@ -2816,7 +2846,8 @@ class AgentRuntime private constructor(context: Context) {
                     .put("digest", request.digest)
                     .put("expiresAt", (approvalIssuedAt ?: 0L) + ApprovalTtl.DEFAULT_TTL_MS)
                     .put("reason", request.reason)
-                    .put("arguments", JSONObject(request.call.arguments))
+                    .put("arguments", if (request.fileDiff == null) JSONObject(request.call.arguments) else JSONObject().put("path", redactRunText(request.fileDiff!!.path)))
+                .put("fileDiff", request.fileDiff?.let(::approvalDiffJson))
                     .put("risk", request.risk.name.lowercase())
                     .put("backgroundLost", request.risk == ToolRisk.PHONE && PhoneBridge.runBackgroundLost()),
             )
@@ -2890,7 +2921,8 @@ class AgentRuntime private constructor(context: Context) {
                 .put("expiresAt", (approvalIssuedAt ?: 0L) + ApprovalTtl.DEFAULT_TTL_MS)
                 .put("reason", request.reason)
                 .put("code", request.code ?: JSONObject.NULL)
-                .put("arguments", JSONObject(request.call.arguments))
+                .put("arguments", if (request.fileDiff == null) JSONObject(request.call.arguments) else JSONObject().put("path", redactRunText(request.fileDiff!!.path)))
+                .put("fileDiff", request.fileDiff?.let(::approvalDiffJson))
                 .put("risk", request.risk.name.lowercase())
                 .put(
                     "backgroundLost",

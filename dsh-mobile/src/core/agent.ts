@@ -118,6 +118,7 @@ export type AgentPhase =
 export type AgentApprovalRisk = 'read' | 'write' | 'phone' | 'dangerous';
 
 export interface AgentApproval {
+  fileDiff?: { path: string; added?: number; removed?: number; note?: string; lines: import('./toolDiff').DiffLine[] };
   callId: string;
   toolName: string;
   digest: string;
@@ -460,6 +461,8 @@ export interface AgentHistoryItem {
 export type AgentMemoryKind = 'preference' | 'project' | 'fact';
 
 export interface AgentMemoryEntry {
+  scope?: 'global' | 'project';
+  project?: string;
   id: string;
   key: string;
   value: string;
@@ -472,6 +475,8 @@ export interface AgentMemoryEntry {
 }
 
 export interface AgentMemoryBudget {
+  project?: string;
+  sessionId?: string;
   maxChars: number;
   usedChars: number;
   totalEntries: number;
@@ -716,6 +721,9 @@ interface NativeAgent {
   deleteSession(sessionId: string): Promise<string>;
   deleteThreadMessage(index: number, role: string, at: number): Promise<string>;
   clearThread(): Promise<string>;
+  bindMemoryProject(id: string, name: string): Promise<boolean>;
+  saveScopedMemory(id: string | null, key: string, value: string, kind: AgentMemoryKind, pinned: boolean, enabled: boolean,
+    scope: string, project: string | null): Promise<string>;
   getMemory(): Promise<string>;
   getMemoryBudget(): Promise<string>;
   saveMemory(id: string | null, key: string, value: string): Promise<string>;
@@ -950,6 +958,7 @@ export const agentClient = {
   deleteThreadMessage: async (index: number, role: 'user' | 'assistant', at: number) =>
     JSON.parse(await native().deleteThreadMessage(index, role, at)) as AgentThreadMessage[],
   clearThread: async () => parse(await native().clearThread()),
+  bindMemoryProject: (id: string, name: string) => native().bindMemoryProject(id, name),
   getMemory: async () => JSON.parse(await native().getMemory()) as AgentMemoryEntry[],
   getMemoryBudget: async () => JSON.parse(await native().getMemoryBudget()) as AgentMemoryBudget,
   saveMemory: async (id: string | null, key: string, value: string) =>
@@ -961,9 +970,11 @@ export const agentClient = {
     kind: AgentMemoryKind,
     pinned: boolean,
     enabled: boolean,
+    scope?: AgentMemoryEntry['scope'],
+    project?: string,
   ) =>
     JSON.parse(
-      await native().saveMemoryEntry(id, key, value, kind, pinned, enabled),
+      scope ? await native().saveScopedMemory(id, key, value, kind, pinned, enabled, scope, project ?? null) : await native().saveMemoryEntry(id, key, value, kind, pinned, enabled),
     ) as AgentMemoryEntry,
   deleteMemory: async (id: string) => native().deleteMemory(id),
   listAppCatalog: async (query: string | null = null) => native().listAppCatalog(query),
@@ -1054,6 +1065,8 @@ export const agentClient = {
     ) as AgentSkill,
   deleteSkill: async (id: string) => native().deleteSkill(id),
   listReminders: async () => JSON.parse(await native().listReminders()) as AgentReminder[],
+  quietHours: async (input?: { enabled: boolean; start: string; end: string }): Promise<{ enabled: boolean; start: string; end: string }> =>
+    JSON.parse(await native().manageScheduledTasks(input ? 'saveQuietHours' : 'quietHours', JSON.stringify(input ?? {}))),
   listScheduledTasks: async (): Promise<AgentScheduledTask[]> =>
     JSON.parse(await native().manageScheduledTasks('list', '{}')).tasks,
   updateScheduledTask: async (

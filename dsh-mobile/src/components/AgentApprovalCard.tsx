@@ -8,6 +8,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
+import { DiffPreviewRow } from './ToolCard';
 import { Collapse } from './ui';
 import { useTheme } from '../design/theme';
 import { APPROVAL_BACKGROUND_LOST_TEXT, type AgentApproval } from '../core/agent';
@@ -92,7 +93,11 @@ export function AgentApprovalCard({
         <Text style={styles.headline}>{summary.headline}</Text>
         {approval.reason ? <Text style={styles.reason}>{approval.reason}</Text> : null}
 
-        {summary.previewArgs.length > 0 ? (
+        {approval.fileDiff ? <View style={styles.previewBox}>
+          <Text style={styles.previewValue}>{approval.fileDiff.path}  {approval.fileDiff.added != null ? '+' + approval.fileDiff.added + ' / −' + approval.fileDiff.removed : ''}</Text>
+          {approval.fileDiff.lines.map((line, i) => <DiffPreviewRow key={i} line={line} styles={styles} />)}
+          {!!approval.fileDiff.note && <Text style={styles.reason}>{approval.fileDiff.note}</Text>}
+        </View> : summary.previewArgs.length > 0 ? (
           <View style={styles.previewBox}>
             {summary.previewArgs.map((item, idx) => (
               <View key={`${item.label}-${idx}`} style={[styles.previewRow, idx > 0 ? styles.previewRowSep : null]}>
@@ -253,6 +258,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       lineHeight: tv.type.xs * 1.5,
       marginTop: 4,
     },
+    diffRow: { flexDirection: 'row', paddingHorizontal: 6, paddingVertical: 1 },
+    diffRowAdd: { backgroundColor: C.successWash },
+    diffRowDel: { backgroundColor: C.dangerWash },
+    diffPrefix: { width: 14, color: C.textSecondary, fontSize: tv.type.xs, lineHeight: 17 },
+    diffText: { flex: 1, color: C.text, fontFamily: 'monospace', fontSize: tv.type.xs, lineHeight: 17 },
     previewBox: {
       marginTop: tv.space.sm + 2,
       paddingHorizontal: tv.space.md,

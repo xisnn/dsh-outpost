@@ -36,7 +36,7 @@ enum class ScheduledOutcome {
     QUEUED, RUNNING, COMPLETED, FAILED, INTERRUPTED, CONDITION_NOT_MET, COOLDOWN, DAILY_LIMIT,
 }
 
-data class ScheduledWindow(val id: String, val dueAt: Long, val startedAt: Long? = null)
+data class ScheduledWindow(val id: String, val dueAt: Long, val startedAt: Long? = null, val userInitiated: Boolean = false)
 
 data class ScheduledTask(
     val id: String,

@@ -81,6 +81,7 @@ export class WorkspaceGuard {
     if (segments.length === 0 || (segments.length === 1 && segments[0] === '.')) {
       throw new Error('cannot overwrite workspace root directory');
     }
+    if (segments.some((s) => s.replace(/[. ]+$/, '').toLowerCase() === 'soul.md')) throw new Error('SOUL_PATH_DENIED');
     if (segments.some((s) => s.toLowerCase() === '.git')) {
       throw new Error('writing inside .git is forbidden');
     }

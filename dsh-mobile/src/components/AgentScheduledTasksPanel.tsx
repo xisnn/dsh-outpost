@@ -39,6 +39,20 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
   const [error, setError] = useState<string>();
   const [editor, setEditor] = useState<{ task?: AgentScheduledTask }>();
 
+  const [hours, setHours] = useState<{enabled: boolean; start: string; end: string}>();
+  useEffect(() => {
+    let mounted = true;
+    if (visible) agentClient.quietHours().then(value => { if (mounted) setHours(value); })
+      .catch(failure => { if (mounted) setError(String(failure)); });
+    return () => { mounted = false; };
+  }, [visible]);
+  const saveHours = async (next: NonNullable<typeof hours>) => {
+    setBusy(true);
+    try { setHours(await agentClient.quietHours(next)); setError(undefined); }
+    catch { setError('无法保存安静时段，请使用 00:00 至 23:59 的时间。'); }
+    finally { setBusy(false); }
+  };
+
   const refresh = useCallback(async () => {
     try {
       setTasks(await agentClient.listScheduledTasks());
@@ -86,6 +100,19 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
       <Text style={[styles.heading, styles.flex]}>定时任务</Text>
       {action('新建计划', () => setEditor({}), busy, 'primary')}
     </View>
+    {hours && <View style={styles.card}>
+      <View style={styles.row}><Text style={[styles.title, styles.flex]}>安静时段</Text>
+        <Switch accessibilityLabel="安静时段" value={hours.enabled} disabled={busy} {...switchColors(theme.colors, hours.enabled)}
+          onValueChange={enabled => void saveHours({...hours, enabled})} /></View>
+      <Text style={styles.secondary}>定时结果静默写入原对话。审批、接管与主动任务仍会提醒。</Text>
+      {hours.enabled && <><View style={styles.row}>
+        {(['start', 'end'] as const).map(key => <View key={key} style={styles.flex}>
+          <Text style={styles.secondary}>{key === 'start' ? '开始' : '结束'}</Text>
+          <TextInput accessibilityLabel={key === 'start' ? '安静开始时间' : '安静结束时间'} value={hours[key]} style={styles.input}
+            maxLength={5} editable={!busy} onChangeText={v => setHours({...hours, [key]: v})} />
+        </View>)}
+      </View>{action('保存时段', () => void saveHours(hours))}</>}
+    </View>}
     {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
     {tasks.length === 0 && <Text style={styles.secondary}>{loading ? '正在读取计划…' : '暂无计划。你也可以在聊天中说出目标和时间。'}</Text>}
     {tasks.map(task => {
