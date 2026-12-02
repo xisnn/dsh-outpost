@@ -83,6 +83,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     setInterval: () => 0,
   };
   const modules = { react, 'react-native': native, '../design/theme': { useTheme: () => theme },
+    '../design/motion': { useMotionPreference: () => true, MOTION: { toggle: 200 } },
     '../design/useReduceMotion': { useReduceMotion: () => false },
     './MotionPressable': { MotionPressable: 'Pressable' },
     './ui': { Collapse: 'Collapse' }, './ToolOutputViewer': { ToolOutputViewer: 'ToolOutputViewer' },

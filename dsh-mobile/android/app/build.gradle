@@ -118,6 +118,7 @@ android {
     }
     defaultConfig {
         applicationId "com.dshpocket"
+        buildConfigField 'boolean', 'BUNDLED_TEST_ENTRY', project.hasProperty('DSH_TEST_ENTRY_FILE').toString()
         // Explicit isolated package for native/RN lifecycle verification; never a release fallback.
         if (project.hasProperty('DSH_TEST_APPLICATION_ID')) {
             def testId = project.property('DSH_TEST_APPLICATION_ID').toString()

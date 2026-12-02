@@ -12,6 +12,7 @@ import { RureaLiveAvatar } from './RureaLiveAvatar';
 import { useTheme } from '../design/theme';
 import type { AgentModelSettings, PhoneCapabilities } from '../core/agent';
 import { formatModelBadge, RUREA_STARTER_PROMPTS } from '../core/agentUi';
+import { greeting } from '../core/onboarding';
 import { pickNextAvatarWhisper, RUREA_AVATAR_TIMING } from '../core/rureaAvatarMotion';
 
 const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -94,61 +95,9 @@ export function AgentWelcomeCanvas({
             <Text style={styles.whisperText}>{whisperState.text}</Text>
           </View>
         ) : null}
-        <Text style={styles.title}>Rurea</Text>
+        <Text style={styles.title}>{greeting(new Date().getHours())}，我是 Rurea</Text>
       </View>
 
-      {!configured ? (
-        <View style={styles.onboardingCard}>
-          <Text style={styles.cardHeading}>3 步开始使用</Text>
-          <View style={styles.stepList}>
-            <View style={styles.stepItem}>
-              <View style={[styles.stepNum, styles.stepNumActive]}>
-                <Text style={styles.stepNumActiveText}>1</Text>
-              </View>
-              <View style={styles.stepBody}>
-                <Text style={styles.stepTitle}>填入模型服务商与 API Key</Text>
-                <Text style={styles.stepDesc}>
-                  支持 DeepSeek / OpenAI / Claude / Gemini 等一键预设，Key 仅加密存在 Android Keystore。
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.stepItem}>
-              <View style={styles.stepNum}>
-                <Text style={styles.stepNumText}>2</Text>
-              </View>
-              <View style={styles.stepBody}>
-                <Text style={styles.stepTitle}>按需开启无障碍服务</Text>
-                <Text style={styles.stepDesc}>
-                  纯对话与本地文件读写无需无障碍；需要读屏代点时，在「已下载的应用 → Rurea」开启最上方「使用 Rurea」主开关。
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.stepItem}>
-              <View style={styles.stepNum}>
-                <Text style={styles.stepNumText}>3</Text>
-              </View>
-              <View style={styles.stepBody}>
-                <Text style={styles.stepTitle}>发送目标，实时审批每一步</Text>
-                <Text style={styles.stepDesc}>
-                  执行过程可视、可随时打断；支付与密码页面自动交还给你，绝不静默操作。
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          <Pressable
-            onPress={onOpenSettings}
-            accessibilityRole="button"
-            accessibilityLabel="配置 API Key 开始使用"
-            style={styles.brandBtn}
-          >
-            <Text style={styles.brandBtnText}>配置 API Key 开始使用</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <>
           <View style={styles.statusStrip}>
             <Pressable
               onPress={onOpenSettings}
@@ -156,7 +105,7 @@ export function AgentWelcomeCanvas({
               accessibilityLabel={`当前模型 ${modelBadge.text}，点击进入设置`}
               style={styles.statusPill}
             >
-              <View style={[styles.dot, { backgroundColor: tv.colors.success }]} />
+              <View style={[styles.dot, { backgroundColor: configured ? tv.colors.success : tv.colors.warning }]} />
               <Text style={styles.statusPillText} numberOfLines={1}>
                 {modelBadge.text}
               </Text>
@@ -221,8 +170,6 @@ export function AgentWelcomeCanvas({
               </Pressable>
             ))}
           </View>
-        </>
-      )}
     </View>
   );
 }
@@ -265,40 +212,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontWeight: '600',
       letterSpacing: 1.6,
     },
-    onboardingCard: {
-      padding: tv.space.lg,
-      borderRadius: tv.radius.lg,
-      backgroundColor: C.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-    },
-    cardHeading: { color: C.text, fontSize: tv.type.base, fontWeight: '600', marginBottom: tv.space.md },
-    stepList: { gap: tv.space.md },
-    stepItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-    stepNum: {
-      width: 22,
-      height: 22,
-      borderRadius: 11,
-      backgroundColor: C.fillControl,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 1,
-    },
-    stepNumActive: { backgroundColor: C.brandWash },
-    stepNumText: { color: C.textSecondary, fontSize: tv.type.xs, fontWeight: '600' },
-    stepNumActiveText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '700' },
-    stepBody: { flex: 1 },
-    stepTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
-    stepDesc: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: 2 },
-    brandBtn: {
-      marginTop: tv.space.lg,
-      minHeight: 44,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.brand,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    brandBtnText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
     statusStrip: {
       flexDirection: 'row',
       flexWrap: 'wrap',

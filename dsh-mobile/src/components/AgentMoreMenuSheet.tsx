@@ -112,7 +112,7 @@ export function AgentMoreMenuSheet({
             style={styles.menuRow}
           >
             <View style={styles.menuMain}>
-              <Text style={styles.menuLabel}>模型与 API Key 设置</Text>
+              <Text style={styles.menuLabel}>设置</Text>
               <Text style={styles.menuDesc}>{modelLabel}</Text>
             </View>
             <View style={[styles.menuTag, configured ? styles.menuTagOk : styles.menuTagWarn]}>
@@ -129,11 +129,11 @@ export function AgentMoreMenuSheet({
             style={styles.menuRow}
           >
             <View style={styles.menuMain}>
-              <Text style={styles.menuLabel}>电脑节点与 MCP</Text>
+              <Text style={styles.menuLabel}>连接电脑</Text>
               <Text style={styles.menuDesc}>
                 {(remoteMcp?.activeToolCount ?? 0) > 0
                   ? `已启用 ${remoteMcp?.enabledNodes ?? 0} 个节点 · ${remoteMcp?.activeToolCount} 个远端工具`
-                  : '按需挂载电脑工作区 / 编程 Agent 工具'}
+                  : '使用已连接电脑上的文件和工具'}
               </Text>
             </View>
             <Text

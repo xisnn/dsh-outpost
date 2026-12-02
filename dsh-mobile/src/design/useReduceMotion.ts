@@ -17,7 +17,7 @@ export function MotionPreferenceProvider({ children }: { children: React.ReactNo
     void AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
       // A late initial read must not overwrite a newer accessibility event.
       if (alive && !changed) setReduce(enabled);
-    }).catch(() => { if (alive && !changed) setReduce(false); });
+    }).catch(() => { if (alive && !changed) setReduce(true); });
     return () => { alive = false; subscription.remove(); };
   }, []);
   return React.createElement(MotionPreference.Provider, { value: reduce }, children);

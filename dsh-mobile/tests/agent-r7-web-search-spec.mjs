@@ -141,8 +141,8 @@ test('Phase R7 zero composer clutter invariant and cross-layer security wiring h
   const butler = readRel('../src/screens/AgentButlerScreen.tsx');
   assert.match(butler, /onSelectWebSearchMode=\{\(mode\) => void selectQuickWebSearchMode\(mode\)\}/);
   // Assert zero web search pill was added inside the composer footer bar.
-  const footerStart = butler.indexOf('style={styles.composerFooterScroll}');
-  const footerEnd = butler.indexOf('</ScrollView>', footerStart);
+  const footerStart = butler.indexOf('footerLeft={');
+  const footerEnd = butler.indexOf('onChangeText={handleDraftChange}', footerStart);
   assert.ok(footerStart > 0 && footerEnd > footerStart);
   const footerBlock = butler.slice(footerStart, footerEnd);
   assert.doesNotMatch(footerBlock, /webSearchMode|selectQuickWebSearchMode|联网搜索|Web Search/);

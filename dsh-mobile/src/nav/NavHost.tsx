@@ -37,7 +37,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { MOTION, useMotionPreference } from '../design/motion';
+import { decelerate, MOTION, useMotionPreference } from '../design/motion';
 import { useTheme } from '../design/theme';
 import { navigationColumns } from '../core/adaptiveNavigation';
 import type { StyleProp, ViewStyle } from 'react-native';
@@ -173,6 +173,7 @@ function ScreenPane({
     const animation = Animated.timing(enter, {
       toValue: 1,
       duration: MOTION.navigation,
+      easing: decelerate,
       useNativeDriver: true,
     });
     animation.start();
@@ -321,6 +322,7 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
     Animated.timing(dragX, {
       toValue: widthRef.current,
       duration: MOTION.navigation,
+      easing: decelerate,
       useNativeDriver: true,
     }).start(({ finished }) => {
       if (finished && token === motionToken.current) interrupt();

@@ -30,6 +30,8 @@ import { AgentStreamingReply } from '../components/AgentStreamingReply';
 import { AgentThreadHistory } from '../components/AgentThreadMessageRow';
 import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
+import { OnboardingFlow, dataNotice } from '../components/OnboardingFlow';
+import { advanceOnboarding, ONBOARDING_KEY, resumeOnboarding, type Progress } from '../core/onboarding';
 import { AgentFloatingPip } from '../components/AgentFloatingPip';
 import { AgentModelEffortSheet } from '../components/AgentModelEffortSheet';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
@@ -184,6 +186,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [stagingBusy, setStagingBusy] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [consent, setConsent] = useState<boolean | null>(null);
   const [actionError, setActionError] = useState<ButlerActionError | null>(null);
   const [dismissedRunKey, setDismissedRunKey] = useState<string | null>(null);
@@ -219,6 +222,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [hasNewBelow, setHasNewBelow] = useState(false);
   const [chatBounds, setChatBounds] = useState<{width: number; height: number} | null>(null);
   const [composerHeight, setComposerHeight] = useState(112);
+  const attentionCardY = useRef({ approval: 0, handoff: 0 });
   const scroll = useRef<ScrollView>(null);
   const nearBottomRef = useRef(true);
   const phaseRef = useRef<AgentSnapshot['phase']>('idle');
@@ -375,9 +379,21 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   }, []);
 
   useEffect(() => {
-    void AsyncStorage.getItem(CONSENT_KEY)
-      .then((value) => setConsent(value === '1'))
-      .catch(() => setConsent(false));
+    let live = true;
+    void Promise.all([
+      AsyncStorage.getItem(CONSENT_KEY).catch(() => null),
+      AsyncStorage.getItem(ONBOARDING_KEY).catch(() => null),
+      agentClient.getModelSettings().catch(() => null),
+      agentClient.getPhoneCapabilities().catch(() => null),
+      agentClient.backgroundStatus().catch(() => null),
+    ]).then(([agreed, saved, cfg, caps, bg]) => {
+      if (!live) return;
+      setConsent(agreed === '1');
+      const next = resumeOnboarding(saved, Boolean(cfg?.hasKey && cfg.model), Boolean(caps?.accessibilityConnected && (bg?.builtinPaired || bg?.connected)));
+      setProgress(next);
+      if (next === 'done' && saved !== next) void AsyncStorage.setItem(ONBOARDING_KEY, next).catch(() => undefined);
+    });
+    return () => { live = false; };
   }, []);
 
   useEffect(() => {
@@ -559,11 +575,11 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
         return;
       }
       if (!consent) {
-        reportError('action', new Error('请先阅读并同意数据发送说明'));
+        Alert.alert('发送前，请确认数据说明', dataNotice, [{ text: '稍后', style: 'cancel' }, { text: '同意', onPress: agreeConsent }]);
         return;
       }
       if (!settings?.hasKey || !settings.model) {
-        nav.push('AgentSettings');
+        nav.push('AgentSettings', { page: 'model' });
         return;
       }
       nearBottomRef.current = true;
@@ -598,6 +614,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       busy,
       clearError,
       consent,
+      agreeConsent,
       nav,
       refreshSessions,
       refreshThread,
@@ -892,7 +909,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     try {
       const result = await agentClient.backgroundOpenShizuku();
       if (!result.opened) {
-        reportError('action', new Error(result.installed ? '未能打开 Shizuku' : '未安装 Shizuku'));
+        reportError('action', new Error(result.installed ? '未能打开副屏助手' : '未安装副屏助手'));
       }
     } catch (failure) {
       reportError('action', failure);
@@ -1182,33 +1199,33 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     : background.state === 'wireless_setup_required'
       ? '副屏需要首次配对授权'
       : background.state === 'wireless_connect_required'
-        ? '副屏调试端口未开启'
+        ? '无线调试未开启'
         : !background.shizukuRunning && !background.builtinPaired && !background.builtinAvailable
-          ? (background.installed ? 'Shizuku 未运行' : '副屏尚未配置')
+          ? (background.installed ? '副屏助手未运行' : '副屏尚未配置')
           : !background.permissionGranted && background.shizukuRunning
-            ? (background.state === 'permission_revoked' ? 'Shizuku 权限已撤销' : '需要 Shizuku 授权')
+            ? (background.state === 'permission_revoked' ? '副屏授权已撤销' : '需要授权副屏助手')
             : '后台屏不可用';
   const backgroundIssueHint = !background
     ? ''
     : background.state === 'wireless_setup_required'
-      ? '请在后台屏设置完成一次免 Shizuku 配对授权，之后 Agent 干活时即可自动唤醒副屏。'
+      ? '在后台副屏设置中完成一次无线配对，Rurea 就能按需打开后台小窗。'
       : background.state === 'wireless_connect_required'
-        ? '请开启系统无线调试或本机调试端口后重试。'
+        ? '请在开发者选项里打开无线调试，再重试。'
         : !background.shizukuRunning && !background.builtinPaired && !background.builtinAvailable
           ? (background.installed
-              ? '启动 Shizuku 或在后台屏设置开启免 Shizuku 通道。'
-              : '可在后台屏设置启用内置免 Shizuku 通道。')
+              ? '打开副屏助手，或者在后台副屏设置中使用配对码。'
+              : '请在后台副屏设置中使用配对码。')
           : !background.permissionGranted && background.shizukuRunning
             ? (background.state === 'permission_denied'
                 ? '上一次授权被拒绝。重新授权后会自动创建后台屏。'
-                : 'Shizuku 授权已被撤销。重新授权后会自动恢复，任务不会切回主屏。')
-            : (background.error ?? background.state);
+                : '副屏助手的授权已被撤销。重新授权后会自动恢复，任务不会切回主屏。')
+            : '可在后台副屏设置中重试或查看诊断。';
   const backgroundIssueAction = !background
     ? '重试'
     : background.state === 'wireless_setup_required'
       ? '去设置'
       : !background.shizukuRunning && !background.builtinPaired && !background.builtinAvailable
-        ? (background.installed ? '打开 Shizuku' : '去设置')
+        ? (background.installed ? '打开副屏助手' : '去设置')
         : !background.permissionGranted && background.shizukuRunning
           ? '重新授权'
           : '重试';
@@ -1231,29 +1248,39 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     if (!visible) return;
     if (nearBottomRef.current) {
       const timer = setTimeout(() => {
-        if (isAppForeground() && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: true });
+        if (isAppForeground() && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: !reduceMotion });
       }, 60);
       return () => clearTimeout(timer);
     }
     setHasNewBelow(true);
     return undefined;
-  }, [visible, thread, running, pending?.callId, pending?.digest, handoff?.reason, queue.length, runFailurePlan, actionErrorPlan]);
+  }, [visible, thread, running, pending?.callId, pending?.digest, handoff?.reason, queue.length, runFailurePlan, actionErrorPlan, reduceMotion]);
 
   const jumpToBottom = useCallback(() => {
     nearBottomRef.current = true;
     setHasNewBelow(false);
     setShowJumpFab(false);
-    scroll.current?.scrollToEnd({ animated: true });
-  }, []);
+    scroll.current?.scrollToEnd({ animated: !reduceMotion });
+  }, [reduceMotion]);
 
   const showWelcome =
     thread.length === 0 &&
-    consent !== false &&
     !running &&
     !pending &&
     !handoff &&
     events.length === 0;
 
+  if (!progress) return <View style={styles.root} />;
+  if (progress !== 'done' && !running && !pending && !handoff) {
+    const advance = (defer = false) => {
+      if (!defer && progress === 'welcome') agreeConsent();
+      if (progress === 'model') void refreshSettings();
+      const next = advanceOnboarding(progress, defer);
+      setProgress(next);
+      void AsyncStorage.setItem(ONBOARDING_KEY, next).catch(() => undefined);
+    };
+    return <OnboardingFlow step={progress} phoneReady={Boolean(phone?.accessibilityConnected)} onNext={() => advance()} onDefer={() => advance(true)} />;
+  }
   return (
     <KeyboardAvoidingView
       style={styles.root}
@@ -1395,37 +1422,14 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             </View>
           ) : null}
 
-          {consent === false ? (
-            <View style={styles.systemCardWrap}>
-              <View style={[styles.systemCard, styles.attentionCard, { marginHorizontal: 0 }]}>
-                <Text style={styles.systemTitle}>开始前请确认数据发送说明</Text>
-                <Text style={styles.systemText}>
-                  Rurea 会把任务内容、工作区文件片段、屏幕元素与工具结果发送给你自己配置的云端模型服务商；
-                  API Key 只保存在本机 Android Keystore，不会上传到第三方服务器。
-                </Text>
-                <Text style={styles.systemHint}>请确认你信任所配置的服务商及模型条款后再开始。</Text>
-                <View style={styles.actions}>
-                  <Pressable
-                    onPress={agreeConsent}
-                    style={styles.brandBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="同意数据发送说明"
-                  >
-                    <Text style={styles.brandBtnText}>我已了解并继续</Text>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          ) : null}
-
           {showWelcome ? (
             <AgentWelcomeCanvas
               settings={settings}
               phone={phone}
               configured={configured}
-              onOpenSettings={() => nav.push('AgentSettings')}
+              onOpenSettings={() => nav.push('AgentSettings', { page: 'model' })}
               onOpenAccessibility={() => void openAccessibility()}
-              onSelectPrompt={(goal) => submitGoal(goal, false)}
+              onSelectPrompt={setDraft}
             />
           ) : null}
 
@@ -1478,9 +1482,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
                   ? '任务已暂停在下一步，重新授权后会自动继续；不会切回主屏操作。'
                   : '任务已暂停在下一步，不会切回主屏继续操作。重试后台屏恢复后可继续。'}
               </Text>
-              {background?.error ? (
-                <Text style={styles.systemHint}>{background.error}</Text>
-              ) : null}
+              {background?.error ? <Text style={styles.systemHint}>可在后台副屏的高级诊断中查看详情。</Text> : null}
               <View style={styles.actions}>
                 {background && !background.shizukuRunning && background.installed ? (
                   <>
@@ -1488,10 +1490,10 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
                       onPress={() => void openShizuku()}
                       disabled={backgroundBusy}
                       accessibilityRole="button"
-                      accessibilityLabel="打开 Shizuku"
+                      accessibilityLabel="打开副屏助手"
                       style={[styles.brandBtn, backgroundBusy ? styles.muted : null]}
                     >
-                      <Text style={styles.brandBtnText}>{backgroundBusy ? '处理中…' : '打开 Shizuku'}</Text>
+                      <Text style={styles.brandBtnText}>{backgroundBusy ? '处理中…' : '打开副屏助手'}</Text>
                     </Pressable>
                     <Pressable
                       onPress={() => void retryBackground()}
@@ -1588,6 +1590,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           />
 
           {pending ? (
+            <View onLayout={e => { attentionCardY.current.approval = e.nativeEvent.layout.y; }}>
             <AgentApprovalPrompt
               key={`${pending.callId}:${pending.digest}:${pending.expiresAt}`}
               pending={pending}
@@ -1597,10 +1600,11 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
               onDecide={decide}
               onRetryBackground={retryBackground}
             />
+            </View>
           ) : null}
 
           {handoff ? (
-            <View style={[styles.systemCard, styles.attentionCard]}>
+            <View onLayout={e => { attentionCardY.current.handoff = e.nativeEvent.layout.y; }} style={[styles.systemCard, styles.attentionCard]}>
               <Text style={styles.systemTitle}>
                 {handoffHandedOver ? '目标 App 已搬到主屏' : '需要你接管手机'}
               </Text>
@@ -1758,6 +1762,11 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
 
         <AgentFloatingPip
           model={pipModel}
+          attention={pending ? 'approval' : handoff ? 'handoff' : null}
+          onOpenAttention={() => {
+            nearBottomRef.current = false;
+            scroll.current?.scrollTo({ y: attentionCardY.current[pending ? 'approval' : 'handoff'], animated: !reduceMotion });
+          }}
           frame={backgroundFrame}
           busy={backgroundBusy}
           onOpenSettings={() => nav.push('BackgroundDisplay')}
@@ -1821,24 +1830,17 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           maxLength={MAX_DRAFT}
           queueOnly={stagedAttachments.length > 0}
           defaultMode="steer"
-          attachmentsEnabled
+          attachmentsEnabled={false}
           brandSend
-          enabled={consent === true}
+          enabled={consent !== null}
           placeholder={
             background?.connected
               ? '后台屏已就绪，告诉 Rurea 做什么…'
               : configured
                 ? '给 Rurea 安排任务（输入 / 呼出技能）…'
-                : '先配置模型，或点下方「◫ 工作台」离线体验'
+                : '告诉 Rurea 你想做什么…'
           }
           footerLeft={
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              style={styles.composerFooterScroll}
-              contentContainerStyle={styles.composerFooterLeft}
-            >
               <Pressable
                 onPress={() => {
                   setModelSheetError(null);
@@ -1862,79 +1864,15 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
                     : ''}
                 </Text>
               </Pressable>
-              <Pressable
-                onPress={() => setSlashTrayOpen((prev) => !prev)}
-                accessibilityRole="button"
-                accessibilityLabel={showSlashTray ? '收起快捷技能' : '打开快捷技能'}
-                style={[
-                  styles.composerCapPill,
-                  showSlashTray ? styles.composerCapPillActive : null,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.composerCapText,
-                    showSlashTray ? { color: tv.colors.brand } : null,
-                  ]}
-                  numberOfLines={1}
-                >
-                  / 技能
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => nav.push('AgentWorkspace')}
-                accessibilityRole="button"
-                accessibilityLabel="打开手机工作台"
-                style={styles.composerCapPill}
-              >
-                <Text style={styles.composerCapText} numberOfLines={1}>
-                  ◫ 工作台
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => nav.push('AgentNodes')}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  (snapshot?.remoteMcp?.activeToolCount ?? 0) > 0
-                    ? `电脑 MCP 已挂载 ${snapshot?.remoteMcp?.activeToolCount} 个工具，点击管理`
-                    : '管理电脑节点与 MCP'
-                }
-                style={[
-                  styles.composerCapPill,
-                  { flexDirection: 'row', alignItems: 'center', gap: 5 },
-                  (snapshot?.remoteMcp?.activeToolCount ?? 0) > 0
-                    ? styles.composerCapPillActive
-                    : null,
-                ]}
-              >
-                {(snapshot?.remoteMcp?.activeToolCount ?? 0) > 0 ? (
-                  <View style={[styles.dotSmall, { backgroundColor: tv.colors.success }]} />
-                ) : null}
-                <Text
-                  style={[
-                    styles.composerCapText,
-                    (snapshot?.remoteMcp?.activeToolCount ?? 0) > 0
-                      ? { color: tv.colors.brand }
-                      : null,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {(snapshot?.remoteMcp?.activeToolCount ?? 0) > 0
-                    ? `MCP · ${snapshot?.remoteMcp?.activeToolCount}`
-                    : '⌁ 节点'}
-                </Text>
-              </Pressable>
-              <View style={styles.composerCapPill}>
-                <Text style={styles.composerCapText} numberOfLines={1}>
-                  {background?.connected
-                    ? '后台屏'
-                    : phone?.accessibilityConnected
-                      ? '无障碍'
-                      : '独立模式'}
-                </Text>
-              </View>
-            </ScrollView>
           }
+          tools={[
+            { title: '/ 技能', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
+            { title: '工作台', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
+            { title: '附件 / 图片', label: '添加附件', run: () => setAttachSheetOpen(true) },
+            { title: '快捷通过', label: '管理快捷通过', run: () => nav.push('QuickPass') },
+            { title: '后台副屏', label: '后台副屏', run: () => nav.push('BackgroundDisplay') },
+            { title: '电脑节点', label: '管理电脑节点与 MCP', run: () => nav.push('AgentNodes') },
+          ]}
           onChangeText={handleDraftChange}
           onAddAttachment={() => setAttachSheetOpen(true)}
           onRemoveAttachment={handleRemoveAttachment}

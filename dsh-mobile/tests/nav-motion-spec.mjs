@@ -111,8 +111,9 @@ function fixture() {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     '../design/motion': {
       useMotionPreference: () => env.reduced,
-      MOTION: { press: 100, enter: 160, exit: 120, layout: 240, navigation: 240 },
+      MOTION: { press: 100, enter: 160, exit: 120, layout: 200, toggle: 200, navigation: 220 },
     },
+    '../design/haptics': { haptic() {} },
     '../design/theme': { useTheme: () => ({ colors: {}, type: {}, weight: {} }) },
   };
   function load(path) {
@@ -191,7 +192,7 @@ test('Home stays still; pushed panes enter on mount and stop on gesture/unmount'
   const enter = f.env.animations.at(-1);
   assert.equal(enter.value.value, 0);
   assert.equal(enter.config.toValue, 1);
-  assert.equal(enter.config.duration, 240);
+  assert.equal(enter.config.duration, 220);
   h.gesture.onPanResponderGrant(); h.render();
   pane.render(h.panes[1].props);
   assert.equal(enter.stopped, true);

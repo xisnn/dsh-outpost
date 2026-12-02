@@ -26,6 +26,7 @@ import { NavHost, type Screen } from '../nav/NavHost';
 import { RureaSplashOverlay } from './RureaSplashOverlay';
 import { AgentButlerScreen } from '../screens/AgentButlerScreen';
 import { AgentDemoScreen } from '../screens/AgentDemoScreen';
+import { settingsPage } from '../core/settingsHealth';
 import { AgentSettingsScreen } from '../screens/AgentSettingsScreen';
 import { AgentMemoryScreen } from '../screens/AgentMemoryScreen';
 import { AgentHistoryScreen } from '../screens/AgentHistoryScreen';
@@ -64,7 +65,7 @@ function renderScreen(screen: Screen, active: boolean) {
   switch (screen.name) {
     case 'AgentSettings':
       // showDshEntry: the single legacy-dsh entry, only in the Rurea context.
-      return <AgentSettingsScreen showDshEntry />;
+      return <AgentSettingsScreen showDshEntry page={settingsPage(screen.params?.page)} active={active} />;
     case 'AgentMemory':
       return <AgentMemoryScreen active={active} />;
     case 'AgentPlaybooks': {
@@ -87,7 +88,7 @@ function renderScreen(screen: Screen, active: boolean) {
         />
       );
     case 'BackgroundDisplay':
-      return <BackgroundDisplayScreen />;
+      return <BackgroundDisplayScreen diagnostics={screen.params?.diagnostics === true} />;
     case 'AgentDemo':
       return <AgentDemoScreen active={active} />;
     case 'DshClient': {

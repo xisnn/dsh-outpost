@@ -1,8 +1,9 @@
 /** Controlled input surface; ChatScreen owns drafts, staging and send state. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Image, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
+import { decelerate, MOTION, useMotionPreference } from '../design/motion';
 import { formatBytes } from '../core/picker';
 import { FileTypeBadge } from './FileTypeBadge';
 
@@ -18,7 +19,7 @@ export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
   queueOnly = false, defaultMode = 'queue', attachmentsEnabled = true, placeholder = '发消息…',
-  brandSend = false, footerLeft,
+  brandSend = false, footerLeft, tools,
 }: {
   value: string;
   attachments: readonly ComposerAttachment[];
@@ -39,6 +40,7 @@ export function ChatComposer({
   brandSend?: boolean;
   /** 工具栏左侧自定义指示胶囊 */
   footerLeft?: React.ReactNode;
+  tools?: readonly { title: string; label: string; run: () => void }[];
   onChangeText: (value: string) => void;
   focusRequest?: number;
   selection?: {start: number; end: number};
@@ -49,6 +51,16 @@ export function ChatComposer({
   onStop: () => void;
 }) {
   const tv = useTheme();
+  const [open, setOpen] = useState(false);
+  const reduceMotion = useMotionPreference();
+  const angle = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const target = open ? 1 : 0;
+    if (reduceMotion) { angle.setValue(target); return; }
+    const animation = Animated.timing(angle, { toValue: target, duration: MOTION.toggle, easing: decelerate, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [angle, open, reduceMotion]);
   const inputRef = useRef<TextInput>(null);
   useEffect(() => {
     if (focusRequest !== undefined && enabled) inputRef.current?.focus();
@@ -76,6 +88,7 @@ export function ChatComposer({
     // The mode belongs to this message, never changes a persisted retry.
     live.current.canSend = false;
     setChoice({ scope, mode: defaultMode });
+    setOpen(false);
     onSend(mode);
   };
 
@@ -159,6 +172,10 @@ export function ChatComposer({
 
       <View pointerEvents="box-none" style={[styles.toolbar, !expanded && styles.toolbarCompact]}>
         <View pointerEvents="box-none" style={styles.actions}>
+          {tools && <Pressable accessibilityRole="button" accessibilityLabel={open ? '收起工具' : '展开工具'} accessibilityState={{expanded: open}}
+            haptic="tap" onPress={() => setOpen(value => !value)} style={styles.add}>
+            <Animated.Text style={[styles.addIcon, { transform: [{ rotate: angle.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }]}>＋</Animated.Text>
+          </Pressable>}
           {footerLeft}
           {attachmentsEnabled ? (
             <Pressable
@@ -194,6 +211,11 @@ export function ChatComposer({
           {sending ? <ActivityIndicator color={tv.colors.textSecondary} size="small" /> : <Text style={[styles.sendIcon, brandSend ? styles.sendBrandIcon : null, !canSend ? styles.sendIconDisabled : null]}>↑</Text>}
         </Pressable>
       </View>
+      {open && tools && <View style={styles.tools}>
+        {tools.map(tool => <Pressable key={tool.title} accessibilityRole="button" accessibilityLabel={tool.label} onPress={() => { setOpen(false); tool.run(); }} style={styles.tool}>
+          <Text style={styles.toolText}>{tool.title}</Text>
+        </Pressable>)}
+      </View>}
     </View>
   );
 }
@@ -257,6 +279,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     add: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44, paddingHorizontal: tv.space.sm, borderRadius: tv.radius.md },
     addIcon: { color: C.textSecondary, fontSize: 22 },
     addText: { color: C.textSecondary, fontSize: tv.type.sm, marginLeft: tv.space.xs },
+    tools: { paddingHorizontal: tv.space.sm, paddingVertical: tv.space.xs, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    tool: { backgroundColor: C.fillControl, paddingHorizontal: 14, minHeight: 40, justifyContent: 'center', borderRadius: tv.radius.md },
+    toolText: { color: C.text, fontSize: tv.type.sm },
     muted: { opacity: 0.5 },
     stop: { minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: tv.space.sm, borderRadius: tv.radius.md },
     stopDot: { width: 8, height: 8, borderRadius: 2, backgroundColor: C.danger, marginRight: tv.space.xs },

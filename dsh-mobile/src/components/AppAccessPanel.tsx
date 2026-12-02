@@ -3,7 +3,7 @@ import { NativeModules, Pressable, StyleSheet, Switch, Text, TextInput, View } f
 import { useTheme } from '../design/theme';
 
 type AppRow = { packageName: string; name: string; blocked: boolean; recommended: boolean };
-export function AppAccessPanel() {
+export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps' }) {
   const tv = useTheme();
   const [apps, setApps] = useState<AppRow[]>([]);
   const [query, setQuery] = useState('');
@@ -31,6 +31,7 @@ export function AppAccessPanel() {
     for (const app of apps.filter(row => row.recommended && !row.blocked)) await toggle(app.packageName, true);
   };
   return <View style={[styles.card, { backgroundColor: tv.colors.surfaceElevated }]}>
+    {section === 'phone' ? <>
     <Text style={[styles.title, { color: tv.colors.text }]}>自动重连已授权的无障碍服务</Text>
     <Text style={[styles.body, { color: tv.colors.textSecondary }]}>请先在 Android 无障碍设置中允许 Rurea。内置助手在线时，服务断开后会等待 3 秒，再尝试重连，最多两次。若系统撤销或限制授权，请回到系统设置确认。</Text>
     <Switch accessibilityLabel="自动重连已授权的无障碍服务" value={repair} onValueChange={value => void saveSwitch('repair', value)} />
@@ -38,6 +39,7 @@ export function AppAccessPanel() {
     <Text style={[styles.title, { color: tv.colors.text }]}>副屏运行时自动静音目标应用</Text>
     <Text style={[styles.body, { color: tv.colors.textSecondary }]}>只静音副屏打开的应用，任务结束或搬到主屏时按原始设置还原。</Text>
     <Switch accessibilityLabel="副屏运行时自动静音目标应用" value={mute} onValueChange={value => void saveSwitch('mute', value)} />
+    </> : <>
     <Text style={[styles.title, { color: tv.colors.text }]}>应用访问 · 已禁用 {apps.filter(app => app.blocked).length}</Text>
     <Text style={[styles.body, { color: tv.colors.textSecondary }]}>禁用的 App 不会被读取或操作；支付与银行 App 原本就始终禁止。可随时返回其他 App 或按返回键离开。</Text>
     {apps.some(app => app.recommended && !app.blocked) && <Pressable accessibilityRole="button" onPress={() => void blockRecommended().catch(reason => setError(String(reason)))}><Text style={{ color: tv.colors.brand }}>禁用所有建议禁用的应用</Text></Pressable>}
@@ -46,6 +48,7 @@ export function AppAccessPanel() {
       <View style={styles.info}><Text style={{ color: tv.colors.text }}>{app.name}{app.recommended ? ' · 建议禁用' : ''}</Text><Text style={[styles.package, { color: tv.colors.textSecondary }]}>{app.packageName}</Text></View>
       <Switch accessibilityLabel={`${app.blocked ? '允许' : '禁用'} ${app.name}`} value={!app.blocked} onValueChange={allowed => void toggle(app.packageName, !allowed).catch(reason => setError(String(reason)))} />
     </View>)}
+    </>}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
   </View>;
 }

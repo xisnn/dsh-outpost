@@ -1,0 +1,68 @@
+{
+  "baseline": "043a9b4",
+  "emulator": "emulator-5554",
+  "avd": "cindy_EDF194E51D514C72AF6AC09BFD030477",
+  "finalApkSha256": "b42419a47092dac493c8d077a9e4296950f19de175ede9a3f1d8f4cb314e70a7",
+  "jsBundleIncluded": true,
+  "abis": [
+    "x86_64"
+  ],
+  "gates": {
+    ":agent-core:test": {
+      "tests": 506,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    ":adb-pairing:testDebugUnitTest": {
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    ":app:compileDebugKotlin": {
+      "exit": 0,
+      "task": "> Task :app:compileDebugKotlin",
+      "build": "BUILD SUCCESSFUL in 41s"
+    },
+    "npm run typecheck": {
+      "exit": 0,
+      "diagnostics": 0
+    },
+    "npm run test:agentChain": {
+      "tests": 171,
+      "pass": 171,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "ciAssertionsPassed": 87
+    }
+  },
+  "motionRegression": {
+    "tests": 30,
+    "pass": 30,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "r19Instrumentation": {
+    "tests": 1,
+    "passed": 1,
+    "failed": 0,
+    "seconds": 66.785,
+    "fixtureScenarios": 8,
+    "appSha256": "285bcdd70ab6de249247a7a9e0e784e1d4df912bb6c306c08fb9b6c61a7fe841"
+  },
+  "cleanup": {
+    "isolatedPackagesInstalled": 0,
+    "wirelessDebuggingEnabled": false,
+    "pairedDevicesAfterCleanup": 3,
+    "enabledAccessibilityServices": [
+      "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService"
+    ],
+    "fixturePortForwards": 0,
+    "fixtureListeners": 0,
+    "simulatorActiveTasks": 0,
+    "simulatorReleased": true
+  }
+}
