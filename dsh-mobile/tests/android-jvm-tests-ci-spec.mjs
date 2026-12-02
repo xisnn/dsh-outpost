@@ -136,6 +136,7 @@ const EXPECTED = {
   'ThreadMessageDeletionPolicyTest.kt': 4,
   'DemonstrationDraftBuilderTest.kt': 2,
   'CapsuleTransitionTest.kt': 3,
+  'CaptureTrayTest.kt': 7,
   'HotaruTransferTest.kt': 5,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);

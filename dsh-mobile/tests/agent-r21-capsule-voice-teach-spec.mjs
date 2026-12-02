@@ -29,16 +29,16 @@ test('capsule uses accessibility overlay visibility, tap discrimination and fail
   const capsule = native('FloatingCapsuleController');
   assert.match(capsule, /blockedPackages\(\).*PhoneBridge\.isSensitivePackage/);
   assert.match(capsule, /screen\.sensitive \|\| screen\.locked/);
-  assert.match(capsule, /verifyWindowCapture[\s\S]*CaptureBlock\.UNVERIFIED/);
+  assert.match(capsule, /screen\.forbidsPixels\(\)[\s\S]*captureCapsuleWindow\(screen\.windowId\)/);
   assert.match(capsule, /fingerprintOf\(after\) == OutpostAccessibilityService\.fingerprintOf\(screen\)/);
-  assert.match(capsule, /open\("screen", text, pkg\)/);
+  assert.match(capsule, /tray\.add\(pkg, label, capture\.first, capture\.second\)/);
 });
 
 test('capsule attachment stays private while staged and is rechecked before model use', () => {
-  assert.match(native('RureaOverlayInbox'), /screenSourcePackage = pkg/);
+  assert.match(native('AgentAttachmentStore'), /screenSourcePackage = screen\?\.source/);
   assert.match(native('AgentAttachmentStore'), /if \(screenSourcePackage == null\) workspaceCopies\.upload/);
   assert.match(native('AgentAttachmentStore'), /require\(att\.screenSourcePackage !in AgentSettingsStore\(app\)\.blockedPackages\(\)\)/);
-  assert.match(source('src/screens/AgentButlerScreen.tsx'), /setStagedAttachments\(previous => \[\.\.\.previous, next\.attachment\]\)/);
+  assert.match(source('src/screens/AgentButlerScreen.tsx'), /mergeCapsuleAttachments\(previous, next\.attachments\)/);
 });
 
 test('voice uses partial Android recognition and the existing foreground steer lane', () => {

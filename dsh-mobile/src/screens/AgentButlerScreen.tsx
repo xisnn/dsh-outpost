@@ -32,6 +32,7 @@ import { AgentThreadHistory } from '../components/AgentThreadMessageRow';
 import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
 import { OnboardingFlow, dataNotice } from '../components/OnboardingFlow';
+import { mergeCapsuleAttachments } from '../core/capsuleDraft';
 import { advanceOnboarding, ONBOARDING_KEY, resumeOnboarding, type Progress } from '../core/onboarding';
 import { AgentFloatingPip } from '../components/AgentFloatingPip';
 import { AgentModelEffortSheet } from '../components/AgentModelEffortSheet';
@@ -523,6 +524,8 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     }
   }, [visible, snapshot?.runId, snapshot?.phase, refreshThread, refreshSessions, refreshBackground]);
 
+  useEffect(() => { if (consent) rureaR21.confirmOverlayDataNotice(); }, [consent]);
+
   const agreeConsent = useCallback(() => {
     setConsent(true);
     void AsyncStorage.setItem(CONSENT_KEY, '1').catch(() => undefined);
@@ -661,15 +664,16 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     if (!isAppForeground() || overlayIntake.current) return;
     overlayIntake.current = true;
     try {
-      const next = await rureaR21.takeOverlayAction(stagedAttachments.length < MAX_STAGED_ATTACHMENTS);
+      const next = await rureaR21.takeOverlayAction(MAX_STAGED_ATTACHMENTS - stagedAttachments.length, MAX_DRAFT - draft.length - (draft ? 1 : 0));
       if (!next) return;
       if (!active) nav.popToRoot();
       if (next.route === 'teach') setTeachOpen(true);
       else if (next.route === 'attention') setOverlayAttention(true);
       else if (next.route === 'voice_draft' || next.route === 'voice_send') voiceResult(next.text, next.route === 'voice_send');
       else if (next.route === 'compose') setComposerFocus(value => (value ?? 0) + 1);
-      else if (next.route === 'screen') {
-        setStagedAttachments(previous => [...previous, next.attachment]);
+      else if (next.route === 'tray_draft') {
+        setStagedAttachments(previous => mergeCapsuleAttachments(previous, next.attachments));
+        if (next.text) setDraft(previous => appendVoiceTranscript(previous, next.text ?? '', MAX_DRAFT));
         setComposerFocus(value => (value ?? 0) + 1);
       }
     } catch (failure) { reportError('action', failure); }
@@ -1915,6 +1919,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             uri: att.uri,
             name: att.name,
             size: att.sizeBytes,
+            summary: att.screenSummary,
           }))}
           sending={busy}
           uploading={stagingBusy}

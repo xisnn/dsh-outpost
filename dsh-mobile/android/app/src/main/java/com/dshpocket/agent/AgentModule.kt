@@ -102,9 +102,12 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun takeRureaOverlayAction(canStage: Boolean, promise: Promise) {
+    fun confirmOverlayDataNotice() { AgentSettingsStore(react).confirmOverlayDataNotice() }
+
+    @ReactMethod
+    fun takeRureaOverlayAction(room: Int, textRoom: Int, promise: Promise) {
         packageExecutor.execute {
-            try { promise.resolve(RureaOverlayInbox.take(react, canStage)?.toString()) }
+            try { promise.resolve(RureaOverlayInbox.take(react, room, textRoom)?.toString()) }
             catch (error: Exception) { fail(promise, error) }
         }
     }
@@ -243,10 +246,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     private fun launchRun(goal: String, promise: Promise, attachmentsJson: String? = null, steerRunId: String? = null) {
-        val intent = Intent(react, AgentService::class.java).setAction(AgentService.ACTION_RUN)
-        val result = AgentRuntime.get(react).startCloudWithAttachments(goal, attachmentsJson, steerRunId) {
-            if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)
-        }
+        val result = AgentService.launchCloud(react, goal, attachmentsJson, steerRunId)
         promise.resolve(result.toString())
     }
 

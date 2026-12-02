@@ -15,6 +15,14 @@ public final class PrivateActivity extends Activity {
         column.setOrientation(LinearLayout.VERTICAL);
         int inset = (int) (24 * getResources().getDisplayMetrics().density);
         column.setPadding(inset, inset * 2, inset, inset);
+        if (getIntent().getBooleanExtra("article", false)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            android.widget.TextView article = new android.widget.TextView(this);
+            article.setText("Protected reading page");
+            column.addView(article);
+            setContentView(column);
+            return;
+        }
         EditText password = new EditText(this);
         password.setHint("Fixture password");
         password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);

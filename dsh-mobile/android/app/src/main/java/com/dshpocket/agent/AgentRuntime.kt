@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.dshpocket.agent.core.CollectedScreen
 import com.dshpocket.agent.core.ActionExecutor
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.ScreenGuard
@@ -624,10 +625,11 @@ class AgentRuntime private constructor(context: Context) {
         return snapshot()
     }
 
-    fun stageAttachments(itemsJson: String, screenSourcePackage: String? = null): JSONArray = synchronized(attachmentLifecycle) {
+    fun stageAttachments(itemsJson: String, screens: List<CollectedScreen> = emptyList()): JSONArray = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        require(screenSourcePackage !in AgentSettingsStore(app).blockedPackages()) { "APP_BLOCKED: 屏幕摘要所属应用已禁用" }
-        attachmentStore.stageItems(thread.activeSessionId(), JSONArray(itemsJson), screenSourcePackage)
+        val blocked = AgentSettingsStore(app).blockedPackages()
+        require(screens.none { it.source in blocked }) { "APP_BLOCKED: 屏幕摘要所属应用已禁用" }
+        attachmentStore.stageItems(thread.activeSessionId(), JSONArray(itemsJson), screens)
     }
 
     fun removeStagedAttachment(id: String): Boolean = synchronized(attachmentLifecycle) {

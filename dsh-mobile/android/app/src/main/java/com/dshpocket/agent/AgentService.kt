@@ -20,6 +20,12 @@ import com.dshpocket.agent.core.BackgroundKeepAlivePolicy
 
 class AgentService : Service() {
     companion object {
+        internal fun launchCloud(context: android.content.Context, goal: String, attachments: String?, steerRunId: String? = null) =
+            AgentRuntime.get(context).startCloudWithAttachments(goal, attachments, steerRunId) {
+                val intent = android.content.Intent(context, AgentService::class.java).setAction(ACTION_RUN)
+                if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            }
+
         const val ACTION_RUN = "com.dshpocket.agent.RUN"
         const val ACTION_STOP = "com.dshpocket.agent.STOP"
         private const val CHANNEL = "outpost-agent"

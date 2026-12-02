@@ -2,46 +2,56 @@ package com.dshpocket.agent
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import com.dshpocket.MainActivity
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
-/** Overlay actions are process-local and cannot be supplied through an exported Activity intent. */
+/** Only the in-process overlay may hand a draft to the composer. Staged files have one owner. */
 internal object RureaOverlayInbox {
-    private data class Item(val route: String, val value: String?, val pkg: String?, val at: Long)
+    private val main = Handler(Looper.getMainLooper())
+    private data class Item(val route: String, val text: String?, val attachments: JSONArray,
+        val finish: (Boolean) -> Unit)
     private var pending: Item? = null
+    private val timeout = Runnable { cancel() }
 
-    fun open(context: Context, route: String, value: String? = null, pkg: String? = null) {
-        synchronized(this) { pending = Item(route, value, pkg, SystemClock.elapsedRealtime()) }
+    @Synchronized fun cancel() { finish(false) }
+
+    private fun finish(accepted: Boolean) {
+        main.removeCallbacks(timeout)
+        val item = pending
+        pending = null
+        if (item != null) main.post { item.finish(accepted) }
+    }
+
+    @Synchronized fun open(context: Context, route: String, value: String? = null,
+        attachments: JSONArray = JSONArray(), completed: (Boolean) -> Unit = {}) {
+        finish(false)
+        pending = Item(route, value, attachments, completed)
+        main.postDelayed(timeout, 120_000)
         try {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             PhoneBridge.notifyCapabilitiesChanged("r21_overlay_open")
         } catch (_: Exception) {
-            synchronized(this) { pending = null }
+            finish(false)
             android.widget.Toast.makeText(context, "无法打开 Rurea，请从桌面打开", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun take(context: Context, canStage: Boolean): JSONObject? {
-        val item = synchronized(this) { pending.also { pending = null } } ?: return null
-        if (SystemClock.elapsedRealtime() - item.at > 120_000) return null
-        val result = JSONObject().put("route", item.route)
-        if (item.route != "screen") return result.put("text", item.value)
-        check(canStage) { "草稿附件已满，请移除一个附件后再试" }
-        val pkg = requireNotNull(item.pkg)
-        check(pkg !in AgentSettingsStore(context).blockedPackages()) { "应用访问权限已变更，屏幕摘要未添加" }
-        val temporary = File.createTempFile("rurea-screen-", ".txt", context.cacheDir)
+    @Synchronized fun take(context: Context, room: Int, textRoom: Int): JSONObject? {
+        val item = pending ?: return null
         try {
-            temporary.writeText(requireNotNull(item.value))
-            val attachment = AgentRuntime.get(context).stageAttachments(JSONArray().put(JSONObject()
-                .put("uri", Uri.fromFile(temporary).toString()).put("name", "当前屏幕摘要.txt")
-                .put("kind", "file").put("mime", "text/plain")).toString(), screenSourcePackage = pkg).getJSONObject(0)
-            return result.put("attachment", attachment)
-        } finally {
-            temporary.delete()
-        }
+            if (item.route == "tray_draft") {
+                val blocked = AgentSettingsStore(context).blockedPackages()
+                check((0 until item.attachments.length()).none { item.attachments.getJSONObject(it).optString("screenSourcePackage") in blocked }) {
+                    "应用访问权限已变更，素材已保留在胶囊中"
+                }
+                check(item.attachments.length() <= room) { "草稿附件空间不足，素材已保留在胶囊中" }
+                check(item.text.orEmpty().length <= textRoom || item.text.isNullOrEmpty()) { "草稿字数不足，素材已保留在胶囊中" }
+            }
+            return JSONObject().put("route", item.route).put("text", item.text).put("attachments", item.attachments)
+                .also { finish(true) }
+        } catch (e: Exception) { finish(false); throw e }
     }
 }

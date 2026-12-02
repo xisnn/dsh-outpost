@@ -16,6 +16,7 @@ interface ComposerAttachment {
   uri: string;
   name: string;
   size?: number;
+  summary?: string;
 }
 
 export function ChatComposer({
@@ -151,7 +152,7 @@ export function ChatComposer({
                 )}
                 <View style={styles.fileBody}>
                   <Text style={styles.fileName} numberOfLines={1} ellipsizeMode="middle">{attachment.name}</Text>
-                  {attachment.size !== undefined ? <Text style={styles.fileSize}>{formatBytes(attachment.size)}</Text> : null}
+                  {attachment.summary ? <Text style={styles.fileSize} numberOfLines={2}>{attachment.summary}</Text> : attachment.size !== undefined ? <Text style={styles.fileSize}>{formatBytes(attachment.size)}</Text> : null}
                 </View>
                 <Pressable
                   onPress={() => onRemoveAttachment(attachment.id)}
