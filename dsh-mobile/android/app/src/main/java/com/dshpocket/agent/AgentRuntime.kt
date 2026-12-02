@@ -594,9 +594,10 @@ class AgentRuntime private constructor(context: Context) {
         return snapshot()
     }
 
-    fun stageAttachments(itemsJson: String): JSONArray = synchronized(attachmentLifecycle) {
+    fun stageAttachments(itemsJson: String, screenSourcePackage: String? = null): JSONArray = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        attachmentStore.stageItems(thread.activeSessionId(), JSONArray(itemsJson))
+        require(screenSourcePackage !in AgentSettingsStore(app).blockedPackages()) { "APP_BLOCKED: 屏幕摘要所属应用已禁用" }
+        attachmentStore.stageItems(thread.activeSessionId(), JSONArray(itemsJson), screenSourcePackage)
     }
 
     fun removeStagedAttachment(id: String): Boolean = synchronized(attachmentLifecycle) {
@@ -634,6 +635,8 @@ class AgentRuntime private constructor(context: Context) {
         if (attachments.size > AgentAttachmentStore.MAX_ATTACHMENTS_PER_MESSAGE) {
             return@synchronized error("ATTACHMENTS_LIMIT_EXCEEDED")
         }
+        val blockedPackages = AgentSettingsStore(app).blockedPackages()
+        if (attachments.any { it.screenSourcePackage in blockedPackages }) return@synchronized error("APP_BLOCKED")
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty() && attachments.isEmpty()) return@synchronized error("EMPTY_GOAL")
         val goalDisplayLabel = cleanGoal.ifEmpty {
@@ -649,6 +652,7 @@ class AgentRuntime private constructor(context: Context) {
         val id: String
         lock.lock()
         try {
+            if (demonstrationActive) return@synchronized error("DEMONSTRATION_ACTIVE")
             if (playbookLearning?.active == true) return@synchronized error("PLAYBOOK_LEARNING_ACTIVE")
             if (steerRunId != null && steerRunId == runId && stopped && stopReason == "stopped-by-user") return@synchronized error("RUN_STOPPED")
             if (active) {
@@ -703,7 +707,7 @@ class AgentRuntime private constructor(context: Context) {
     private fun beginRun(goal: String? = null): String? {
         lock.lock()
         try {
-            if (active || playbookLearning?.active == true) return null
+            if (active || demonstrationActive || playbookLearning?.active == true) return null
             return startRunLocked(goal)
         } finally {
             lock.unlock()
@@ -1464,7 +1468,7 @@ class AgentRuntime private constructor(context: Context) {
                 closingRun = false
                 steerInbox.finish(stopped && stopReason == "stopped-by-user")
                 claimedRevision = steerInbox.revision
-                val candidate = steerInbox.nextQueued()
+                val candidate = if (demonstrationActive) null else steerInbox.nextQueued()
                 if (candidate != null) {
                     stopped = false
                     // Reuse the same reset path as a fresh run; this keeps the
@@ -1797,7 +1801,7 @@ class AgentRuntime private constructor(context: Context) {
         if (!RunRecovery.isResumable(target)) return error("RUN_NOT_RESUMABLE")
         lock.lock()
         try {
-            if (active || playbookLearning?.active == true) return error("RUN_ACTIVE")
+            if (active || demonstrationActive || playbookLearning?.active == true) return error("RUN_ACTIVE")
             if (recovery?.id == cleanId) recovery = null
         } finally {
             lock.unlock()
@@ -2018,6 +2022,34 @@ class AgentRuntime private constructor(context: Context) {
 
     fun listSkills(): JSONArray = skills.list()
 
+    private var demonstrationActive = false
+
+    internal fun reserveDemonstration() = lock.withLock {
+        check(!isStorageDowngradeBlocked()) { "本机技能库需要升级后才能使用" }
+        check(!active && !demonstrationActive && steerInbox.size() == 0 && playbookLearning?.active != true) {
+            "请等当前任务及队列结束，再开始示范"
+        }
+        demonstrationActive = true
+    }
+
+    internal fun releaseDemonstration() = lock.withLock { demonstrationActive = false }
+
+    internal fun saveDemonstratedSkill(draft: com.dshpocket.agent.core.DemonstrationDraft): JSONObject {
+        check(!isStorageDowngradeBlocked()) { "本机技能库需要升级后才能保存" }
+        val settings = AgentSettingsStore(app)
+        require(draft.steps.all { it.packageName !in settings.blockedPackages() }) { "应用访问权限已变更，请删去对应步骤" }
+        val prompt = buildString {
+            appendLine("示范目标：${draft.goal}")
+            appendLine("以下是待试用的语义参考。先核对当前界面及条件，找不到对应控件就停止并询问。")
+            draft.steps.forEachIndexed { index, step ->
+                appendLine("${index + 1}. [${step.packageName}] ${step.text}")
+            }
+        }
+        require(prompt.length <= 2000) { "技能内容过长，请缩短或删去部分步骤" }
+        return skills.save(null, "teach-" + UUID.randomUUID().toString().take(12), draft.goal.take(60),
+            "用户确认的本机示范 · 待试用", prompt, "phone", source = draft.source)
+    }
+
     fun saveSkill(
         id: String?,
         slug: String,
@@ -2068,7 +2100,7 @@ class AgentRuntime private constructor(context: Context) {
         check(PhoneBridge.isConnected()) { "BACKGROUND_NOT_READY" }
         val model = CloudModelClient(config.copy(maxOutputTokens = 768, thinkingEffort = ThinkingEffort.OFF))
         return lock.withLock {
-            check(!active && steerInbox.size() == 0 && playbookLearning?.active != true) { "PLAYBOOK_LEARNING_BUSY" }
+            check(!active && !demonstrationActive && steerInbox.size() == 0 && playbookLearning?.active != true) { "PLAYBOOK_LEARNING_BUSY" }
             val learning = PlaybookLearning(UUID.randomUUID().toString(), target, model)
             playbookLearning = learning
             worker.execute { executePlaybookLearning(learning) }
@@ -2529,6 +2561,9 @@ class AgentRuntime private constructor(context: Context) {
             val result = JSONObject()
                 .put("phase", phase)
                 .put("paused", paused)
+                .put("active", active)
+                .put("step", currentStep)
+                .put("learning", demonstrationActive || playbookLearning?.active == true)
             val request = pending
             result.put(
                 "pendingApproval",

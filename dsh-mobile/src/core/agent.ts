@@ -288,6 +288,7 @@ export interface AgentWorkspaceFileContent {
 export type AgentSkillCategory = 'daily' | 'note' | 'phone' | 'custom';
 
 export interface AgentSkill {
+  source?: 'demonstrated';
   id: string;
   slug: string;
   title: string;
@@ -337,6 +338,7 @@ export interface AgentAttachment {
   height?: number;
   pageCount?: number;
   workspacePath?: string;
+  screenSourcePackage?: string;
 }
 
 export interface AgentPdfPage {

@@ -1,0 +1,35 @@
+import { NativeModules } from 'react-native';
+import type { AgentAttachment, AgentSkill } from './agent';
+
+export type TeachState =
+  | { phase: 'idle' | 'recording' | 'paused' }
+  | { phase: 'review'; id: string; source: 'demonstrated'; goal: string; steps: { packageName: string; text: string }[] };
+
+export type OverlayAction =
+  | { route: 'teach' | 'attention' | 'compose' }
+  | { route: 'voice_draft' | 'voice_send'; text: string }
+  | { route: 'screen'; attachment: AgentAttachment };
+
+const bridge = NativeModules.OutpostAgent as {
+  teachRurea?(action: string, value: string | null, edits: string | null): Promise<string>;
+  takeRureaOverlayAction?(canStage: boolean): Promise<string | null>;
+} | undefined;
+
+export const supportsTeachRurea = Boolean(bridge?.teachRurea);
+
+async function teach<T>(action: string, value: string | null = null, edits: string | null = null): Promise<T> {
+  if (!bridge?.teachRurea) throw new Error('此版本暂不支持示范学习');
+  return JSON.parse(await bridge.teachRurea(action, value, edits)) as T;
+}
+
+export const rureaR21 = {
+  teachState: () => teach<TeachState>('state'),
+  startTeach: (goal: string) => teach<TeachState>('start', goal),
+  finishTeach: () => teach<TeachState>('finish'),
+  discardTeach: () => teach<TeachState>('discard'),
+  saveTeach: (id: string, edits: (string | null)[]) => teach<AgentSkill>('save', id, JSON.stringify(edits)),
+  takeOverlayAction: async (canStage: boolean): Promise<OverlayAction | null> => {
+    const raw = await bridge?.takeRureaOverlayAction?.(canStage);
+    return raw ? JSON.parse(raw) as OverlayAction : null;
+  },
+};

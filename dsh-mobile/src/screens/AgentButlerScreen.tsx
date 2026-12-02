@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   AppState,
+  DeviceEventEmitter,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -40,6 +41,9 @@ import { AgentSlashSkillsTray } from '../components/AgentSlashSkillsTray';
 import { AgentThinkingAccordion } from '../components/AgentThinkingAccordion';
 import { AgentWelcomeCanvas } from '../components/AgentWelcomeCanvas';
 import { ChatComposer } from '../components/ChatComposer';
+import { TeachRureaSheet } from '../components/TeachRureaSheet';
+import { rureaR21, supportsTeachRurea } from '../core/rureaR21';
+import { appendVoiceTranscript } from '../core/voiceHold';
 import { JumpToBottomFab } from '../components/JumpToBottomFab';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useNav } from '../nav/NavHost';
@@ -182,6 +186,10 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const [skills, setSkills] = useState<AgentSkill[]>([]);
   const [slashTrayOpen, setSlashTrayOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [teachOpen, setTeachOpen] = useState(false);
+  const [composerFocus, setComposerFocus] = useState<number>();
+  const [overlayAttention, setOverlayAttention] = useState(false);
+  const overlayIntake = useRef(false);
   const [stagedAttachments, setStagedAttachments] = useState<AgentAttachment[]>([]);
   const [stagingBusy, setStagingBusy] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
@@ -630,6 +638,57 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     setSlashTrayOpen(false);
     submitGoal(draft, true, stagedAttachments, mode === 'steer' ? snapshot?.runId ?? undefined : undefined);
   }, [draft, stagedAttachments, submitGoal, snapshot?.runId]);
+
+  const voiceResult = useCallback((text: string, sendNow: boolean) => {
+    if (!isAppForeground()) return;
+    const merged = appendVoiceTranscript(draft, text, MAX_DRAFT);
+    if (merged === draft) {
+      reportError('action', new Error('草稿字数已满，请删减后再试'));
+      return;
+    }
+    handleDraftChange(merged);
+    if (sendNow) {
+      const steerId = isActiveAgentPhase(snapshot?.phase ?? 'idle') ? snapshot?.runId ?? undefined : undefined;
+      // The active-turn steer protocol carries text. Keep staged files in the composer for the next message.
+      submitGoal(merged, true, steerId ? [] : stagedAttachments, steerId);
+    }
+  }, [draft, handleDraftChange, reportError, snapshot?.phase, snapshot?.runId, stagedAttachments, submitGoal]);
+
+  const handleOverlay = useRef<() => Promise<void>>(async () => {});
+  handleOverlay.current = async () => {
+    if (!isAppForeground() || overlayIntake.current) return;
+    overlayIntake.current = true;
+    try {
+      const next = await rureaR21.takeOverlayAction(stagedAttachments.length < MAX_STAGED_ATTACHMENTS);
+      if (!next) return;
+      if (!active) nav.popToRoot();
+      if (next.route === 'teach') setTeachOpen(true);
+      else if (next.route === 'attention') setOverlayAttention(true);
+      else if (next.route === 'voice_draft' || next.route === 'voice_send') voiceResult(next.text, next.route === 'voice_send');
+      else if (next.route === 'compose') setComposerFocus(value => (value ?? 0) + 1);
+      else if (next.route === 'screen') {
+        setStagedAttachments(previous => [...previous, next.attachment]);
+        setComposerFocus(value => (value ?? 0) + 1);
+      }
+    } catch (failure) { reportError('action', failure); }
+    finally { overlayIntake.current = false; }
+  };
+
+  useEffect(() => {
+    if (foreground) void handleOverlay.current();
+    const listener = DeviceEventEmitter.addListener('rureaOverlayAction', () => { void handleOverlay.current(); });
+    return () => listener.remove();
+  }, [foreground]);
+
+  useEffect(() => {
+    if (!overlayAttention || !visible || !(snapshot?.pendingApproval || snapshot?.pendingHandoff)) return;
+    nearBottomRef.current = false;
+    const timer = setTimeout(() => {
+      scroll.current?.scrollTo({ y: attentionCardY.current[snapshot.pendingApproval ? 'approval' : 'handoff'], animated: !reduceMotion });
+      setOverlayAttention(false);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [overlayAttention, reduceMotion, snapshot?.pendingApproval, snapshot?.pendingHandoff, visible]);
 
   const stop = useCallback(() => {
     if (busy || phaseRef.current === 'stopping') return;
@@ -1869,6 +1928,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             { title: '/ 技能', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
             { title: '工作台', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
             { title: '附件 / 图片', label: '添加附件', run: () => setAttachSheetOpen(true) },
+            ...(supportsTeachRurea ? [{ title: '教 Rurea', label: '教 Rurea', run: () => setTeachOpen(true) }] : []),
             { title: '快捷通过', label: '管理快捷通过', run: () => nav.push('QuickPass') },
             { title: '后台副屏', label: '后台副屏', run: () => nav.push('BackgroundDisplay') },
             { title: '电脑节点', label: '管理电脑节点与 MCP', run: () => nav.push('AgentNodes') },
@@ -1877,11 +1937,20 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           onAddAttachment={() => setAttachSheetOpen(true)}
           onRemoveAttachment={handleRemoveAttachment}
           onSend={send}
+          onVoiceResult={voiceResult}
+          focusRequest={composerFocus}
           onStop={() => void stop()}
         />
 
         <AgentScreenOffNotice />
       </View>
+
+      {supportsTeachRurea && <TeachRureaSheet visible={teachOpen && visible} running={running} onClose={() => setTeachOpen(false)}
+        onSaved={() => {
+          setTeachOpen(false);
+          void refreshSkills();
+          nav.push('AgentWorkspace', { initialTab: 'skills' });
+        }} />}
 
       <AgentSessionsSheet
         visible={sessionsOpen}

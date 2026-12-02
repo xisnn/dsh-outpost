@@ -39,6 +39,7 @@ class AgentSkillStore(context: Context) {
         category: String = DEFAULT_CATEGORY,
         toolHints: List<String> = emptyList(),
         enabled: Boolean = true,
+        source: String? = null,
     ): JSONObject {
         val cleanSlug = SkillSlugPolicy.normalize(slug)
         val cleanTitle = title.trim()
@@ -92,6 +93,7 @@ class AgentSkillStore(context: Context) {
                 .put("category", cleanCategory)
                 .put("toolHints", JSONArray(cleanHints))
                 .put("builtin", false)
+                .put("source", source)
                 .put("enabled", enabled)
                 .put("createdAt", now)
                 .put("updatedAt", now)
@@ -186,6 +188,7 @@ class AgentSkillStore(context: Context) {
             .put("category", category)
             .put("toolHints", JSONArray(hints.take(6)))
             .put("builtin", builtin)
+            .put("source", row.optString("source").takeIf { it == "demonstrated" })
             .put("enabled", enabled)
             .put("createdAt", createdAt)
             .put("updatedAt", updatedAt)

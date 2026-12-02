@@ -9,10 +9,12 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   const [query, setQuery] = useState('');
   const [repair, setRepair] = useState(false);
   const [mute, setMute] = useState(true);
+  const [capsule, setCapsule] = useState(false);
+  const [capsuleSaving, setCapsuleSaving] = useState(false);
   const [error, setError] = useState('');
   const native = NativeModules.OutpostAgent;
   useEffect(() => { void native?.getAppAccess().then((raw: string) => {
-    const value = JSON.parse(raw); setApps(value.apps); setRepair(value.repairEnabled); setMute(value.autoMute);
+    const value = JSON.parse(raw); setApps(value.apps); setRepair(value.repairEnabled); setMute(value.autoMute); setCapsule(Boolean(value.floatingCapsule));
   }).catch((reason: Error) => setError(reason.message)); }, [native]);
   const filtered = useMemo(() => apps.filter(app => `${app.name} ${app.packageName}`.toLowerCase().includes(query.trim().toLowerCase())), [apps, query]);
   const toggle = async (packageName: string, blocked: boolean) => {
@@ -30,8 +32,22 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   const blockRecommended = async () => {
     for (const app of apps.filter(row => row.recommended && !row.blocked)) await toggle(app.packageName, true);
   };
+  const saveCapsule = async (value: boolean) => {
+    setCapsuleSaving(true);
+    try {
+      if (!(await native.setFloatingCapsule(value))) throw new Error('悬浮胶囊设置保存失败');
+      setCapsule(value);
+      setError('');
+    } catch (reason) { setError(String(reason)); }
+    finally { setCapsuleSaving(false); }
+  };
   return <View style={[styles.card, { backgroundColor: tv.colors.surfaceElevated }]}>
     {section === 'phone' ? <>
+    {native?.setFloatingCapsule && <>
+      <Text style={[styles.title, { color: tv.colors.text }]}>全局悬浮胶囊</Text>
+      <Text style={[styles.body, { color: tv.colors.textSecondary }]}>启用无障碍服务后，胶囊会显示在其他应用的屏幕边缘。点开查看任务，双击把经过校验的屏幕摘要加入草稿。</Text>
+      <Switch accessibilityLabel="全局悬浮胶囊" value={capsule} disabled={capsuleSaving} onValueChange={value => void saveCapsule(value)} />
+    </>}
     <Text style={[styles.title, { color: tv.colors.text }]}>自动重连已授权的无障碍服务</Text>
     <Text style={[styles.body, { color: tv.colors.textSecondary }]}>请先在 Android 无障碍设置中允许 Rurea。内置助手在线时，服务断开后会等待 3 秒，再尝试重连，最多两次。若系统撤销或限制授权，请回到系统设置确认。</Text>
     <Switch accessibilityLabel="自动重连已授权的无障碍服务" value={repair} onValueChange={value => void saveSwitch('repair', value)} />
