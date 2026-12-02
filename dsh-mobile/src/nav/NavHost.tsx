@@ -78,6 +78,7 @@ export function useNav(): NavContextValue {
 
 interface NavHostProps {
   initial: Screen;
+  header?: React.ReactNode;
   render: (screen: Screen, active: boolean) => React.ReactNode;
   /** Normal Home contains the workspace list; the butler root contains a chat. */
   rootIsList?: boolean;
@@ -223,7 +224,7 @@ interface NavEntry {
   animateEnter: boolean;
 }
 
-export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
+export function NavHost({ initial, render, rootIsList = false, header }: NavHostProps) {
   const tv = useTheme();
   const [entries, setEntries] = useState<NavEntry[]>([
     { screen: initial, key: 0, animateEnter: false },
@@ -489,6 +490,7 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
 
   return (
     <NavContext.Provider value={value}>
+      {header}
       <View style={styles.root} {...pan.panHandlers}>
         {entries.map((entry, i) => {
           const isTop = i === topIndex;

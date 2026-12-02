@@ -288,6 +288,7 @@ test('the workbench menu opens the playbook route in the standalone and legacy s
     '../design/theme': { ThemeProvider: 'ThemeProvider' }, '../design/motion': { MotionProvider: 'MotionProvider' },
     '../core/agent': {}, '../nav/NavHost': { NavHost: 'NavHost' },
     './RureaSplashOverlay': { RureaSplashOverlay: 'RureaSplashOverlay' },
+    './VoiceCallScreen': { CallBanner: 'CallBanner', VoiceCallScreen: 'VoiceCallScreen' },
     get '../screens/AgentPlaybooksScreen'() { loads += 1; return { AgentPlaybooksScreen: 'AgentPlaybooksScreen' }; },
   });
   RureaApp();

@@ -362,6 +362,7 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
     '../core/agent': {},
     '../nav/NavHost': { NavHost: 'NavHost' },
     './RureaSplashOverlay': { RureaSplashOverlay: 'RureaSplashOverlay' },
+    './VoiceCallScreen': { CallBanner: 'CallBanner', VoiceCallScreen: 'VoiceCallScreen' },
     get '../App'() {
       legacyLoads += 1;
       return { default: LegacyApp };
@@ -372,6 +373,8 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
   RureaApp();
   assert.equal(nav.initial.name, 'AgentButler');
   assert.equal(nav.render(nav.initial, true).type, 'AgentButlerScreen');
+  assert.equal(nav.render({ name: 'VoiceCall' }, true).type, 'VoiceCallScreen');
+  assert.equal(nav.header.type, 'CallBanner');
   const settings = nav.render({ name: 'AgentSettings' }, true);
   assert.equal(settings.type, 'AgentSettingsScreen');
   assert.equal(settings.props.showDshEntry, true);

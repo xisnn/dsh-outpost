@@ -62,6 +62,10 @@ class AgentThreadStore(context: Context) {
     fun activeSessionId(): String = loadState().activeSessionId
 
     @Synchronized
+    fun answerIn(origin: String, id: String): String? = loadState().sessions.find { it.id == origin }
+        ?.messages?.lastOrNull { it.runId == id && it.role == "assistant" }?.text
+
+    @Synchronized
     fun projectOf(id: String?) = loadState().sessions.firstOrNull { it.id == id }?.project
 
     @Synchronized
@@ -102,7 +106,7 @@ class AgentThreadStore(context: Context) {
         runId: String? = null,
         steerStatus: String? = null,
     ) {
-        if (role != "user" && role != "assistant") return
+        if (role !in setOf("user", "assistant", "voice_marker")) return
         val clean = text.trim()
         val files = if (role == "assistant") deliverables.takeLast(FileRunStore.MAX_DELIVERABLES) else emptyList()
         if (clean.isEmpty() && attachments.isEmpty() && files.isEmpty()) return
@@ -112,7 +116,7 @@ class AgentThreadStore(context: Context) {
         }
         if (role == "assistant" && runId != null && target.messages.any { it.role == role && it.runId == runId }) return
         val now = System.currentTimeMillis()
-        if (role == "user" && target.messages.isEmpty() && target.title == NEW_SESSION_TITLE) {
+        if (role == "user" && target.messages.none { it.role != "voice_marker" } && target.title == NEW_SESSION_TITLE) {
             val firstLine = clean.lineSequence().firstOrNull()?.trim().orEmpty()
             val titleSource = firstLine.ifEmpty {
                 attachments.firstOrNull()?.name?.let { "附件：$it" }.orEmpty()
@@ -121,7 +125,11 @@ class AgentThreadStore(context: Context) {
                 target.title = titleSource.take(AUTO_TITLE_MAX_CHARS)
             }
         }
-        target.messages += AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus)
+        val end = if (runId != null && role != "voice_marker") target.messages.indexOfFirst {
+            it.role == "voice_marker" && it.runId == runId
+        } else -1
+        target.messages.add(if (end < 0) target.messages.size else end,
+            AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus))
         trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
@@ -182,8 +190,8 @@ class AgentThreadStore(context: Context) {
     @Synchronized
     fun activeCompactionContext(): Triple<String?, List<Pair<String, String>>, Int> {
         val active = activeSession(loadState())
-        val turns = active.messages.map { it.role to it.text }
-        return Triple(active.compactedSummary, turns, active.messages.size)
+        val turns = active.messages.filter { it.role != "voice_marker" }.map { it.role to it.text }
+        return Triple(active.compactedSummary, turns, turns.size)
     }
 
     @Synchronized
@@ -198,9 +206,10 @@ class AgentThreadStore(context: Context) {
         val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
             ?: activeSession(state)
         val kept = keepRecent.coerceAtLeast(2)
-        if (target.messages.size <= kept) return 0
-        val dropCount = target.messages.size - kept
-        repeat(dropCount) {
+        val turns = target.messages.withIndex().filter { it.value.role != "voice_marker" }
+        if (turns.size <= kept) return 0
+        val dropCount = turns.size - kept
+        repeat(turns[dropCount - 1].index + 1) {
             target.messages.removeAt(0).attachments.mapTo(target.compactedAttachmentIds) { it.id }
         }
         val now = System.currentTimeMillis()
@@ -333,17 +342,18 @@ class AgentThreadStore(context: Context) {
             add(AgentMessage.User("[历史对话压缩摘要$countTag]\n$summary"))
             add(AgentMessage.Assistant("已了解历史上下文摘要，我将继续处理。"))
         }
-        val lastUserWithAttachmentsIdx = session.messages.indexOfLast {
+        val turns = session.messages.filter { it.role != "voice_marker" }
+        val lastUserWithAttachmentsIdx = turns.indexOfLast {
             it.role == "user" && it.attachments.isNotEmpty()
         }
-        for ((idx, item) in session.messages.withIndex()) {
+        for ((idx, item) in turns.withIndex()) {
             if (item.role == "user") {
                 if (item.attachments.isEmpty()) {
                     add(AgentMessage.User(item.text))
                 } else if (
                     attachmentStore != null &&
                     idx == lastUserWithAttachmentsIdx &&
-                    idx >= session.messages.size - 2
+                    idx >= turns.size - 2
                 ) {
                     val (_, imgs) = attachmentStore.buildModelPayload(item.attachments, includeImages = true)
                     val tag = item.attachments.joinToString("、") { att ->
@@ -522,7 +532,7 @@ class AgentThreadStore(context: Context) {
             val attachments = AgentAttachmentMeta.listFromJsonArray(row.optJSONArray("attachments"))
             val deliverables = if (role == "assistant") parseDeliverables(row.optJSONArray("deliverables")) else emptyList()
             val runId = (row.opt("runId") as? String)?.takeIf { it.isNotBlank() }
-            if ((role == "user" || role == "assistant") &&
+            if (role in setOf("user", "assistant", "voice_marker") &&
                 (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty())
             ) {
                 rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String)
@@ -546,7 +556,7 @@ class AgentThreadStore(context: Context) {
                     ""
                 }
             }
-            if (summaryText.isNotEmpty()) {
+            if (summaryText.isNotEmpty() && removed.role != "voice_marker") {
                 evicted += removed.role to summaryText
             }
         }

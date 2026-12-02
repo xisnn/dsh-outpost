@@ -15,9 +15,11 @@ import com.facebook.react.bridge.ReactMethod
 
 internal val continuityCurve = PathInterpolator(.32f, .72f, 0f, 1f)
 
-internal fun animationsEnabled(context: Context): Boolean = if (Build.VERSION.SDK_INT >= 26) {
-    ValueAnimator.areAnimatorsEnabled()
-} else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+internal fun animationsEnabled(context: Context): Boolean {
+    // The settings observer can run before the process receives the new animator scale.
+    val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    return scale > 0f && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
+}
 
 class MotionPreferenceModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
     override fun getName() = "RureaMotion"

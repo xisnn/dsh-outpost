@@ -657,7 +657,16 @@ class AgentRuntime private constructor(context: Context) {
      */
     fun startCloud(goal: String): JSONObject = startCloudWithAttachments(goal, null)
 
-    fun startCloudWithAttachments(goal: String, attachmentsJson: String?, steerRunId: String? = null, startService: (() -> Unit)? = null): JSONObject = synchronized(attachmentLifecycle) {
+    internal fun voiceOrigin() = thread.activeSessionId()
+    internal fun voiceAnswer(origin: String, id: String) = thread.answerIn(origin, id)
+    internal fun voiceMarker(origin: String, text: String, closingRun: String? = null) {
+        if (isStorageDowngradeBlocked()) return
+        thread.appendToSession(origin, "voice_marker", text, runId = closingRun)
+        emitThreadChanged()
+    }
+
+    fun startCloudWithAttachments(goal: String, attachmentsJson: String?, steerRunId: String? = null,
+        voiceOrigin: String? = null, firstVoiceMarker: String? = null, startService: (() -> Unit)? = null): JSONObject = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) return@synchronized error("STORAGE_DOWNGRADE_BLOCKED")
         val attachments = if (!attachmentsJson.isNullOrBlank()) {
             AgentAttachmentMeta.listFromJsonArray(JSONArray(attachmentsJson))
@@ -675,6 +684,10 @@ class AgentRuntime private constructor(context: Context) {
             "[附件] ${attachments.joinToString("、") { it.name }}"
         }
         val settings = AgentSettingsStore(app)
+        if (voiceOrigin != null) {
+            if (!settings.overlayDataConsent()) return@synchronized error("DATA_CONSENT_REQUIRED")
+            if (!thread.hasSession(voiceOrigin)) return@synchronized error("SESSION_DELETED")
+        }
         val config = settings.modelConfig() ?: return@synchronized error("MODEL_NOT_CONFIGURED")
         val activeProfileId = settings.read().optString("activeProfileId").takeIf { it.isNotBlank() }
         val windowTokens = ModelWindowCatalog.inferContextWindow(config.model, config.contextWindowTokens)
@@ -687,6 +700,7 @@ class AgentRuntime private constructor(context: Context) {
             if (demonstrationActive) return@synchronized error("DEMONSTRATION_ACTIVE")
             if (playbookLearning?.active == true) return@synchronized error("PLAYBOOK_LEARNING_ACTIVE")
             if (steerRunId != null && steerRunId == runId && stopped && stopReason == "stopped-by-user") return@synchronized error("RUN_STOPPED")
+            if (active && voiceOrigin != null) return@synchronized error("RUN_ACTIVE")
             if (active && steerInbox.size() >= MAX_QUEUED_TASKS) return@synchronized error("QUEUE_FULL")
             // Register the service for this accepted request under the same lock as its
             // completion callback. A previous scheduled window may have finished without a service.
@@ -716,6 +730,7 @@ class AgentRuntime private constructor(context: Context) {
                 )
                 return@synchronized snapshotLocked()
             }
+            if (voiceOrigin != null && firstVoiceMarker != null) voiceMarker(voiceOrigin, firstVoiceMarker)
             id = startRunLocked(goalDisplayLabel, attachments.mapTo(mutableSetOf()) { it.id })
             runProfileId = activeProfileId
             runModelName = config.model
@@ -737,9 +752,10 @@ class AgentRuntime private constructor(context: Context) {
                 contextWindowTokens = windowTokens,
                 attachments = attachments,
                 forwarded = steerRunId != null,
+                voiceOrigin = voiceOrigin,
             )
         }
-        snapshot()
+        if (voiceOrigin != null) JSONObject().put("ok", true).put("runId", id) else snapshot()
     }
 
     private fun beginRun(goal: String? = null): String? {
@@ -871,6 +887,7 @@ class AgentRuntime private constructor(context: Context) {
         attachments: List<AgentAttachmentMeta> = emptyList(),
         forwarded: Boolean = false,
         scheduled: ScheduledTask? = null,
+        voiceOrigin: String? = null,
     ) {
         val unattended = scheduled != null
         val stopSummary = com.dshpocket.agent.core.StopSummaryBuilder()
@@ -914,7 +931,7 @@ class AgentRuntime private constructor(context: Context) {
                 }
                 targetSessionId = origin
             } else {
-                targetSessionId = if (recordThread) thread.activeSessionId() else null
+                targetSessionId = voiceOrigin ?: if (recordThread) thread.activeSessionId() else null
             }
             if (targetSessionId != null) runs.begin(RunSpec(id, goal, sessionId = targetSessionId))
             val trackedModel = TrackedModelClient(requireNotNull(model) { "MODEL_NOT_CONFIGURED" })
@@ -954,7 +971,7 @@ class AgentRuntime private constructor(context: Context) {
             }
             if (recordThread) {
                 val shownGoal = if (unattended) "定时任务 · ${scheduledStarted?.title}\n$cleanGoal" else cleanGoal
-                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, steerStatus = if (forwarded) "forwarded" else null)
+                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id.takeIf { voiceOrigin != null }, steerStatus = if (forwarded) "forwarded" else null)
                 emitThreadChanged()
             }
             val toolList = mutableListOf<AgentTool>(
@@ -1860,6 +1877,7 @@ class AgentRuntime private constructor(context: Context) {
         if (!preferred.isNullOrBlank()) {
             runCatching { AgentSettingsStore(app).selectProfile(preferred) }
         }
+        emitThreadChanged()
         updated
     }
 

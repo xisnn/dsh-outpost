@@ -42,6 +42,7 @@ import { AgentSlashSkillsTray } from '../components/AgentSlashSkillsTray';
 import { AgentThinkingAccordion } from '../components/AgentThinkingAccordion';
 import { AgentWelcomeCanvas } from '../components/AgentWelcomeCanvas';
 import { ChatComposer } from '../components/ChatComposer';
+import { startCall, supportsCall } from '../rurea/voiceCallStore';
 import { TeachRureaSheet } from '../components/TeachRureaSheet';
 import { rureaR21, supportsTeachRurea } from '../core/rureaR21';
 import { appendVoiceTranscript } from '../core/voiceHold';
@@ -147,7 +148,7 @@ interface ButlerActionError {
   source: 'read' | 'action';
 }
 
-export function AgentButlerScreen({ active = true }: { active?: boolean }) {
+export function AgentButlerScreen({ active = true, voiceCalls = false }: { active?: boolean; voiceCalls?: boolean }) {
   const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
@@ -1977,6 +1978,12 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           onRemoveAttachment={handleRemoveAttachment}
           onSend={send}
           onVoiceResult={voiceResult}
+          onVoiceCall={voiceCalls && supportsCall ? () => {
+            const openCall = () => { nav.push('VoiceCall'); void startCall(); };
+            if (consent) openCall();
+            else showDialog('语音通话数据说明', dataNotice, [{text: '稍后', style: 'cancel'},
+              {text: '同意', onPress: () => { agreeConsent(); openCall(); }}]);
+          } : undefined}
           focusRequest={composerFocus}
           onStop={() => void stop()}
         />

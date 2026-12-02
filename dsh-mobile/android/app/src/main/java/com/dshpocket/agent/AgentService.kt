@@ -20,8 +20,9 @@ import com.dshpocket.agent.core.BackgroundKeepAlivePolicy
 
 class AgentService : Service() {
     companion object {
-        internal fun launchCloud(context: android.content.Context, goal: String, attachments: String?, steerRunId: String? = null) =
-            AgentRuntime.get(context).startCloudWithAttachments(goal, attachments, steerRunId) {
+        internal fun launchCloud(context: android.content.Context, goal: String, attachments: String?, steerRunId: String? = null,
+            voiceOrigin: String? = null, firstVoiceMarker: String? = null) =
+            AgentRuntime.get(context).startCloudWithAttachments(goal, attachments, steerRunId, voiceOrigin, firstVoiceMarker) {
                 val intent = android.content.Intent(context, AgentService::class.java).setAction(ACTION_RUN)
                 if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
             }
