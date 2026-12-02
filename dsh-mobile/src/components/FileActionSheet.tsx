@@ -15,7 +15,7 @@
 
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -58,17 +58,18 @@ export function FileActionSheet({
   return (
     <Modal
       visible={visible}
-      transparent
+      sheet transparent
       animationType="fade"
       onRequestClose={onClose}
       statusBarTranslucent
     >
       {/* 遮罩：点它关闭 */}
-      <Pressable feedback="none" style={styles.backdrop} onPress={onClose}>
+      <Pressable feedback="none" style={[styles.backdrop, { backgroundColor: 'transparent' }]} onPress={onClose}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
         {/* 面板本身要吃掉点击，否则点空白处会穿透到遮罩 */}
-        <Pressable
+        <SheetPanel
           style={[styles.sheet, { paddingBottom: insets.bottom + space.md }]}
-          onPress={() => undefined}
+          onStartShouldSetResponder={() => true}
         >
           <View style={styles.grabber} />
           <Text style={styles.title} numberOfLines={2}>
@@ -118,7 +119,7 @@ export function FileActionSheet({
           >
             <Text style={styles.cancelText}>取消</Text>
           </Pressable>
-        </Pressable>
+        </SheetPanel>
       </Pressable>
     </Modal>
   );

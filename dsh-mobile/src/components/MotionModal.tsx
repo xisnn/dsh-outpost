@@ -1,15 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Modal, type ModalProps } from 'react-native';
-import { MOTION, useMotionPreference } from '../design/motion';
+import { Animated, Easing, Modal, StyleSheet, type ViewProps, type ScrollViewProps, type ColorValue, type ModalProps } from 'react-native';
+import { continuity, MOTION, useMotionPreference } from '../design/motion';
+
+type MotionModalProps = ModalProps & { sheet?: boolean };
+const SheetProgress = React.createContext<Animated.Value | null>(null);
+
+function usePanelStyle() {
+  const progress = React.useContext(SheetProgress);
+  const reduced = useMotionPreference();
+  if (!progress) return undefined;
+  return { opacity: progress, transform: reduced ? [] : [
+    { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [28, 0] }) },
+    { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) },
+  ] };
+}
+
+export function SheetPanel({ style, ...props }: ViewProps) {
+  return <Animated.View {...props} style={[style, usePanelStyle()]} />;
+}
+
+export function SheetScrollPanel({ style, ...props }: ScrollViewProps) {
+  return <Animated.ScrollView {...props} style={[style, usePanelStyle()]} />;
+}
+
+export function SheetScrim({ color }: { color?: ColorValue }) {
+  const progress = React.useContext(SheetProgress);
+  return <Animated.View pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, { backgroundColor: color, opacity: progress ?? 1 }]} />;
+}
 
 /** Full-screen viewers retain native presentation; overlays share a reversible fade. */
-export function MotionModal(props: ModalProps) {
+export function MotionModal({ sheet, ...props }: MotionModalProps) {
   const reduced = useMotionPreference();
-  if (props.transparent && props.animationType !== 'none') return <FadingModal {...props} />;
+  if (props.transparent && props.animationType !== 'none') return <FadingModal sheet={sheet} {...props} />;
   return <Modal {...props} animationType={reduced ? 'none' : props.animationType} />;
 }
 
-function FadingModal({ visible = true, children, onShow, onRequestClose, ...props }: ModalProps) {
+function FadingModal({ sheet, visible = true, children, onShow, onRequestClose, ...props }: MotionModalProps) {
   const reduced = useMotionPreference();
   const [presented, setPresented] = useState(visible);
   const opacity = useRef(new Animated.Value(0)).current;
@@ -25,9 +51,9 @@ function FadingModal({ visible = true, children, onShow, onRequestClose, ...prop
 
   const enter = () => {
     running.current?.stop();
-    if (reducedRef.current) { opacity.setValue(1); return; }
+    if (reducedRef.current && !sheet) { opacity.setValue(1); return; }
     running.current = Animated.timing(opacity, {
-      toValue: 1, duration: MOTION.enter, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+      toValue: 1, duration: reducedRef.current ? MOTION.reducedFade : sheet ? MOTION.sheetEnter : MOTION.enter, easing: sheet ? continuity : Easing.out(Easing.cubic), useNativeDriver: true,
     });
     running.current.start();
   };
@@ -45,16 +71,16 @@ function FadingModal({ visible = true, children, onShow, onRequestClose, ...prop
         setPresented(false);
         opacity.setValue(0);
       };
-      if (reduced || !shown.current) finish();
+      if ((reduced && !sheet) || !shown.current) finish();
       else {
         running.current = Animated.timing(opacity, {
-          toValue: 0, duration: MOTION.exit, easing: Easing.in(Easing.cubic), useNativeDriver: true,
+          toValue: 0, duration: reduced ? MOTION.reducedFade : sheet ? MOTION.sheetExit : MOTION.exit, easing: sheet ? continuity : Easing.in(Easing.cubic), useNativeDriver: true,
         });
         running.current.start(({ finished }) => { if (finished) finish(); });
       }
     }
     return () => { generation.current += 1; running.current?.stop(); };
-  }, [visible, reduced, opacity]);
+  }, [visible, reduced, opacity, sheet]);
 
   if (!presented) return null;
   return (
@@ -70,12 +96,12 @@ function FadingModal({ visible = true, children, onShow, onRequestClose, ...prop
       }}
     >
       <Animated.View
-        style={{ flex: 1, opacity }}
+        style={{ flex: 1, opacity: sheet ? 1 : opacity }}
         pointerEvents={visible ? 'auto' : 'none'}
         importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
         accessibilityElementsHidden={!visible}
       >
-        {visible ? children : retained.current}
+        {sheet ? <SheetProgress.Provider value={opacity}>{visible ? children : retained.current}</SheetProgress.Provider> : visible ? children : retained.current}
       </Animated.View>
     </Modal>
   );

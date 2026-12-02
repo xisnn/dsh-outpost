@@ -14,7 +14,7 @@ import {
 import { Camera, CameraType, type CameraApi } from 'react-native-camera-kit';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { pickAttachments } from '../core/picker';
 import { useTheme } from '../design/theme';
@@ -197,19 +197,20 @@ export function AgentAttachmentSheet({
   return (
     <Modal
       visible={visible}
-      transparent
+      sheet transparent
       animationType="fade"
       statusBarTranslucent
       onRequestClose={resetAndClose}
     >
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
         <Pressable
           feedback="none"
           style={StyleSheet.absoluteFill}
           onPress={resetAndClose}
           accessible={false}
         />
-        <View style={[styles.card, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
+        <SheetPanel style={[styles.card, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.title}>添加图片或文档</Text>
@@ -270,7 +271,7 @@ export function AgentAttachmentSheet({
           <Text style={styles.footerHint}>
             单次最多 6 个附件 · 单文件 ≤ 20 MB · 文档自动同步至工作区 uploads/
           </Text>
-        </View>
+        </SheetPanel>
       </View>
     </Modal>
   );

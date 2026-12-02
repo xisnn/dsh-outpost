@@ -2162,7 +2162,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
 class AgentPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-        listOf(AgentModule(reactContext), HapticFeedbackModule(reactContext), VoiceInputModule(reactContext))
+        listOf(AgentModule(reactContext), HapticFeedbackModule(reactContext), MotionPreferenceModule(reactContext), VoiceInputModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()

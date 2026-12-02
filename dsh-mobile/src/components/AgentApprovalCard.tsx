@@ -4,11 +4,12 @@
  * - 遵循 CDS 单闭合边框原则：卡片内部「拒绝」等次要动作无冗余描边，采用柔和底填充；
  * - 原始 JSON 参数与校验摘要默认收起在 Collapse 详情区，支持按需展开审阅。
  */
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
 import { DiffPreviewRow } from './ToolCard';
+import { continuity, MOTION, useMotionPreference } from '../design/motion';
 import { Collapse } from './ui';
 import { useTheme } from '../design/theme';
 import { APPROVAL_BACKGROUND_LOST_TEXT, type AgentApproval } from '../core/agent';
@@ -45,6 +46,15 @@ export function AgentApprovalCard({
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
+  const reduced = useMotionPreference();
+  const entrance = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduced) { entrance.setValue(1); return; }
+    const animation = Animated.timing(entrance, { toValue: 1, duration: MOTION.approval, easing: continuity, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [entrance, reduced]);
+
   const summary = useMemo(() => summarizeApprovalAction(approval), [approval]);
   const argEntries = useMemo(() => Object.entries(approval.arguments ?? {}), [approval.arguments]);
   const isDangerTone = approvalExpired || summary.riskTone === 'danger';
@@ -57,7 +67,7 @@ export function AgentApprovalCard({
         : { bg: tv.colors.warningWash, text: tv.colors.warning };
 
   return (
-    <View style={styles.wrap}>
+    <Animated.View style={[styles.wrap, { opacity: entrance, transform: reduced ? [] : [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }]}>
       <View style={[styles.card, isDangerTone ? styles.cardDanger : styles.cardWarning]}>
         <View style={styles.headerRow}>
           <View style={[styles.iconBox, { backgroundColor: riskBadgeColors.bg }]}>
@@ -202,7 +212,7 @@ export function AgentApprovalCard({
           </Pressable>
         </View>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 

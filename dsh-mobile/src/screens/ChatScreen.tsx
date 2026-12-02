@@ -8,7 +8,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
-import { MotionModal as Modal } from '../components/MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from '../components/MotionModal';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1091,14 +1091,15 @@ export function ChatScreen({
         {/* 选附件：相册 / 文件 */}
         <Modal
           visible={pickerOpen}
-          transparent
+          sheet transparent
           animationType="fade"
           statusBarTranslucent
           onRequestClose={() => setPickerOpen(false)}
         >
-          <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetBackdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.sheetBackdrop?.backgroundColor} />
             <Pressable feedback="none" style={StyleSheet.absoluteFill} onPress={() => setPickerOpen(false)} />
-            <View
+            <SheetPanel
               style={[
                 styles.sheet,
                 { paddingBottom: Math.max(insets.bottom, space.lg) },
@@ -1141,7 +1142,7 @@ export function ChatScreen({
               >
                 <Text style={styles.sheetCancelText}>取消</Text>
               </Pressable>
-            </View>
+            </SheetPanel>
           </View>
         </Modal>
         </>

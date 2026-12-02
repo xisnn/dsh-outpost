@@ -6,7 +6,7 @@
 import React, { useMemo } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import {
@@ -67,14 +67,15 @@ export function AgentModelEffortSheet({
   const meter = computeContextMeter(estimatedTokens, activeProfile?.contextWindow ?? 128_000);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+    <Modal visible={visible} sheet transparent animationType="fade" onRequestClose={onClose}>
+      <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
         <Pressable
           onPress={onClose}
           accessibilityLabel="关闭模型与推理选择"
           style={styles.dismissArea}
         />
-        <View style={styles.sheet}>
+        <SheetPanel style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerTextWrap}>
               <Text style={styles.title}>{resumeHint ? '选择备用模型并续跑' : '模型与推理设置'}</Text>
@@ -240,7 +241,7 @@ export function AgentModelEffortSheet({
               </ScrollView>
             )}
           </View>
-        </View>
+        </SheetPanel>
       </View>
     </Modal>
   );

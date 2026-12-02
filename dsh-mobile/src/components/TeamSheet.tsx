@@ -4,7 +4,7 @@
  */
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -49,10 +49,11 @@ export function TeamSheet({
   const { working } = teamSummary(states);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+    <Modal visible={visible} sheet transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+      <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
         <Pressable feedback="none" style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.card, { marginBottom: Math.max(insets.bottom, tv.space.lg) + 24 }]}>
+        <SheetPanel style={[styles.card, { marginBottom: Math.max(insets.bottom, tv.space.lg) + 24 }]}>
           <View style={styles.header}>
             <Text style={styles.title}>团队</Text>
             <Text style={styles.sub}>
@@ -131,7 +132,7 @@ export function TeamSheet({
           >
             <Text style={styles.closeText}>关闭</Text>
           </Pressable>
-        </View>
+        </SheetPanel>
       </View>
     </Modal>
   );

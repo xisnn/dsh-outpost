@@ -49,12 +49,12 @@ function fixture() {
       if(name==='react')return {...react,default:react};
       if(name==='react-native')return native;
       if(name==='../design/haptics')return {haptic() {}};
-      if(name==='../design/motion')return {MOTION:{press:100,enter:160,exit:120},useMotionPreference:()=>env.reduced};
+      if(name==='../design/motion')return {MOTION:{press:100,enter:160,exit:120,sheetEnter:300,sheetExit:220,reducedFade:120},useMotionPreference:()=>env.reduced};
       throw new Error('Unexpected import '+name);
     }});
     return exports;
   }
-  return {env,animations,load,render(Component,props){cursor=0;const tree=Component(props);while(pending.length)pending.shift()();return tree;},unmount(){unmounted=true;for(const slot of slots)slot?.cleanup?.();}};
+  return {env,native,animations,load,render(Component,props){cursor=0;const tree=Component(props);while(pending.length)pending.shift()();return tree;},unmount(){unmounted=true;for(const slot of slots)slot?.cleanup?.();}};
 }
 
 test('press feedback preserves the root target, styles, children and callbacks',()=>{
@@ -136,4 +136,67 @@ test('one accessibility subscription ignores a stale initial read and cleans up'
   const tree=h.render(MotionPreferenceProvider,{children:'app'});assert.equal(tree.props.value,true);
   h.env.listener(false);assert.equal(h.render(MotionPreferenceProvider,{children:'app'}).props.value,false);
   h.unmount();assert.equal(h.env.removed,true);h.env.listener(true);
+});
+
+test('sheet retains its native presentation across a mid-exit reversal', () => {
+  const h = modalFixture();
+  const props = {sheet:true, visible:true, children:'panel'};
+  const tree = h.render(h.Fading, props);
+  tree.props.onShow({});
+  const entry = h.animations.at(-1);
+  assert.equal(entry.config.duration, 300);
+  entry.value.setValue(.55);
+  h.render(h.Fading, {...props, visible:false});
+  const exit = h.animations.at(-1);
+  assert.equal(exit.config.duration, 220);
+  assert.equal(exit.value.value, .55);
+  h.render(h.Fading, props);
+  assert.equal(exit.stopped, true);
+  exit.callback({finished:true});
+  assert.ok(h.render(h.Fading, props));
+});
+
+test('sheet under reduced motion uses opacity only and finishes within 150ms', () => {
+  const h = modalFixture();
+  h.env.reduced = true;
+  const props = {sheet:true, visible:true, children:'panel'};
+  const tree = h.render(h.Fading, props);
+  tree.props.onShow({});
+  const fade = h.animations.at(-1);
+  assert.ok(fade.config.duration > 0 && fade.config.duration <= 150);
+  h.render(h.Fading, {...props, visible:false});
+  h.animations.at(-1).finish();
+  assert.equal(h.render(h.Fading, {...props, visible:false}), null);
+});
+
+test('Android animator scale alone suppresses motion and a late read cannot undo a settings event', async () => {
+  const h = fixture();
+  let readScale, notify, removed = false;
+  h.native.Platform = {OS:'android'};
+  h.native.NativeModules = {RureaMotion:{isDisabled:() => new Promise(resolve => {readScale = resolve;})}};
+  h.native.DeviceEventEmitter = {addListener(name, fn) {
+    assert.equal(name, 'RureaAnimatorDisabled'); notify = fn; return {remove() { removed = true; }};
+  }};
+  const {MotionPreferenceProvider} = h.load('design/useReduceMotion.ts');
+  const state = () => h.render(MotionPreferenceProvider, {}).props.value;
+  assert.equal(state(), true);
+  h.env.initial(false); notify(true); readScale(false); await Promise.resolve();
+  assert.equal(state(), true);
+  notify(false); assert.equal(state(), false);
+  h.env.listener(true); assert.equal(state(), true);
+  h.unmount(); assert.equal(removed, true);
+});
+
+test('continuous easing shares Android control points and discrete list edits respect preference', () => {
+  const h = fixture(), edits = [];
+  h.native.Easing.bezier = (...points) => points;
+  h.native.LayoutAnimation = {configureNext: config => edits.push(config)};
+  const source = fs.readFileSync(new URL('../src/design/motion.tsx', import.meta.url), 'utf8');
+  const code = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  const exports = {};
+  vm.runInNewContext(code, {exports, require:name => name === 'react-native' ? h.native : {}});
+  assert.deepEqual([...exports.continuity], [.32,.72,0,1]);
+  exports.animateListEdit(true); assert.equal(edits.length, 0);
+  exports.animateListEdit(false); assert.equal(edits.length, 1);
+  assert.equal(edits[0].duration, 220); assert.equal(edits[0].update.type, 'easeInEaseOut');
 });
