@@ -1,6 +1,7 @@
 /** Controlled input surface; ChatScreen owns drafts, staging and send state. */
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Image, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Image, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import { MotionCollapse } from './MotionCollapse';

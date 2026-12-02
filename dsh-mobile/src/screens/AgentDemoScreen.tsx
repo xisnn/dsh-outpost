@@ -2,8 +2,10 @@
  * P6-0 内核自检页：验证 native AgentService 拥有 Run、RN 只读状态、
  * 审批在执行入口阻塞、RunStore 持久化。模型是固定演示模型。
  */
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { Header } from '../components/Header';
@@ -56,6 +58,7 @@ interface DemoActionError {
 }
 
 export function AgentDemoScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -199,7 +202,7 @@ export function AgentDemoScreen({ active = true }: { active?: boolean }) {
       reportError('action', new Error('EMPTY_GOAL'));
       return;
     }
-    Alert.alert(
+    showDialog(
       '运行云端任务？',
       `将把任务、工作区工具结果发送给 ${PROTOCOL_LABELS[settings.protocol]}（${settings.model}），可能产生费用。\nAPI Key 仍只保存在本机。`,
       [
@@ -207,7 +210,7 @@ export function AgentDemoScreen({ active = true }: { active?: boolean }) {
         { text: '继续', onPress: () => void runCloud() },
       ],
     );
-  }, [goal, reportError, runCloud, settings]);
+  }, [showDialog, goal, reportError, runCloud, settings]);
 
   const togglePause = useCallback(async () => {
     setBusy(true);

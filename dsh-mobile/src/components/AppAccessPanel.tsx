@@ -1,6 +1,7 @@
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { switchColors } from '../design/switchColors';
 import React, { useEffect, useMemo, useState } from 'react';
-import { NativeModules, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { NativeModules, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { useTheme } from '../design/theme';
 
 type AppRow = { packageName: string; name: string; blocked: boolean; recommended: boolean };

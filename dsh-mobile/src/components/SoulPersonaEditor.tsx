@@ -1,6 +1,7 @@
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { switchColors } from '../design/switchColors';
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { agentClient, type SoulPersona } from '../core/agent';
 import { useTheme } from '../design/theme';
 import { MotionPressable as Pressable } from './MotionPressable';

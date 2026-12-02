@@ -1,5 +1,6 @@
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import React from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
 import { type AgentMemoryKind } from '../core/agent';

@@ -15,6 +15,8 @@ export function loadSource(file, modules = {}) {
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timer.unref(); return timer; }, clearTimeout,
     require(name) {
     if (name in modules) return modules[name];
+    if (name.endsWith('/ThemedTextInput')) return { ThemedTextInput: modules['react-native'].TextInput };
+    if (name.endsWith('/RureaDialog')) return { useDialog: () => modules['react-native'].Alert?.alert ?? assert.fail };
     if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
       if (!assetIds.has(name)) assetIds.set(name, assetIds.size + 1);
       return assetIds.get(name);

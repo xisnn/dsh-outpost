@@ -200,3 +200,17 @@ test('continuous easing shares Android control points and discrete list edits re
   exports.animateListEdit(false); assert.equal(edits.length, 1);
   assert.equal(edits[0].duration, 220); assert.equal(edits[0].update.type, 'easeInEaseOut');
 });
+
+test('dialog panel scales from .95 with an independent scrim; Reduce Motion removes scale', () => {
+  const h = fixture();
+  const { DialogPanel, SheetScrim, progress } = h.load('components/MotionModal.tsx', '\nexports.progress=SheetProgress;');
+  const opacity = new h.native.Animated.Value(0);
+  progress.value = opacity;
+  const panelStyle = () => h.render(DialogPanel, {}).props.style[1];
+  assert.equal(panelStyle().opacity, opacity);
+  assert.deepEqual([...panelStyle().transform[0].scale.outputRange], [.95, 1]);
+  assert.equal(h.render(SheetScrim, {}).props.style[1].opacity, opacity);
+  h.env.reduced = true;
+  assert.equal(panelStyle().transform.length, 0);
+  assert.equal(panelStyle().opacity, opacity);
+});

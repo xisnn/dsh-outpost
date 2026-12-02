@@ -1,3 +1,5 @@
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import { switchColors } from '../design/switchColors';
 /**
  * Rurea Phase R1 电脑节点与标准 MCP 管理页（CDS 编辑界面风格）：
@@ -9,13 +11,11 @@ import { switchColors } from '../design/switchColors';
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Platform,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -55,6 +55,7 @@ function toolRiskMeta(tool: AgentMcpTool): {
 }
 
 export function AgentNodesScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -291,7 +292,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
   const confirmDelete = useCallback(
     (node: AgentMcpNode) => {
       if (downgradeBlocked || busy) return;
-      Alert.alert(
+      showDialog(
         `删除节点「${node.name}」？`,
         '将同时移除本机 Keystore 中为该节点加密保存的 Bearer Token 与工具缓存。',
         [
@@ -318,7 +319,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
         ],
       );
     },
-    [busy, downgradeBlocked, editingId, load],
+    [showDialog, busy, downgradeBlocked, editingId, load],
   );
 
   return (

@@ -1,5 +1,6 @@
 // Isolated acceptance package. All controls below use the production bridge.
 import 'react-native-gesture-handler';
+import { DialogProvider } from '../../src/components/RureaDialog';
 import React, {useEffect, useState} from 'react';
 import {AppRegistry, Button, NativeModules, ScrollView, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -53,7 +54,7 @@ function App() {
   return <View style={{flex:1, paddingTop:24}}>
     {ready && <View style={{flexDirection:"row"}}><Button title={panels ? "聊天" : "面板"} onPress={() => setPanels(!panels)} /><Button title="测试 · 请求周报修改" onPress={() => agentClient.startCloud('R236-Diff').catch(e => setError(String(e)))} /></View>}
     {!!error && <Text>{error}</Text>}
-    {ready && (panels ? <ThemeProvider initial="warm"><MotionProvider><Panels /></MotionProvider></ThemeProvider> : <RureaApp />)}
+    {ready && (panels ? <ThemeProvider initial="warm"><MotionProvider><DialogProvider><Panels /></DialogProvider></MotionProvider></ThemeProvider> : <RureaApp />)}
   </View>;
 }
 AppRegistry.registerComponent('DshPocket', () => App);

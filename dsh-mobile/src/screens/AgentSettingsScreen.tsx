@@ -1,3 +1,5 @@
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
+import { useDialog } from '../components/RureaDialog';
 import { switchColors } from '../design/switchColors';
 /**
  * Rurea 模型与设置中心：服务商预设、API Key（Android Keystore 加密）、
@@ -8,14 +10,12 @@ import { switchColors } from '../design/switchColors';
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   AppState,
   Platform,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
@@ -116,6 +116,7 @@ function cloudBaseUrlAllowed(value: string): boolean {
 }
 
 export function AgentSettingsScreen({ showDshEntry = false, page, active = true, onModelSaved }: { showDshEntry?: boolean; page?: SettingsPage; active?: boolean; onModelSaved?: () => void }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -345,7 +346,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const confirmDeleteProfile = useCallback(
     (profile: AgentModelProfile) => {
-      Alert.alert(
+      showDialog(
         '删除模型方案',
         `确定删除「${profile.name}」并清除其加密凭据？`,
         [
@@ -378,7 +379,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         ],
       );
     },
-    [applyProfileToForm, startNewProfile],
+    [showDialog, applyProfileToForm, startNewProfile],
   );
 
   const chooseThinkingEffort = useCallback(
@@ -693,7 +694,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   }, []);
 
   const confirmClear = useCallback(() => {
-    Alert.alert(
+    showDialog(
       '清除模型设置？',
       '本机 Keystore 中的 API Key 也会删除；下次运行云端任务前需要重新填写。',
       [
@@ -701,7 +702,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         { text: '清除', style: 'destructive', onPress: () => void clear() },
       ],
     );
-  }, [clear]);
+  }, [showDialog, clear]);
 
   const configured = hasKey && model.trim().length > 0;
 
@@ -726,7 +727,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       <View style={styles.card}>
         <Text style={styles.label}>系统健康</Text>
         <Text style={[styles.capTitle, { color: health.ready ? tv.colors.success : tv.colors.text }]}>{health.ready ? '一切就绪' : '查看手机准备情况'}</Text>
-        {health.items.map(item => <Pressable key={item.label} accessibilityRole="button" onPress={() => item.label === '后台保活（电池无限制）' && !item.ready ? void agentClient.openBatteryOptimizationSettings().catch(e => Alert.alert('电池设置', String(e))) : item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })} style={styles.healthRow}>
+        {health.items.map(item => <Pressable key={item.label} accessibilityRole="button" onPress={() => item.label === '后台保活（电池无限制）' && !item.ready ? void agentClient.openBatteryOptimizationSettings().catch(e => showDialog('电池设置', String(e))) : item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })} style={styles.healthRow}>
           <Text style={styles.capTitle}>{item.label}</Text>
           <Text style={{ color: item.ready ? tv.colors.success : tv.colors.warning }}>{item.ready === null ? '检查中' : item.ready ? '✓ 就绪' : '去设置  ›'}</Text>
         </Pressable>)}
