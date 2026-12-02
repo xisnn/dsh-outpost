@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import com.dshpocket.agent.BackgroundAudioController
 import com.dshpocket.agent.OutpostAccessibilityService
 import com.dshpocket.agent.PhoneBridge
 import com.dshpocket.agent.core.DisplayDialogGuard
@@ -47,6 +48,7 @@ object MainScreenSpillMonitor {
     @Volatile
     private var systemDialogOnBackground: JSONObject? = null
 
+    private val audioCheckQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private val userTaps = ArrayDeque<MainScreenSpillPolicy.Tap>()
     private val tapLock = Any()
 
@@ -79,12 +81,22 @@ object MainScreenSpillMonitor {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) return
+        if (eventDisplay <= 0) onMainWindowChange(app)
         maybeDetectSystemDialogOnBackground(app, event)
         val window = PhoneBridge.spillWindow() ?: return
         val now = SystemClock.elapsedRealtime()
         if (now - lastCheckAt < DEBOUNCE_MS) return
         lastCheckAt = now
         worker.execute { check(app, window, now) }
+    }
+
+    fun onMainWindowChange(app: Context) {
+        if (!BackgroundAudioController.trackingMutedApps || !audioCheckQueued.compareAndSet(false, true)) return
+        worker.execute {
+            audioCheckQueued.set(false)
+            try { BackgroundAudioController.restoreVisible(app) }
+            catch (error: Exception) { Log.w(TAG, "Audio ledger unavailable", error) }
+        }
     }
 
     /** Recent spill verdicts and background-dialog detections, for UI/acceptance. */
@@ -109,6 +121,7 @@ object MainScreenSpillMonitor {
         if (!DisplayDialogGuard.isSystemSecurityPackage(pkg)) return
         worker.execute {
             val controller = BackgroundDisplayController.get(app)
+            if (PhoneBridge.runDisplayId() != displayId || PhoneBridge.takeoverHandedOver()) return@execute
             val top = controller.topTaskId(displayId)
             val topPkg = if (top > 0) controller.packageOfTask(top) else null
             if (DisplayDialogGuard.onVirtualDisplayWindow(topPkg, displayId) == DisplayDialogGuard.WindowVerdict.YIELD_TO_MAIN) {
@@ -158,6 +171,8 @@ object MainScreenSpillMonitor {
                 .put("at", System.currentTimeMillis())
             when (verdict) {
                 MainScreenSpillPolicy.Verdict.PULL_BACK -> {
+                    if (controller.topTaskId(0) != top || controller.displayOfTask(top) != 0 ||
+                        PhoneBridge.spillWindow() != window || synchronized(tapLock) { userTaps.any { it.at >= nowElapsed } }) return
                     val result = controller.moveTaskToDisplay(top, window.displayId)
                     record.put("moveResult", result)
                     record.put("displayAfter", controller.displayOfTask(top))

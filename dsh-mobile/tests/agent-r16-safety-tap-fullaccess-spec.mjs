@@ -96,7 +96,7 @@ test('R16 masks ordinary sensitive wording per node instead of locking the feed'
 
   const service = android('OutpostAccessibilityService');
   assert.match(service, /ScreenSensitivity\.classify\(/);
-  assert.match(service, /ScreenSensitivity\.mask\(element\.text\)/);
+  assert.match(service, /ScreenSensitivity\.maskedField\(element\.text\)/);
   assert.match(service, /sensitive = sensitivity\.sensitiveReason != null/);
   // The old whole-screen keyword scan is gone.
   assert.doesNotMatch(service, /SENSITIVE_KEYWORDS/);
@@ -127,7 +127,7 @@ test('R16 relocates lightly refreshed browsing targets and falls back through th
   const tools = android('PhoneTools');
   assert.match(tools, /result != "OK" && result != "OK_GESTURE" && result != "OK_SHELL"/);
   // Firefly touch feedback still records after any successful tap layer.
-  assert.match(tools, /recordElementTouch\(element, displayId = PhoneBridge\.currentDisplayId\(\)\)/);
+  assert.match(tools, /onTouch = \{ bounds -> recordElementTouch\(bounds, displayId\) \}/);
 
   const aidl = read('android/app/src/main/aidl/com/dshpocket/agent/background/IBackgroundDisplayService.aidl');
   assert.match(aidl, /void injectTap\(int displayId, int x, int y\) = 10;/);

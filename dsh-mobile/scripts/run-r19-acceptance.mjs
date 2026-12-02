@@ -8,7 +8,7 @@ import {port,serve} from '../tests/acceptance/r19-stub-server.mjs';
 import {spawn} from 'node:child_process';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
-const artifacts = path.join(root,'_test-artifacts/r19-batch-steer-ocr');
+const artifacts = process.env.R19_ARTIFACTS_DIR || path.join(root,'_test-artifacts/r19-batch-steer-ocr');
 const serial = 'emulator-5554', pkg = 'com.dshoutpost.p1.r19';
 const binary = path.join(process.env.ANDROID_HOME, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
 const args = ['-s',serial];
@@ -17,7 +17,7 @@ const get = key => adb('shell','settings','get','secure',key);
 const restore = (key, value) => adb('shell','settings',...(value === 'null' ? ['delete','secure',key] : ['put','secure',key,value]));
 if (adb('shell','getprop','ro.boot.qemu.avd_name') !== 'cindy_EDF194E51D514C72AF6AC09BFD030477' || adb('shell','getprop','ro.product.cpu.abi') !== 'x86_64') throw Error('Unexpected R19 emulator');
 for (const name of [pkg,pkg+'.test','com.example.rurea.r19fixture']) if (!adb('shell','pm','path',name).startsWith('package:')) throw Error('Missing '+name);
-const apk = path.join(root,'dsh-mobile/android/app/build/outputs/apk/debug/app-debug.apk');
+const apk = process.env.R19_APK_PATH || path.join(root,'dsh-mobile/android/app/build/outputs/apk/debug/app-debug.apk');
 const hash = createHash('sha256').update(readFileSync(apk)).digest('hex');
 const installed = adb('shell','pm','path',pkg).slice(8);
 if (!adb('shell','sha256sum',installed).startsWith(hash)) throw Error('Installed package differs from local build');

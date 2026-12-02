@@ -217,6 +217,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
   const backgroundReadId = useRef(0);
   const [showJumpFab, setShowJumpFab] = useState(false);
   const [hasNewBelow, setHasNewBelow] = useState(false);
+  const [chatBounds, setChatBounds] = useState<{width: number; height: number} | null>(null);
   const [composerHeight, setComposerHeight] = useState(112);
   const scroll = useRef<ScrollView>(null);
   const nearBottomRef = useRef(true);
@@ -1308,7 +1309,9 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
       </View>
 
       {/* 2. 主滚动容器 */}
-      <View style={styles.bodyWrap}>
+      <View style={styles.bodyWrap} onLayout={({ nativeEvent: { layout: { width, height } } }) => {
+        setChatBounds(previous => previous?.width === width && previous.height === height ? previous : { width, height });
+      }}>
         <ScrollView
           ref={scroll}
           style={styles.scroll}
@@ -1761,7 +1764,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           onStop={() => void stopBackground()}
           rect={pipRect}
           onChangeRect={changePipRect}
-          viewport={{ width: windowDims.width, height: windowDims.height, top: insets.top + 8, bottom: composerHeight + insets.bottom + 8 }}
+          viewport={{ width: chatBounds?.width ?? windowDims.width, height: chatBounds?.height ?? windowDims.height, top: 8, bottom: 8 }}
           onChangeMode={setPipMode}
         />
 

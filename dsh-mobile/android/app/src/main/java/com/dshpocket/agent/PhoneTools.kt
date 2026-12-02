@@ -24,12 +24,8 @@ import com.dshpocket.agent.core.AgentTouchTelemetry
 import com.dshpocket.agent.core.TouchFeedbackKind
 import com.dshpocket.agent.core.ToolStatus
 import com.dshpocket.agent.background.BackgroundDisplayController
-import com.dshpocket.agent.core.ScrollFallbackPolicy
-import com.dshpocket.agent.core.TouchGesture
 
-private fun recordElementTouch(element: String, displayId: Int) {
-    val snapshot = PhoneBridge.stableSnapshot()
-    val bounds = snapshot.elements.firstOrNull { it.id == element }?.bounds ?: return
+private fun recordElementTouch(bounds: android.graphics.Rect, displayId: Int) {
     val service = OutpostAccessibilityService.instance ?: return
     val (width, height) = service.resolveDisplaySize(displayId) ?: return
     AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.TAP, displayId,
@@ -99,6 +95,7 @@ private fun screenOutput(
 ): ToolOutput {
     val screen = PhoneBridge.stableSnapshot()
     if (screen.sensitiveReason == "APP_BLOCKED") return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName.orEmpty()))
+    if (ActionSafetyPolicy.isPaymentPackage(screen.packageName)) return paymentDenied()
     if (screen.error == null) return ToolOutput(
         ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen),
         playbookObservation = navigation?.takeIf {
@@ -134,6 +131,7 @@ private fun screenOutput(
 private fun keyOutput(prefix: String, displayId: Int): ToolOutput {
     val screen = PhoneBridge.stableSnapshot(attempts = 3, delayMs = 250)
     if (screen.sensitiveReason == "APP_BLOCKED") return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName.orEmpty()))
+    if (ActionSafetyPolicy.isPaymentPackage(screen.packageName)) return paymentDenied()
     if (screen.error == null) return ToolOutput(ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen))
     // Only the legitimate empty-window state gets the empty-screen fallback.
     // ACCESSIBILITY_NOT_CONNECTED means the service died after injection; that
@@ -438,8 +436,13 @@ private fun sensitiveOpen(handoff: HandoffGate, code: String, reason: String): T
     )
 }
 
+private fun phoneFailureStatus(code: String) = when (code) {
+    "APP_BLOCKED", "PAYMENT_HARD_DENIED", "SELF_UI_WRITE_DENIED", "PASSWORD_FIELD_BLOCKED", "SENSITIVE_SCREEN" -> ToolStatus.DENIED
+    else -> ToolStatus.ERROR
+}
+
 private fun navigationError(packageName: String?, code: String, detail: String? = null) = ToolOutput(
-    ToolStatus.ERROR, detail?.let { "$code: $it" } ?: code,
+    phoneFailureStatus(code), detail?.let { "$code: $it" } ?: code,
     playbookObservation = PlaybookRunTracker.navigationFailure(packageName, code),
 )
 
@@ -521,6 +524,7 @@ private class PhoneTapTool(
         val displayId = PhoneBridge.currentDisplayId()
         val result = OutpostAccessibilityService.instance?.tap(
             element, displayId, autonomous,
+            onTouch = { bounds -> recordElementTouch(bounds, displayId) },
             pendingWeChatDocument = if (weChatSend) ({ documents.pendingWeChatDocument(displayId) }) else null,
             consumeWeChatDocument = if (weChatSend) ({ name -> documents.consumeWeChatDocument(displayId, name) }) else null,
         ) {
@@ -531,7 +535,6 @@ private class PhoneTapTool(
             return ToolOutput(ToolStatus.ERROR, "$result: retry with requireApproval=true if needed")
         }
         if (result != "OK" && result != "OK_GESTURE" && result != "OK_SHELL") return navigationError(before.packageName, result)
-        recordElementTouch(element, displayId = PhoneBridge.currentDisplayId())
         if (!sleepCancellable(350)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput("TAPPED $element ($result)", navigation = navigation)
     }
@@ -601,16 +604,16 @@ private class PhoneScrollTool(private val handoff: HandoffGate) : AgentTool {
         guard(handoff)?.let { return it }
         val direction = stringArgument(call, "direction")
             ?: return ToolOutput(ToolStatus.ERROR, "INVALID_DIRECTION")
-        val result = OutpostAccessibilityService.instance?.scroll(direction, PhoneBridge.currentDisplayId())
-            ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
-        if (result != "OK" && result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
+        val service = OutpostAccessibilityService.instance ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
         val displayId = PhoneBridge.currentDisplayId()
-        OutpostAccessibilityService.instance?.resolveDisplaySize(displayId)?.let { (width, height) ->
-            AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.SCROLL, displayId,
-                width * .5f, height * .45f, width, height,
-                toX = width * (if (direction == "left") .25f else if (direction == "right") .75f else .5f),
-                toY = height * (if (direction == "up") .7f else if (direction == "down") .2f else .45f), label = "滚动"))
+        val dimensions = service.resolveDisplaySize(displayId)
+        val result = service.scroll(direction, displayId) { swipe ->
+            dimensions?.let { (width, height) ->
+                AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.SCROLL, displayId,
+                    swipe.fromX, swipe.fromY, width, height, toX = swipe.toX, toY = swipe.toY, label = "滚动"))
+            }
         }
+        if (result != "OK" && result != "OK_GESTURE") return ToolOutput(phoneFailureStatus(result), result)
         if (!sleepCancellable(300)) return ToolOutput(ToolStatus.ERROR, "CANCELLED")
         return screenOutput(if (result == "OK_GESTURE") "SCROLLED $direction (gesture)" else "SCROLLED $direction")
     }
@@ -703,28 +706,34 @@ private class PhoneScreenshotTool(
         val annotate = call.arguments["annotate"] as? Boolean ?: true
         val screen = PhoneBridge.stableSnapshot()
         captureGuard(screen)?.let { return it }
-        val shot = PhoneBridge.captureScreenshot(context)
-        val original = shot.jpegBytes
-        if (shot.error != null || original == null) {
-            return ToolOutput(ToolStatus.ERROR, shot.error ?: "SCREENSHOT_EMPTY")
+        val service = OutpostAccessibilityService.instance ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
+        val revision = service.windowRevision
+        val visible = service.unobscuredBounds(screen.displayId, screen.windowId, false)
+            ?: return ToolOutput(ToolStatus.DENIED, "SCREEN_REDACTION_UNAVAILABLE")
+        val captured = PhoneBridge.captureScreenshot(context, recordCoordinates = false)
+        if (captured.error != null || captured.jpegBytes == null) {
+            return ToolOutput(ToolStatus.ERROR, captured.error ?: "SCREENSHOT_EMPTY")
         }
         // Capture and the accessibility tree are separate reads. Recheck privacy
         // after capture, and only bind marks when both snapshots agree.
         val after = PhoneBridge.snapshot()
         captureGuard(after)?.let { return it }
-        if (shot.displayId != screen.displayId || shot.displayId != after.displayId ||
-            screen.packageName != after.packageName || screen.error != after.error
+        if (service !== OutpostAccessibilityService.instance || revision != service.windowRevision ||
+            visible != service.unobscuredBounds(after.displayId, after.windowId, false) || captured.displayId != screen.displayId || captured.displayId != after.displayId ||
+            screen.windowId != after.windowId || after.truncated || screen.error != after.error ||
+            OutpostAccessibilityService.fingerprintOf(screen) != OutpostAccessibilityService.fingerprintOf(after)
         ) {
             return ToolOutput(ToolStatus.ERROR, "SCREEN_CHANGED_DURING_CAPTURE: capture the current display again")
         }
-        val annotated = if (annotate && screen.error == null &&
-            OutpostAccessibilityService.fingerprintOf(screen) == OutpostAccessibilityService.fingerprintOf(after)
-        ) {
+        val shot = SomScreenshotRenderer.redact(captured, screen, visible) ?: return ToolOutput(ToolStatus.DENIED, "SCREEN_REDACTION_UNAVAILABLE")
+        val original = shot.jpegBytes ?: return ToolOutput(ToolStatus.ERROR, "SCREENSHOT_EMPTY")
+        val annotated = if (annotate && screen.error == null) {
             SomScreenshotRenderer.render(shot, screen)
         } else {
             null
         }
         val b64 = Base64.encodeToString(annotated?.jpegBytes ?: original, Base64.NO_WRAP)
+        PhoneBridge.rememberShot(shot.displayId, shot.width to shot.height)
         val guidance = if (annotated != null) {
             PhoneBridge.publishScreen(screen, annotated.elementIds)
             "SoM legend (use these exact IDs with phone_tap/phone_type):\n${annotated.legend}"
@@ -788,6 +797,7 @@ private class PhoneTapXyTool(
         if (screen.locked) {
             return ToolOutput(ToolStatus.ERROR, "SCREEN_LOCKED: unlock the phone before using phone tools")
         }
+        if (screen.sensitiveReason == "APP_BLOCKED") return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName.orEmpty()))
         val reason = stringArgument(call, "reason") ?: "tap visual coordinate"
         if (ActionSafetyPolicy.isPaymentPackage(screen.packageName) || ActionSafetyPolicy.isPaymentText(reason)) {
             return ToolOutput(ToolStatus.DENIED, "PAYMENT_HARD_DENIED: payment action or screen is hard-denied")
@@ -811,7 +821,7 @@ private class PhoneTapXyTool(
         val rawY = (call.arguments["y"] as Number).toInt()
         val result = OutpostAccessibilityService.instance?.tapCoordinates(point.displayX, point.displayY, displayId)
             ?: return ToolOutput(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED")
-        if (result != "OK_GESTURE") return ToolOutput(ToolStatus.ERROR, result)
+        if (result != "OK_GESTURE") return ToolOutput(phoneFailureStatus(result), result)
         val (width, height) = PhoneBridge.resolveDisplayDimensions(context, displayId) ?: (1 to 1)
         AgentTouchFeedbackBridge.record(AgentTouchTelemetry.record(TouchFeedbackKind.TAP, displayId,
             point.displayX, point.displayY, width, height, label = reason))

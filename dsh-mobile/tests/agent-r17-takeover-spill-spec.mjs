@@ -79,7 +79,7 @@ test('R17 takeover state machine covers every stage and terminal outcome', () =>
   assert.match(runtime, /fun handoffResetDisplay\(\): JSONObject/);
   assert.match(runtime, /fun handoffPauseToMain\(\): JSONObject/);
   assert.match(runtime, /handoffTakeover = VirtualDisplayTakeover\(/);
-  assert.match(runtime, /PhoneBridge\.setTakeoverHandedOver\(takeover\.handedOver\)/);
+  assert.match(runtime, /PhoneBridge\.setTakeoverHandedOver\(!stopped && takeover\?\.handedOver == true\)/);
   // Stale screen fingerprints are cleared before the loop re-reads.
   assert.match(runtime, /ScreenGuard\.reset\(\)/);
   // Stop cancels the takeover without yanking the task back.
@@ -222,4 +222,13 @@ test('R17 keeps the three iron rules intact while adding takeover', () => {
   const userService = android('background/BackgroundDisplayUserService');
   const moveBody = userService.slice(userService.indexOf('override fun moveTaskToDisplay'));
   assert.doesNotMatch(moveBody, /input touchscreen|injectTap|ACTION_CLICK/);
+});
+
+test('handoff completion owns its slot through the move and spill rechecks the live display window', () => {
+  const runtime = android('AgentRuntime');
+  assert.equal(runtime.split('pendingHandoff?.takeIf { handoffResume == null && !stopped }').length - 1, 2);
+  assert.match(runtime,/if \(handoffMoving\) return error\("HANDOFF_BUSY"\)/);
+  assert.match(runtime,/while \(handoffMoving\) controlChanged\.await\(\)/);
+  assert.match(runtime,/val ready = controller\.startAndWait[\s\S]*!ready\.optBoolean\("connected"\)\) return@completeHandoff false/);
+  assert.match(android('background/MainScreenSpillMonitor'), /controller\.topTaskId\(0\) != top[\s\S]*PhoneBridge\.spillWindow\(\) != window[\s\S]*controller\.moveTaskToDisplay/);
 });

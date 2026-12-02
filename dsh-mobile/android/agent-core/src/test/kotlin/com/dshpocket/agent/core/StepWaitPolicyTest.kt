@@ -23,6 +23,14 @@ class StepWaitPolicyTest {
             { initial.copy(complete = false) }, { null }, { time }, { 1L }, { _, delay -> time += delay }))
         assertEquals(6000L,time)
     }
+    @Test fun silentWindowIsResampledAndEmptyLabelsCannotConfirmAbsence() {
+        var time = 0L
+        val policy = StepWaitPolicy(null, "old", null, false, 2000)
+        val result = policy.await(initial, { initial.copy(labels = if (time < 400) emptyList() else listOf("ready")) },
+            { null }, { time }, { 0L }, { _, delay -> time += delay })
+        assertNull(result)
+        assertTrue(time in 400L..650L)
+    }
     @Test fun interruptAndDialogWinOverMatchingText() {
         val policy = StepWaitPolicy("加载",null,null,false,15000)
         for ((screen, code) in listOf(initial.copy(window = 2) to "UNEXPECTED_WINDOW", initial.copy(pkg = "other") to "UNEXPECTED_PACKAGE",

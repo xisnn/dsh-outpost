@@ -17,6 +17,33 @@ class AudioMuteLedgerTest {
         assertEquals("", stored)
         assertTrue(ledger.restoreAll { _, _ -> error("unknown packages must not be written") })
     }
+    @Test fun unknownWindowsRestoreEveryRemainingMode() {
+        val ledger = AudioMuteLedger()
+        ledger.beforeMute("com.example.first", "default")
+        ledger.beforeMute("com.example.second", "allow")
+        val written = mutableMapOf<String, String>()
+        val write = { pkg: String, mode: String -> written[pkg] = mode; true }
+        assertTrue(ledger.restoreVisible(setOf("com.example.first"), write))
+        assertEquals(mapOf("com.example.first" to "default"), written)
+        assertEquals(mapOf("com.example.second" to "allow"), ledger.snapshot())
+        assertTrue(ledger.restoreVisible(null, write))
+        assertEquals("allow", written["com.example.second"])
+        assertTrue(ledger.snapshot().isEmpty())
+    }
+    @Test fun oneFailedRestoreDoesNotStrandOtherPackages() {
+        var disk = "com.one.app deny\ncom.two.app default\n"
+        val ledger = AudioMuteLedger({ disk }, { disk = it })
+        val restored = mutableListOf<String>()
+        assertFalse(ledger.restoreAll { pkg, _ ->
+            if (pkg == "com.one.app") throw java.io.IOException("unavailable")
+            restored += pkg
+            true
+        })
+        assertEquals(listOf("com.two.app"), restored)
+        assertEquals("com.one.app deny\n", disk)
+        assertTrue(AudioMuteLedger({ disk }, { disk = it }).restoreAll { _, mode -> mode == "deny" })
+        assertEquals("", disk)
+    }
     @Test fun failedRestoreKeepsEntryAndParsesAppOps() {
         val ledger = AudioMuteLedger({ "com.example.app deny\n" })
         assertFalse(ledger.restoreAll { _, _ -> false })

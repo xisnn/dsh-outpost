@@ -664,7 +664,7 @@ object PhoneBridge {
         return lastShotImageWidth to lastShotImageHeight
     }
 
-    private fun rememberShot(displayId: Int, size: Pair<Int, Int>) {
+    internal fun rememberShot(displayId: Int, size: Pair<Int, Int>) {
         lastShotDisplayId = displayId
         lastShotImageWidth = size.first
         lastShotImageHeight = size.second

@@ -19,17 +19,25 @@ export function AppAccessPanel() {
     if (!(await native.setAppAccess(packageName, blocked))) throw new Error("应用访问设置保存失败");
     setApps(current => current.map(app => app.packageName === packageName ? { ...app, blocked } : app));
   };
+  const saveSwitch = async (setting: 'repair' | 'mute', value: boolean) => {
+    try {
+      const saved = setting === 'repair' ? await native.setAccessibilityRepair(value) : await native.setBackgroundAutoMute(value);
+      if (!saved) throw new Error('设置保存失败');
+      (setting === 'repair' ? setRepair : setMute)(value);
+      setError('');
+    } catch (reason) { setError(String(reason)); }
+  };
   const blockRecommended = async () => {
     for (const app of apps.filter(row => row.recommended && !row.blocked)) await toggle(app.packageName, true);
   };
   return <View style={[styles.card, { backgroundColor: tv.colors.surfaceElevated }]}>
     <Text style={[styles.title, { color: tv.colors.text }]}>自动重连已授权的无障碍服务</Text>
     <Text style={[styles.body, { color: tv.colors.textSecondary }]}>请先在 Android 无障碍设置中允许 Rurea。内置助手在线时，服务断开后会等待 3 秒，再尝试重连，最多两次。若系统撤销或限制授权，请回到系统设置确认。</Text>
-    <Switch accessibilityLabel="自动重连已授权的无障碍服务" value={repair} onValueChange={value => { setRepair(value); void native.setAccessibilityRepair(value); }} />
+    <Switch accessibilityLabel="自动重连已授权的无障碍服务" value={repair} onValueChange={value => void saveSwitch('repair', value)} />
     <Pressable accessibilityRole="button" onPress={() => void native.openAccessibilitySettings().catch((reason: Error) => setError(reason.message))}><Text style={{ color: tv.colors.brand }}>打开 Android 无障碍设置</Text></Pressable>
     <Text style={[styles.title, { color: tv.colors.text }]}>副屏运行时自动静音目标应用</Text>
     <Text style={[styles.body, { color: tv.colors.textSecondary }]}>只静音副屏打开的应用，任务结束或搬到主屏时按原始设置还原。</Text>
-    <Switch accessibilityLabel="副屏运行时自动静音目标应用" value={mute} onValueChange={value => { setMute(value); void native.setBackgroundAutoMute(value); }} />
+    <Switch accessibilityLabel="副屏运行时自动静音目标应用" value={mute} onValueChange={value => void saveSwitch('mute', value)} />
     <Text style={[styles.title, { color: tv.colors.text }]}>应用访问 · 已禁用 {apps.filter(app => app.blocked).length}</Text>
     <Text style={[styles.body, { color: tv.colors.textSecondary }]}>禁用的 App 不会被读取或操作；支付与银行 App 原本就始终禁止。可随时返回其他 App 或按返回键离开。</Text>
     {apps.some(app => app.recommended && !app.blocked) && <Pressable accessibilityRole="button" onPress={() => void blockRecommended().catch(reason => setError(String(reason)))}><Text style={{ color: tv.colors.brand }}>禁用所有建议禁用的应用</Text></Pressable>}

@@ -10,6 +10,7 @@ fun interface RunControl {
     fun beforeTool(call: ToolCall): Boolean = beforeStep()
     fun claimSteers(): List<String> = emptyList()
     fun directionChanged(): Boolean = false
+    fun acceptFinalReply(): Boolean = !directionChanged()
     fun isStopped(): Boolean = false
     fun stopReason(): String = "stopped-by-user"
 }

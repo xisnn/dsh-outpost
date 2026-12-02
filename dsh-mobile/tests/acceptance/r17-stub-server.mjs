@@ -170,6 +170,8 @@ async function nextAction(messages) {
       return call('phone_screen', {});
     case 5:
       adb(['shell', 'input', '-d', '0', 'keyevent', '4']);
+      // Evidence is captured. Bring the acceptance Activity back so RN drains its report queue.
+      adb(['shell', 'am', 'start', '-W', '--display', '0', '-n', OWN + '/com.dshpocket.SplashActivity']);
       await sleep(400);
       return call('phone_screen', {});
     case 6:

@@ -42,9 +42,9 @@ class R19Acceptance {
     private fun detail(name: String) = events().last { it.optString("toolName") == name && it.optString("type") == "tool_finished" }.getString("fullDetail")
     private fun save(name: String, value: Any) = File(evidence,name+".json").writeText(value.toString())
     private fun shot(name: String) { assertTrue(ui.takeScreenshot(File(evidence,name+".png"))) }
-    private fun fixture(canvas: Boolean = false) {
+    private fun fixture(canvas: Boolean = false, review: Boolean = false) {
         ui.executeShellCommand("am force-stop " + fixtures)
-        ui.executeShellCommand("am start -W -n " + fixtures + "/.FixtureActivity --ez canvas " + canvas)
+        ui.executeShellCommand("am start -W -n " + fixtures + "/.FixtureActivity --ez canvas " + canvas + " --ez review " + review)
         until("fixture visible") { PhoneBridge.snapshot().let { it.packageName == fixtures && (canvas || it.elements.any { e -> e.text == "Ready" }) } }
         ui.waitForIdle(1000)
     }
@@ -88,6 +88,43 @@ class R19Acceptance {
         check(ui.click(rect.centerX(),rect.centerY()))
     }
 
+    private fun assertReviewGuards() {
+        val settings = AgentSettingsStore(app)
+        fixture(review = true)
+        val service = requireNotNull(OutpostAccessibilityService.instance)
+        val tree = service.snapshot(0)
+        val field = tree.elements.first { it.masked && !it.paymentTarget }
+        assertFalse(PhoneBridge.screenJson(tree).contains("456789"))
+        val payment = tree.elements.first { it.masked && it.paymentTarget }
+        com.dshpocket.agent.core.ScreenGuard.beginModelTurn()
+        val press = com.dshpocket.agent.core.PhoneGesture.parse(mapOf("action" to "long_press", "durationMs" to 500, "id" to payment.id))
+        for (mode in listOf("strict", "balanced", "full_access")) {
+            settings.setApprovalMode(mode)
+            assertEquals("PAYMENT_HARD_DENIED", service.gestureBinding(press, 0).verdict?.code)
+            assertEquals("PAYMENT_HARD_DENIED", service.tapCoordinates(payment.bounds.exactCenterX(), payment.bounds.exactCenterY()))
+        }
+        val shot = PhoneBridge.captureScreenshot(app)
+        val visible = requireNotNull(service.unobscuredBounds(0, tree.windowId, false))
+        val filtered = requireNotNull(SomScreenshotRenderer.redact(shot, tree, visible))
+        assertNull(SomScreenshotRenderer.redact(shot, tree.copy(windowId = -1), visible))
+        val bytes = requireNotNull(filtered.jpegBytes)
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        try {
+            val x = (field.bounds.exactCenterX() * bitmap.width / shot.displayWidth).toInt()
+            val y = (field.bounds.exactCenterY() * bitmap.height / shot.displayHeight).toInt()
+            assertTrue(android.graphics.Color.red(bitmap.getPixel(x,y)) < 10)
+            if (visible.top > 0) assertTrue(android.graphics.Color.red(bitmap.getPixel(x,0)) < 10)
+        } finally { bitmap.recycle() }
+        assertTrue("Unreliable display metrics", SomScreenshotRenderer.redact(shot.copy(displayWidth = 1), tree, visible) == null)
+        settings.setPackageBlocked(fixtures, true)
+        try {
+            assertEquals("APP_BLOCKED", runCatching { runtime.startAppPlaybookLearning(fixtures) }.exceptionOrNull()?.message)
+            assertEquals("APP_BLOCKED", service.tapCoordinates(20f, 20f))
+            assertEquals("APP_BLOCKED", service.gestureBinding(press, 0).verdict?.code)
+        } finally { settings.setPackageBlocked(fixtures, false); settings.setApprovalMode("balanced") }
+        assertTrue(settings.setApprovalMode("balanced").has("profiles"))
+    }
+
     @Test fun r19() {
         check(app.packageName == "com.dshoutpost.p1.r19")
         Configurator.getInstance().waitForIdleTimeout = 180
@@ -99,6 +136,7 @@ class R19Acceptance {
         settings.setApprovalMode("balanced"); settings.setPackageBlocked(fixtures,false)
         BackgroundModeStore(app).setEnabled(false)
         until("accessibility binding",25000) { PhoneBridge.isConnected() }
+        assertReviewGuards()
         runtime.createSession("R19 手机工具验收")
         fixture(); start("R19 batch"); idle(); assertBatch("01-batch",listOf("completed","completed")); shot("01-batch")
         fixture(); start("R19 payment"); idle(); assertBatch("02-payment",listOf("completed","aborted","skipped"),"PAYMENT_HARD_DENIED")
@@ -134,7 +172,7 @@ class R19Acceptance {
         until("queue") { runtime.snapshot().getJSONArray("queue").length() == 1 }
         tapControl("插话到当前轮"); send("R19 adjust")
         until("queue auto-start and finish") { thread().last().optString("text") == "Queued task finished" }
-        assertTrue(thread().any { it.optString("text").contains("Working fragment") && it.optString("text").contains("被插话打断") }); save("07-dialogue",runtime.thread()); scrollToMessage("Queued task finished"); shot("07-steer-queue")
+        assertTrue(thread().any { it.optString("text").contains("Working fragment") && it.optString("text").contains("被插话打断") }); assertFalse(runtime.thread().toString().contains("syntheticFixtureCredential")); save("07-dialogue",runtime.thread()); scrollToMessage("Queued task finished"); shot("07-steer-queue")
         send("R19 network"); until("stop fragment") { runtime.snapshot().optString("streamText").contains("Working fragment") }
         tapControl("打断当前回复"); idle(); until("stop record") { thread().last().optString("text").contains("0 次") }; scrollToMessage("已确认对外发送或写入 0 次"); shot("08-stop-ui")
     }

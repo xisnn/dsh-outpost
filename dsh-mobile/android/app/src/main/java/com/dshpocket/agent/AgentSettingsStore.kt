@@ -161,7 +161,7 @@ class AgentSettingsStore(context: Context) {
         check(prefs.edit().putString(KEY_APPROVAL_MODE, parsed.name.lowercase()).commit()) {
             "could not persist approval mode"
         }
-        return JSONObject().put("approvalMode", parsed.name.lowercase())
+        return listProfiles()
     }
 
     fun allowsWeChatFileTransfer(): Boolean =

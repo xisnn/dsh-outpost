@@ -63,6 +63,7 @@ const SUITES = {
     needsAccessibility: true,
     stages: 1,
     reportsPerStage: 10,
+    waitForSuite: true,
     defaultTimeoutMs: 600000,
     variant: 'debug',
   },
@@ -281,7 +282,7 @@ async function pollReports(port, expectedCount, timeoutMs, suiteName = null, fin
       const list = Array.isArray(data) ? data : Array.isArray(data?.reports) ? data.reports : [];
       const complete = suiteName === 'r18'
         ? (finalStage ? list.some(item => item.name === 'access_persisted') : list.filter(item => item.goal).length >= 2)
-        : list.length >= expectedCount;
+        : suiteName === 'r17' ? list.filter(item => item.goal).length >= 4 : list.length >= expectedCount;
       if (complete) return data;
     } catch {}
     await sleep(400);
@@ -313,13 +314,19 @@ export function evaluateResult(suiteName, data) {
       ['another app opens successfully', events.some(e => e.tool === 'phone_open' && e.status === 'OK' && String(e.fullDetail ?? e.detail).includes('com.google.android.deskclock'))],
       ['blocked app list persists after cold restart', evidence.access_persisted?.persisted === true],
       ['scroll fallback completes', events.some(e => e.tool === 'phone_scroll' && e.status === 'OK' && String(e.fullDetail ?? e.detail).includes('(gesture)'))],
+      ['scroll feedback follows dispatched vertical gesture on the secondary display',
+        evidence.scroll_feedback?.swipe?.displayId > 0 && evidence.scroll_feedback.swipe.displayId === evidence.scroll_feedback.displayId &&
+        evidence.scroll_feedback.swipe.y > 0.6 && evidence.scroll_feedback.swipe.toY < 0.4 &&
+        evidence.scroll_feedback.swipe.x === evidence.scroll_feedback.swipe.toX],
       ['background target is muted', evidence.audio_muted?.ignored === true],
       ['main handover restores audio', evidence.audio_main_restored?.restored === true],
       ['return to background mutes again', evidence.audio_back_muted?.ignored === true],
       ['run finally restores audio and ledger', evidence.audio_final_restored?.restored === true && String(evidence.audio_final_restored?.ledger?.result) === '{}'],
       ['cold start restores outstanding audio', evidence.cold_pending?.output.includes('PLAY_AUDIO: ignore') && evidence.cold_pending?.ledger.includes('com.example.rurea.r18fixture=') && evidence.cold_restored?.ledger === '{}' && evidence.cold_restored.output === evidence.cold_restored.originalMode],
       ['landscape preview frame', evidence.landscape_frame?.width > evidence.landscape_frame?.height && evidence.landscape_frame?.height > 0],
-      ['all agent runs finish', summaries.length === 2 && summaries.every(x => x.phase === 'completed')],
+      ['each stage starts once and both agent runs finish',
+        list.filter(x => x.kind === 'marker' && x.name === 'entry_mounted').length === 2 &&
+        summaries.length === 2 && summaries.every(x => x.phase === 'completed')],
     ];
     return { suite: 'r18', allOk: checks.every(([, ok]) => ok), checks: checks.map(([name, ok]) => ({ name, ok })), reports: list };
   }
@@ -456,7 +463,8 @@ async function main() {
   if (cfg.suite === 'r18' && runAdb(adb, serial, ['shell', 'getprop', 'ro.boot.qemu.avd_name']) !== 'cindy_EDF194E51D514C72AF6AC09BFD030477') throw new Error('Unexpected R18 AVD');
   const abi = cfg.abi || runAdb(adb, serial, ['shell', 'getprop', 'ro.product.cpu.abi']) || 'arm64-v8a';
   const variant = cfg.suiteConfig.variant ?? 'release';
-  const apkPath = apkPathFor(variant);
+  const apkPath = cfg.skipBuild && process.env.RUREA_ACCEPTANCE_APK
+    ? path.resolve(process.env.RUREA_ACCEPTANCE_APK) : apkPathFor(variant);
 
   if (!cfg.skipBuild) {
     buildIsolatedApk(cfg.suiteConfig.entryFile, abi, javaHome, variant);
@@ -511,16 +519,18 @@ async function main() {
         await sleep(800);
       }
       runAdb(adb, serial, ['reverse', `tcp:${cfg.port}`, `tcp:${cfg.port}`]);
-      runAdb(adb, serial, ['shell', 'monkey', '-p', ISOLATED_APP_ID, '-c', 'android.intent.category.LAUNCHER', '1']);
+      if (cfg.suite === 'r18') {
+        const launch = runAdb(adb, serial, ['shell', 'am', 'start', '-W', '--display', '0', '-n', ISOLATED_APP_ID + '/com.dshpocket.SplashActivity']);
+        console.log('[runner] stage ' + stage + ' launch ' + launch);
+        if (!/^Status: ok$/m.test(launch.replaceAll('\r', ''))) throw new Error('R18 launch failed at stage ' + stage);
+      } else {
+        runAdb(adb, serial, ['shell', 'monkey', '-p', ISOLATED_APP_ID, '-c', 'android.intent.category.LAUNCHER', '1']);
+      }
 
       if (cfg.suiteConfig.needsAccessibility && stage === 1) {
         await sleep(1500);
         const merged = appendService(priorServices, A11Y_COMPONENT);
         runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', merged]);
-        if (cfg.suite !== 'r18') {
-          runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'accessibility_enabled', '0']);
-          await sleep(300);
-        }
         runAdb(adb, serial, ['shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1']);
       }
 

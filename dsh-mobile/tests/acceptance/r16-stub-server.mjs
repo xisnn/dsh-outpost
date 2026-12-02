@@ -11,6 +11,7 @@ const reports = [];
 const FIXTURE = 'com.example.r16fixture';
 const OWN = 'com.dshoutpost.p1.p6next';
 const extra = { balanced: 0, full: 0 };
+let refreshedInput = false;
 
 function extractJson(content) {
   if (typeof content !== 'string') return null;
@@ -43,6 +44,12 @@ function nextAction(messages) {
   const run = isFull ? 'full' : 'balanced';
   const toolResults = messages.filter((m) => m.role === 'tool');
   const step = toolResults.length - extra[run];
+  // A layout transition can invalidate the first input ID before any write. Re-observe once.
+  if (isFull && step === 4 && !refreshedInput && String(toolResults.at(-1)?.content).includes('STALE_SCREEN')) {
+    refreshedInput = true;
+    extra.full += 2;
+    return call('phone_screen', {});
+  }
   const lastScreen = () => {
     for (let i = toolResults.length - 1; i >= 0; i--) {
       const j = extractJson(toolResults[i].content);

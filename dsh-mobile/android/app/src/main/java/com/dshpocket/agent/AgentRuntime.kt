@@ -225,7 +225,7 @@ class AgentRuntime private constructor(context: Context) {
 
     private fun batchInterrupt() = when {
         isRunStopped() || PhoneBridge.isCancelled() -> "CANCELLED"
-        directionChanged() -> "skipped_for_new_message"
+        steerInbox.hasPending() -> "skipped_for_new_message"
         else -> null
     }
 
@@ -444,7 +444,7 @@ class AgentRuntime private constructor(context: Context) {
     private fun buildSafetyContext(tool: AgentTool, call: ToolCall): ActionSafetyPolicy.ActionContext {
         val isPhone = tool.risk == ToolRisk.PHONE ||
             tool.spec.name == "phone_wait_for" || tool.spec.name == "phone_screen" ||
-            tool.spec.name == "phone_screenshot"
+            tool.spec.name == "phone_screenshot" || tool.spec.name == "phone_share_file"
         val displayId = if (isPhone) PhoneBridge.currentDisplayId() else 0
         val snap = if (isPhone) OutpostAccessibilityService.instance?.snapshotSummary(displayId) else null
         val elementId = call.arguments["element"] as? String
@@ -452,7 +452,7 @@ class AgentRuntime private constructor(context: Context) {
             phoneCoordinatePoint(app, call, displayId).getOrNull()?.let { point ->
                 val hits = snap?.elements.orEmpty().filter { it.bounds.contains(point.displayX.toInt(), point.displayY.toInt()) }
                 fun labels(element: PhoneElement) = listOf(element.text, element.description, element.hintText, element.resourceId.substringAfterLast('/'))
-                hits.firstOrNull { labels(it).any(ActionSafetyPolicy::isPaymentText) }
+                hits.firstOrNull { it.paymentTarget }
                     ?: hits.firstOrNull { labels(it).any(ActionSafetyPolicy::isPublicationLabel) }
             }
         } else if (!elementId.isNullOrBlank()) snap?.elements?.firstOrNull { it.id == elementId } else null
@@ -484,7 +484,7 @@ class AgentRuntime private constructor(context: Context) {
             arguments = call.arguments,
             targetPackage = targetPkg,
             screenPackage = snap?.packageName,
-            targetText = el?.text ?: reasonArg,
+            targetText = if (tool.spec.name == "phone_tap_xy" && el?.paymentTarget == true) "Pay" else el?.text ?: reasonArg,
             targetDescription = el?.description,
             screenSensitiveReason = snap?.sensitiveReason?.takeIf { shortcutTool == null || openScreenSensitive(app, snap) },
             sensitivePackage = !targetPkg.isNullOrBlank() && PhoneBridge.isSensitivePackage(targetPkg),
@@ -791,49 +791,50 @@ class AgentRuntime private constructor(context: Context) {
         runStartedAt = System.currentTimeMillis()
         activeModel = trackedModel
         OutpostAccessibilityService.instance?.cancelRequested = false
-        val targetSessionId = if (recordThread) thread.activeSessionId() else null
-        val prior = if (recordThread) thread.priorMessages(attachmentStore) else emptyList()
-        val (attachmentAppendix, goalImages) = if (attachments.isNotEmpty()) {
-            attachmentStore.buildModelPayload(attachments, includeImages = true)
-        } else {
-            "" to emptyList()
-        }
-        val cleanGoal = goal.trim()
-        val effectiveGoal = buildString {
-            if (cleanGoal.isNotEmpty()) {
-                append(cleanGoal)
-            } else {
-                append("请仔细查看我上传的附件内容，并结合你的分析直接帮助我处理或回答。")
-            }
-            if (attachmentAppendix.isNotBlank()) {
-                append("\n\n")
-                append(attachmentAppendix)
-            }
-        }
-        val effectiveWindow = ModelWindowCatalog.inferContextWindow(modelName ?: "", contextWindowTokens)
-        val estimatedStartTokens = TokenEstimator.estimateMessagesTokens(
-            prior + AgentMessage.User(effectiveGoal, goalImages),
-        )
-        lock.lock()
-        try {
-            if (active && runId == id) {
-                runProfileId = profileId
-                runModelName = modelName
-                runContextWindowTokens = effectiveWindow
-                runEstimatedContextTokens = estimatedStartTokens
-            }
-        } finally {
-            lock.unlock()
-        }
-        if (recordThread) {
-            thread.appendToSession(targetSessionId, "user", cleanGoal, attachments, steerStatus = if (forwarded) "forwarded" else null)
-            emitThreadChanged()
-        }
+        var targetSessionId: String? = null
         var result: com.dshpocket.agent.core.RunResult? = null
         var interruptedByStop = false
         var interruptedPartial: String? = null
         var recordedStopReason = "stopped-by-user"
         try {
+            targetSessionId = if (recordThread) thread.activeSessionId() else null
+            val prior = if (recordThread) thread.priorMessages(attachmentStore) else emptyList()
+            val (attachmentAppendix, goalImages) = if (attachments.isNotEmpty()) {
+                attachmentStore.buildModelPayload(attachments, includeImages = true)
+            } else {
+                "" to emptyList()
+            }
+            val cleanGoal = goal.trim()
+            val effectiveGoal = buildString {
+                if (cleanGoal.isNotEmpty()) {
+                    append(cleanGoal)
+                } else {
+                    append("请仔细查看我上传的附件内容，并结合你的分析直接帮助我处理或回答。")
+                }
+                if (attachmentAppendix.isNotBlank()) {
+                    append("\n\n")
+                    append(attachmentAppendix)
+                }
+            }
+            val effectiveWindow = ModelWindowCatalog.inferContextWindow(modelName ?: "", contextWindowTokens)
+            val estimatedStartTokens = TokenEstimator.estimateMessagesTokens(
+                prior + AgentMessage.User(effectiveGoal, goalImages),
+            )
+            lock.lock()
+            try {
+                if (active && runId == id) {
+                    runProfileId = profileId
+                    runModelName = modelName
+                    runContextWindowTokens = effectiveWindow
+                    runEstimatedContextTokens = estimatedStartTokens
+                }
+            } finally {
+                lock.unlock()
+            }
+            if (recordThread) {
+                thread.appendToSession(targetSessionId, "user", cleanGoal, attachments, steerStatus = if (forwarded) "forwarded" else null)
+                emitThreadChanged()
+            }
             val toolList = mutableListOf<AgentTool>(
                 WorkspaceReadTool(workspace, attachmentStore.workspaceRichReader()),
                 WorkspaceWriteTool(workspace),
@@ -1242,7 +1243,7 @@ class AgentRuntime private constructor(context: Context) {
                         }
                     },
                     preExecute = preExecute@{ tool, call ->
-                        if (directionChanged()) return@preExecute ToolOutput(ToolStatus.DENIED, "skipped_for_new_message")
+                        if (steerInbox.hasPending()) return@preExecute ToolOutput(ToolStatus.DENIED, "skipped_for_new_message")
                         // The approval may have been pending when the background
                         // display disappeared. Fail closed right before execution;
                         // the next beforeStep pauses the Run.
@@ -1273,7 +1274,7 @@ class AgentRuntime private constructor(context: Context) {
                             }
                             if (bindingFailure != null) {
                                 bindingFailure
-                            } else if (tool.risk == ToolRisk.PHONE) {
+                            } else if (tool.risk == ToolRisk.PHONE || tool.spec.name == "phone_share_file") {
                                 // Defense-in-depth: re-evaluate C2 payment hard-deny right before execution.
                                 val verdict = evaluateActionSafety(tool, call)
                                 if (verdict.tier == ActionSafetyPolicy.Tier.HARD_DENY) {
@@ -1310,12 +1311,17 @@ class AgentRuntime private constructor(context: Context) {
                     mcpPromptBlock,
                 control = object : RunControl {
                     override fun directionChanged() = this@AgentRuntime.directionChanged()
+                    override fun acceptFinalReply(): Boolean = lock.withLock {
+                        if (directionChanged()) return@withLock false
+                        closingRun = true
+                        true
+                    }
                     override fun claimSteers(): List<String> {
                         val claimed = lock.withLock {
                             if (stopped) return emptyList()
                             val changed = directionChanged()
                             claimedRevision = steerInbox.revision
-                            val fragment = if (changed && liveText.isNotEmpty()) liveText.toString() else null
+                            val fragment = if (steerInbox.hasPending() && liveText.isNotEmpty()) liveText.toString() else null
                             if (changed) liveText.setLength(0)
                             fragment to steerInbox.drain()
                         }
@@ -1409,44 +1415,48 @@ class AgentRuntime private constructor(context: Context) {
         } catch (error: Exception) {
             finishWithFailure(id, "agent-error: ${error.message}")
         } finally {
-            bindQuickPassRun(null)
-            networkInFlight = false
-            toolLoopRunning = false
-            activeMcpClients = emptyList()
-            activeWebTransport = null
-            activeRedactionTokens = emptyList()
-            workspaceDocuments.clearPendingWeChatDocument()
-            PhoneBridge.endRun()
-            BackgroundAudioController.restoreAll(app)
-            val stoppedByUser = lock.withLock {
-                closingRun = true
-                stopped && stopReason == "stopped-by-user"
-            }
-            if (recordThread) {
-                val answer = if (stoppedByUser) stopSummary.build(currentStep) else result?.finalText
-                    ?: if (interruptedByStop) {
-                        val stopTag = when (recordedStopReason) {
-                            "run-deadline-exceeded" -> "已超时自动停止（30 分钟上限）"
-                            "fgs-system-timeout" -> "系统前台服务超时，已优雅停止"
-                            "screen-off" -> "屏幕已关闭，任务已自动停止"
-                            else -> "已中断"
-                        }
-                        val partial = interruptedPartial
-                        if (!partial.isNullOrBlank()) "$partial\n\n（$stopTag）" else "任务$stopTag"
-                    } else {
-                        val cpLines = runCatching { runs.snapshot(id)?.checkpoint?.summaryLines }.getOrNull().orEmpty()
-                        val trail = if (cpLines.isNotEmpty()) {
-                            "\n\n已完成步骤记录：\n" + cpLines.takeLast(8).joinToString("\n") { "- $it" }
+            try {
+                bindQuickPassRun(null)
+                networkInFlight = false
+                toolLoopRunning = false
+                activeMcpClients = emptyList()
+                activeWebTransport = null
+                workspaceDocuments.clearPendingWeChatDocument()
+                PhoneBridge.endRun()
+                runCatching { BackgroundAudioController.restoreAll(app) }.onFailure { Log.w("DshAgentRuntime", "Audio restoration remains pending", it) }
+                val stoppedByUser = lock.withLock {
+                    closingRun = true
+                    stopped && stopReason == "stopped-by-user"
+                }
+                if (recordThread && targetSessionId != null) {
+                    val answer = if (stoppedByUser) stopSummary.build(currentStep) else result?.finalText
+                        ?: if (interruptedByStop) {
+                            val stopTag = when (recordedStopReason) {
+                                "run-deadline-exceeded" -> "已超时自动停止（30 分钟上限）"
+                                "fgs-system-timeout" -> "系统前台服务超时，已优雅停止"
+                                "screen-off" -> "屏幕已关闭，任务已自动停止"
+                                else -> "已中断"
+                            }
+                            val partial = interruptedPartial
+                            if (!partial.isNullOrBlank()) "$partial\n\n（$stopTag）" else "任务$stopTag"
                         } else {
-                            ""
+                            val cpLines = runCatching { runs.snapshot(id)?.checkpoint?.summaryLines }.getOrNull().orEmpty()
+                            val trail = if (cpLines.isNotEmpty()) {
+                                "\n\n已完成步骤记录：\n" + cpLines.takeLast(8).joinToString("\n") { "- $it" }
+                            } else {
+                                ""
+                            }
+                            result?.let { "任务未完成：${it.error ?: it.phase.name.lowercase()}$trail" }
+                                ?: "任务失败：${lastError ?: "未知错误"}$trail"
                         }
-                        result?.let { "任务未完成：${it.error ?: it.phase.name.lowercase()}$trail" }
-                            ?: "任务失败：${lastError ?: "未知错误"}$trail"
-                    }
-                val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
-                thread.appendToSession(targetSessionId, "assistant", answer, deliverables = documents, runId = id)
-                emitThreadChanged()
+                    val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
+                    thread.appendToSession(targetSessionId, "assistant", redactRunText(answer), deliverables = documents, runId = id)
+                    emitThreadChanged()
+                }
+            } catch (failure: Exception) {
+                Log.e("DshAgentRuntime", "Run cleanup or history write failed", failure)
             }
+            activeRedactionTokens = emptyList()
             var next: QueuedTask? = null
             lock.lock()
             try {
@@ -1499,7 +1509,8 @@ class AgentRuntime private constructor(context: Context) {
             } finally {
                 lock.unlock()
             }
-            emitStream(lock.withLock { buildStreamUpdateLocked(immediate = true) })
+            runCatching { emitStream(lock.withLock { buildStreamUpdateLocked(immediate = true) }) }
+                .onFailure { Log.w("DshAgentRuntime", "Final stream notification failed", it) }
             if (next != null) {
                 worker.execute {
                     // Never downgrade a background expectation; upgrade it if
@@ -1587,7 +1598,7 @@ class AgentRuntime private constructor(context: Context) {
         for (token in activeRedactionTokens) {
             if (token.isNotEmpty()) safe = safe.replace(token, "[redacted]")
         }
-        return safe
+        return com.dshpocket.agent.core.redactRunCredentials(safe)
     }
 
     private fun appendEvent(
@@ -2045,6 +2056,7 @@ class AgentRuntime private constructor(context: Context) {
 
     fun startAppPlaybookLearning(packageName: String): Map<String, Any?> {
         check(!isStorageDowngradeBlocked()) { "STORAGE_DOWNGRADE_BLOCKED" }
+        require(packageName !in AgentSettingsStore(app).blockedPackages()) { "APP_BLOCKED" }
         require(!AppCatalog.isPaymentRestricted(packageName)) { "PAYMENT_HARD_DENIED" }
         val target = installedApps().firstOrNull { it.packageName == packageName }
             ?: throw IllegalArgumentException("APP_NOT_INSTALLED")
@@ -2090,7 +2102,7 @@ class AgentRuntime private constructor(context: Context) {
                 AndroidQuickPass.bindTask(displayId, packageName)
             }
             OutpostAccessibilityService.instance?.cancelRequested = false
-            val phone = PlaybookLearningPhone(controller, displayId, packageName) { learning.cancelled }
+            val phone = PlaybookLearningPhone(AgentSettingsStore(app), controller, displayId, packageName) { learning.cancelled }
             val phoneTools = PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments) { false }.all()
             val tools = phoneTools.filter { it.spec.name in ActionSafetyPolicy.EXPLORE_READ_ONLY_TOOLS } + listOf(
                 AppPlaybookGetTool(appPlaybooks, ::installedApps),
@@ -2346,7 +2358,7 @@ class AgentRuntime private constructor(context: Context) {
         stopped = true
         PhoneScreenEvents.signal()
         // R17: cancelling never yanks a handed-over task off the main display.
-        handoffTakeover?.cancel()
+        if (!handoffMoving) handoffTakeover?.cancel()
         PhoneBridge.setTakeoverHandedOver(false)
         updateQuickPassRunLocked()
         // P6-next #25: timely cancellation using live network/tool flight state.
@@ -2384,195 +2396,108 @@ class AgentRuntime private constructor(context: Context) {
         return snapshot()
     }
 
-    fun resumeHandoff(): JSONObject {
-        lock.lock()
-        try {
-            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
-            val takeover = handoffTakeover
-            if (takeover != null) {
-                takeover.finishedMyself()
-                PhoneBridge.setTakeoverHandedOver(false)
-                ScreenGuard.reset()
-            }
-            handoffResume = true
-            controlChanged.signalAll()
-        } finally {
-            lock.unlock()
-        }
-        return snapshot()
-    }
+    private var handoffMoving = false
 
-    /** R17 "我来处理": move the top background task to the main display for the user. */
-    fun handoffTakeOver(): JSONObject {
-        val takeover: VirtualDisplayTakeover
-        lock.lock()
+    /** Only the current handoff owns the move. Stop can interrupt while Binder is running. */
+    private fun completeHandoff(backgroundRequired: Boolean = true, move: (VirtualDisplayTakeover?) -> Boolean): JSONObject {
+        val takeover = lock.withLock {
+            if (pendingHandoff == null || stopped || handoffResume != null) return error("NO_PENDING_HANDOFF")
+            if (handoffMoving) return error("HANDOFF_BUSY")
+            if (backgroundRequired && handoffTakeover == null) return error("HANDOFF_NOT_BACKGROUND")
+            handoffMoving = true
+            PhoneBridge.setTakeoverHandedOver(true)
+            handoffTakeover
+        }
         try {
-            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
-            takeover = handoffTakeover ?: return error("HANDOFF_NOT_BACKGROUND")
-        } finally {
-            lock.unlock()
-        }
-        // Binder I/O runs outside the runtime lock so snapshot polls never queue behind it.
-        Log.i("DshAgentRuntime", "handoffTakeOver begin task=" + takeover.state.taskId)
-        takeover.handOver()
-        Log.i("DshAgentRuntime", "handoffTakeOver end stage=" + takeover.state.stage + " problem=" + takeover.state.problem)
-        if (takeover.handedOver) takeover.state.packageName?.let { BackgroundAudioController.restore(app, it) }
-        lock.lock()
-        try {
-            PhoneBridge.setTakeoverHandedOver(takeover.handedOver)
-            approvalChanged.signalAll()
-        } finally {
-            lock.unlock()
-        }
-        return snapshot()
-    }
-
-    /** R17 "处理好了": move the task back to the virtual display and resume the loop. */
-    fun handoffHandBack(): JSONObject {
-        val takeover: VirtualDisplayTakeover
-        lock.lock()
-        try {
-            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
-            takeover = handoffTakeover ?: return error("HANDOFF_NOT_BACKGROUND")
-        } finally {
-            lock.unlock()
-        }
-        Log.i("DshAgentRuntime", "handoffHandBack begin task=" + takeover.state.taskId)
-        val state = takeover.handBack()
-        Log.i("DshAgentRuntime", "handoffHandBack end outcome=" + state.outcome + " problem=" + state.problem)
-        if (state.outcome == VirtualDisplayTakeover.Outcome.HANDED_BACK) state.packageName?.let { pkg ->
-            BackgroundAudioController.mute(app, pkg, BackgroundDisplayController.get(app).packageOfTask(
-                BackgroundDisplayController.get(app).topTaskId(android.view.Display.DEFAULT_DISPLAY)))
-        }
-        lock.lock()
-        try {
-            if (state.outcome != null) {
-                PhoneBridge.setTakeoverHandedOver(false)
-                ScreenGuard.reset()
-                handoffResume = true
-                controlChanged.signalAll()
-            }
-            approvalChanged.signalAll()
-        } finally {
-            lock.unlock()
-        }
-        return snapshot()
-    }
-
-    /** R17 "我自己做完了": resume; a handed-over task is moved back best-effort. */
-    fun handoffFinishedMyself(): JSONObject {
-        val takeover: VirtualDisplayTakeover?
-        lock.lock()
-        try {
-            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
-            takeover = handoffTakeover
-        } finally {
-            lock.unlock()
-        }
-        takeover?.finishedMyself()
-        lock.lock()
-        try {
-            PhoneBridge.setTakeoverHandedOver(false)
-            ScreenGuard.reset()
-            handoffResume = true
-            controlChanged.signalAll()
-        } finally {
-            lock.unlock()
-        }
-        return snapshot()
-    }
-
-    /** R17 "跳过": resume without handling; a handed-over task is moved back first. */
-    fun handoffSkip(): JSONObject {
-        val takeover: VirtualDisplayTakeover?
-        lock.lock()
-        try {
-            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
-            takeover = handoffTakeover
-        } finally {
-            lock.unlock()
-        }
-        takeover?.skip()
-        lock.lock()
-        try {
-            PhoneBridge.setTakeoverHandedOver(false)
-            ScreenGuard.reset()
-            handoffResume = true
-            controlChanged.signalAll()
-        } finally {
-            lock.unlock()
-        }
-        return snapshot()
-    }
-
-    /** R17 "重置副屏": release and recreate the virtual display, then resume. */
-    fun handoffResetDisplay(): JSONObject {
-        val takeover: VirtualDisplayTakeover?
-        lock.lock()
-        try {
-            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
-            takeover = handoffTakeover
-        } finally {
-            lock.unlock()
-        }
-        takeover?.resetDisplay()
-        lock.lock()
-        try {
-            PhoneBridge.setTakeoverHandedOver(false)
-            handoffResume = true
-            controlChanged.signalAll()
-        } finally {
-            lock.unlock()
-        }
-        // stop() releases the old display (its tasks die with it); start()
-        // rebinds the built-in shell asynchronously. Never block the caller.
-        val controller = BackgroundDisplayController.get(app)
-        controller.stop()
-        ScreenGuard.reset()
-        controller.start(requestPermission = false)
-        return snapshot()
-    }
-
-    /** R17 degrade when moving is unsupported: pause the secondary, open on main. */
-    fun handoffPauseToMain(): JSONObject {
-        val pkg: String?
-        val takeover: VirtualDisplayTakeover
-        lock.lock()
-        try {
-            if (pendingHandoff == null) return error("NO_PENDING_HANDOFF")
-            takeover = handoffTakeover ?: return error("HANDOFF_NOT_BACKGROUND")
-            pkg = takeover.state.packageName
-        } finally {
-            lock.unlock()
-        }
-        takeover.resetDisplay()
-        lock.lock()
-        try {
-            PhoneBridge.setTakeoverHandedOver(false)
-            PhoneBridge.switchRunToMain()
-            handoffResume = true
-            controlChanged.signalAll()
-        } finally {
-            lock.unlock()
-        }
-        if (pkg != null) {
-            runCatching {
-                app.packageManager.getLaunchIntentForPackage(pkg)?.let { intent ->
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    app.startActivity(intent)
+            val resume = move(takeover)
+            lock.withLock {
+                if (!stopped && handoffTakeover === takeover && !steerInbox.hasPending()) {
+                    if (resume) {
+                        ScreenGuard.reset()
+                        handoffResume = true
+                    }
                 }
             }
+        } finally {
+            lock.withLock {
+                PhoneBridge.setTakeoverHandedOver(!stopped && takeover?.handedOver == true)
+                handoffMoving = false
+                controlChanged.signalAll()
+                approvalChanged.signalAll()
+            }
         }
-        BackgroundDisplayController.get(app).stop()
-        ScreenGuard.reset()
         return snapshot()
+    }
+
+    fun resumeHandoff(): JSONObject = handoffFinishedMyself()
+
+    fun handoffTakeOver(): JSONObject = completeHandoff { machine ->
+        val takeover = requireNotNull(machine)
+        takeover.handOver()
+        if (takeover.handedOver) takeover.state.packageName?.let { BackgroundAudioController.restore(app, it) }
+        false
+    }
+
+    fun handoffHandBack(): JSONObject = completeHandoff { machine ->
+        val state = requireNotNull(machine).handBack()
+        if (state.outcome == VirtualDisplayTakeover.Outcome.HANDED_BACK && !isRunStopped()) state.packageName?.let { pkg ->
+            val controller = BackgroundDisplayController.get(app)
+            // Window focus can lag behind the task move. Let the accessibility window list settle,
+            // while preserving a visible main-screen copy and stopping promptly on cancellation.
+            val displayId = PhoneBridge.runDisplayId()
+            val deadline = android.os.SystemClock.elapsedRealtime() + 800
+            var receipt = "WAITING_FOR_MOVE"
+            while (displayId > 0 && !isRunStopped() && PhoneBridge.runDisplayId() == displayId) {
+                if (controller.displayOfTask(state.taskId) == displayId) {
+                    val main = controller.packageOfTask(controller.topTaskId(0))
+                    receipt = BackgroundAudioController.mute(app, pkg, main)
+                    if (receipt != "SKIPPED") break
+                }
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) break
+                Thread.sleep(80)
+            }
+            if (com.dshpocket.BuildConfig.DEBUG) Log.d("RureaAudio", "Hand-back audio result=$receipt display=$displayId")
+        }
+        state.outcome != null
+    }
+
+    fun handoffFinishedMyself(): JSONObject = completeHandoff(backgroundRequired = false) { takeover ->
+        takeover?.finishedMyself()
+        true
+    }
+
+    fun handoffSkip(): JSONObject = completeHandoff(backgroundRequired = false) { takeover ->
+        takeover?.skip()
+        true
+    }
+
+    fun handoffResetDisplay(): JSONObject = completeHandoff { machine ->
+        val controller = BackgroundDisplayController.get(app)
+        controller.stop()
+        val ready = controller.startAndWait(8000, requestPermission = false)
+        if (ready.optInt("displayId", -1) <= 0 || !ready.optBoolean("connected")) return@completeHandoff false
+        requireNotNull(machine).resetDisplay()
+        true
+    }
+
+    fun handoffPauseToMain(): JSONObject = completeHandoff { machine ->
+        val takeover = requireNotNull(machine)
+        val pkg = takeover.state.packageName ?: return@completeHandoff false
+        if (pkg in AgentSettingsStore(app).blockedPackages() || AppCatalog.isPaymentRestricted(pkg)) return@completeHandoff false
+        val launch = app.packageManager.getLaunchIntentForPackage(pkg) ?: return@completeHandoff false
+        if (isRunStopped()) return@completeHandoff false
+        app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        BackgroundDisplayController.get(app).stop()
+        PhoneBridge.switchRunToMain()
+        takeover.resetDisplay()
+        true
     }
 
     /** R17.2 guard: true while a run is executing (queued tasks do not count). */
     fun hasActiveRun(): Boolean {
         lock.lock()
         try {
-            return active
+            return active || playbookLearning?.active == true
         } finally {
             lock.unlock()
         }
@@ -2619,7 +2544,7 @@ class AgentRuntime private constructor(context: Context) {
             )
             result.put(
                 "pendingHandoff",
-                pendingHandoff?.let { reason ->
+                pendingHandoff?.takeIf { handoffResume == null && !stopped }?.let { reason ->
                     val state = handoffTakeover?.state
                     JSONObject()
                         .put("reason", reason)
@@ -2656,6 +2581,7 @@ class AgentRuntime private constructor(context: Context) {
             .put("supported", true)
             .put("ok", true)
             .put("runId", id ?: JSONObject.NULL)
+            .put("active", active)
             .put("pendingSteers", JSONArray(steerInbox.pending().map { JSONObject().put("id", it.id).put("text", it.goal) }))
             .put("goal", currentGoal ?: run?.goal ?: JSONObject.NULL)
             .put("phase", phase)
@@ -2695,7 +2621,7 @@ class AgentRuntime private constructor(context: Context) {
         )
         result.put(
             "pendingHandoff",
-            pendingHandoff?.let { reason ->
+            pendingHandoff?.takeIf { handoffResume == null && !stopped }?.let { reason ->
                 val state = handoffTakeover?.state
                 JSONObject()
                     .put("reason", reason)
@@ -2802,7 +2728,7 @@ class AgentRuntime private constructor(context: Context) {
             fallbackPhase = RunPhase.WAITING_USER.name.lowercase()
             approvalChanged.signalAll()
             var deadlineHit = false
-            while (decision == null && !stopped && !directionChanged()) {
+            while (decision == null && !stopped && !steerInbox.hasPending()) {
                 val now = System.currentTimeMillis()
                 if (RunDeadline.decision(runStartedAt, now) != RunDeadline.Deadline.WITHIN) {
                     deadlineHit = true
@@ -2902,7 +2828,7 @@ class AgentRuntime private constructor(context: Context) {
             }
             fallbackPhase = RunPhase.WAITING_USER.name.lowercase()
             approvalChanged.signalAll()
-            while (handoffResume == null && !stopped && !directionChanged()) {
+            while (handoffResume == null && !stopped && !steerInbox.hasPending()) {
                 val now = System.currentTimeMillis()
                 if (RunDeadline.decision(runStartedAt, now) != RunDeadline.Deadline.WITHIN) {
                     update = stopInternalLocked("run-deadline-exceeded")
@@ -2911,6 +2837,7 @@ class AgentRuntime private constructor(context: Context) {
                 val rem = RunDeadline.remainingMs(runStartedAt, now).coerceAtLeast(1L)
                 controlChanged.await(rem, TimeUnit.MILLISECONDS)
             }
+            while (handoffMoving) controlChanged.await()
             val resumed = !stopped && handoffResume == true
             if (!resumed) handoffTakeover?.cancel()
             if (resumed) handoffOutcomeNote = handoffTakeover?.outcomeNote()

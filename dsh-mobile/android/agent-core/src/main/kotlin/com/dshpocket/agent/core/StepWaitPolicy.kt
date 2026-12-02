@@ -42,11 +42,11 @@ data class StepWaitPolicy(val expect: String?, val gone: String?, val pkg: Strin
             if (fingerprint != current.fingerprint) { fingerprint = current.fingerprint; quietSince = time }
             val matches = (pkg == null || current.pkg == pkg) &&
                 (expect == null || current.labels.any { expect in it }) &&
-                (gone == null || current.complete && current.labels.none { gone in it })
+                (gone == null || current.complete && current.labels.any { it.isNotBlank() } && current.labels.none { gone in it })
             if (matches && (!stable || time - quietSince >= 350)) return interrupted()
             if (time >= deadline) return "WAIT_TIMEOUT"
             val delay = if (stable && matches) minOf(350 - (time - quietSince), deadline - time) else deadline - time
-            awaitEvent(event, delay)
+            awaitEvent(event, minOf(delay, 250L))
         }
     }
 }

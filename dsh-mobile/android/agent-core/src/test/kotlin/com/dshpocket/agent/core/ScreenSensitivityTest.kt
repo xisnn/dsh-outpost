@@ -25,6 +25,13 @@ class ScreenSensitivityTest {
         assertEquals("推荐视频", ScreenSensitivity.mask(nodes[1].text))
     }
 
+    @Test fun sensitiveHintProtectsTheSiblingValue() {
+        val field = node(text = "123456", hint = "验证码")
+        assertEquals(setOf(0), ScreenSensitivity.classify("com.example", null, false, listOf(field)).maskedIndexes)
+        assertEquals(ScreenSensitivity.MASK, ScreenSensitivity.maskedField(field.text))
+        assertEquals("", ScreenSensitivity.maskedField(""))
+    }
+
     @Test
     fun passwordFieldStillLocksTheWholeScreen() {
         val verdict = ScreenSensitivity.classify(

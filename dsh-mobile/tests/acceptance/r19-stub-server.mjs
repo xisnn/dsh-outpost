@@ -10,7 +10,7 @@ export function action(messages) {
   const results = messages.filter(m => m.role === 'tool');
   const latest = results.at(-1)?.content ?? '';
   if (user === 'R19 OCR') return results.length ? 'OCR done' : {name:'phone_screen',args:{}};
-  if (user === 'R19 network') return {stream:'Working fragment'};
+  if (user === 'R19 network') return {stream:'Working fragment Bearer syntheticFixtureCredential'};
   if (user === 'R19 queued') return 'Queued task finished';
   if (user === 'R19 adjust') return 'Adjusted task finished';
   if (user === 'R19 continue') return JSON.stringify(messages).includes('已确认对外发送或写入') ? 'Resume point received' : 'Missing resume point';
@@ -34,7 +34,7 @@ export function serve(onReply = () => {}) {
       const messages = JSON.parse(body).messages;
       const reply = action(messages);
       onReply(messages.findLast(m => m.role === 'user')?.content, reply?.name ?? 'text');
-      res.writeHead(200, {'Content-Type':'text/event-stream', 'Cache-Control':'no-cache'});
+      res.writeHead(200, {'Content-Type':'text/event-stream', 'Cache-Control':'no-cache', 'Connection':'close'});
       const delta = reply.name ? { tool_calls:[{index:0,id:'r19-'+(++seq),type:'function',function:{name:reply.name,arguments:JSON.stringify(reply.args)}}] } : {content: reply.stream ?? reply};
       res.write('data: '+JSON.stringify({choices:[{index:0,delta}]})+'\n\n');
       if (reply.stream) { const timer = setTimeout(() => res.end('data: [DONE]\n\n'), 90000); res.once('close',() => clearTimeout(timer)); }
