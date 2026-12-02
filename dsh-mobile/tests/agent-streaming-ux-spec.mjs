@@ -455,3 +455,38 @@ test('end-to-end streaming wiring spans CloudModel (4/4 protocols), AgentRuntime
   assert.match(screenSrc, /resolveStreamingBubble\(/);
   assert.match(screenSrc, /distanceFromBottom\(/);
 });
+
+
+test('background streams cannot replace an idle, waiting, or completed conversation', () => {
+  for (const phase of ['idle', 'waiting_user', 'completed', 'waiting_phone_seat']) {
+    const visible = makeSnapshot({threadId: 'B', phase, text: 'B only'});
+    assert.equal(applyStreamEvent(visible, {threadId: 'A', phase: 'running', runId: 'a', streamText: 'A only'}), visible);
+  }
+});
+
+
+test('phone seat notice opens the holder thread and cancels only through the waiting conversation', () => {
+  const actions = [];
+  const h = componentHarness('components/AgentSessionsSheet.tsx', 'PhoneSeatNotice', {
+    styles: {}, snapshot: {phase: 'waiting_phone_seat', threadId: 'C', holderThreadId: 'A', holderThreadTitle: '对话 A'},
+    onView: id => actions.push(id), onCancel: () => actions.push('cancel C'),
+  }, {'./MotionModal': {}});
+  assert.match(h.text(), /正在等待「对话 A」用完手机/);
+  h.button('去查看').props.onPress(); h.button('取消等待').props.onPress();
+  assert.deepEqual(actions, ['A', 'cancel C']);
+  h.render({snapshot: {phase: 'running', threadId: 'C'}});
+  assert.equal(h.text(), '');
+});
+
+test('drawer allows selecting a running holder and creating a thread while protecting active rows', () => {
+  const actions = [];
+  const h = componentHarness('components/AgentSessionsSheet.tsx', 'AgentSessionsSheet', {
+    styles: {}, activeSessionId: 'C', sessions: [
+      {id: 'A', title: 'A', runPhase: 'waiting_user'}, {id: 'B', title: 'B', runPhase: 'completed'},
+      {id: 'C', title: 'C', runPhase: 'waiting_phone_seat'},
+    ], onSelect: id => actions.push(id), onCreate: () => actions.push('new'), sessionControlsLocked: false,
+  }, {'./MotionModal': {MotionModal: 'Modal', SheetPanel: 'Panel', SheetScrim: 'Scrim'}});
+  for (const status of ['等待确认', '已完成', '等待手机座位']) assert.ok(h.text().includes(status));
+  h.button('切换到会话 A').props.onPress(); h.button('在抽屉中新建对话').props.onPress();
+  assert.deepEqual(actions, ['A', 'new']); assert.ok(h.button('删除会话 A').props.disabled);
+});

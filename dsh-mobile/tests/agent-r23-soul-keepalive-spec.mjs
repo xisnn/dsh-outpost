@@ -21,7 +21,8 @@ test('editor has the same Unicode budget as the native store and an explicit sav
 test('foreground service binds the stop button and power lease to a specific run', () => {
   const service = read(native + 'AgentService.kt');
   assert.match(service, /setContentTitle\("Rurea"\)/);
-  assert.match(service, /stopNotificationRun\(intended\)/);
+  assert.match(service, /stopById\(intended\)/);
   assert.match(service, /acquire\(BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS\)/);
   assert.match(service, /IMPORTANCE_HIGH/);
+  assert.match(read(native + 'AgentRuntime.kt'), /if \(id != null\) it\.stopNotificationRun\(id\)/);
 });

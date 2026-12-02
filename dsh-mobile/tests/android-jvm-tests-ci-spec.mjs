@@ -123,6 +123,7 @@ const EXPECTED = {
   'BatchStepRunnerTest.kt': 5,
   'StepWaitPolicyTest.kt': 5,
   'RunSteerInboxTest.kt': 6,
+  'PhoneSeatSchedulerTest.kt': 7,
   'StopSummaryBuilderTest.kt': 2,
   'ScreenOcrFallbackPolicyTest.kt': 3,
   'FloatingCapsulePolicyTest.kt': 4,

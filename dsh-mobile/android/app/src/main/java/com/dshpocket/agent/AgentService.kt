@@ -21,11 +21,15 @@ import com.dshpocket.agent.core.BackgroundKeepAlivePolicy
 class AgentService : Service() {
     companion object {
         internal fun launchCloud(context: android.content.Context, goal: String, attachments: String?, steerRunId: String? = null,
-            voiceOrigin: String? = null, firstVoiceMarker: String? = null) =
-            AgentRuntime.get(context).startCloudWithAttachments(goal, attachments, steerRunId, voiceOrigin, firstVoiceMarker) {
-                val intent = android.content.Intent(context, AgentService::class.java).setAction(ACTION_RUN)
-                if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            voiceOrigin: String? = null, firstVoiceMarker: String? = null, threadId: String? = null) =
+            AgentRuntime.get(context, voiceOrigin ?: threadId).startCloudWithAttachments(goal, attachments, steerRunId, voiceOrigin, firstVoiceMarker) {
+                keepAlive(context)
             }
+
+        internal fun keepAlive(context: Context) {
+            val intent = Intent(context, AgentService::class.java).setAction(ACTION_RUN)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+        }
 
         const val ACTION_RUN = "com.dshpocket.agent.RUN"
         const val ACTION_STOP = "com.dshpocket.agent.STOP"
@@ -39,21 +43,21 @@ class AgentService : Service() {
     private var overlay: AgentOverlayController? = null
     private val handler = Handler(Looper.getMainLooper())
     private var lastNotification: Pair<String?, String>? = null
+    private var latestStart = 0
     private var lastAttention: String? = null
-    private var powerRun: String? = null
+    private var powerRuns = emptySet<String>()
     private var wakeLock: PowerManager.WakeLock? = null
 
-    private fun setPowerRun(id: String?) {
-        if (powerRun == id) return
-        powerRun = id
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
-        if (id != null) {
-            wakeLock = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Rurea:Run").apply {
-                    setReferenceCounted(false)
-                    acquire(BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS)
-                }
+    private fun setPowerRuns(ids: Set<String>) {
+        if (ids == powerRuns) return
+        powerRuns = ids
+        if (ids.isEmpty()) {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
+        } else {
+            val lease = wakeLock ?: getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Rurea:Run").apply { setReferenceCounted(false) }.also { wakeLock = it }
+            lease.acquire(BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS)
         }
     }
 
@@ -64,7 +68,7 @@ class AgentService : Service() {
     }
     private val tick = object : Runnable {
         override fun run() {
-            val state = runtime.overlaySnapshot()
+            val state = runtime.attentionRun().overlaySnapshot()
             val run = state.optString("runId").takeUnless { it.isBlank() || it == "null" }
             val approval = state.optJSONObject("pendingApproval")
             val handoff = state.optJSONObject("pendingHandoff")
@@ -76,10 +80,11 @@ class AgentService : Service() {
                 state.optBoolean("active") -> "第 " + state.optInt("step").coerceAtLeast(1) + " 步 · " + state.optString("actionLabel")
                 else -> "正在准备任务"
             }
-            val current = run to text
+            val progress = if (powerRuns.size > 1) "${powerRuns.size} 个任务 · $text" else text
+            val current = run to progress
             if (lastNotification != current) {
                 lastNotification = current
-                runCatching { manager.notify(NOTIFICATION_ID, notification(text, run)) }
+                runCatching { manager.notify(NOTIFICATION_ID, notification(progress, run)) }
             }
             val attention = when {
                 handoff != null -> "$run/handoff"
@@ -102,8 +107,8 @@ class AgentService : Service() {
             manager.createNotificationChannel(NotificationChannel(ATTENTION, "Rurea 审批与接管", NotificationManager.IMPORTANCE_HIGH))
         }
         startForeground(NOTIFICATION_ID, notification("正在准备任务", null))
-        RunWindowPower.observe(::setPowerRun)
-        runtime.setOnFinished { if (!runtime.hasActiveRun()) stopSelf() }
+        RunWindowPower.observe(::setPowerRuns)
+        runtime.setOnFinished { if (latestStart != 0 && !runtime.anyActive()) stopSelfResult(latestStart) }
         overlay = AgentOverlayController(this, runtime).also { it.start() }
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -112,15 +117,17 @@ class AgentService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        runtime.stop("fgs-system-timeout")
+        runtime.stopAll("fgs-system-timeout")
         stopSelf(startId)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStart = startId
+        if (intent?.action == ACTION_RUN && !runtime.anyActive()) stopSelfResult(startId)
         if (intent?.action == ACTION_STOP) {
             val intended = intent.getStringExtra("runId")
-            if (!runtime.hasActiveRun()) stopSelf(startId)
-            else runtime.stopNotificationRun(intended)
+            if (!runtime.anyActive()) stopSelf(startId)
+            else runtime.stopById(intended)
         }
         return START_NOT_STICKY
     }
@@ -128,7 +135,7 @@ class AgentService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(tick)
         RunWindowPower.observe(null)
-        setPowerRun(null)
+        setPowerRuns(emptySet())
         manager.cancel(ATTENTION_ID)
         unregisterReceiver(receiver)
         overlay?.destroy()

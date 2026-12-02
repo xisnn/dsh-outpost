@@ -4,7 +4,7 @@ import { ScrollView, Text, View, StyleSheet } from 'react-native';
 
 import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
-import { type AgentSessionSummary } from '../core/agent';
+import { type AgentSessionSummary, type AgentSnapshot } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
 import { type AgentButlerStyles } from './AgentButlerStyles';
 
@@ -84,6 +84,10 @@ export function AgentSessionsSheet({
           <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
             {sessions.map((session) => {
               const isActive = session.id === activeSessionId;
+              const phase = session.runPhase;
+              const status = phase === 'waiting_user' ? '等待确认' : phase === 'waiting_phone_seat' ? '等待手机座位'
+                : phase === 'running' || phase === 'stopping' ? '进行中' : phase === 'completed' ? '已完成' : '';
+              const deleteLocked = sessionControlsLocked || Boolean(status && phase !== 'completed');
               const isRenaming = renamingSessionId === session.id;
               return (
                 <View key={session.id} style={[styles.sessionRow, isActive ? styles.sessionRowActive : null]}>
@@ -123,7 +127,7 @@ export function AgentSessionsSheet({
                           {isActive ? '● ' : ''}{session.title}
                         </Text>
                         <Text style={styles.sessionMeta} numberOfLines={1}>
-                          {session.messageCount} 条 · {formatShortTime(session.updatedAt) || '新建'}
+                          {status ? status + ' · ' : ''}{session.messageCount} 条 · {formatShortTime(session.updatedAt) || '新建'}
                           {session.compactedCount ? ` · 已压缩 ${session.compactedCount} 条` : ''}
                           {session.preview ? ` · ${session.preview}` : ''}
                         </Text>
@@ -139,10 +143,10 @@ export function AgentSessionsSheet({
                       </Pressable>
                       <Pressable
                         onPress={() => onDelete(session)}
-                        disabled={sessionControlsLocked}
+                        disabled={deleteLocked}
                         accessibilityRole="button"
                         accessibilityLabel={`删除会话 ${session.title}`}
-                        style={[styles.smallActionInline, sessionControlsLocked ? styles.muted : null]}
+                        style={[styles.smallActionInline, deleteLocked ? styles.muted : null]}
                       >
                         <Text style={styles.deleteSessionText}>删除</Text>
                       </Pressable>
@@ -155,5 +159,27 @@ export function AgentSessionsSheet({
         </SheetPanel>
       </View>
     </Modal>
+  );
+}
+
+export function PhoneSeatNotice({ snapshot, styles, onView, onCancel }: {
+  snapshot: AgentSnapshot | null;
+  styles: AgentButlerStyles;
+  onView: (id: string) => void;
+  onCancel: () => void;
+}) {
+  if (snapshot?.phase !== 'waiting_phone_seat' || !snapshot.holderThreadId) return null;
+  return (
+    <View style={[styles.systemCard, styles.attentionCard]}>
+      <Text style={styles.systemTitle}>正在等待「{snapshot.holderThreadTitle ?? '其他对话'}」用完手机</Text>
+      <View style={styles.actions}>
+        <Pressable accessibilityRole="button" accessibilityLabel="去查看" onPress={() => onView(snapshot.holderThreadId!)} style={styles.smallActionInline}>
+          <Text style={styles.smallActionText}>去查看</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="取消等待" onPress={() => onCancel()} style={styles.smallActionInline}>
+          <Text style={styles.smallActionText}>取消等待</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }

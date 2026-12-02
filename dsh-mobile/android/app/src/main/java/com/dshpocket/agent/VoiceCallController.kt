@@ -24,7 +24,7 @@ internal class VoiceCallController private constructor(private val app: Context)
         fun get(context: Context) = instance ?: VoiceCallController(context.applicationContext).also { instance = it }
     }
     private val main = Handler(Looper.getMainLooper())
-    private val runtime by lazy { AgentRuntime.get(app) }
+    private val runtime get() = AgentRuntime.get(app, origin.takeIf { it.isNotEmpty() })
     private val machine = VoiceCallMachine()
     private val gate = VoiceExecutionGate()
     private val mic = CallRecognizer(app)

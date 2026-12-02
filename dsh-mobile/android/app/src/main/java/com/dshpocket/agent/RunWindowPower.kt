@@ -10,11 +10,12 @@ import java.lang.ref.WeakReference
 /** A run owns its power lease. A visible activity owns its window flag. */
 internal object RunWindowPower {
     private val main = Handler(Looper.getMainLooper())
-    @Volatile private var runId: String? = null
+    private val active = linkedSetOf<String>()
     private var visible = WeakReference<Activity>(null)
-    private var listener: ((String?) -> Unit)? = null
-    fun running(id: String?) { runId = id; main.post { refresh() } }
-    fun observe(callback: ((String?) -> Unit)?) { listener = callback; refresh() }
+    private var listener: ((Set<String>) -> Unit)? = null
+    fun running(id: String) { synchronized(active) { active.add(id) }; main.post { refresh() } }
+    fun finished(id: String) { synchronized(active) { active.remove(id) }; main.post { refresh() } }
+    fun observe(callback: ((Set<String>) -> Unit)?) { listener = callback; refresh() }
     fun resume(activity: Activity) { visible = WeakReference(activity); refresh() }
     fun pause(activity: Activity) {
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -27,11 +28,11 @@ internal object RunWindowPower {
         main.post { refresh() }
     }
     private fun refresh() {
-        val id = runId
-        listener?.invoke(id)
+        val ids = synchronized(active) { active.toSet() }
+        listener?.invoke(ids)
         visible.get()?.let { activity ->
             val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            if (id != null && enabled(activity)) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+            if (ids.isNotEmpty() && enabled(activity)) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
         }
     }
 }

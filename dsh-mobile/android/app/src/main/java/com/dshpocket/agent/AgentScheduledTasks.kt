@@ -50,7 +50,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
             store.list().filter { it.pending?.startedAt == null && it.pending != null }
                 .sortedBy { it.pending?.dueAt }.forEach { task ->
                     if (task.kind == ScheduledTaskKind.REMINDER) fireReminder(task)
-                    else runtime.enqueueScheduled(task)
+                    else AgentRuntime.get(app, task.threadId).enqueueScheduled(task)
                 }
         }.onFailure { Log.e(TAG, "Scheduled dispatch failed", it) }
         runCatching { rearm() }.onFailure { Log.e(TAG, "Scheduled wakeup could not be armed", it) }

@@ -58,8 +58,10 @@ class AgentThreadStore(context: Context) {
         val sessions: MutableList<SessionRecord>,
     )
 
+    private var selectedId: String? = null
+
     @Synchronized
-    fun activeSessionId(): String = loadState().activeSessionId
+    fun activeSessionId(): String = selectedId ?: loadState().activeSessionId.also { selectedId = it }
 
     @Synchronized
     fun answerIn(origin: String, id: String): String? = loadState().sessions.find { it.id == origin }
@@ -79,10 +81,13 @@ class AgentThreadStore(context: Context) {
     }
 
     @Synchronized
+    fun titleOf(id: String): String? = loadState().sessions.firstOrNull { it.id == id }?.title
+
+    @Synchronized
     fun hasSession(sessionId: String): Boolean = loadState().sessions.any { it.id == sessionId }
 
     @Synchronized
-    fun priorMessagesIn(sessionId: String, attachmentStore: AgentAttachmentStore): List<AgentMessage> =
+    fun priorMessagesIn(sessionId: String, attachmentStore: AgentAttachmentStore?): List<AgentMessage> =
         loadState().sessions.firstOrNull { it.id == sessionId }?.let { priorMessagesForSession(it, attachmentStore) }.orEmpty()
 
     @Synchronized
@@ -188,8 +193,8 @@ class AgentThreadStore(context: Context) {
         priorMessagesForSession(activeSession(loadState()), attachmentStore)
 
     @Synchronized
-    fun activeCompactionContext(): Triple<String?, List<Pair<String, String>>, Int> {
-        val active = activeSession(loadState())
+    fun compactionContext(sessionId: String): Triple<String?, List<Pair<String, String>>, Int> {
+        val active = loadState().sessions.first { it.id == sessionId }
         val turns = active.messages.filter { it.role != "voice_marker" }.map { it.role to it.text }
         return Triple(active.compactedSummary, turns, turns.size)
     }
@@ -203,8 +208,7 @@ class AgentThreadStore(context: Context) {
         val cleanSummary = summary.trim().take(MAX_SUMMARY_CHARS)
         if (cleanSummary.isEmpty()) return 0
         val state = loadState()
-        val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
-            ?: activeSession(state)
+        val target = if (sessionId == null) activeSession(state) else state.sessions.find { it.id == sessionId } ?: return 0
         val kept = keepRecent.coerceAtLeast(2)
         val turns = target.messages.withIndex().filter { it.value.role != "voice_marker" }
         if (turns.size <= kept) return 0
@@ -636,6 +640,7 @@ class AgentThreadStore(context: Context) {
             bytes = payload.toString().toByteArray(Charsets.UTF_8),
             tempPrefix = ".agent-thread-",
         )
+        selectedId = state.activeSessionId
     }
 
     private companion object {

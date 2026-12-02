@@ -45,6 +45,7 @@ const PHASE_TEXT: Record<AgentSnapshot['phase'], string> = {
   preparing: '准备中',
   running: '运行中',
   waiting_user: '等待审批',
+  waiting_phone_seat: '等待手机座位',
   stopping: '停止中',
   completed: '已完成',
   failed: '失败',
@@ -279,7 +280,7 @@ export function AgentDemoScreen({ active = true }: { active?: boolean }) {
   }, [clearError, reportError, snapshot]);
 
   const phase = snapshot?.phase ?? 'idle';
-  const running = phase === 'queued' || phase === 'preparing' || phase === 'running' || phase === 'waiting_user';
+  const running = phase === 'queued' || phase === 'preparing' || phase === 'running' || phase === 'waiting_user' || phase === 'waiting_phone_seat';
   const pending = snapshot?.pendingApproval ?? null;
   const allowBlocked = isApprovalAllowBlocked(pending);
   const approvalExpired = isApprovalExpired(pending, approvalNow);

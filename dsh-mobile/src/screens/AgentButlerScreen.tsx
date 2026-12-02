@@ -26,7 +26,7 @@ import { AgentBackgroundRecoveryNotice } from '../components/AgentBackgroundReco
 import { AgentDeliverableList, AgentDeliverablePreview } from '../components/AgentDeliverableCard';
 import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
 import { AgentMoreMenuSheet } from '../components/AgentMoreMenuSheet';
-import { AgentSessionsSheet } from '../components/AgentSessionsSheet';
+import { AgentSessionsSheet, PhoneSeatNotice } from '../components/AgentSessionsSheet';
 import { AgentStreamingReply } from '../components/AgentStreamingReply';
 import { AgentThreadHistory } from '../components/AgentThreadMessageRow';
 import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
@@ -160,7 +160,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const styles = useMemo(() => makeAgentButlerStyles(tv), [tv]);
   const [foreground, setForeground] = useState(isAppForeground);
   const visible = active && foreground;
-  const [snapshot, setSnapshot] = useState<AgentSnapshot | null>(null);
+  const selectedThread = useRef<string | null>(null);
+  const [snapshot, storeSnapshot] = useState<AgentSnapshot | null>(null);
+  const setSnapshot = useCallback((update: React.SetStateAction<AgentSnapshot | null>) => {
+    storeSnapshot(previous => {
+      const next = typeof update === 'function' ? update(previous) : update;
+      return next?.threadId && selectedThread.current && next.threadId !== selectedThread.current ? previous : next;
+    });
+  }, []);
   const [settings, setSettings] = useState<AgentModelSettings | null>(null);
   const [profilesState, setProfilesState] = useState<AgentModelProfilesState | null>(null);
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
@@ -194,6 +201,15 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [overlayAttention, setOverlayAttention] = useState(false);
   const overlayIntake = useRef(false);
   const [stagedAttachments, setStagedAttachments] = useState<AgentAttachment[]>([]);
+  const composers = useRef(new Map<string, { text: string; files: AgentAttachment[] }>());
+  const acceptStaged = useCallback((origin: string | null, items: AgentAttachment[]) => {
+    if (origin && selectedThread.current !== origin) {
+      const saved = composers.current.get(origin) ?? { text: '', files: [] };
+      composers.current.set(origin, { ...saved, files: [...saved.files, ...items].slice(0, MAX_STAGED_ATTACHMENTS) });
+    } else {
+      setStagedAttachments(prev => [...prev, ...items].slice(0, MAX_STAGED_ATTACHMENTS));
+    }
+  }, []);
   const [stagingBusy, setStagingBusy] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -340,13 +356,23 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     }
   }, []);
 
+  const sessionsReadId = useRef(0);
   const refreshSessions = useCallback(async () => {
+    const request = ++sessionsReadId.current;
     try {
-      setSessionsState(await agentClient.sessions());
+      const next = await agentClient.sessions();
+      if (request !== sessionsReadId.current) return;
+      selectedThread.current = next.activeSessionId;
+      setSessionsState(next);
     } catch {
       // Session list stays optional when native bridge is unavailable.
     }
   }, []);
+
+  useEffect(() => {
+    if (!visible || !sessionsOpen) return;
+    return startAgentScreenPoll(refreshSessions, 650, isAppForeground);
+  }, [visible, sessionsOpen, refreshSessions]);
 
   const refreshStorage = useCallback(async () => {
     try {
@@ -422,6 +448,10 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     let stopped = false;
     const unsubscribeStream = agentClient.subscribeStream((event) => {
       if (stopped || !isAppForeground()) return;
+      if (event.threadId && selectedThread.current && event.threadId !== selectedThread.current) {
+        if (event.threadChanged || isTerminalAgentPhase(event.phase)) void refreshSessions();
+        return;
+      }
       setSnapshot((prev) => applyStreamEvent(prev, event));
       if (event.threadChanged) {
         void refreshThread();
@@ -473,6 +503,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           if (shareFiles.length > 0) {
             setStagingBusy(true);
             try {
+              const origin = selectedThread.current;
               const staged = await agentClient.stageAttachments(
                 shareFiles.map((f) => ({
                   uri: f.uri,
@@ -483,7 +514,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
                 })),
               );
               if (!stopped && staged.length > 0) {
-                setStagedAttachments((prev) => [...prev, ...staged].slice(0, MAX_STAGED_ATTACHMENTS));
+                acceptStaged(origin, staged);
               }
             } finally {
               if (!stopped) setStagingBusy(false);
@@ -518,8 +549,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
 
   useEffect(() => {
     if (!visible) return;
+    if (snapshot?.runId) void refreshThread();
     if (isTerminalAgentPhase(snapshot?.phase ?? 'idle')) {
-      void refreshThread();
       void refreshSessions();
       void refreshBackground();
     }
@@ -563,8 +594,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       }
       setStagingBusy(true);
       try {
+        const origin = selectedThread.current;
         const staged = await agentClient.stageAttachments(batch);
-        setStagedAttachments((prev) => [...prev, ...staged].slice(0, MAX_STAGED_ATTACHMENTS));
+        acceptStaged(origin, staged);
       } catch (failure) {
         reportError('action', failure);
       } finally {
@@ -602,11 +634,13 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       clearError();
       void (async () => {
         try {
-          const nextSnapshot =
+          const origin = selectedThread.current;
+          const nextSnapshot = origin ? await agentClient.startInThread(origin, text, attachmentsToSend, steerRunId) :
             attachmentsToSend.length > 0
               ? await agentClient.startCloudWithAttachments(text, attachmentsToSend)
               : steerRunId ? await agentClient.steer(text, steerRunId) : await agentClient.startCloud(text);
           setSnapshot(nextSnapshot);
+          if (nextSnapshot.threadId && selectedThread.current !== nextSnapshot.threadId) return;
           if (clearMatchingDraft) {
             setDraft((current) => (current.trim() === text ? '' : current));
             if (attachmentsToSend.length > 0) {
@@ -703,7 +737,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     clearError();
     void (async () => {
       try {
-        setSnapshot(await agentClient.stop());
+        setSnapshot(await agentClient.stop(snapshot));
         await refreshThread();
       } catch (failure) {
         reportError('action', failure);
@@ -711,7 +745,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         setBusy(false);
       }
     })();
-  }, [busy, clearError, refreshThread, reportError]);
+  }, [busy, clearError, refreshThread, reportError, snapshot]);
 
   const decide = useCallback(async (pending: AgentApproval, allow: boolean) => {
     if (deciding.current || (allow && isApprovalAllowDisabled(pending, Date.now()))) return;
@@ -719,27 +753,27 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     setBusy(true);
     clearError();
     try {
-      setSnapshot(await agentClient.decide(pending.callId, pending.digest, allow));
+      setSnapshot(await agentClient.decide(pending.callId, pending.digest, allow, snapshot));
     } catch (failure) {
       reportError('action', failure);
     } finally {
       deciding.current = false;
       setBusy(false);
     }
-  }, [clearError, reportError]);
+  }, [clearError, reportError, snapshot]);
 
   const resumeHandoff = useCallback(async () => {
     setBusy(true);
     clearError();
     try {
-      setSnapshot(await agentClient.resumeHandoff());
+      setSnapshot(await agentClient.resumeHandoff(snapshot));
       await refreshThread();
     } catch (failure) {
       reportError('action', failure);
     } finally {
       setBusy(false);
     }
-  }, [clearError, refreshThread, reportError]);
+  }, [clearError, refreshThread, reportError, snapshot]);
 
   const handoffAction = useCallback(
     async (action: 'takeOver' | 'handBack' | 'finishedMyself' | 'skip' | 'resetDisplay' | 'pauseToMain') => {
@@ -748,16 +782,16 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       try {
         const next =
           action === 'takeOver'
-            ? await agentClient.handoffTakeOver()
+            ? await agentClient.handoffTakeOver(snapshot)
             : action === 'handBack'
-              ? await agentClient.handoffHandBack()
+              ? await agentClient.handoffHandBack(snapshot)
               : action === 'finishedMyself'
-                ? await agentClient.handoffFinishedMyself()
+                ? await agentClient.handoffFinishedMyself(snapshot)
                 : action === 'skip'
-                  ? await agentClient.handoffSkip()
+                  ? await agentClient.handoffSkip(snapshot)
                   : action === 'resetDisplay'
-                    ? await agentClient.handoffResetDisplay()
-                    : await agentClient.handoffPauseToMain();
+                    ? await agentClient.handoffResetDisplay(snapshot)
+                    : await agentClient.handoffPauseToMain(snapshot);
         setSnapshot(next);
         await refreshThread();
       } catch (failure) {
@@ -766,7 +800,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         setBusy(false);
       }
     },
-    [clearError, refreshThread, reportError],
+    [clearError, refreshThread, reportError, snapshot],
   );
 
   const dismissRecovery = useCallback(async () => {
@@ -850,12 +884,31 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     ]);
   }, [showDialog, clearError, refreshSessions, refreshThread, reportError]);
 
+
+  const showSession = useCallback((next: AgentSessionsState) => {
+    ++sessionsReadId.current;
+    ++snapshotReadId.current;
+    ++threadReadId.current;
+    if (selectedThread.current !== next.activeSessionId) {
+      if (selectedThread.current) composers.current.set(selectedThread.current, { text: draft, files: stagedAttachments });
+      const saved = composers.current.get(next.activeSessionId);
+      setDraft(saved?.text ?? '');
+      setStagedAttachments(saved?.files ?? []);
+      setThread([]);
+      storeSnapshot(null);
+      setSlashTrayOpen(false);
+      setOverlayAttention(false);
+    }
+    selectedThread.current = next.activeSessionId;
+    setSessionsState(next);
+  }, [draft, stagedAttachments]);
+
   const createNewSession = useCallback(async () => {
     if (sessionBusy) return;
     setSessionBusy(true);
     clearError();
     try {
-      setSessionsState(await agentClient.createSession());
+      showSession(await agentClient.createSession());
       setSessionsOpen(false);
       setRenamingSessionId(null);
       await refresh();
@@ -865,14 +918,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     } finally {
       setSessionBusy(false);
     }
-  }, [clearError, refresh, refreshPhone, refreshThread, reportError, sessionBusy]);
+  }, [clearError, refresh, refreshPhone, refreshThread, reportError, sessionBusy, showSession]);
 
   const selectSession = useCallback(async (sessionId: string) => {
     if (sessionBusy) return;
     setSessionBusy(true);
     clearError();
     try {
-      setSessionsState(await agentClient.switchSession(sessionId));
+      showSession(await agentClient.switchSession(sessionId));
       setSessionsOpen(false);
       setRenamingSessionId(null);
       await refresh();
@@ -882,7 +935,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     } finally {
       setSessionBusy(false);
     }
-  }, [clearError, refresh, refreshSettings, refreshThread, reportError, sessionBusy]);
+  }, [clearError, refresh, refreshSettings, refreshThread, reportError, sessionBusy, showSession]);
 
   const commitRenameSession = useCallback(async () => {
     if (!renamingSessionId || sessionBusy) return;
@@ -915,7 +968,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             setSessionBusy(true);
             clearError();
             try {
-              setSessionsState(await agentClient.deleteSession(session.id));
+              showSession(await agentClient.deleteSession(session.id));
               if (renamingSessionId === session.id) setRenamingSessionId(null);
               await refresh();
               await refreshThread();
@@ -928,7 +981,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         },
       },
     ]);
-  }, [showDialog, clearError, refresh, refreshThread, renamingSessionId, reportError]);
+  }, [showDialog, clearError, refresh, refreshThread, renamingSessionId, reportError, showSession]);
 
   const openSaveToMemory = useCallback((message: AgentThreadMessage) => {
     setMemoryToast(null);
@@ -1063,7 +1116,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       sessions.find((s) => s.id === sessionsState?.activeSessionId) ?? sessions[0] ?? null,
     [sessions, sessionsState?.activeSessionId],
   );
-  const sessionControlsLocked = running || busy || sessionBusy || downgradeBlocked;
+  const sessionControlsLocked = sessionBusy || downgradeBlocked;
   const pending = snapshot?.pendingApproval ?? null;
   const { snapshotMs, backgroundMs } = agentScreenPollIntervals(
     phase, Boolean(snapshot?.queue?.length) || busy, background, backgroundBusy,
@@ -1385,7 +1438,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       {/* 1. Rurea 精简顶栏：左侧头像会话胶囊，右侧新建 + 更多 */}
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
         <Pressable
-          onPress={() => setSessionsOpen(true)}
+          onPress={() => { void refreshSessions(); setSessionsOpen(true); }}
           accessibilityRole="button"
           accessibilityLabel="切换对话"
           style={styles.sessionPill}
@@ -1430,6 +1483,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           </Pressable>
         </View>
       </View>
+
+      <PhoneSeatNotice snapshot={snapshot} styles={styles} onView={selectSession} onCancel={stop} />
 
       {/* 2. 主滚动容器 */}
       <View style={styles.bodyWrap} onLayout={({ nativeEvent: { layout: { width, height } } }) => {
