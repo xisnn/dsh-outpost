@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
+import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
 import { settingsGroups, settingsHealth, type SettingsPage } from '../core/settingsHealth';
@@ -1377,6 +1378,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <AppAccessPanel />
       </>}
       {page === 'phone' && <>
+        <PhoneDataPermissions status={phone?.phoneData} refresh={loadPhone} />
         <BackgroundDisplayScreen embedded phoneReady={Boolean(phone?.accessibilityConnected)} />
         <AppAccessPanel section="phone" />
         {phoneError && <Text style={styles.inlineError}>{phoneError}</Text>}

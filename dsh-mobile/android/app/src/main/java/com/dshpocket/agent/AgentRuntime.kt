@@ -1016,6 +1016,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             val memoryProject = thread.projectOf(targetSessionId)
             val localUtilityTools = LocalUtilityTools(app, memory, reminders, memoryProject)
             toolList += localUtilityTools.all()
+            toolList += phoneDataTools(AndroidPhoneData(app), workspace)
             if (recordThread && !unattended) toolList += ScheduleTaskTool { op, args ->
                 manageScheduledTasks(op, args, ownerThreadId = targetSessionId)
             }
@@ -1361,6 +1362,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                                 return@preApproval ToolOutput(ToolStatus.DENIED, "${refusal.code}: no isolated background display")
                             }
                         }
+                        if (tool is PhoneDataTool) tool.preflight(call)?.let { return@preApproval it }
                         // On-demand background virtual display: only wake and bind the
                         // virtual display when the Agent actually calls a screen-control tool.
                         val paymentVerdict = if (tool is AppShortcutOpenTool) {
@@ -1521,8 +1523,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
                     override fun beforeTool(call: ToolCall): Boolean {
                         val tool = executor.registry.find(call.name)
-                        if (tool != null && (tool.risk == ToolRisk.PHONE || call.name in ON_DEMAND_DISPLAY_TOOLS ||
-                            call.name in setOf("phone_handoff", "phone_share_file", "phone_open_url", "phone_share"))) {
+                        if (tool != null && BackgroundKeepAlivePolicy.needsPhoneSeat(call.name, tool.risk)) {
                             if (!acquirePhone(id, call, backgroundExpected)) return false
                         }
                         return this@AgentRuntime.beforeStep(reportBackgroundLoss = call.name in ON_DEMAND_DISPLAY_TOOLS)

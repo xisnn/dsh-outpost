@@ -329,7 +329,8 @@ object ActionSafetyPolicy {
     }
 
     fun evaluate(ctx: ActionContext): Verdict {
-        if (ctx.toolName.startsWith("workspace_") || ctx.toolName.startsWith("doc_") || ctx.toolName == "phone_share_file") {
+        if (ctx.toolName.startsWith("workspace_") || ctx.toolName.startsWith("doc_") ||
+            ctx.toolName in setOf("phone_share_file", "phone_gallery_copy_to_workspace")) {
             if (listOf("path", "sourcePath", "outputPath", "relativePath").any { key ->
                     (ctx.arguments[key] as? String)?.let(SoulPersonaPolicy::reserved) == true
                 }) return Verdict(Tier.HARD_DENY, SoulPersonaPolicy.RESERVED, "人格文件仅可在设置中管理")
@@ -469,6 +470,13 @@ object ActionSafetyPolicy {
 
         if (ctx.risk == ToolRisk.READ) {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
+        }
+
+        if (ctx.toolName == "phone_calendar_create") {
+            return Verdict(Tier.REQUIRE_APPROVAL, "CALENDAR_CREATE_APPROVAL", "允许后将写入系统日历")
+        }
+        if (ctx.toolName == "phone_gallery_copy_to_workspace" && ctx.arguments["requireApproval"] != true) {
+            return Verdict(Tier.AUTONOMOUS, "GALLERY_WORKSPACE_COPY", "将选定照片复制到工作区的新文件")
         }
 
         if (ctx.toolName == "schedule_task") {

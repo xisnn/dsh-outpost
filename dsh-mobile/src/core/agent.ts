@@ -571,6 +571,7 @@ export interface AgentStorageStatus {
 }
 
 export interface PhoneCapabilities {
+  phoneData?: {calendarRead: boolean; calendarWrite: boolean; contacts: boolean; images: boolean; selectedImages: boolean};
   supported: boolean;
   accessibilityEnabled: boolean;
   accessibilityConnected: boolean;

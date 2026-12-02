@@ -8,6 +8,8 @@ object BackgroundKeepAlivePolicy {
         "phone_scroll", "phone_key", "phone_handoff", "phone_share_file")
     private val mainTools = setOf("phone_share", "phone_open_url")
 
+    fun needsPhoneSeat(tool: String, risk: ToolRisk) = risk == ToolRisk.PHONE || tool in displayTools || tool in mainTools
+
     fun needsMainScreen(tool: String?, displayId: Int, handedOver: Boolean): Boolean =
         handedOver || tool in mainTools || (tool in displayTools && displayId == 0)
 

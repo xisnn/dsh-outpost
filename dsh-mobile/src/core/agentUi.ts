@@ -201,6 +201,11 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   phone_share: { title: '调起系统分享', icon: '⤴', category: 'phone' },
   phone_share_file: { title: '分享工作区文件', icon: '⤴', category: 'phone' },
   phone_remind: { title: '设定本地提醒', icon: '⏰', category: 'phone' },
+  phone_calendar_list: { title: '查询日程', icon: '▦', category: 'phone' },
+  phone_calendar_create: { title: '创建日程', icon: '▦', category: 'phone' },
+  phone_contacts_search: { title: '检索联系人', icon: '☏', category: 'phone' },
+  phone_gallery_list: { title: '查找照片', icon: '▧', category: 'phone' },
+  phone_gallery_copy_to_workspace: { title: '复制照片到工作区', icon: '▧', category: 'phone' },
   schedule_task: { title: '管理定时任务', icon: '⏰', category: 'phone' },
   workspace_list: { title: '列出工作区文件', icon: '☰', category: 'workspace' },
   workspace_read: { title: '读取工作区文件', icon: '◷', category: 'workspace' },
@@ -325,7 +330,12 @@ export function summarizeApprovalAction(
     headline = `${meta.title} · ${target}`;
   }
 
-  const previewArgs = Object.entries(args)
+  const previewArgs = approval.toolName === 'phone_calendar_create' ? [
+    { label: '标题', value: String(args.title ?? '') },
+    { label: '开始', value: new Date(Number(args.startMs)).toLocaleString() },
+    { label: '结束', value: new Date(Number(args.endMs)).toLocaleString() },
+    { label: '地点', value: String(args.location || '未指定') },
+  ] : Object.entries(args)
     .filter(([, value]) => value !== undefined && value !== null && String(value).length > 0)
     .slice(0, 2)
     .map(([key, value]) => ({
@@ -342,7 +352,7 @@ export function summarizeApprovalAction(
     toolTitle: meta.title,
     toolIcon: meta.icon,
     headline,
-    riskLabel: riskInfo.label,
+    riskLabel: approval.toolName === 'phone_calendar_create' ? '写入系统日历' : riskInfo.label,
     riskTone: riskInfo.tone,
     previewArgs,
   };
