@@ -432,7 +432,7 @@ export interface AgentDocumentSaveResult {
 
 export interface AgentThreadMessage {
   steerStatus?: 'applied' | 'forwarded';
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'voice_marker';
   text: string;
   at: number;
   attachments?: AgentAttachment[];
@@ -956,7 +956,7 @@ export const agentClient = {
     JSON.parse(await native().renameSession(sessionId, title)) as AgentSessionsState,
   deleteSession: async (sessionId: string) =>
     JSON.parse(await native().deleteSession(sessionId)) as AgentSessionsState,
-  deleteThreadMessage: async (index: number, role: 'user' | 'assistant', at: number) =>
+  deleteThreadMessage: async (index: number, role: AgentThreadMessage['role'], at: number) =>
     JSON.parse(await native().deleteThreadMessage(index, role, at)) as AgentThreadMessage[],
   clearThread: async () => parse(await native().clearThread()),
   bindMemoryProject: (id: string, name: string) => native().bindMemoryProject(id, name),

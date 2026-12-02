@@ -151,10 +151,11 @@ function fixture() {
   function host(render = (screen) => screen.name, rootIsList = false) {
     const result = mount(nav.NavHost, { initial: { name: 'Home' }, render, rootIsList });
     result.render();
+    const paneContainer = () => result.tree.props.children.find(child => child?.props?.onPanResponderMove || child?.type === 'View');
     Object.defineProperties(result, {
       nav: { get: () => result.tree.props.value },
-      panes: { get: () => result.tree.props.children.props.children },
-      gesture: { get: () => result.tree.props.children.props },
+      panes: { get: () => paneContainer().props.children },
+      gesture: { get: () => paneContainer().props },
     });
     return result;
   }

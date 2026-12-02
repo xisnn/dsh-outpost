@@ -30,6 +30,7 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
   return (
     <>
       {thread.map((message, index) => {
+        if (message.role === 'voice_marker') return <Text key={`voice-${message.at}-${index}`} style={[styles.bubbleSaveText, {textAlign: 'center', marginVertical: 8}]}>{message.text}</Text>;
         const Bubble = message.role === 'user' ? AgentUserBubble : AgentAssistantBubble;
         return (
           <Bubble

@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -37,6 +40,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -133,7 +137,10 @@
         android:stopWithTask="false"
         android:foregroundServiceType="dataSync" />
       <service
-        android:name="com.dshpocket.agent.AgentService"
+          android:name="com.dshpocket.agent.VoiceCallService"
+          android:exported="false" android:foregroundServiceType="microphone" />
+        <service
+          android:name="com.dshpocket.agent.AgentService"
         android:exported="false"
         android:stopWithTask="false"
         android:foregroundServiceType="dataSync" />

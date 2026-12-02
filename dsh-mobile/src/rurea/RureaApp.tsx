@@ -25,6 +25,7 @@ import { agentClient } from '../core/agent';
 import { RUREA_SPLASH_PALETTE } from '../core/rureaSplash';
 import { NavHost, type Screen } from '../nav/NavHost';
 import { RureaSplashOverlay } from './RureaSplashOverlay';
+import { CallBanner, VoiceCallScreen } from './VoiceCallScreen';
 import { AgentButlerScreen } from '../screens/AgentButlerScreen';
 import { AgentDemoScreen } from '../screens/AgentDemoScreen';
 import { settingsPage } from '../core/settingsHealth';
@@ -64,6 +65,7 @@ function ThemeHydrator({ onReady }: { onReady: () => void }) {
 
 function renderScreen(screen: Screen, active: boolean) {
   switch (screen.name) {
+    case 'VoiceCall': return <VoiceCallScreen />;
     case 'AgentSettings':
       // showDshEntry: the single legacy-dsh entry, only in the Rurea context.
       return <AgentSettingsScreen showDshEntry page={settingsPage(screen.params?.page)} active={active} />;
@@ -98,7 +100,7 @@ function renderScreen(screen: Screen, active: boolean) {
       return <LegacyDialogScope><DshApp /></LegacyDialogScope>;
     }
     default:
-      return <AgentButlerScreen active={active} />;
+      return <AgentButlerScreen active={active} voiceCalls />;
   }
 }
 
@@ -132,7 +134,7 @@ export default function RureaApp() {
               <BottomSheetModalProvider>
                 <ThemeHydrator onReady={handleHydrated} />
                 <ThemedStatusBar splashActive={showSplash} />
-                <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} />
+                <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} header={<CallBanner />} />
                 {showSplash ? (
                   <RureaSplashOverlay ready={themeHydrated} onFinished={handleSplashFinished} />
                 ) : null}

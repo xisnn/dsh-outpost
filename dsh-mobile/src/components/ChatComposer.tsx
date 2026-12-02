@@ -9,6 +9,7 @@ import { continuity, MOTION, useMotionPreference } from '../design/motion';
 import { formatBytes } from '../core/picker';
 import { FileTypeBadge } from './FileTypeBadge';
 import { VoiceHoldButton } from './VoiceHoldButton';
+import { showsCallButton } from '../core/voiceCall';
 
 interface ComposerAttachment {
   id: string;
@@ -23,7 +24,7 @@ export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
   queueOnly = false, defaultMode = 'queue', attachmentsEnabled = true, placeholder = '发消息…',
-  brandSend = false, footerLeft, tools, onVoiceResult,
+  brandSend = false, footerLeft, tools, onVoiceResult, onVoiceCall,
 }: {
   value: string;
   attachments: readonly ComposerAttachment[];
@@ -53,6 +54,7 @@ export function ChatComposer({
   onRemoveAttachment: (id: string) => void;
   onSend: (mode: 'queue' | 'steer') => void;
   onVoiceResult?: (text: string, send: boolean) => void;
+  onVoiceCall?: () => void;
   onStop: () => void;
 }) {
   const tv = useTheme();
@@ -98,6 +100,17 @@ export function ChatComposer({
   const expanded = open || closing || running || uploading || attachments.length > 0 || Boolean(footerLeft) || value.includes('\n') || value.length >= maxLength ||
     !!(value.length && wrapped && value.length >= wrapped.length && wrapped.width === surfaceWidth && wrapped.scale === fontScale);
   const canSend = enabled && !sending && (!!value.trim() || attachments.length > 0);
+  const hasVoiceCall = !!onVoiceCall;
+  const callAction = showsCallButton(hasVoiceCall, value, attachments.length, sending);
+  const morph = useRef(new Animated.Value(callAction ? 0 : 1)).current;
+  useEffect(() => {
+    const target = callAction ? 0 : 1;
+    if (reduceMotion || !hasVoiceCall) { morph.setValue(target); return; }
+    const animation = Animated.timing(morph, { toValue: target, duration: MOTION.toggle, easing: continuity, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [callAction, morph, reduceMotion, hasVoiceCall]);
+  const actionDisabled = callAction ? !enabled || uploading : !canSend;
   const scope = useMemo(() => ({}), [sendScope, running, enabled]);
   const [choice, setChoice] = useState<{ scope: object; mode: 'queue' | 'steer' }>({ scope, mode: defaultMode });
   const mode = running && !queueOnly ? (choice.scope === scope ? choice.mode : defaultMode) : 'queue';
@@ -170,7 +183,7 @@ export function ChatComposer({
 
       <TextInput
         ref={inputRef}
-        style={[styles.input, !expanded && styles.inputCompact]}
+        style={[styles.input, !expanded && styles.inputCompact, !expanded && onVoiceResult && {marginRight: 106}]}
         onContentSizeChange={event => {
           const singleLineHeight = tv.type.base * 1.4 * fontScale + (Platform.OS === 'ios' ? 16 : 12);
           if (!expanded && value.length > 0 && event.nativeEvent.contentSize.height > singleLineHeight + 4) {
@@ -245,17 +258,24 @@ export function ChatComposer({
         <View style={styles.sendActions}>
         {onVoiceResult && <VoiceHoldButton enabled={enabled && !sending && !uploading} onResult={onVoiceResult} />}
         <Pressable
-          onPress={submit}
-          disabled={!canSend}
-          style={[styles.send, brandSend ? styles.sendBrand : null, !canSend ? styles.sendDisabled : null]}
+          onPress={callAction ? onVoiceCall : submit}
+          disabled={actionDisabled}
+          style={[styles.send, brandSend ? styles.sendBrand : null, actionDisabled ? styles.sendDisabled : null, onVoiceCall && !sending && {backgroundColor: tv.colors.brandWash}]}
           accessibilityRole="button"
-          accessibilityLabel="发送消息"
+          accessibilityLabel={callAction ? '进入语音通话' : '发送消息'}
           feedback="button"
           haptic="tap"
-          accessibilityHint={running ? queueOnly ? '排到当前任务之后执行' : mode === 'steer' ? '将这条消息插话到当前轮' : '将这条消息排到下一轮' : undefined}
-          accessibilityState={{ disabled: !canSend, busy: sending }}
+          accessibilityHint={!callAction && running ? queueOnly ? '排到当前任务之后执行' : mode === 'steer' ? '将这条消息插话到当前轮' : '将这条消息排到下一轮' : undefined}
+          accessibilityState={{ disabled: actionDisabled, busy: sending }}
         >
-          {sending ? <ActivityIndicator color={tv.colors.textSecondary} size="small" /> : <Text style={[styles.sendIcon, brandSend ? styles.sendBrandIcon : null, !canSend ? styles.sendIconDisabled : null]}>↑</Text>}
+          {sending ? <ActivityIndicator color={tv.colors.textSecondary} size="small" /> : onVoiceCall ? <>
+            <View accessible={false} importantForAccessibility="no-hide-descendants" style={styles.wave}>
+              {[8, 16, 22, 13, 7].map((height, i) => <View key={i} style={{height, width: 3, borderRadius: 2, backgroundColor: tv.colors.brand}} />)}
+            </View>
+            <Animated.View pointerEvents="none" style={[styles.send, {position: 'absolute', opacity: morph, transform: [{scale: morph.interpolate({inputRange: [0, 1], outputRange: [0.82, 1]})}]}]}>
+              <Text style={styles.sendIcon}>↑</Text>
+            </Animated.View>
+          </> : <Text style={[styles.sendIcon, brandSend ? styles.sendBrandIcon : null, !canSend ? styles.sendIconDisabled : null]}>↑</Text>}
         </Pressable>
         </View>
       </View>
@@ -363,6 +383,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     stopDot: { width: 8, height: 8, borderRadius: 2, backgroundColor: C.danger, marginRight: tv.space.xs },
     stopText: { color: C.danger, fontSize: tv.type.sm },
     send: { width: 44, height: 44, borderRadius: tv.radius.pill, backgroundColor: C.brand, justifyContent: 'center', alignItems: 'center' },
+    wave: {flexDirection: 'row', alignItems: 'center', gap: 2},
     sendBrand: { backgroundColor: C.brand },
     sendDisabled: { backgroundColor: C.bgOverlay },
     sendIcon: { color: C.onBrand, fontSize: 22, fontWeight: tv.weight.semibold, marginTop: -2 },

@@ -156,7 +156,7 @@ export function VoiceHoldButton({ enabled, onResult }: {
 
 const styles = StyleSheet.create({
   anchor: { zIndex: 10 },
-  control: { minWidth: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  control: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
   mic: { width: 20, height: 22, alignItems: 'center' },
   capsule: { width: 8, height: 13, borderRadius: 4 },
   arc: { position: 'absolute', top: 8, width: 16, height: 10, borderWidth: 2, borderTopWidth: 0, borderBottomLeftRadius: 8, borderBottomRightRadius: 8 },
