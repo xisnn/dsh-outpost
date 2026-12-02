@@ -44,6 +44,7 @@ function setup(initial = {}) {
   let settings = 0;
   const bridge = {
     async getQuickPass() { return structuredClone(state); },
+    async clearQuickPassMemory() { state.splashMemory = []; },
     async updateQuickPass(enabled, scope) { updates.push([enabled, scope]); Object.assign(state, { enabled, scope }); },
     async upsertQuickPassRule(json) {
       const rule = JSON.parse(json);
@@ -70,7 +71,7 @@ function setup(initial = {}) {
     react,
     'react-native': {
       ...Object.fromEntries(['ActivityIndicator', 'ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map((name) => [name, name])),
-      Alert: { alert: (...args) => alerts.push(args) },
+      Alert: { alert: () => assert.fail('必须使用主题弹窗') },
       AppState: { addEventListener: () => ({ remove() {} }) },
       StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
       NativeModules: { OutpostAgent: bridge }, Platform: { OS: 'android' },
@@ -78,6 +79,7 @@ function setup(initial = {}) {
         addListener(_event, listener) { listeners.add(listener); return { remove: () => listeners.delete(listener) }; }
       },
     },
+    '../components/RureaDialog': { useDialog: () => (...args) => alerts.push(args) },
     '../components/Header': { Header: 'Header' },
     '../components/MotionPressable': { MotionPressable: 'Pressable' },
     '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
@@ -152,6 +154,24 @@ test('creates, edits, toggles and deletes rules, exports JSON and shows import r
   tree = await settled(h);
   assert.deepEqual(h.state.customRules.map((rule) => rule.id), ['safe']);
   assert.match(text(tree), /离线提示/);
+  h.unmount();
+});
+
+test('remembered IDs use a themed destructive confirmation and keep activity on clear', async () => {
+  const id = pkg + ':id/tour_end';
+  const h = setup({ splashMemory: [{ packageName: pkg, ids: [id] }], todayCount: 3 });
+  let tree = await settled(h);
+  assert.ok(text(tree).includes(id));
+  press(tree, '清除记忆');
+  const [title, , buttons] = h.alerts.at(-1);
+  assert.equal(title, '清除跳过按钮记忆？');
+  assert.equal(buttons[0].style, 'cancel');
+  assert.equal(h.state.splashMemory.length, 1);
+  buttons.find((entry) => entry.style === 'destructive').onPress();
+  tree = await settled(h);
+  assert.ok(text(tree).includes('尚未记住跳过按钮'));
+  assert.equal(control(tree, '清除记忆').disabled, true);
+  assert.equal(h.state.todayCount, 3);
   h.unmount();
 });
 

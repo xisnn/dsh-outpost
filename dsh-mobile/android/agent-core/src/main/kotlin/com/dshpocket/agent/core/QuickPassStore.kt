@@ -28,6 +28,7 @@ class QuickPassStore(
 ) {
     data class Activity(val recent: List<QuickPassTrigger>, val todayCount: Int)
 
+    val splashMemory = SplashSkipMemory({ read("splashSkipIds") }, { write("splashSkipIds", it) })
     private val permanent = QuickPassConfig().excludedPackages + protectedPackages
     @Volatile private var config = loadConfig()
     private var logDay = ""

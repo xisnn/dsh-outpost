@@ -299,6 +299,7 @@ class OutpostAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         quickPass?.clear()
+        quickPass = QuickPassAccessibility(this)
         TeachRureaSession.interrupted(this)
     }
 

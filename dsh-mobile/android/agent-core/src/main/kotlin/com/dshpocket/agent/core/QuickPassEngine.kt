@@ -24,6 +24,7 @@ data class QuickPassNode(
     val password: Boolean = false,
     val editable: Boolean = false,
     val checkable: Boolean = false,
+    val bounds: SplashBounds? = null,
 ) {
     internal fun labels(): List<String> = listOf(text, description, hint).filter(String::isNotBlank)
     internal fun targetLabel(): String? = text.takeIf(String::isNotBlank) ?: description.takeIf(String::isNotBlank)
@@ -34,17 +35,25 @@ data class QuickPassScreen(
     val displayId: Int,
     val nodes: List<QuickPassNode>,
     val sensitive: Boolean = false,
+    val rememberedIds: List<String> = emptyList(),
 )
 
 class QuickPassEngine {
-    data class Match(val rule: QuickPassRule, val targetIndex: Int, val clickIndex: Int, val text: String)
+    data class Match(val rule: QuickPassRule, val targetIndex: Int, val clickIndex: Int, val text: String, val source: String? = null)
+
+    companion object {
+        val updateLabels = setOf("以后再说", "以後再說", "暂不更新", "暫不更新", "下次再说", "下次再說", "忽略此版本", "not now", "later")
+        val youthLabels = setOf("我知道了", "知道了")
+        fun sensitiveNode(node: QuickPassNode): Boolean = node.password || node.labels().any(QuickPassSafety::sensitiveText) ||
+            (node.editable && node.labels().any(QuickPassSafety::riskyText))
+    }
 
     private val ruleCooldowns = LinkedHashMap<String, Long>()
     private val screenCooldowns = LinkedHashMap<Pair<String, Int>, Long>()
-    private val skip = Regex("^(?:跳过|跳過|skip)(?: ?(?:[0-9]{1,2}[s秒]?|\\([0-9]{1,2}\\)))?$|^[0-9]{1,2}[s秒]? ?(?:跳过|跳過|skip)$", RegexOption.IGNORE_CASE)
-    private val updateLabels = setOf("以后再说", "以後再說", "暂不更新", "暫不更新", "下次再说", "下次再說", "忽略此版本", "not now", "later")
+
+
     private val updateContext = Regex("更新|升级|升級|新版本|\\b(?:update|upgrade|new version)\\b", RegexOption.IGNORE_CASE)
-    private val youthLabels = setOf("我知道了", "知道了")
+
     private val youthContext = Regex("青少年模式|未成年人保[护護]|[护護]眼模式")
 
     @Synchronized
@@ -52,8 +61,7 @@ class QuickPassEngine {
         if (screen.sensitive || screen.displayId < 0 || !config.allows(screen.packageName, taskDisplayId, screen.displayId)) return null
         val screenKey = screen.packageName to screen.displayId
         if (nowMs < (screenCooldowns[screenKey] ?: Long.MIN_VALUE)) return null
-        if (screen.nodes.any { node -> node.password || node.labels().any(QuickPassSafety::sensitiveText) ||
-                (node.editable && node.labels().any(QuickPassSafety::riskyText)) }) return null
+        if (screen.nodes.any(::sensitiveNode)) return null
 
         // A clickable container inherits dangerous labels from its descendants.
         val unsafe = BooleanArray(screen.nodes.size)
@@ -78,6 +86,34 @@ class QuickPassEngine {
         for (rule in rules) {
             if (!rule.enabled || nowMs < (ruleCooldowns[rule.id] ?: Long.MIN_VALUE) ||
                 (rule.packageName != null && rule.packageName != screen.packageName)) continue
+            if (rule.id == "generic_skip") {
+                val frame = screen.nodes.firstOrNull()?.bounds
+                val hits = screen.nodes.mapIndexedNotNull { index, node ->
+                    if (!node.enabled || unsafe[index]) return@mapIndexedNotNull null
+                    val source = SplashSkipPolicy.source(screen.packageName, node, screen.rememberedIds, frame) ?: return@mapIndexedNotNull null
+                    val badge = frame != null && node.bounds?.badgeIn(frame) == true
+                    var clickIndex = index
+                    while (!screen.nodes[clickIndex].clickable) {
+                        val parent = screen.nodes[clickIndex].parent ?: break
+                        val wrapper = screen.nodes[parent]
+                        if (!wrapper.enabled || wrapper.checkable || wrapper.editable ||
+                            wrapper.labels().any(QuickPassSafety::riskyText) || QuickPassSafety.riskyText(wrapper.resourceId.substringAfter(":id/")) ||
+                            wrapper.targetLabel()?.let { it != labels[index] } == true) return@mapIndexedNotNull null
+                        clickIndex = parent
+                        if (!badge) break
+                    }
+                    val click = screen.nodes[clickIndex]
+                    if (!click.clickable && !badge) return@mapIndexedNotNull null
+                    if (click.clickable && (unsafe[clickIndex] || !click.enabled)) return@mapIndexedNotNull null
+                    if (click.clickable && frame != null && click.bounds != null &&
+                        (click.bounds.height > frame.height * 0.18 ||
+                            ((source != "text" || (badge && clickIndex != index)) && !click.bounds.badgeIn(frame)))) return@mapIndexedNotNull null
+                    Match(rule, index, if (click.clickable) clickIndex else index, labels[index] ?: node.resourceId, source)
+                }
+                val controls = hits.distinctBy { it.clickIndex }
+                if (controls.size == 1) return hits.firstOrNull { it.source == "memory" } ?: hits.firstOrNull { it.source == "common-id" } ?: hits.first()
+                continue
+            }
             val context: ((String) -> Boolean)? = when (rule.id) {
                 "generic_update_later" -> updateContext::containsMatchIn
                 "generic_youth_notice" -> youthContext::containsMatchIn
@@ -103,7 +139,7 @@ class QuickPassEngine {
     private fun matchLabel(rule: QuickPassRule, screen: QuickPassScreen, labels: List<String?>, index: Int): String? {
         val label = labels[index]
         return when (rule.id) {
-            "generic_skip" -> label?.takeIf { it.length <= 8 && skip.matches(it.trim()) }
+
             "generic_update_later" -> label?.takeIf { it.length <= 8 && it.trim().lowercase() in updateLabels }
             "generic_youth_notice" -> label?.takeIf { it.length <= 8 && it.trim() in youthLabels }
             else -> {

@@ -73,6 +73,9 @@ class AgentSettingsStore(context: Context) {
     fun capsuleEnabled(): Boolean = prefs.getBoolean("floatingCapsule", false)
     fun setCapsuleEnabled(value: Boolean): Boolean = prefs.edit().putBoolean("floatingCapsule", value).commit()
     fun blockedPackages(): Set<String> = AppAccessPolicy.normalizeBlocked(prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet()).orEmpty())
+    internal fun ifAppAccessible(packageName: String, action: () -> Boolean): Boolean = synchronized(appAccessLock) {
+        packageName !in blockedPackages() && action()
+    }
     fun setPackageBlocked(packageName: String, blocked: Boolean): Boolean = synchronized(appAccessLock) {
         val pkg = AppAccessPolicy.normalize(packageName) ?: return false
         val next = blockedPackages().toMutableSet().apply { if (blocked) add(pkg) else remove(pkg) }
