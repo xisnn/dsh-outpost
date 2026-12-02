@@ -37,16 +37,18 @@ import org.json.JSONObject
  */
 class AgentOverlayController(
     context: Context,
-    private val runtime: AgentRuntime,
+    private val host: AgentRuntime,
 ) {
+    private var runtime = host
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val handoffWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val handoffBusy = java.util.concurrent.atomic.AtomicBoolean()
-    private fun moveHandoff(action: () -> Unit) {
+    private fun moveHandoff(action: (AgentRuntime) -> Unit) {
         if (!handoffBusy.compareAndSet(false, true)) return
+        val owner = runtime
         handoffWorker.execute {
-            try { action() } catch (error: Exception) { android.util.Log.w("DshOverlay", "Handoff failed", error) }
+            try { action(owner) } catch (error: Exception) { android.util.Log.w("DshOverlay", "Handoff failed", error) }
             finally { handoffBusy.set(false) }
         }
     }
@@ -178,6 +180,7 @@ class AgentOverlayController(
 
     private fun update() {
         val snapshot = try {
+            runtime = host.attentionRun()
             runtime.overlaySnapshot()
         } catch (_: Exception) {
             return
@@ -546,25 +549,25 @@ class AgentOverlayController(
             BackgroundDisplayController.retryIfExists()
         }.apply { visibility = View.GONE }
         resumeHandoffButton = smallButton("已接管，继续", palette.brand, palette.onBrand) {
-            moveHandoff { runtime.resumeHandoff() }
+            moveHandoff { it.resumeHandoff() }
         }
         takeOverButton = smallButton("我来处理", palette.brand, palette.onBrand) {
-            moveHandoff { runtime.handoffTakeOver() }
+            moveHandoff { it.handoffTakeOver() }
         }.apply { visibility = View.GONE }
         skipButton = smallButton("跳过", palette.controlFill, palette.controlText) {
-            moveHandoff { runtime.handoffSkip() }
+            moveHandoff { it.handoffSkip() }
         }.apply { visibility = View.GONE }
         resetDisplayButton = smallButton("重置副屏", palette.accent, palette.onAccent) {
-            moveHandoff { runtime.handoffResetDisplay() }
+            moveHandoff { it.handoffResetDisplay() }
         }.apply { visibility = View.GONE }
         pauseToMainButton = smallButton("暂停副屏去主屏", palette.accent, palette.onAccent) {
-            moveHandoff { runtime.handoffPauseToMain() }
+            moveHandoff { it.handoffPauseToMain() }
         }.apply { visibility = View.GONE }
         handBackButton = smallButton("处理好了", palette.brand, palette.onBrand) {
-            moveHandoff { runtime.handoffHandBack() }
+            moveHandoff { it.handoffHandBack() }
         }.apply { visibility = View.GONE }
         finishedMyselfButton = smallButton("我自己做完了", palette.controlFill, palette.controlText) {
-            moveHandoff { runtime.handoffFinishedMyself() }
+            moveHandoff { it.handoffFinishedMyself() }
         }.apply { visibility = View.GONE }
         actions.addView(retryApprovalButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
         actions.addView(allowButton)

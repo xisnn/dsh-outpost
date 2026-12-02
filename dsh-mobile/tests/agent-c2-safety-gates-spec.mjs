@@ -91,7 +91,7 @@ test('PhoneBridge, PhoneTools, and AgentService enforce C2 safety invariants and
     new URL('../android/app/src/main/java/com/dshpocket/agent/AgentService.kt', import.meta.url),
     'utf8',
   );
-  assert.match(service, /\.stop\("fgs-system-timeout"\)/);
+  assert.match(service, /\.stopAll\("fgs-system-timeout"\)/);
 });
 
 test('Approval UI surfaces (overlay + RN screens) enforce expiresAt countdown and disable on expiry', () => {

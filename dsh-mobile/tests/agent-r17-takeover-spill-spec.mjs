@@ -100,7 +100,7 @@ test('R17 in-app and overlay cards offer the two-stage takeover interaction', ()
   assert.match(agentTs, /moveSupported\?: boolean/);
   assert.match(agentTs, /'MOVE_TO_MAIN_UNSUPPORTED'/);
   for (const method of ['handoffTakeOver', 'handoffHandBack', 'handoffFinishedMyself', 'handoffSkip', 'handoffResetDisplay', 'handoffPauseToMain']) {
-    assert.ok(agentTs.includes(`${method}: async ()`), `client method ${method}`);
+    assert.ok(agentTs.includes(`controlRun('${method}', owner)`), `client method ${method} retains the originating run`);
   }
 
   const butler = read('src/screens/AgentButlerScreen.tsx');
@@ -118,9 +118,9 @@ test('R17 in-app and overlay cards offer the two-stage takeover interaction', ()
   for (const button of ['takeOverButton', 'skipButton', 'resetDisplayButton', 'pauseToMainButton', 'handBackButton', 'finishedMyselfButton']) {
     assert.ok(overlay.includes(button), `overlay button ${button}`);
   }
-  assert.match(overlay, /runtime\.handoffTakeOver\(\)/);
-  assert.match(overlay, /runtime\.handoffHandBack\(\)/);
-  assert.match(overlay, /runtime\.handoffResetDisplay\(\)/);
+  assert.match(overlay, /moveHandoff \{ it\.handoffTakeOver\(\)/);
+  assert.match(overlay, /moveHandoff \{ it\.handoffHandBack\(\)/);
+  assert.match(overlay, /moveHandoff \{ it\.handoffResetDisplay\(\)/);
   assert.match(overlay, /"handed_over"\) "等你处理完" else "请接管手机"/);
   assert.match(overlay, /MOVE_TO_MAIN_UNSUPPORTED/);
 

@@ -556,7 +556,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                         val steerId = if (steer && batch.isEmpty()) runtime.overlaySnapshot().let {
                             if (it.optBoolean("active")) it.optString("runId").takeIf(String::isNotBlank) else null
                         } else null
-                        AgentService.launchCloud(service, text, attachments.toString(), steerId)
+                        AgentService.launchCloud(service, text, attachments.toString(), steerId, threadId = runtime.threadId)
                     }.getOrNull()
                     val accepted = result != null && result.optBoolean("ok", true)
                     complete(accepted)

@@ -27,6 +27,7 @@ const PHASE_LABELS: Record<AgentPhase, string> = {
   preparing: '准备中',
   running: '执行中',
   waiting_user: '等待你',
+  waiting_phone_seat: '等待手机座位',
   stopping: '正在中断…',
   completed: '已完成',
   failed: '失败',
@@ -38,7 +39,7 @@ export function isActiveAgentPhase(phase: AgentPhase): boolean {
     phase === 'queued' ||
     phase === 'preparing' ||
     phase === 'running' ||
-    phase === 'waiting_user'
+    phase === 'waiting_user' || phase === 'waiting_phone_seat'
   );
 }
 
@@ -100,7 +101,7 @@ export function applyStreamEvent(
   prev: AgentSnapshot | null,
   event: AgentStreamEvent,
 ): AgentSnapshot | null {
-  if (!prev) return prev;
+  if (!prev || (event.threadId && prev.threadId !== event.threadId)) return prev;
   const sameRun = prev.runId !== null && event.runId !== null && prev.runId === event.runId;
   if (prev.runId && event.runId && !sameRun) {
     if (!isTerminalAgentPhase(prev.phase) && prev.phase !== 'idle') {

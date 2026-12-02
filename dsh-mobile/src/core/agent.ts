@@ -90,6 +90,7 @@ export interface AgentPendingSkillLaunch {
 }
 
 export interface AgentStreamEvent {
+  threadId?: string;
   runId: string | null;
   phase: AgentPhase;
   step: number;
@@ -110,6 +111,7 @@ export type AgentPhase =
   | 'preparing'
   | 'running'
   | 'waiting_user'
+  | 'waiting_phone_seat'
   | 'stopping'
   | 'completed'
   | 'failed'
@@ -225,6 +227,9 @@ export interface AgentMcpTestResponse {
 }
 
 export interface AgentSnapshot {
+  threadId?: string;
+  holderThreadId?: string | null;
+  holderThreadTitle?: string | null;
   pendingSteers?: Array<{ id: string; text: string }>;
   supported: boolean;
   /** False only on a refused action; `parse` turns that into a thrown code. */
@@ -534,6 +539,7 @@ export interface AgentAppPlaybookLearning {
 }
 
 export interface AgentSessionSummary {
+  runPhase?: AgentPhase;
   id: string;
   title: string;
   messageCount: number;
@@ -687,6 +693,9 @@ export interface AgentConnectionTestResult {
 }
 
 interface NativeAgent {
+  startInThread(threadId: string, goal: string, attachments: string | null, steerId: string | null): Promise<string>;
+  decideInThread(threadId: string, runId: string, callId: string, digest: string, allow: boolean): Promise<string>;
+  controlThread(threadId: string, runId: string, action: string): Promise<string>;
   steer(goal: string, runId: string): Promise<string>;
   withdrawSteer(id: string): Promise<string>;
   snapshot(): Promise<string>;
@@ -904,8 +913,20 @@ const parse = (text: string): AgentSnapshot => {
 const parseSettings = (text: string): AgentModelSettings =>
   JSON.parse(text) as AgentModelSettings;
 
+type ThreadControl = 'stop' | 'resumeHandoff' | 'handoffTakeOver' | 'handoffHandBack' | 'handoffFinishedMyself'
+  | 'handoffSkip' | 'handoffResetDisplay' | 'handoffPauseToMain';
+
+async function controlRun(action: ThreadControl, owner?: AgentSnapshot | null) {
+  const bridge = native();
+  return parse(owner?.threadId && owner.runId
+    ? await bridge.controlThread(owner.threadId, owner.runId, action)
+    : await bridge[action]());
+}
+
 /** P6 client: native owns the run; this object only reads snapshots and answers approvals. */
 export const agentClient = {
+  startInThread: async (threadId: string, goal: string, files: readonly AgentAttachment[], steerId?: string) =>
+    parse(await native().startInThread(threadId, goal, files.length ? JSON.stringify(files) : null, steerId ?? null)),
   steer: async (goal: string, runId: string) => parse(await native().steer(goal, runId)),
   withdrawSteer: async (id: string) => parse(await native().withdrawSteer(id)),
   snapshot: async () => parse(await native().snapshot()),
@@ -924,18 +945,20 @@ export const agentClient = {
   removeStagedAttachment: async (id: string) => native().removeStagedAgentAttachment(id),
   renderPdfPages: async (localPath: string, maxPages = 15) =>
     JSON.parse(await native().renderAgentPdfPages(localPath, maxPages)) as AgentPdfRenderResult,
-  decide: async (callId: string, digest: string, allow: boolean) =>
-    parse(await native().decide(callId, digest, allow)),
+  decide: async (callId: string, digest: string, allow: boolean, owner?: AgentSnapshot | null) =>
+    parse(owner?.threadId && owner.runId
+      ? await native().decideInThread(owner.threadId, owner.runId, callId, digest, allow)
+      : await native().decide(callId, digest, allow)),
   pause: async () => parse(await native().pause()),
   resume: async () => parse(await native().resume()),
-  stop: async () => parse(await native().stop()),
-  resumeHandoff: async () => parse(await native().resumeHandoff()),
-  handoffTakeOver: async () => parse(await native().handoffTakeOver()),
-  handoffHandBack: async () => parse(await native().handoffHandBack()),
-  handoffFinishedMyself: async () => parse(await native().handoffFinishedMyself()),
-  handoffSkip: async () => parse(await native().handoffSkip()),
-  handoffResetDisplay: async () => parse(await native().handoffResetDisplay()),
-  handoffPauseToMain: async () => parse(await native().handoffPauseToMain()),
+  stop: (owner?: AgentSnapshot | null) => controlRun('stop', owner),
+  resumeHandoff: (owner?: AgentSnapshot | null) => controlRun('resumeHandoff', owner),
+  handoffTakeOver: (owner?: AgentSnapshot | null) => controlRun('handoffTakeOver', owner),
+  handoffHandBack: (owner?: AgentSnapshot | null) => controlRun('handoffHandBack', owner),
+  handoffFinishedMyself: (owner?: AgentSnapshot | null) => controlRun('handoffFinishedMyself', owner),
+  handoffSkip: (owner?: AgentSnapshot | null) => controlRun('handoffSkip', owner),
+  handoffResetDisplay: (owner?: AgentSnapshot | null) => controlRun('handoffResetDisplay', owner),
+  handoffPauseToMain: (owner?: AgentSnapshot | null) => controlRun('handoffPauseToMain', owner),
   prepareSystemAuthorization: async () =>
     JSON.parse(await native().prepareSystemAuthorization()) as SystemAuthPreparation,
   backgroundTaskInfo: async (taskId: number) =>

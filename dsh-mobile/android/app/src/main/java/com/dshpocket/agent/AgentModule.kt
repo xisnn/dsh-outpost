@@ -135,15 +135,15 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     private val streamLock = Any()
     private val streamMain = Handler(Looper.getMainLooper())
     private var lastStreamEmitAt = 0L
-    private var pendingStreamUpdate: AgentRuntime.StreamUpdate? = null
+    private val pendingStreams = linkedMapOf<String, AgentRuntime.StreamUpdate>()
+    private var flushScheduled = false
     private val flushStream = Runnable {
-        val next = synchronized(streamLock) {
-            val item = pendingStreamUpdate
-            pendingStreamUpdate = null
-            if (item != null) lastStreamEmitAt = System.currentTimeMillis()
-            item
+        val batch = synchronized(streamLock) {
+            flushScheduled = false
+            lastStreamEmitAt = System.currentTimeMillis()
+            pendingStreams.values.toList().also { pendingStreams.clear() }
         }
-        if (next != null) emitStreamNow(next)
+        batch.forEach(::emitStreamNow)
     }
 
     private val capabilityEmitRunnable = Runnable { emitCapabilitiesNow() }
@@ -241,6 +241,39 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun startInThread(threadId: String, goal: String, attachments: String?, steerId: String?, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try { promise.resolve(AgentService.launchCloud(react, goal, attachments, steerId, threadId = threadId).toString()) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun decideInThread(threadId: String, runId: String, callId: String, digest: String, allow: Boolean, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react, threadId).decide(callId, digest, allow, runId).toString()) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun controlThread(threadId: String, runId: String, action: String, promise: Promise) {
+        try {
+            val owner = AgentRuntime.get(react, threadId)
+            check(owner.overlaySnapshot().optString("runId") == runId) { "STALE_RUN" }
+            val result = when (action) {
+                "stop" -> { owner.stopNotificationRun(runId); owner.snapshot() }
+                "resumeHandoff" -> owner.resumeHandoff()
+                "handoffTakeOver" -> owner.handoffTakeOver()
+                "handoffHandBack" -> owner.handoffHandBack()
+                "handoffFinishedMyself" -> owner.handoffFinishedMyself()
+                "handoffSkip" -> owner.handoffSkip()
+                "handoffResetDisplay" -> owner.handoffResetDisplay()
+                "handoffPauseToMain" -> owner.handoffPauseToMain()
+                else -> error("UNKNOWN_ACTION")
+            }
+            promise.resolve(result.toString())
+        } catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
     fun withdrawSteer(id: String, promise: Promise) {
         try { promise.resolve(AgentRuntime.get(react).withdrawSteer(id).toString()) } catch (e: Exception) { fail(promise, e) }
     }
@@ -278,9 +311,10 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun stageAgentAttachments(itemsJson: String, promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        val origin = AgentRuntime.get(react)
         probeExecutor.execute {
             try {
-                promise.resolve(AgentRuntime.get(react).stageAttachments(itemsJson).toString())
+                promise.resolve(origin.stageAttachments(itemsJson).toString())
             } catch (error: Exception) {
                 fail(promise, error)
             }
@@ -1057,7 +1091,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun prepareSystemAuthorization(promise: Promise) {
         try {
-            val running = AgentRuntime.get(react).hasActiveRun()
+            val running = AgentRuntime.get(react).anyActive()
             val controller = BackgroundDisplayController.get(react)
             val before = controller.activeDisplayId()
             val decision = DisplayDialogGuard.beforeSystemAuthorization(running, before > 0)
@@ -1123,7 +1157,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     /** Defense in depth: system-setting openers release an idle display first. */
     private fun releaseIdleDisplayForSystemAuth() {
-        val running = AgentRuntime.get(react).hasActiveRun()
+        val running = AgentRuntime.get(react).anyActive()
         val controller = BackgroundDisplayController.get(react)
         when (DisplayDialogGuard.beforeSystemAuthorization(running, controller.activeDisplayId() > 0)) {
             DisplayDialogGuard.AuthDecision.STOP_TASK_FIRST -> error(DisplayDialogGuard.AUTH_BLOCK_HINT)
@@ -1671,9 +1705,10 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun compactSession(promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        val origin = AgentRuntime.get(react)
         probeExecutor.execute {
             try {
-                promise.resolve(AgentRuntime.get(react).compactActiveSession().toString())
+                promise.resolve(origin.compactActiveSession().toString())
             } catch (error: Exception) {
                 fail(promise, error)
             }
@@ -2104,32 +2139,24 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     private fun onRuntimeStream(update: AgentRuntime.StreamUpdate) {
         if (streamListeners.get() <= 0) return
-        if (update.immediate) {
-            synchronized(streamLock) {
-                pendingStreamUpdate = null
-                lastStreamEmitAt = System.currentTimeMillis()
-            }
-            streamMain.removeCallbacks(flushStream)
-            emitStreamNow(update)
-            return
-        }
-        val delayMs: Long
         synchronized(streamLock) {
-            pendingStreamUpdate = update
-            val elapsed = System.currentTimeMillis() - lastStreamEmitAt
-            delayMs = if (elapsed >= STREAM_THROTTLE_MS) 0L else STREAM_THROTTLE_MS - elapsed
-        }
-        streamMain.removeCallbacks(flushStream)
-        if (delayMs == 0L) {
-            streamMain.post(flushStream)
-        } else {
-            streamMain.postDelayed(flushStream, delayMs)
+            pendingStreams[update.threadId] = update
+            if (update.immediate) {
+                // Deliver earlier thread-change events before a subsequent delta can replace them.
+                val immediate = pendingStreams.remove(update.threadId) ?: return
+                streamMain.post { emitStreamNow(immediate) }
+            } else if (!flushScheduled) {
+                flushScheduled = true
+                val delay = (STREAM_THROTTLE_MS - (System.currentTimeMillis() - lastStreamEmitAt)).coerceAtLeast(0L)
+                streamMain.postDelayed(flushStream, delay)
+            }
         }
     }
 
     private fun emitStreamNow(update: AgentRuntime.StreamUpdate) {
         if (streamListeners.get() <= 0 || !react.hasActiveReactInstance()) return
         val payload = JSONObject()
+            .put("threadId", update.threadId)
             .put("runId", update.runId ?: JSONObject.NULL)
             .put("phase", update.phase)
             .put("step", update.step)
@@ -2151,7 +2178,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     private fun detachStreamListener() {
         streamListeners.set(0)
-        synchronized(streamLock) { pendingStreamUpdate = null }
+        synchronized(streamLock) { pendingStreams.clear(); flushScheduled = false }
         streamMain.removeCallbacks(flushStream)
         if (supported()) runCatching { AgentRuntime.get(react).setStreamListener(null) }
     }
