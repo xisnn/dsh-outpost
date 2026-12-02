@@ -1,3 +1,4 @@
+import { switchColors } from '../design/switchColors';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AppState, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {MotionPressable as Pressable} from './MotionPressable';
@@ -58,7 +59,7 @@ export function LocalExportPanel({title, text, fileName, description, allowOrigi
     <Text style={styles.description}>{description ?? '只导出选定正文。默认隐藏可识别的凭据，请检查预览后保存。'}</Text>
     {allowOriginal && snapshot.value?.hasCredentials ? <View style={styles.toggle}>
       <Text style={styles.toggleLabel}>包含原文凭据</Text>
-      <Switch accessibilityLabel="包含原文凭据" value={includeOriginal} disabled={busy}
+      <Switch accessibilityLabel="包含原文凭据" value={includeOriginal} {...switchColors(tv.colors, includeOriginal)} disabled={busy}
         onValueChange={value => {
           if (mounted.current && latest.current === owner && epoch.current === renderEpoch && !working.current && AppState.currentState === 'active') {
             setOriginal({owner, value}); setFeedback(null);
@@ -101,8 +102,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     body: {color: tv.colors.text, fontSize: tv.type.sm, lineHeight: 21},
     hint: {color: tv.colors.textTertiary, fontSize: tv.type.xs, lineHeight: 18},
     feedback: {color: tv.colors.textSecondary, fontSize: tv.type.sm, lineHeight: 20, marginVertical: tv.space.sm},
-    save: {minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: tv.colors.accent, borderRadius: tv.radius.md, marginTop: tv.space.sm},
-    saveText: {color: tv.colors.onAccent, fontSize: tv.type.base, fontWeight: tv.weight.medium},
+    save: {minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: tv.colors.brand, borderRadius: tv.radius.md, marginTop: tv.space.sm},
+    saveText: {color: tv.colors.onBrand, fontSize: tv.type.base, fontWeight: tv.weight.medium},
     close: {minHeight: 44, justifyContent: 'center', alignItems: 'center'},
     closeText: {color: tv.colors.textSecondary, fontSize: tv.type.base},
   });

@@ -521,6 +521,7 @@ export function AgentWorkspaceScreen({
                   onPress={() => void loadFiles(parentDir)}
                   accessibilityRole="button"
                   accessibilityLabel="返回上级目录"
+                  hitSlop={{ top: 4, bottom: 4 }}
                   style={styles.smallPill}
                 >
                   <Text style={styles.smallPillText}>返回上级</Text>
@@ -620,6 +621,7 @@ export function AgentWorkspaceScreen({
                     onPress={() => useSkillInChat(skill)}
                     accessibilityRole="button"
                     accessibilityLabel={`填入对话 ${skill.title}`}
+                    hitSlop={{ top: 4, bottom: 4 }}
                     style={styles.primaryMiniBtn}
                   >
                     <Text style={styles.primaryMiniText}>填入对话</Text>
@@ -628,6 +630,7 @@ export function AgentWorkspaceScreen({
                     onPress={() => openSkillRoutineModal(skill)}
                     accessibilityRole="button"
                     accessibilityLabel={`定时执行技能 ${skill.title}`}
+                    hitSlop={{ top: 4, bottom: 4 }}
                     style={styles.secondaryMiniBtn}
                   >
                     <Text style={styles.secondaryMiniText}>定时</Text>
@@ -637,6 +640,7 @@ export function AgentWorkspaceScreen({
                     disabled={skillBusy}
                     accessibilityRole="button"
                     accessibilityLabel={`${skill.enabled ? '停用' : '启用'}技能 ${skill.title}`}
+                    hitSlop={{ top: 4, bottom: 4 }}
                     style={styles.secondaryMiniBtn}
                   >
                     <Text style={styles.secondaryMiniText}>
@@ -647,6 +651,7 @@ export function AgentWorkspaceScreen({
                     onPress={() => openSkillEditor(skill)}
                     accessibilityRole="button"
                     accessibilityLabel={`编辑技能 ${skill.title}`}
+                    hitSlop={{ top: 4, bottom: 4 }}
                     style={styles.secondaryMiniBtn}
                   >
                     <Text style={styles.secondaryMiniText}>编辑</Text>
@@ -656,6 +661,7 @@ export function AgentWorkspaceScreen({
                       onPress={() => removeSkill(skill)}
                       accessibilityRole="button"
                       accessibilityLabel={`删除技能 ${skill.title}`}
+                      hitSlop={{ top: 4, bottom: 4 }}
                       style={styles.dangerMiniBtn}
                     >
                       <Text style={styles.dangerMiniText}>删除</Text>
@@ -788,6 +794,7 @@ export function AgentWorkspaceScreen({
                   disabled={toolBusy || !clipInput.trim()}
                   accessibilityRole="button"
                   accessibilityLabel="直测写入剪贴板"
+                  hitSlop={{ top: 4, bottom: 4 }}
                   style={styles.primaryMiniBtn}
                 >
                   <Text style={styles.primaryMiniText}>写入剪贴板</Text>
@@ -809,6 +816,7 @@ export function AgentWorkspaceScreen({
                   disabled={toolBusy || !webQueryInput.trim()}
                   accessibilityRole="button"
                   accessibilityLabel="直测联网搜索"
+                  hitSlop={{ top: 4, bottom: 4 }}
                   style={styles.secondaryMiniBtn}
                 >
                   <Text style={styles.secondaryMiniText}>🌐 直测搜索</Text>
@@ -832,6 +840,7 @@ export function AgentWorkspaceScreen({
                   disabled={toolBusy || !webUrlInput.trim()}
                   accessibilityRole="button"
                   accessibilityLabel="直测读取网页正文"
+                  hitSlop={{ top: 4, bottom: 4 }}
                   style={styles.secondaryMiniBtn}
                 >
                   <Text style={styles.secondaryMiniText}>◪ 读网页</Text>
@@ -854,6 +863,7 @@ export function AgentWorkspaceScreen({
                       }}
                       accessibilityRole="button"
                       accessibilityLabel="复制直测结果"
+                      hitSlop={{ top: 4, bottom: 4 }}
                       style={styles.smallPill}
                     >
                       <Text style={styles.smallPillText}>复制</Text>
@@ -955,12 +965,13 @@ export function AgentWorkspaceScreen({
                   copyTextToClipboard(fileContentInput);
                   showToast('已复制文件内容');
                 }}
+                hitSlop={{ top: 4, bottom: 4 }}
                 style={styles.secondaryMiniBtn}
               >
                 <Text style={styles.secondaryMiniText}>复制</Text>
               </Pressable>
               {!fileIsNew ? (
-                <Pressable onPress={() => confirmDeleteFile(filePathInput.trim())} style={styles.dangerMiniBtn}>
+                <Pressable accessibilityRole="button" onPress={() => confirmDeleteFile(filePathInput.trim())} hitSlop={{ top: 4, bottom: 4 }} style={styles.dangerMiniBtn}>
                   <Text style={styles.dangerMiniText}>删除</Text>
                 </Pressable>
               ) : null}
@@ -968,6 +979,7 @@ export function AgentWorkspaceScreen({
                 <Pressable
                   onPress={() => void saveFile()}
                   disabled={fileBusy}
+                  hitSlop={{ top: 4, bottom: 4 }}
                   style={styles.primaryMiniBtn}
                 >
                   <Text style={styles.primaryMiniText}>
@@ -1062,6 +1074,7 @@ export function AgentWorkspaceScreen({
               <Pressable
                 onPress={() => void saveSkill()}
                 disabled={skillBusy}
+                hitSlop={{ top: 4, bottom: 4 }}
                 style={styles.primaryMiniBtn}
               >
                 <Text style={styles.primaryMiniText}>
@@ -1143,6 +1156,7 @@ export function AgentWorkspaceScreen({
                 disabled={routineBusy}
                 accessibilityRole="button"
                 accessibilityLabel="10 秒后测试技能通知"
+                hitSlop={{ top: 4, bottom: 4 }}
                 style={styles.secondaryMiniBtn}
               >
                 <Text style={styles.secondaryMiniText}>10 秒测试</Text>
@@ -1152,6 +1166,7 @@ export function AgentWorkspaceScreen({
                 disabled={routineBusy}
                 accessibilityRole="button"
                 accessibilityLabel="确认保存技能定时"
+                hitSlop={{ top: 4, bottom: 4 }}
                 style={styles.primaryMiniBtn}
               >
                 <Text style={styles.primaryMiniText}>
@@ -1171,7 +1186,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
     headerActionBtn: {
-      minHeight: 32,
+      minHeight: 36,
       paddingHorizontal: 10,
       borderRadius: tv.radius.pill,
       backgroundColor: C.brandWash,
@@ -1224,6 +1239,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     pathText: { flex: 1, color: C.textSecondary, fontSize: tv.type.xs, fontFamily: 'monospace' },
     smallPill: {
+      minHeight: 36, justifyContent: 'center',
       paddingHorizontal: 9,
       paddingVertical: 4,
       borderRadius: tv.radius.pill,
@@ -1295,7 +1311,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     skillActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
     primaryMiniBtn: {
-      minHeight: 32,
+      minHeight: 36,
       paddingHorizontal: 12,
       borderRadius: tv.radius.pill,
       backgroundColor: C.brand,
@@ -1304,7 +1320,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     primaryMiniText: { color: C.onBrand, fontSize: tv.type.xs, fontWeight: '600' },
     secondaryMiniBtn: {
-      minHeight: 32,
+      minHeight: 36,
       paddingHorizontal: 10,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
@@ -1313,7 +1329,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     secondaryMiniText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500' },
     dangerMiniBtn: {
-      minHeight: 32,
+      minHeight: 36,
       paddingHorizontal: 10,
       borderRadius: tv.radius.pill,
       backgroundColor: C.dangerWash,
@@ -1351,7 +1367,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     presetText: { color: C.textSecondary, fontSize: tv.type.xs, fontWeight: '500' },
     presetTextActive: { color: C.brand, fontWeight: '600' },
     primaryBtn: {
-      minHeight: 40,
+      minHeight: 44,
       borderRadius: tv.radius.md,
       backgroundColor: C.brand,
       alignItems: 'center',

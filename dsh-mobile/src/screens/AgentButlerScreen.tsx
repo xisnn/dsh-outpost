@@ -1956,14 +1956,14 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
               </Pressable>
           }
           tools={[
-            { title: '/ 技能', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
-            { title: '工作台', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
-            { title: '定时任务', label: '定时任务', run: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }) },
-            { title: '附件 / 图片', label: '添加附件', run: () => setAttachSheetOpen(true) },
-            ...(supportsTeachRurea ? [{ title: '教 Rurea', label: '教 Rurea', run: () => setTeachOpen(true) }] : []),
-            { title: '快捷通过', label: '管理快捷通过', run: () => nav.push('QuickPass') },
-            { title: '后台副屏', label: '后台副屏', run: () => nav.push('BackgroundDisplay') },
-            { title: '电脑节点', label: '管理电脑节点与 MCP', run: () => nav.push('AgentNodes') },
+            { title: '技能', icon: '✦', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
+            { title: '工作台', icon: '▦', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
+            { title: '定时任务', icon: '◷', label: '定时任务', run: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }) },
+            { title: '附件', icon: '⊕', label: '添加附件', run: () => setAttachSheetOpen(true) },
+            ...(supportsTeachRurea ? [{ title: '教 Rurea', icon: '✎', label: '教 Rurea', run: () => setTeachOpen(true) }] : []),
+            { title: '快捷通过', icon: '✓', label: '管理快捷通过', run: () => nav.push('QuickPass') },
+            { title: '后台副屏', icon: '▣', label: '后台副屏', run: () => nav.push('BackgroundDisplay') },
+            { title: '电脑节点', icon: '⌘', label: '管理电脑节点与 MCP', run: () => nav.push('AgentNodes') },
           ]}
           onChangeText={handleDraftChange}
           onAddAttachment={() => setAttachSheetOpen(true)}

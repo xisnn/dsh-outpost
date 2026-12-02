@@ -45,6 +45,7 @@ function harness(patch = {}) {
     '../design/motion': { useMotionPreference: () => true },
     './MotionPressable': { MotionPressable: 'Pressable' },
     './FileTypeBadge': { FileTypeBadge: 'FileTypeBadge' },
+    './VoiceHoldButton': { VoiceHoldButton: 'VoiceHoldButton' },
     '../design/theme': { useTheme: () => theme },
     '../core/picker': { formatBytes: bytes => `${bytes} B` },
   });

@@ -1,3 +1,4 @@
+import { switchColors } from '../design/switchColors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -75,7 +76,7 @@ function RunPowerPreferences() {
         <Text style={styles.preferenceBody}>小米 HyperOS 和 vivo 手机还可在最近任务里给 Rurea 加锁，避免一键清理时被关闭。</Text></View>
     </Pressable>
     <View style={styles.preferenceRow}><Text style={[styles.preferenceTitle, styles.preferenceText]}>任务运行期间保持屏幕常亮</Text>
-      <Switch accessibilityLabel="任务运行期间保持屏幕常亮" value={keepScreen === true} disabled={keepScreen === null}
+      <Switch accessibilityLabel="任务运行期间保持屏幕常亮" value={keepScreen === true} {...switchColors(tv.colors, keepScreen === true)} disabled={keepScreen === null}
         onValueChange={value => void agentClient.setRunKeepScreenOn(value).then(setKeepScreen).catch(e => Alert.alert('常亮设置', String(e)))} /></View>
   </>;
 }
@@ -414,8 +415,8 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
         {expanded && <>
           <Text style={styles.stepBody}>{body}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={i === 2 ? '打开无障碍设置' : '开始通知栏配对并打开无线调试'}
-            style={styles.secondaryBtn} onPress={() => i === 2 ? void agentClient.openAccessibilitySettings().catch(e => setError(failureText(e))) : void openWirelessSettings()}>
-            <Text style={styles.secondaryText}>{i === 2 ? '打开无障碍设置' : '打开无线调试设置'}</Text>
+            style={styles.primaryBtn} onPress={() => i === 2 ? void agentClient.openAccessibilitySettings().catch(e => setError(failureText(e))) : void openWirelessSettings()}>
+            <Text style={styles.primaryText}>{i === 2 ? '打开无障碍设置' : '打开无线调试设置'}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" style={styles.secondaryBtn} onPress={() => setManualStep(i + 1)}>
             <Text style={styles.secondaryText}>我已打开，下一步</Text>
@@ -424,7 +425,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
       </View>;
     })}
     {onFinish && (current >= 3 || (current >= 2 && phoneReady)) && <Pressable accessibilityRole="button" style={styles.primaryBtn} onPress={onFinish}><Text style={styles.primaryText}>进入对话</Text></Pressable>}
-    {!onFinish && current >= 3 && !paired && <Pressable accessibilityRole="button" onPress={() => setManualStep(0)}><Text style={styles.secondaryText}>重新查看配对步骤</Text></Pressable>}
+    {!onFinish && current >= 3 && !paired && <Pressable accessibilityRole="button" style={styles.secondaryBtn} onPress={() => setManualStep(0)}><Text style={styles.secondaryText}>重新查看配对步骤</Text></Pressable>}
   </View>;
   const renderError = error ? (
     <View style={styles.errorBox} accessibilityLiveRegion="polite">
@@ -562,7 +563,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
               <Text style={styles.preferenceTitle}>按需自动唤醒</Text>
               <Text style={styles.preferenceBody}>纯聊天不启动副屏，仅在 Rurea 需要操作手机应用时拉起，并在聊天页右上角浮出小窗。</Text>
             </View>
-            <Switch value={autoStart} disabled={busy} onValueChange={(value) => void toggleAutoStart(value)} trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }} thumbColor={autoStart ? tv.colors.brand : tv.colors.textTertiary} accessibilityLabel="按需自动唤醒后台虚拟屏" />
+            <Switch value={autoStart} {...switchColors(tv.colors, autoStart)} disabled={busy} onValueChange={(value) => void toggleAutoStart(value)} accessibilityLabel="按需自动唤醒后台虚拟屏" />
           </View>
           <View style={styles.divider} />
           <View style={styles.preferenceRow}>
@@ -570,7 +571,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
               <Text style={styles.preferenceTitle}>离开 Wi-Fi 后继续使用</Text>
               <Text style={styles.preferenceBody}>离开 Wi-Fi 也能使用副屏。同一公共网络上的其他设备可能发现此连接，可随时关闭。</Text>
             </View>
-            <Switch value={keepaliveEnabled} disabled={!status.supported || savingKeepalive} onValueChange={toggleTcpKeepalive} trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }} thumbColor={keepaliveEnabled ? tv.colors.brand : tv.colors.textTertiary} accessibilityLabel="离开 Wi-Fi 后继续使用副屏" />
+            <Switch value={keepaliveEnabled} {...switchColors(tv.colors, keepaliveEnabled)} disabled={!status.supported || savingKeepalive} onValueChange={toggleTcpKeepalive} accessibilityLabel="离开 Wi-Fi 后继续使用副屏" />
           </View>
           {!keepaliveEnabled && status.tcpKeepaliveActive ? <Text style={styles.portNotice}>已停止自动开启。已有连接会在重启手机或关闭无线调试后彻底关闭。</Text> : null}
         </View>
@@ -666,9 +667,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     primaryBtn: { minHeight: 48, paddingHorizontal: 18, paddingVertical: 10, borderRadius: tv.radius.pill, backgroundColor: C.brand, alignItems: 'center', justifyContent: 'center' },
     primaryText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600', textAlign: 'center' },
     fullButton: { alignSelf: 'stretch' },
-    secondaryBtn: { minHeight: 42, paddingHorizontal: 14, paddingVertical: 9, borderRadius: tv.radius.pill, backgroundColor: C.fillControl, alignItems: 'center', justifyContent: 'center' },
+    secondaryBtn: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 9, borderRadius: tv.radius.pill, backgroundColor: C.fillControl, alignItems: 'center', justifyContent: 'center' },
     secondaryText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500', textAlign: 'center' },
-    dangerBtn: { minHeight: 42, paddingHorizontal: 14, paddingVertical: 9, borderRadius: tv.radius.pill, backgroundColor: C.dangerWash, alignItems: 'center', justifyContent: 'center' },
+    dangerBtn: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 9, borderRadius: tv.radius.pill, backgroundColor: C.dangerWash, alignItems: 'center', justifyContent: 'center' },
     dangerText: { color: C.danger, fontSize: tv.type.xs, fontWeight: '500' },
     muted: { opacity: 0.45 },
     heroStatusRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: tv.space.sm },
@@ -688,7 +689,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     guideActiveHint: { color: C.brand, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.55, marginTop: tv.space.md },
     errorBox: { marginTop: tv.space.md, padding: tv.space.md, borderRadius: tv.radius.md, backgroundColor: C.dangerWash },
     error: { color: C.danger, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.55, marginTop: tv.space.sm },
-    errorAction: { marginTop: tv.space.sm, alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' },
+    errorAction: { marginTop: tv.space.sm, alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
     errorActionText: { color: C.danger, fontSize: tv.type.xs, fontWeight: '600', textDecorationLine: 'underline' },
     retryButton: { alignSelf: 'flex-start', marginTop: tv.space.md },
     sectionTitle: { color: C.text, fontSize: tv.type.base, fontWeight: '600' },
