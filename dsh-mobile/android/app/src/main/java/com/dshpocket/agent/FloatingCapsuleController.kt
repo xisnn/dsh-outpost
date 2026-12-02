@@ -1,11 +1,12 @@
 package com.dshpocket.agent
 
-import android.animation.ObjectAnimator
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
+import android.widget.FrameLayout
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -20,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.dshpocket.agent.core.CapsuleEdge
 import com.dshpocket.agent.core.CapsuleSignal
+import com.dshpocket.agent.core.CapsuleTransition
 import com.dshpocket.agent.core.CapsuleTap
 import com.dshpocket.agent.core.DemonstrationDraftBuilder
 import com.dshpocket.agent.core.FloatingCapsulePolicy
@@ -33,10 +35,13 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val voice = VoiceRecognition(service)
-    private var window: View? = null
+    private var window: FrameLayout? = null
     private var layout: WindowManager.LayoutParams? = null
     private var notice: View? = null
-    private var pulse: ObjectAnimator? = null
+    private var pillView: View? = null
+    private var panelView: View? = null
+    private var progress = 0f
+    private var animator: ValueAnimator? = null
     private var dock = CapsuleEdge.RIGHT
     private var offsetY = ui.dp(180)
     private var lastTap: Long? = null
@@ -94,28 +99,80 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         val takeover = !runtime.isNull("pendingHandoff")
         val signal = FloatingCapsulePolicy.signal(state.copy(running = running, approvalPending = approval, takeoverPending = takeover))
         val step = runtime.optInt("step")
-        val next = listOf(expanded, dock, signal, if (expanded) step else null, if (expanded) approval else null,
-            if (expanded) takeover else null, if (expanded) learning else null, ui.paper, screenWidth, screenHeight)
+        val hasPanel = expanded || progress > 0f
+        val next = listOf(hasPanel, dock, signal, if (hasPanel) step else null, if (hasPanel) approval else null,
+            if (hasPanel) takeover else null, if (hasPanel) learning else null, ui.paper, screenWidth, screenHeight)
         if (signature == next && window != null) return
-        removeWindow()
-        val view = if (expanded) card(running, learning, approval, takeover, step) else pill(signal)
-        val gravity = Gravity.TOP or if (dock == CapsuleEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
-        val params = ui.params(if (expanded) ui.dp(244).coerceAtMost(screenWidth) else size, gravity).apply {
-            val reserved = if (expanded) {
-                view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.AT_MOST))
-                view.measuredHeight + ui.dp(48)
-            } else ui.dp(100)
-            y = offsetY.coerceIn(0, (screenHeight - reserved).coerceAtLeast(0))
+        val host = window ?: FrameLayout(service)
+        val side = if (dock == CapsuleEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
+        val width = if (hasPanel) ui.dp(244).coerceAtMost(screenWidth) else size
+        val pillTop = offsetY.coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
+        val panel = if (hasPanel) card(running, learning, approval, takeover, step) else null
+        panel?.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.AT_MOST))
+        val top = if (panel == null) pillTop else minOf(pillTop, (screenHeight - panel.measuredHeight - ui.dp(48)).coerceAtLeast(0))
+        host.removeAllViews()
+        panelView = panel
+        if (panel != null) {
+            panel.pivotX = CapsuleTransition.pivotX(width, dock)
+            panel.pivotY = CapsuleTransition.pivotY(pillTop, top, size)
+            host.addView(panel, FrameLayout.LayoutParams(width, -2))
         }
+        pillView = pill(signal).also { pill ->
+            host.addView(pill, FrameLayout.LayoutParams(size, size, Gravity.TOP or side).apply { topMargin = pillTop - top })
+        }
+        val params = ui.params(width, Gravity.TOP or side).apply { y = top }
         try {
-            ui.windows.addView(view, params)
-            window = view
+            if (window == null) ui.windows.addView(host, params) else ui.windows.updateViewLayout(host, params)
+            window = host
             layout = params
             signature = next
-        } catch (_: Exception) {
-            pulse?.cancel()
-            pulse = null
+            drawFrame()
+        } catch (_: Exception) { removeWindow() }
+    }
+
+    private fun drawFrame() {
+        val remaining = 1f - progress
+        panelView?.apply {
+            alpha = progress
+            scaleX = 1f - (1f - CapsuleTransition.MIN_SCALE) * remaining
+            scaleY = scaleX
+            translationX = ui.dp(6) * remaining * (if (dock == CapsuleEdge.LEFT) -1 else 1)
+            importantForAccessibility = if (expanded) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        pillView?.apply {
+            alpha = .91f * remaining
+            visibility = if (expanded && remaining <= 0f) View.INVISIBLE else View.VISIBLE
+            isClickable = !expanded
+            importantForAccessibility = if (expanded) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+    }
+
+    private fun setExpanded(open: Boolean) {
+        if (open == expanded) return
+        clearTap()
+        animator?.removeAllListeners()
+        animator?.cancel()
+        animator = null
+        expanded = open
+        update()
+        if (window == null) return
+        val target = if (open) 1f else 0f
+        val durationMs = CapsuleTransition.duration(progress, open, animationsEnabled(service))
+        if (durationMs == 0L) {
+            progress = target
+            drawFrame()
+            update()
+            return
+        }
+        animator = ValueAnimator.ofFloat(progress, target).apply {
+            duration = durationMs
+            interpolator = continuityCurve
+            addUpdateListener { progress = it.animatedValue as Float; drawFrame() }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) { animator = null; update() }
+            })
+            start()
         }
     }
 
@@ -127,20 +184,17 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         setTextColor(if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.accent)
         background = ui.rounded(border = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.line)
         alpha = 0.91f
-        if (signal == CapsuleSignal.ATTENTION && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())) {
-            pulse = ObjectAnimator.ofFloat(this, View.ALPHA, 0.67f, 1f).apply {
-                duration = 900
-                repeatMode = ValueAnimator.REVERSE
-                repeatCount = ValueAnimator.INFINITE
-                start()
-            }
-        }
         setOnClickListener { expand() }
         setOnTouchListener(object : View.OnTouchListener {
             private var x = 0f
             private var y = 0f
             private var top = 0
             override fun onTouch(view: View, event: MotionEvent): Boolean {
+                if (expanded) return false
+                if (panelView != null) {
+                    if (event.actionMasked == MotionEvent.ACTION_UP) expand()
+                    return true
+                }
                 val lp = this@FloatingCapsuleController.layout ?: return false
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> { x = event.rawX; y = event.rawY; top = lp.y }
@@ -153,7 +207,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                             lp.gravity = Gravity.TOP or Gravity.LEFT
                             lp.x = (event.rawX.toInt() - size / 2).coerceIn(0, (screenWidth - size).coerceAtLeast(0))
                             lp.y = (top + (event.rawY - y).toInt()).coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
-                            runCatching { ui.windows.updateViewLayout(view, lp) }
+                            runCatching { ui.windows.updateViewLayout(window, lp) }
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -190,7 +244,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }
     }
 
-    private fun expand() { clearTap(); expanded = true; update() }
+    private fun expand() = setExpanded(true)
 
     private fun card(running: Boolean, learning: Boolean, approval: Boolean, takeover: Boolean, step: Int) = ScrollView(service).apply {
         background = ui.rounded()
@@ -214,7 +268,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             addView(ui.label(status, 12f).apply { setTextColor(if (approval || takeover) ui.amber else ui.ink) })
         }
         header.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(ui.button("收起") { expanded = false; update() }.apply {
+        header.addView(ui.button("收起") { setExpanded(!expanded) }.apply {
             contentDescription = "Rurea  ·  收起"
             setTextColor(ui.accent)
         })
@@ -374,8 +428,12 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private fun clearTap() { lastTap = null; tapPackage = null; main.removeCallbacks(singleTap) }
     private fun hide() { clearTap(); expanded = false; dragging = false; usingVoice = false; voice.cancel(); removeWindow(); removeNotice() }
     private fun removeWindow() {
-        pulse?.cancel()
-        pulse = null
+        animator?.removeAllListeners()
+        animator?.cancel()
+        animator = null
+        progress = 0f
+        panelView = null
+        pillView = null
         window?.let { runCatching { ui.windows.removeViewImmediate(it) } }
         window = null
         layout = null

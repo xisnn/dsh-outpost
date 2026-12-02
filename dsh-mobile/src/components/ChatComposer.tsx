@@ -1,9 +1,10 @@
 /** Controlled input surface; ChatScreen owns drafts, staging and send state. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Image, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Image, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
-import { decelerate, MOTION, useMotionPreference } from '../design/motion';
+import { MotionCollapse } from './MotionCollapse';
+import { continuity, MOTION, useMotionPreference } from '../design/motion';
 import { formatBytes } from '../core/picker';
 import { FileTypeBadge } from './FileTypeBadge';
 import { VoiceHoldButton } from './VoiceHoldButton';
@@ -57,13 +58,30 @@ export function ChatComposer({
   const [moreTools, setMoreTools] = useState(false);
   const reduceMotion = useMotionPreference();
   const angle = useRef(new Animated.Value(0)).current;
+  const page = useRef(new Animated.Value(0)).current;
+  const [closing, setClosing] = useState(false);
   useEffect(() => {
     const target = open ? 1 : 0;
-    if (reduceMotion) { angle.setValue(target); return; }
-    const animation = Animated.timing(angle, { toValue: target, duration: MOTION.toggle, easing: decelerate, useNativeDriver: true });
-    animation.start();
+    const finish = () => {
+      if (!open) { setClosing(false); setMoreTools(false); }
+    };
+    if (reduceMotion) { angle.setValue(target); finish(); return; }
+    const animation = Animated.timing(angle, { toValue: target, duration: MOTION.drawer, easing: Easing.linear, useNativeDriver: true });
+    animation.start(({ finished }) => { if (finished) finish(); });
     return () => animation.stop();
   }, [angle, open, reduceMotion]);
+  useEffect(() => {
+    const target = moreTools ? 1 : 0;
+    if (reduceMotion || !open && !closing) { page.setValue(target); return; }
+    const animation = Animated.timing(page, { toValue: target, duration: MOTION.page, easing: continuity, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [moreTools, page, reduceMotion, open, closing]);
+  const closeDrawer = () => {
+    if (open && !reduceMotion) setClosing(true);
+    if (reduceMotion) setMoreTools(false);
+    setOpen(false);
+  };
   const inputRef = useRef<TextInput>(null);
   useEffect(() => {
     if (focusRequest !== undefined && enabled) inputRef.current?.focus();
@@ -75,12 +93,22 @@ export function ChatComposer({
   const [wrapped, setWrapped] = useState<{length: number; width: number; scale: number} | null>(null);
   // Latch a measured wrap until the draft gets shorter. Measuring the wider
   // expanded input must not immediately collapse it and cause a layout loop.
-  const expanded = open || running || uploading || attachments.length > 0 || Boolean(footerLeft) || value.includes('\n') || value.length >= maxLength ||
+  const expanded = open || closing || running || uploading || attachments.length > 0 || Boolean(footerLeft) || value.includes('\n') || value.length >= maxLength ||
     !!(value.length && wrapped && value.length >= wrapped.length && wrapped.width === surfaceWidth && wrapped.scale === fontScale);
   const canSend = enabled && !sending && (!!value.trim() || attachments.length > 0);
   const scope = useMemo(() => ({}), [sendScope, running, enabled]);
   const [choice, setChoice] = useState<{ scope: object; mode: 'queue' | 'steer' }>({ scope, mode: defaultMode });
   const mode = running && !queueOnly ? (choice.scope === scope ? choice.mode : defaultMode) : 'queue';
+  const modePosition = useRef(new Animated.Value(mode === 'steer' ? 1 : 0)).current;
+  const [modeWidth, setModeWidth] = useState(0);
+  const [modeHeight, setModeHeight] = useState(0);
+  useEffect(() => {
+    const target = mode === 'steer' ? 1 : 0;
+    if (reduceMotion || !running) { modePosition.setValue(target); return; }
+    const animation = Animated.timing(modePosition, { toValue: target, duration: MOTION.segment, easing: continuity, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [modePosition, mode, reduceMotion, running]);
   const live = useRef({ scope, canSend, sending });
   live.current = { scope, canSend, sending };
   const select = (next: 'queue' | 'steer') => {
@@ -91,14 +119,14 @@ export function ChatComposer({
     // The mode belongs to this message, never changes a persisted retry.
     live.current.canSend = false;
     setChoice({ scope, mode: defaultMode });
-    setOpen(false);
+    closeDrawer();
     onSend(mode);
   };
 
-  const actions = (tools ?? []).map(tool => ({ ...tool, run: () => { setOpen(false); tool.run(); } }));
-  const drawerTools = actions.length <= 6 ? actions : [
-    ...(moreTools ? actions.slice(5) : actions.slice(0, 5)),
-    { title: moreTools ? '返回' : '更多', label: moreTools ? '返回常用工具' : '更多工具', icon: moreTools ? '‹' : '···', run: () => setMoreTools(!moreTools) },
+  const actions = (tools ?? []).map(tool => ({ ...tool, run: () => { closeDrawer(); tool.run(); } }));
+  const pages = actions.length <= 6 ? [actions] : [
+    [...actions.slice(0, 5), { title: '更多', label: '更多工具', icon: '···', run: () => setMoreTools(true) }],
+    [...actions.slice(5), { title: '返回', label: '返回常用工具', icon: '‹', run: () => setMoreTools(false) }],
   ];
 
   return (
@@ -165,7 +193,13 @@ export function ChatComposer({
       ) : null}
 
       {running && !queueOnly ? <View style={styles.sendModeWrap}>
-        <View style={styles.sendModes} accessibilityRole="radiogroup" accessibilityLabel="运行中的消息处理方式">
+        <View style={styles.sendModes} onLayout={e => setModeWidth(e.nativeEvent.layout.width / 2)} accessibilityRole="radiogroup" accessibilityLabel="运行中的消息处理方式">
+          {modeWidth > 0 && modeHeight > 0 && <Animated.View accessible={false} pointerEvents="none" style={[styles.modeThumb, {
+            width: modeWidth, height: modeHeight, transform: [
+              { translateX: reduceMotion ? (mode === 'steer' ? modeWidth : 0) : modePosition.interpolate({ inputRange: [0, 1], outputRange: [0, modeWidth] }) },
+              { scaleX: reduceMotion ? 1 : modePosition.interpolate({ inputRange: [0, 0.35, 1], outputRange: [1, 1.08, 1] }) },
+            ],
+          }]} />}
           {(['queue', 'steer'] as const).map(option => <Pressable
             key={option}
             accessibilityRole="radio"
@@ -174,7 +208,7 @@ export function ChatComposer({
             disabled={sending || !enabled}
             onPress={() => select(option)}
             style={[styles.sendModeTarget, sending || !enabled ? styles.muted : null]}
-          ><View style={[styles.sendMode, mode === option && styles.sendModeSelected]}><Text style={[styles.sendModeText, mode === option ? styles.sendModeTextSelected : null]}>{option === 'queue' ? '下一轮' : '插话'}</Text></View></Pressable>)}
+          ><View onLayout={e => setModeHeight(e.nativeEvent.layout.height)} style={styles.sendMode}><Text style={[styles.sendModeText, mode === option ? styles.sendModeTextSelected : null]}>{option === 'queue' ? '下一轮' : '插话'}</Text></View></Pressable>)}
         </View>
         <Text style={styles.sendModeHint}>{mode === 'steer' ? '交给当前轮尽快处理，不会强停正在运行的工具' : '当前轮结束后，再处理这条消息'}</Text>
       </View> : null}
@@ -182,7 +216,7 @@ export function ChatComposer({
       <View pointerEvents="box-none" style={[styles.toolbar, !expanded && styles.toolbarCompact]}>
         <View pointerEvents="box-none" style={styles.actions}>
           {tools && <Pressable accessibilityRole="button" accessibilityLabel={open ? '收起工具' : '展开工具'} accessibilityState={{expanded: open}}
-            haptic="tap" onPress={() => { setMoreTools(false); setOpen(value => !value); }} style={styles.add}>
+            haptic="tap" onPress={() => { if (open) closeDrawer(); else { setClosing(false); setOpen(true); } }} style={styles.add}>
             <Animated.Text style={[styles.addIcon, { transform: [{ rotate: angle.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }]}>＋</Animated.Text>
           </Pressable>}
           {footerLeft}
@@ -223,19 +257,34 @@ export function ChatComposer({
         </Pressable>
         </View>
       </View>
-      {open && tools && <View style={styles.tools}>
-        {Array.from({ length: Math.ceil(drawerTools.length / 3) }, (_, row) => (
-          <View key={row} style={styles.toolRow}>
-            {drawerTools.slice(row * 3, row * 3 + 3).map(tool => (
-              <Pressable key={tool.label} accessibilityRole="button" accessibilityLabel={tool.label} onPress={tool.run} style={styles.tool}>
-                <Text style={styles.toolIcon}>{tool.icon}</Text>
-                <Text style={styles.toolText}>{tool.title}</Text>
-              </Pressable>
-            ))}
-            {Array.from({ length: Math.max(0, (row + 1) * 3 - drawerTools.length) }, (_, i) => <View key={i} style={{ flex: 1 }} />)}
-          </View>
-        ))}
-      </View>}
+      {tools && <MotionCollapse open={open} duration={MOTION.drawer}>
+        <Animated.View style={{ opacity: reduceMotion ? 1 : angle, transform: [{ translateY: reduceMotion ? 0 : angle.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }] }}>
+          {pages.map((drawerTools, pageIndex) => {
+            const active = pageIndex === (moreTools ? 1 : 0);
+            if (reduceMotion && !active) return null;
+            return <Animated.View key={pageIndex} pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
+              importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+              style={[styles.tools, !active && styles.inactivePage, {
+                opacity: reduceMotion ? Number(active) : page.interpolate({ inputRange: [0, 1], outputRange: pageIndex ? [0, 1] : [1, 0] }),
+                transform: [{ translateX: reduceMotion ? 0 : page.interpolate({ inputRange: [0, 1], outputRange: pageIndex ? [22, 0] : [0, -22] }) }],
+              }]}>
+              {Array.from({ length: Math.ceil(drawerTools.length / 3) }, (_, row) => <View key={row} style={styles.toolRow}>
+                {drawerTools.slice(row * 3, row * 3 + 3).map((tool, col) => {
+                  const start = pageIndex ? 0 : (row * 3 + col) * MOTION.stagger / MOTION.drawer;
+                  const entry = angle.interpolate({ inputRange: [start, 1], outputRange: [0, 1], extrapolate: 'clamp' });
+                  return <Animated.View key={tool.label} style={{ flex: 1, opacity: reduceMotion ? 1 : entry,
+                    transform: [{ translateY: reduceMotion ? 0 : entry.interpolate({ inputRange: [0, 1], outputRange: [5, 0] }) }] }}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={tool.label} onPress={tool.run} style={styles.tool}>
+                      <Text style={styles.toolIcon}>{tool.icon}</Text><Text style={styles.toolText}>{tool.title}</Text>
+                    </Pressable>
+                  </Animated.View>;
+                })}
+                {Array.from({ length: Math.max(0, (row + 1) * 3 - drawerTools.length) }, (_, i) => <View key={i} style={{ flex: 1 }} />)}
+              </View>)}
+            </Animated.View>;
+          })}
+        </Animated.View>
+      </MotionCollapse>}
     </View>
   );
 }
@@ -291,7 +340,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     sendModes: { flexDirection: 'row', alignItems: 'center' },
     sendModeTarget: { minHeight: 44, minWidth: 52, justifyContent: 'center' },
     sendMode: { alignItems: 'center', paddingVertical: 4, paddingHorizontal: 8, borderRadius: tv.radius.sm },
-    sendModeSelected: { backgroundColor: C.brandWash },
+    modeThumb: { position: 'absolute', left: 0, backgroundColor: C.brandWash, borderRadius: tv.radius.sm },
     sendModeText: { color: C.textSecondary, fontSize: tv.type.sm },
     sendModeTextSelected: { color: C.brand, fontWeight: tv.weight.semibold },
     sendModeHint: { flex: 1, minWidth: 96, color: C.textSecondary, fontSize: tv.type.xs },
@@ -302,6 +351,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     addText: { color: C.textSecondary, fontSize: tv.type.sm, marginLeft: tv.space.xs },
     sendActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     tools: { padding: tv.space.sm, gap: 6 },
+    inactivePage: { position: 'absolute', left: 0, right: 0, top: 0 },
     toolRow: { flexDirection: 'row', gap: 6 },
     tool: { flex: 1, backgroundColor: C.fillControl, minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: tv.radius.md, paddingVertical: 4 },
     toolIcon: { color: C.brand, fontSize: 19, includeFontPadding: false },

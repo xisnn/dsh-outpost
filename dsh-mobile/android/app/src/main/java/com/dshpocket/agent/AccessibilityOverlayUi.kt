@@ -24,7 +24,7 @@ internal class AccessibilityOverlayUi(private val service: AccessibilityService)
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT,
-    ).apply { this.gravity = gravity }
+    ).apply { this.gravity = gravity; windowAnimations = com.dshpocket.R.style.RureaOverlayNoAnimation }
 
     fun rounded(fill: Int = paper, radius: Int = 18, border: Int = line) = GradientDrawable().apply {
         setColor(fill)

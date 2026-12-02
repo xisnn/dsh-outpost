@@ -1,9 +1,10 @@
+import { animateListEdit, useMotionPreference } from '../design/motion';
 import { switchColors } from '../design/switchColors';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../design/theme';
 import { agentClient, type AgentScheduledCondition, type AgentScheduledTask, type AgentTaskSchedule } from '../core/agent';
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 const kinds = { task: '代理任务', reminder: '本地提醒' } as const;
@@ -31,6 +32,10 @@ function scheduleLabel(schedule: AgentTaskSchedule): string {
 }
 
 export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
+  const reduced = useMotionPreference();
+  const mayAnimate = useRef(false);
+  mayAnimate.current = visible && !reduced;
+  useEffect(() => () => { mayAnimate.current = false; }, []);
   const theme = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [tasks, setTasks] = useState<AgentScheduledTask[]>([]);
@@ -80,6 +85,10 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
     setError(undefined);
     try {
       await agentClient.updateScheduledTask(op, { id: task.id });
+      if (op === 'delete') {
+        animateListEdit(!mayAnimate.current);
+        setTasks(current => current.filter(item => item.id !== task.id));
+      }
       await refresh();
     } catch (failure) {
       setError(String((failure as Error).message ?? failure));
@@ -152,7 +161,9 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
         </View>
       </View>;
     })}
-    {editor && <ScheduleEditor task={editor.task} onClose={() => setEditor(undefined)} onSaved={refresh} />}
+    <Modal visible={!!editor && visible} sheet transparent animationType="fade" onRequestClose={() => setEditor(undefined)}>
+      {editor && <ScheduleEditor key={editor.task?.id ?? 'new'} task={editor.task} onClose={() => setEditor(undefined)} onSaved={refresh} />}
+    </Modal>
   </View>;
 }
 
@@ -232,9 +243,10 @@ function ScheduleEditor({ task, onClose, onSaved }: {
     </View>
   );
 
-  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-    <View style={styles.backdrop}>
-      <View style={styles.sheet}>
+  return (
+    <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
+      <SheetPanel style={styles.sheet}>
         <Text style={styles.heading}>{task ? '编辑定时任务' : '新建计划'}</Text>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.section}>
           {!task && <View style={styles.options}>
@@ -284,9 +296,9 @@ function ScheduleEditor({ task, onClose, onSaved }: {
             <Text style={[styles.buttonText, styles.onPrimary]}>{busy ? '正在保存…' : '保存计划'}</Text>
           </Pressable>
         </View>
-      </View>
+      </SheetPanel>
     </View>
-  </Modal>;
+  );
 }
 
 function makeStyles(theme: ReturnType<typeof useTheme>) {

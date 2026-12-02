@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
 
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { type AgentSessionSummary } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
@@ -49,19 +49,20 @@ export function AgentSessionsSheet({
   return (
     <Modal
       visible={visible}
-      transparent
+      sheet transparent
       animationType="fade"
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.sheetBackdrop}>
+      <View style={[styles.sheetBackdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.sheetBackdrop?.backgroundColor} />
         <Pressable
           feedback="none"
           style={StyleSheet.absoluteFill}
           onPress={onClose}
           accessible={false}
         />
-        <View style={styles.sheetCard}>
+        <SheetPanel style={styles.sheetCard}>
           <View style={styles.sheetHandle} />
           <View style={styles.sheetHeader}>
             <View>
@@ -150,7 +151,7 @@ export function AgentSessionsSheet({
               );
             })}
           </ScrollView>
-        </View>
+        </SheetPanel>
       </View>
     </Modal>
   );

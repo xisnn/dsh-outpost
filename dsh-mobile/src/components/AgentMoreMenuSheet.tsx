@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetScrollPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { RureaLiveAvatar } from './RureaLiveAvatar';
 import { SlideSegmented } from './SlideSegmented';
@@ -83,19 +83,20 @@ export function AgentMoreMenuSheet({
   return (
     <Modal
       visible={visible}
-      transparent
+      sheet transparent
       animationType="fade"
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.sheetBackdrop}>
+      <View style={[styles.sheetBackdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.sheetBackdrop?.backgroundColor} />
         <Pressable
           feedback="none"
           style={StyleSheet.absoluteFill}
           onPress={onClose}
           accessible={false}
         />
-        <ScrollView style={[styles.sheetCard, menuStyles.scroll]}>
+        <SheetScrollPanel style={[styles.sheetCard, menuStyles.scroll]}>
           <View style={styles.sheetHandle} />
           <View style={styles.menuBrandHeader}>
             <RureaLiveAvatar variant="compact" size={28} active={running} />
@@ -249,7 +250,7 @@ export function AgentMoreMenuSheet({
               <Text style={styles.menuDangerText}>清空当前对话</Text>
             </Pressable>
           ) : null}
-        </ScrollView>
+        </SheetScrollPanel>
       </View>
     </Modal>
   );

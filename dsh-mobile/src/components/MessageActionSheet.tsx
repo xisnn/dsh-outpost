@@ -17,7 +17,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { MotionModal as Modal } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 import { useTheme } from '../design/theme';
@@ -88,7 +88,7 @@ export function MessageActionSheet({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={visible} sheet transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       {/*
         ⚠️ 背景遮罩和面板是**兄弟**，不是父子 Pressable。
         之前把面板内容包在 <Pressable onPress={() => {}}> 里挡背景点击，
@@ -96,9 +96,10 @@ export function MessageActionSheet({
         现在遮罩是铺满的绝对定位 Pressable，面板是它上面的普通 View，
         行按钮的点击不会被任何东西截胡。
       */}
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
         <Pressable feedback="none" style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
-        {exporting ? <LocalExportPanel title="导出为 Markdown" text={text} fileName={fileName} onClose={() => setExporting(false)} /> : <View style={styles.sheet}>
+        {exporting ? <SheetPanel><LocalExportPanel title="导出为 Markdown" text={text} fileName={fileName} onClose={() => setExporting(false)} /></SheetPanel> : <SheetPanel style={styles.sheet}>
           <View style={styles.handle} />
           {preview ? (
             <Text style={styles.preview} numberOfLines={2}>
@@ -151,7 +152,7 @@ export function MessageActionSheet({
           >
             <Text style={[styles.rowText, { color: tv.colors.textSecondary }]}>取消</Text>
           </Pressable>
-        </View>}
+        </SheetPanel>}
       </View>
     </Modal>
   );

@@ -1,6 +1,7 @@
+import { animateListEdit, useMotionPreference } from '../design/motion';
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { MotionModal } from './MotionModal';
+import { MotionModal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import { rureaR21, type TeachState } from '../core/rureaR21';
@@ -8,6 +9,7 @@ import { rureaR21, type TeachState } from '../core/rureaR21';
 export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
   visible: boolean; running: boolean; onClose: () => void; onSaved: () => void;
 }) {
+  const reduced = useMotionPreference();
   const tv = useTheme();
   const [goal, setGoal] = useState('');
   const [state, setState] = useState<TeachState>({ phase: 'idle' });
@@ -70,9 +72,10 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
   );
   const inputStyle = [styles.input, { color: tv.colors.text, backgroundColor: tv.colors.bgCard, borderColor: tv.colors.borderStrong }];
 
-  return <MotionModal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-    <KeyboardAvoidingView behavior="height" style={styles.backdrop}>
-      <View style={[styles.sheet, { backgroundColor: tv.colors.bgRaised }]}>
+  return <MotionModal visible={visible} animationType="slide" sheet transparent onRequestClose={onClose}>
+    <KeyboardAvoidingView behavior="height" style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
+      <SheetPanel style={[styles.sheet, { backgroundColor: tv.colors.bgRaised }]}>
         <View style={styles.heading}>
           <Text accessibilityRole="header" style={[styles.title, { color: tv.colors.text }]}>{state.phase === 'review' ? '复盘示范' : '教 Rurea'}</Text>
           {button('返回', onClose)}
@@ -106,7 +109,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
                 </View>
                 <MotionPressable accessibilityRole="button" accessibilityLabel={'删除步骤 '+(index + 1)} disabled={busy}
                   accessibilityState={{ disabled: busy }} haptic="tap" style={styles.remove}
-                  onPress={() => setEdits(current => current.map((step, i) => i === index ? null : step))}>
+                  onPress={() => { animateListEdit(reduced); setEdits(current => current.map((step, i) => i === index ? null : step)); }}>
                   <View style={[styles.deleteIcon, { backgroundColor: tv.colors.dangerWash }]}>
                     <Text style={{ color: tv.colors.danger, fontSize: 20, includeFontPadding: false }}>×</Text>
                   </View>
@@ -118,7 +121,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
           </>}
           {!!error && <Text accessibilityRole="alert" style={{ color: tv.colors.warning }}>{error}</Text>}
         </ScrollView>
-      </View>
+      </SheetPanel>
     </KeyboardAvoidingView>
   </MotionModal>;
 }

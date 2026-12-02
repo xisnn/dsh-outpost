@@ -53,6 +53,7 @@ class AgentOverlayController(
     private val windowManager = app.getSystemService(WindowManager::class.java)
     private var statusView: View? = null
     private var cardView: View? = null
+    private var cardExiting = false
     private var statusHaloView: FrameLayout? = null
     private var statusDotView: View? = null
     private var statusText: TextView? = null
@@ -188,7 +189,7 @@ class AgentOverlayController(
         val active = phase in setOf("queued", "preparing", "running", "waiting_user", "stopping")
         if (!active) {
             renderedInForeground = null
-            removeCard()
+            dismissCard()
             removeStatus()
             return
         }
@@ -232,7 +233,7 @@ class AgentOverlayController(
 
         statusHaloView?.background = rounded(haloColor, 999)
         statusDotView?.background = rounded(dotColor, 999)
-        val shouldPulse = handoff == null && approval == null && !paused && phase != "stopping"
+        val shouldPulse = animationsEnabled(app) && handoff == null && approval == null && !paused && phase != "stopping"
         statusHaloView?.alpha = if (shouldPulse && pulseTick % 2 == 1) 0.62f else 1f
 
         statusText?.text = buildCapsuleTitle(palette, stateLabel)
@@ -252,7 +253,7 @@ class AgentOverlayController(
         } else if (handoff != null) {
             showHandoffCard(handoff, palette)
         } else {
-            removeCard()
+            dismissCard()
         }
     }
 
@@ -389,6 +390,7 @@ class AgentOverlayController(
     }
 
     private fun ensureCard(palette: OverlayPalette) {
+        if (cardExiting) cardView?.let { showCard(it, fresh = false) }
         if (cardView == null) {
             try {
                 addCard(palette)
@@ -529,7 +531,7 @@ class AgentOverlayController(
             val pending = runtime.snapshot().optJSONObject("pendingApproval")
             val callId = pending?.optString("callId").orEmpty()
             if (expected != null && callId == expected) {
-                runtime.decide(callId, renderedApprovalDigest.orEmpty(), true)
+                if (runtime.decide(callId, renderedApprovalDigest.orEmpty(), true).optBoolean("ok", true)) dismissCard()
             }
         }
         rejectButton = smallButton("拒绝", palette.controlFill, palette.controlText) {
@@ -537,7 +539,7 @@ class AgentOverlayController(
             val pending = runtime.snapshot().optJSONObject("pendingApproval")
             val callId = pending?.optString("callId").orEmpty()
             if (expected != null && callId == expected) {
-                runtime.decide(callId, renderedApprovalDigest.orEmpty(), false)
+                if (runtime.decide(callId, renderedApprovalDigest.orEmpty(), false).optBoolean("ok", true)) dismissCard()
             }
         }
         retryApprovalButton = smallButton("重试后台屏", palette.accent, palette.onAccent) {
@@ -582,6 +584,7 @@ class AgentOverlayController(
         }
         windowManager.addView(outer, params)
         cardView = outer
+        showCard(outer, fresh = true)
     }
 
     private fun removeStatus() {
@@ -594,7 +597,31 @@ class AgentOverlayController(
         openButton = null
     }
 
+    private fun showCard(view: View, fresh: Boolean) {
+        cardExiting = false
+        view.animate().cancel()
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (!animationsEnabled(app)) { view.alpha = 1f; view.translationY = 0f; return }
+        if (fresh) { view.alpha = 0f; view.translationY = dp(18).toFloat() }
+        view.animate().alpha(1f).translationY(0f).setInterpolator(continuityCurve).setDuration(280).start()
+    }
+
+    private fun dismissCard() {
+        val view = cardView ?: return
+        if (!animationsEnabled(app)) { removeCard(); return }
+        if (cardExiting) return
+        cardExiting = true
+        renderedApprovalCallId = null
+        renderedApprovalDigest = null
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.animate().cancel()
+        view.animate().alpha(0f).translationY(dp(18).toFloat()).setDuration(180).setInterpolator(continuityCurve)
+            .withEndAction { if (cardExiting && cardView === view) removeCard() }.start()
+    }
+
     private fun removeCard() {
+        cardExiting = false
+        cardView?.animate()?.cancel()
         cardView?.let { detachOverlayView(it) }
         cardView = null
         cardTitle = null

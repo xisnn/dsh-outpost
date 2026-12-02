@@ -390,6 +390,25 @@ test('segmented cancellation returns to selection and confirmed release/accessib
   segment.unmount();
 });
 
+test('segment stretches on release, retargets during travel and stays still during reduced dragging', () => {
+  const f = fixture();
+  const {SlideSegmented} = f.load('../src/components/SlideSegmented.tsx');
+  const props = {options:[{value:'a',label:'A'},{value:'b',label:'B'}], value:'a', itemWidth:100, onChange() {}};
+  const segment = f.mount(SlideSegmented, props);
+  let tree = segment.render();
+  tree.props.onPressIn(touch(150)); tree.props.onPress(touch(150));
+  const stretch = f.env.animations.find(a => a.config.toValue === 1.08);
+  assert.ok(stretch); stretch.finish();
+  assert.equal(f.env.animations.at(-1).config.toValue, 1);
+  tree.props.onPressIn(touch(30)); tree.props.onPress(touch(30));
+  assert.equal(f.env.animations.at(-1).config.toValue, 0);
+  f.env.reduced = true; tree = segment.render(props);
+  const position = tree.props.children[0].props.style[1].transform[0].translateX.value;
+  tree.props.onPressIn(touch(30)); tree.props.onResponderMove(touch(160));
+  assert.equal(position.value, 0);
+  segment.unmount();
+});
+
 test('tabs animate only selection/press, preserve a11y and snap with reduced motion', () => {
   const f = fixture(); const { TabBar } = f.load('../src/components/TabBar.tsx');
   const bar = f.mount(TabBar, { tab: 'workspaces', items: ['workspaces', 'me'], onChange() {} });

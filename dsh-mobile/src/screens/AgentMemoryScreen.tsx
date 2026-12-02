@@ -1,8 +1,9 @@
+import { animateListEdit, useMotionPreference } from '../design/motion';
 /**
  * Rurea C3 本机显式用户记忆：只接受用户主动保存的 key/value，不会自动
  * 从聊天或屏幕提取；支持偏好/项目/事实分类、置顶优先级、停用开关与 2400 字注入预算视图。
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Header } from '../components/Header';
@@ -24,6 +25,10 @@ import {
 } from '../core/agentPersistence';
 
 export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
+  const reduced = useMotionPreference();
+  const mayAnimate = useRef(false);
+  mayAnimate.current = active && !reduced;
+  useEffect(() => () => { mayAnimate.current = false; }, []);
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [entries, setEntries] = useState<AgentMemoryEntry[]>([]);
@@ -151,6 +156,8 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
             setBusy(true);
             try {
               await agentClient.deleteMemory(entry.id);
+              animateListEdit(!mayAnimate.current);
+              setEntries(current => current.filter(item => item.id !== entry.id));
               if (editing?.id === entry.id) reset();
               await load();
             } catch (failure) {
@@ -319,7 +326,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
               return (
                 <Pressable
                   key={option}
-                  onPress={() => setFilterKind(option)}
+                  onPress={() => { if (!selected) { animateListEdit(reduced); setFilterKind(option); } }}
                   accessibilityRole="button"
                   accessibilityLabel={`筛选 ${text}`}
                   style={[styles.chip, selected ? styles.chipSelected : null]}
