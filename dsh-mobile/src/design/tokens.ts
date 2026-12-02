@@ -155,8 +155,8 @@ export const lightPalette: Palette = {
 
   text: '#24212E',
   textSecondary: '#5B556B',
-  textTertiary: '#857F96',
-  textFaint: '#B5AFC4',
+  textTertiary: '#655E75',
+  textFaint: '#70687D',
 
   accent: '#4F6FA6',
   accentBright: '#395587',
@@ -214,8 +214,8 @@ export const warmPalette: Palette = {
 
   text: '#2A2635',
   textSecondary: '#5D566D',
-  textTertiary: '#878098',
-  textFaint: '#B5AEC4',
+  textTertiary: '#655E75',
+  textFaint: '#70687D',
 
   accent: '#5472A6',
   accentBright: '#3E5989',
@@ -274,7 +274,7 @@ export const darkPalette: Palette = {
   text: '#ECE9F1',
   textSecondary: '#B9B3C4',
   textTertiary: '#8B8599',
-  textFaint: '#5D5869',
+  textFaint: '#A39AAE',
 
   accent: '#8FAFE2',
   accentBright: '#ADC7F0',

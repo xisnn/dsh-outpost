@@ -42,7 +42,7 @@ export function PhoneDataPermissions({status, refresh}: {status: PhoneCapabiliti
         <Text style={{flex: 1, color: colors.text, fontWeight: '600'}}>{row.label}</Text>
         <Text style={{color: colors.brand}}>{!status ? '读取中' : row.ready ? '已授权' : row.partial ? '部分照片 · 管理' : '申请权限'}</Text>
       </MotionPressable>)}
-      <MotionPressable accessibilityRole="button" feedback="button" onPress={settings} style={{padding: space.sm}}>
+      <MotionPressable accessibilityRole="button" feedback="button" onPress={settings} style={{padding: space.sm, minHeight: 44, justifyContent: 'center'}}>
         <Text style={{color: colors.brand}}>打开系统权限设置</Text>
       </MotionPressable>
     </View>

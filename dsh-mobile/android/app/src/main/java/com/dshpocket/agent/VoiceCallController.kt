@@ -47,6 +47,7 @@ internal class VoiceCallController private constructor(private val app: Context)
     private var speaker = true
     private var level = 0f
     private var partial = ""
+    private var spokenLine = ""
     private var status = ""
     private var attention = ""
     private var offset = 0L
@@ -59,7 +60,9 @@ internal class VoiceCallController private constructor(private val app: Context)
     val active get() = machine.state !in setOf(Idle, Ended, Error)
 
     fun snapshot() = JSONObject().put("id", id).put("state", machine.state.name).put("muted", muted)
-        .put("speaker", speaker).put("level", level.toDouble()).put("partial", partial).put("status", status)
+        .put("speaker", speaker).put("level", (if (machine.state == Speaking) voice?.playbackLevel ?: 0f else level).toDouble())
+        .put("partial", partial).put("status", status)
+        .put("spokenLine", if (machine.state == Speaking) spokenLine else "")
         .put("captions", JSONArray(captions.toList())).put("elapsed", if (active) now - started else duration)
         .put("sessionId", origin).toString()
 
@@ -160,6 +163,7 @@ internal class VoiceCallController private constructor(private val app: Context)
         if (batch != token || machine.state != Speaking) return
         val line = queue.removeFirstOrNull()
         if (line == null) { interrupt(); return }
+        spokenLine = line
         echo.remember(line, now)
         voice?.speak(line) { ok -> if (batch == token) {
             if (ok) playNext(token) else finish("系统朗读失败，请检查语音包后重试。")
