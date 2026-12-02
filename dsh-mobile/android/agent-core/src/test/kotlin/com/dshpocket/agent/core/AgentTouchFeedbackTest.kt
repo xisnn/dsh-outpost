@@ -26,4 +26,25 @@ class AgentTouchFeedbackTest {
         assertEquals("REJECT", HapticFeedbackPolicy.constantName(HapticKind.REJECT, 36))
         assertTrue(HapticKind.entries.all { HapticFeedbackPolicy.constantName(it, 26).isNotBlank() })
     }
+
+    @Test fun hapticIntensityLevelsDifferentiateMotorFeelAcrossApis() {
+        assertEquals("CLOCK_TICK", HapticFeedbackPolicy.constantName(HapticKind.TICK, 26, HapticIntensity.GENTLE))
+        assertEquals("TEXT_HANDLE_MOVE", HapticFeedbackPolicy.constantName(HapticKind.TICK, 27, HapticIntensity.GENTLE))
+        assertEquals("CONTEXT_CLICK", HapticFeedbackPolicy.constantName(HapticKind.LONG_PRESS, 34, HapticIntensity.GENTLE))
+        assertEquals("VIRTUAL_KEY", HapticFeedbackPolicy.constantName(HapticKind.REJECT, 34, HapticIntensity.GENTLE))
+
+        for (kind in HapticKind.entries) {
+            for (sdk in listOf(26, 27, 29, 30, 36)) {
+                assertEquals(
+                    HapticFeedbackPolicy.constantName(kind, sdk),
+                    HapticFeedbackPolicy.constantName(kind, sdk, HapticIntensity.STANDARD),
+                )
+            }
+        }
+
+        assertEquals("KEYBOARD_TAP", HapticFeedbackPolicy.constantName(HapticKind.TICK, 34, HapticIntensity.CRISP))
+        assertEquals("VIRTUAL_KEY", HapticFeedbackPolicy.constantName(HapticKind.TAP, 34, HapticIntensity.CRISP))
+        assertEquals("LONG_PRESS", HapticFeedbackPolicy.constantName(HapticKind.CONFIRM, 29, HapticIntensity.CRISP))
+        assertEquals("CONFIRM", HapticFeedbackPolicy.constantName(HapticKind.CONFIRM, 30, HapticIntensity.CRISP))
+    }
 }

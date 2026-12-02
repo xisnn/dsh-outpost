@@ -3,6 +3,7 @@ package com.dshpocket.agent
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import com.dshpocket.agent.core.HapticFeedbackPolicy
+import com.dshpocket.agent.core.HapticIntensity
 import com.dshpocket.agent.core.HapticKind
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -12,8 +13,16 @@ class HapticFeedbackModule(private val react: ReactApplicationContext) : ReactCo
     override fun getName() = "RureaHaptics"
 
     @ReactMethod fun perform(rawKind: String) {
+        performWithIntensity(rawKind, "standard")
+    }
+
+    @ReactMethod fun performWithIntensity(rawKind: String, rawIntensity: String?) {
         val kind = HapticKind.entries.firstOrNull { it.name.equals(rawKind, true) } ?: return
-        val constant = when (HapticFeedbackPolicy.constantName(kind, Build.VERSION.SDK_INT)) {
+        val intensity = HapticIntensity.entries.firstOrNull { it.name.equals(rawIntensity?.trim(), true) }
+            ?: HapticIntensity.STANDARD
+        val constant = when (HapticFeedbackPolicy.constantName(kind, Build.VERSION.SDK_INT, intensity)) {
+            "TEXT_HANDLE_MOVE" -> if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.TEXT_HANDLE_MOVE else HapticFeedbackConstants.CLOCK_TICK
+            "CONTEXT_CLICK" -> HapticFeedbackConstants.CONTEXT_CLICK
             "CLOCK_TICK" -> HapticFeedbackConstants.CLOCK_TICK
             "KEYBOARD_TAP" -> HapticFeedbackConstants.KEYBOARD_TAP
             "CONFIRM" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY

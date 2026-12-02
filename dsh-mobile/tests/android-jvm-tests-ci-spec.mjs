@@ -107,7 +107,7 @@ const EXPECTED = {
   'MediaPipelineTest.kt': 6,
   'PhoneGestureTest.kt': 3,
   'PipelineActionSafetyTest.kt': 4,
-  'AgentTouchFeedbackTest.kt': 2,
+  'AgentTouchFeedbackTest.kt': 3,
   // R16：敏感边界重构（单节点脱敏 vs 真敏感分级）/敏感页逃离/元素微变重定位/
   // 三层点击兜底决策/完全访问三档自主（支付·密码·自身写操作铁律恒硬拒）。
   'ScreenSensitivityTest.kt': 9,
@@ -133,6 +133,7 @@ const EXPECTED = {
   'SoulPersonaPolicyTest.kt': 4,
   'SoulPersonaStoreTest.kt': 3,
   'BackgroundKeepAlivePolicyTest.kt': 3,
+  'ThreadMessageDeletionPolicyTest.kt': 4,
   'DemonstrationDraftBuilderTest.kt': 2,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);

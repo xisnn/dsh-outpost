@@ -1,10 +1,14 @@
 ﻿<#
 .SYNOPSIS
-    一键构建 DSH Outpost 正式签名测试 APK（供 Android 真机验收用）。
+    一键构建 Rurea 正式签名测试 APK（供 Android 真机验收用）。
 
 .DESCRIPTION
-    用你本地的私有 keystore 构建一个**带正式签名**的 release APK，
-    并自动校验证书指纹是否与 GitHub CI 验证结果一致。
+    用你本地的私有 keystore 构建一个**带正式签名**的 release APK（包名 com.dshpocket），
+    并自动校验证书指纹、签名方案与包名版本是否与 GitHub CI 发布门禁一致。
+
+    包名约定（A4 独立发布线）：
+      · com.dshpocket              正式发布包（本脚本与 tag Release 产物，保覆盖升级与 Keystore 连续性）
+      · com.dshoutpost.p1.rurea    隔离体验/真机验证包（独立安装，不污染正式包数据）
 
     ## 密码怎么传（安全性关键）
 
@@ -86,7 +90,7 @@ function Write-Err2($m) { Write-Host "  [X] $m" -ForegroundColor Red }
 
 Write-Host ''
 Write-Host '════════════════════════════════════════════════════════════' -ForegroundColor DarkCyan
-Write-Host '  DSH Outpost —— 正式签名测试 APK 构建（真机验收用）' -ForegroundColor DarkCyan
+Write-Host '  Rurea —— 正式签名测试 APK 构建（真机验收用）' -ForegroundColor DarkCyan
 Write-Host '════════════════════════════════════════════════════════════' -ForegroundColor DarkCyan
 
 # ── 1. 定位工具链 ──
@@ -302,8 +306,27 @@ if ($apksigner) {
 
     # 签名方案
     $vOut = & $apksigner verify --verbose $apk 2>&1 | Out-String
-    $v2 = $vOut -match 'Verified using v2 scheme.*: true'
+    $v2 = $vOut -match '(?m)^Verified using v2 scheme .*: true$'
     Write-Host ("  签名方案 v2  : " + $(if ($v2) { 'true ✓（Android 7+ 必需）' } else { 'false ✗ 无法在 Android 7+ 安装' }))
+    if (-not $v2) { $certOk = $false }
+
+    # 包名与版本核对（与 CI android.yml Gate 4 对齐）
+    $btDir = Split-Path $apksigner -Parent
+    $aapt2 = @((Join-Path $btDir 'aapt2.exe'), (Join-Path $btDir 'aapt2')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($aapt2) {
+        $badging = & $aapt2 dump badging $apk 2>&1 | Out-String
+        $pkgM = [regex]::Match($badging, "package:\s+name='([^']+)'")
+        $vcM = [regex]::Match($badging, "versionCode='([0-9]+)'")
+        $vnM = [regex]::Match($badging, "versionName='([^']+)'")
+        $pkg = if ($pkgM.Success) { $pkgM.Groups[1].Value } else { '?' }
+        $vc = if ($vcM.Success) { $vcM.Groups[1].Value } else { '?' }
+        $vn = if ($vnM.Success) { $vnM.Groups[1].Value } else { '?' }
+        Write-Host ("  包名/版本    : $pkg  versionCode=$vc  versionName=$vn")
+        if ($pkg -ne 'com.dshpocket' -or $vc -ne [string]$VersionCode -or $vn -ne $VersionName) {
+            Write-Err2 "包名或版本不符预期（期望 com.dshpocket / $VersionCode / $VersionName）"
+            $certOk = $false
+        }
+    }
 } else {
     Write-Warn2 '没有 apksigner，跳过证书校验'
 }
@@ -313,7 +336,7 @@ Write-Step '整理产物'
 
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$dest = Join-Path $OutDir "DSH-Outpost-TEST-$VersionName-$stamp.apk"
+$dest = Join-Path $OutDir "rurea-verify-$VersionName-$stamp.apk"
 Copy-Item $apk $dest -Force
 $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
 Write-Ok "已复制到：$dest"

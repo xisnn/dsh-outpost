@@ -1953,6 +1953,26 @@ class AgentRuntime private constructor(context: Context) {
         result
     }
 
+    fun deleteThreadMessage(index: Int, role: String, at: Long): JSONArray = synchronized(attachmentLifecycle) {
+        ensureSessionMutable()
+        val (removed, orphanAttachmentIds) = thread.deleteMessage(index, role, at)
+        if (removed.role == "assistant") {
+            lock.withLock {
+                val matchesLatestRun = removed.runId != null && removed.runId == runId
+                val matchesFinalText = finalText != null && finalText!!.trim() == removed.text.trim()
+                if (matchesLatestRun || matchesFinalText) {
+                    finalText = null
+                    liveText.setLength(0)
+                    resetVisualTelemetryLocked()
+                }
+            }
+        }
+        for (id in orphanAttachmentIds) {
+            runCatching { attachmentStore.removeAttachment(id) }
+        }
+        thread.json()
+    }
+
     fun clearThread(): JSONObject = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) return@synchronized error("STORAGE_DOWNGRADE_BLOCKED")
         lock.lock()

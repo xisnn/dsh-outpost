@@ -714,6 +714,7 @@ interface NativeAgent {
   switchSession(sessionId: string): Promise<string>;
   renameSession(sessionId: string, title: string): Promise<string>;
   deleteSession(sessionId: string): Promise<string>;
+  deleteThreadMessage(index: number, role: string, at: number): Promise<string>;
   clearThread(): Promise<string>;
   getMemory(): Promise<string>;
   getMemoryBudget(): Promise<string>;
@@ -946,6 +947,8 @@ export const agentClient = {
     JSON.parse(await native().renameSession(sessionId, title)) as AgentSessionsState,
   deleteSession: async (sessionId: string) =>
     JSON.parse(await native().deleteSession(sessionId)) as AgentSessionsState,
+  deleteThreadMessage: async (index: number, role: 'user' | 'assistant', at: number) =>
+    JSON.parse(await native().deleteThreadMessage(index, role, at)) as AgentThreadMessage[],
   clearThread: async () => parse(await native().clearThread()),
   getMemory: async () => JSON.parse(await native().getMemory()) as AgentMemoryEntry[],
   getMemoryBudget: async () => JSON.parse(await native().getMemoryBudget()) as AgentMemoryBudget,
