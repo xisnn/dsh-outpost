@@ -8,6 +8,7 @@ import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnable
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 import com.dshpocket.agent.AgentReminderReceiver
 import com.dshpocket.agent.AgentRuntime
+import com.dshpocket.agent.AgentScheduledTasks
 import com.dshpocket.agent.PhoneBridge
 import com.dshpocket.runtime.RuntimeSupervisor
 
@@ -15,6 +16,7 @@ class MainActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    AgentScheduledTasks.get(this).dispatch()
     // Recreating the Activity must not enqueue the same external share a second time.
     if (savedInstanceState == null) {
       ShareInbox.capture(this, intent)

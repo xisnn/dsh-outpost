@@ -201,6 +201,7 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   phone_share: { title: '调起系统分享', icon: '⤴', category: 'phone' },
   phone_share_file: { title: '分享工作区文件', icon: '⤴', category: 'phone' },
   phone_remind: { title: '设定本地提醒', icon: '⏰', category: 'phone' },
+  schedule_task: { title: '管理定时任务', icon: '⏰', category: 'phone' },
   workspace_list: { title: '列出工作区文件', icon: '☰', category: 'workspace' },
   workspace_read: { title: '读取工作区文件', icon: '◷', category: 'workspace' },
   workspace_write: { title: '写入工作区文件', icon: '✎', category: 'workspace' },

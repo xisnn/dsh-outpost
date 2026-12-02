@@ -856,6 +856,15 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun manageScheduledTasks(op: String, input: String, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).manageScheduledTasks(op, JSONObject(input)).toString())
+        } catch (error: Exception) {
+            promise.reject("SCHEDULE_TASK_ERROR", error.message, error)
+        }
+    }
+
+    @ReactMethod
     fun scheduleReminder(title: String, body: String, delaySeconds: Double, promise: Promise) {
         try {
             promise.resolve(AgentRuntime.get(react).scheduleReminder(title, body, delaySeconds.toLong()).toString())

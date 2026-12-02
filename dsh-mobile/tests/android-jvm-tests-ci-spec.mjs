@@ -126,6 +126,10 @@ const EXPECTED = {
   'ScreenOcrFallbackPolicyTest.kt': 3,
   'FloatingCapsulePolicyTest.kt': 4,
   'DemonstrationRecorderTest.kt': 4,
+  'ScheduleCalculatorTest.kt': 5,
+  'ScheduledTaskStoreTest.kt': 4,
+  'ConditionTriggerPolicyTest.kt': 3,
+  'UnattendedSafetyPolicyTest.kt': 4,
   'DemonstrationDraftBuilderTest.kt': 2,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);

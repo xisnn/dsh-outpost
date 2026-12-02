@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 
 import { AgentDeliverableCard } from '../components/AgentDeliverableCard';
+import { AgentScheduledTasksPanel } from '../components/AgentScheduledTasksPanel';
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { Header } from '../components/Header';
 import { MarkdownView } from '../components/MarkdownView';
@@ -29,20 +30,17 @@ import {
   type BackgroundDisplayStatus,
   type AgentLocalToolResult,
   type AgentModelSettings,
-  type AgentReminder,
   type AgentSkill,
   type AgentSkillCategory,
   type AgentWorkspaceFile,
   type PhoneCapabilities,
 } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
-import { nextReminderTickMs } from '../core/agentScreenRefresh';
 import {
   requestOrOpenNotificationPermission,
   subscribeLivePhoneCapabilities,
 } from '../core/agentCapabilities';
 import {
-  formatDailyTime,
   parseDailyTimeInput,
   type HealthItemAction,
 } from '../core/agentR4';
@@ -50,7 +48,6 @@ import {
   SKILL_CATEGORIES,
   SKILL_CATEGORY_LABELS,
   formatFileSize,
-  formatReminderCountdown,
   setPendingSkillDraft,
 } from '../core/agentSkills';
 
@@ -59,7 +56,7 @@ export type WorkspaceTab = 'files' | 'skills' | 'reminders' | 'tools';
 const TAB_OPTIONS: Array<SegmentOption<WorkspaceTab>> = [
   { value: 'files', label: '文件' },
   { value: 'skills', label: '技能' },
-  { value: 'reminders', label: '提醒' },
+  { value: 'reminders', label: '定时任务' },
   { value: 'tools', label: '自测' },
 ];
 
@@ -109,12 +106,10 @@ export function AgentWorkspaceScreen({
   const [skillBusy, setSkillBusy] = useState(false);
 
   // 定时提醒状态
-  const [reminders, setReminders] = useState<AgentReminder[]>([]);
   const [reminderTitle, setReminderTitle] = useState('');
   const [reminderBody, setReminderBody] = useState('');
   const [reminderDelaySec, setReminderDelaySec] = useState(300);
   const [reminderBusy, setReminderBusy] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // 离线工具直测 & 本机健康自检状态
   const [clipInput, setClipInput] = useState('Rurea 手机工作台剪贴板测试');
@@ -162,16 +157,6 @@ export function AgentWorkspaceScreen({
     }
   }, []);
 
-  const loadReminders = useCallback(async () => {
-    try {
-      setReminders(await agentClient.listReminders());
-      setNowMs(Date.now());
-      setError(null);
-    } catch (failure) {
-      setError(String((failure as Error)?.message ?? failure));
-    }
-  }, []);
-
   const loadHealthState = useCallback(async () => {
     try {
       const [cap, cfg, bg] = await Promise.all([
@@ -201,10 +186,6 @@ export function AgentWorkspaceScreen({
   }, []);
 
   useEffect(() => {
-    if (remindersVisible) void loadReminders();
-  }, [remindersVisible, loadReminders]);
-
-  useEffect(() => {
     if (!active || tab !== 'tools') return;
     return subscribeLivePhoneCapabilities({
       onUpdate: (cap) => setPhone(cap),
@@ -213,25 +194,6 @@ export function AgentWorkspaceScreen({
       },
     });
   }, [active, tab, loadHealthState]);
-
-  useEffect(() => {
-    if (!remindersVisible) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = (previousNow?: number) => {
-      if (AppState.currentState !== 'active') return;
-      const now = Date.now();
-      setNowMs(now);
-      if (previousNow !== undefined && reminders.some((item) =>
-        item.status === 'scheduled' && item.triggerAt > previousNow && item.triggerAt <= now,
-      )) {
-        void loadReminders();
-      }
-      const delay = nextReminderTickMs(reminders, now);
-      if (delay !== null) timer = setTimeout(() => tick(now), delay);
-    };
-    tick();
-    return () => clearTimeout(timer);
-  }, [remindersVisible, reminders, loadReminders]);
 
   const openFile = useCallback(async (item: AgentWorkspaceFile) => {
     if (item.isDirectory) {
@@ -421,15 +383,15 @@ export function AgentWorkspaceScreen({
           dailyMinute: parsedTime?.minute ?? null,
         });
         setRoutineSkill(null);
-        showToast(isQuickTest ? '已安排 10 秒通知自测' : '已安排每日 /技能 自动提醒');
-        await loadReminders();
+        showToast('已安排技能定时任务');
+        setTab('reminders');
       } catch (failure) {
         setError(String((failure as Error)?.message ?? failure));
       } finally {
         setRoutineBusy(false);
       }
     },
-    [loadReminders, routineDaily, routineSkill, routineTimeText, showToast],
+    [routineDaily, routineSkill, routineTimeText, showToast],
   );
 
   const handleHealthAction = useCallback(
@@ -468,26 +430,13 @@ export function AgentWorkspaceScreen({
       setReminderTitle('');
       setReminderBody('');
       showToast('已安排本机定时提醒');
-      await loadReminders();
     } catch (failure) {
       setError(String((failure as Error)?.message ?? failure));
     } finally {
       setReminderBusy(false);
     }
-  }, [loadReminders, reminderBody, reminderDelaySec, reminderTitle, showToast]);
+  }, [reminderBody, reminderDelaySec, reminderTitle, showToast]);
 
-  const cancelReminder = useCallback(async (id: string) => {
-    setReminderBusy(true);
-    try {
-      await agentClient.cancelReminder(id);
-      showToast('已取消提醒');
-      await loadReminders();
-    } catch (failure) {
-      setError(String((failure as Error)?.message ?? failure));
-    } finally {
-      setReminderBusy(false);
-    }
-  }, [loadReminders, showToast]);
 
   const runDirectTool = useCallback(async (toolName: string, args?: Record<string, unknown>) => {
     setToolBusy(true);
@@ -720,6 +669,7 @@ export function AgentWorkspaceScreen({
 
         {tab === 'reminders' ? (
           <View style={styles.section}>
+            <AgentScheduledTasksPanel visible={remindersVisible} />
             <View style={styles.formCard}>
               <Text style={styles.formHeading}>安排离线本机提醒</Text>
               <TextInput
@@ -769,67 +719,6 @@ export function AgentWorkspaceScreen({
               </Pressable>
             </View>
 
-            {reminders.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyTitle}>暂无提醒记录</Text>
-                <Text style={styles.emptyHint}>
-                  可先点「10 秒测试」体验离线本机闹钟通知触发（无需联网或 API Key）。
-                </Text>
-              </View>
-            ) : (
-              reminders.map((item) => {
-                const countdown = formatReminderCountdown(item.triggerAt, item.status, nowMs);
-                const isScheduled = item.status === 'scheduled';
-                const dailyClock = item.repeatDaily
-                  ? formatDailyTime(item.dailyHour, item.dailyMinute)
-                  : null;
-                return (
-                  <View key={item.id} style={styles.itemCard}>
-                    <View style={styles.itemMain}>
-                      <View style={styles.reminderTitleRow}>
-                        <Text style={styles.itemTitle} numberOfLines={1}>
-                          {item.title}
-                        </Text>
-                        {item.skillSlug ? (
-                          <View style={styles.slugBadge}>
-                            <Text style={styles.slugBadgeText}>/{item.skillSlug}</Text>
-                          </View>
-                        ) : null}
-                        {dailyClock ? (
-                          <View style={styles.tagPill}>
-                            <Text style={styles.tagText}>每日 {dailyClock}</Text>
-                          </View>
-                        ) : null}
-                      </View>
-                      {item.body ? (
-                        <Text style={styles.itemMeta} numberOfLines={2}>
-                          {item.body}
-                        </Text>
-                      ) : null}
-                      <Text
-                        style={[
-                          styles.countdownLine,
-                          isScheduled ? { color: tv.colors.brand } : null,
-                        ]}
-                      >
-                        {countdown} · {formatShortTime(item.triggerAt)}
-                      </Text>
-                    </View>
-                    {isScheduled ? (
-                      <Pressable
-                        onPress={() => void cancelReminder(item.id)}
-                        disabled={reminderBusy}
-                        accessibilityRole="button"
-                        accessibilityLabel={`取消提醒 ${item.title}`}
-                        style={styles.dangerMiniBtn}
-                      >
-                        <Text style={styles.dangerMiniText}>取消</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                );
-              })
-            )}
           </View>
         ) : null}
 
@@ -1469,7 +1358,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'center',
     },
     primaryBtnText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
-    countdownLine: { color: C.textSecondary, fontSize: tv.type.xs, fontWeight: '600', marginTop: 2 },
     toolBtnGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     toolTestBtn: {
       minHeight: 38,
@@ -1541,12 +1429,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       alignItems: 'center',
       justifyContent: 'flex-end',
       gap: 8,
-    },
-    reminderTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      flexWrap: 'wrap',
     },
     muted: { opacity: 0.5 },
   });

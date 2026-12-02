@@ -96,6 +96,7 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.dshpocket"
+    compileOptions { coreLibraryDesugaringEnabled true }
     buildFeatures { aidl true }
     if (project.hasProperty('DSH_TEST_BUILD_TYPE')) {
         def isolatedType = project.property('DSH_TEST_BUILD_TYPE').toString()
@@ -272,6 +273,7 @@ repositories {
 }
 
 dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     // Native engine only. Bundled tessdata_fast 4.1.0 (65727574), license in assets/ocr.
     implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
     // The version of react-native is set by the React Native Gradle Plugin

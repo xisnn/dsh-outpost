@@ -632,7 +632,7 @@ test('On-demand lazy background display activation is wired in AgentRuntime and 
   const preApproval = runtimeKt.slice(runtimeKt.indexOf('preApproval = preApproval@'), runtimeKt.indexOf('preExecute ='));
   assert.match(preApproval, /call\.name in ON_DEMAND_DISPLAY_TOOLS && PhoneBridge\.runBackgroundLost\(\)[\s\S]*?return@preApproval ToolOutput\(ToolStatus\.ERROR, "BACKGROUND_DISPLAY_LOST"\)[\s\S]*?\.startAndWait\(/);
   assert.match(runtimeKt, /override fun beforeTool\(call: ToolCall\): Boolean =\s*this@AgentRuntime\.beforeStep\(reportBackgroundLoss = call\.name in ON_DEMAND_DISPLAY_TOOLS\)/);
-  assert.match(runtimeKt, /if \(PhoneBridge\.runBackgroundLost\(\)\) \{\s*backgroundLost = true[\s\S]*?if \(reportBackgroundLoss\) return true/);
+  assert.match(runtimeKt, /if \(PhoneBridge\.runBackgroundLost\(\)\) \{\s*if \(activeUnattended\) return true\s*backgroundLost = true[\s\S]*?if \(reportBackgroundLoss\) return true/);
 
   const butlerTsx = read('src/screens/AgentButlerScreen.tsx');
   assert.match(butlerTsx, /<AgentFloatingPip\b/);

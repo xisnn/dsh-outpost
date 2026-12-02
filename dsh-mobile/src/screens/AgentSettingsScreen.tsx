@@ -709,7 +709,15 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <Text style={{ color: item.ready ? tv.colors.success : tv.colors.warning }}>{item.ready === null ? '检查中' : item.ready ? '✓ 就绪' : '去设置  ›'}</Text>
         </Pressable>)}
       </View>
-      <View style={styles.card}>{(Object.keys(settingsGroups) as SettingsPage[]).map(groupLink)}</View>
+      <View style={styles.card}>
+        {(Object.keys(settingsGroups) as SettingsPage[]).map(groupLink)}
+        <Pressable onPress={() => nav.push('AgentWorkspace', { initialTab: 'reminders' })}
+          accessibilityRole="button" accessibilityLabel="定时任务" style={styles.groupRow}>
+          <Text style={styles.groupIcon}>◷</Text>
+          <Text style={[styles.capTitle, { flex: 1 }]}>定时任务</Text>
+          <Text style={styles.hint}>›</Text>
+        </Pressable>
+      </View>
     </ScrollView>
   </View>;
   const guided = Boolean(onModelSaved);

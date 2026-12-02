@@ -1927,6 +1927,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
           tools={[
             { title: '/ 技能', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
             { title: '工作台', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
+            { title: '定时任务', label: '定时任务', run: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }) },
             { title: '附件 / 图片', label: '添加附件', run: () => setAttachSheetOpen(true) },
             ...(supportsTeachRurea ? [{ title: '教 Rurea', label: '教 Rurea', run: () => setTeachOpen(true) }] : []),
             { title: '快捷通过', label: '管理快捷通过', run: () => nav.push('QuickPass') },

@@ -59,6 +59,13 @@ class AgentThreadStore(context: Context) {
     fun activeSessionId(): String = loadState().activeSessionId
 
     @Synchronized
+    fun hasSession(sessionId: String): Boolean = loadState().sessions.any { it.id == sessionId }
+
+    @Synchronized
+    fun priorMessagesIn(sessionId: String, attachmentStore: AgentAttachmentStore): List<AgentMessage> =
+        loadState().sessions.firstOrNull { it.id == sessionId }?.let { priorMessagesForSession(it, attachmentStore) }.orEmpty()
+
+    @Synchronized
     fun list(): List<AgentThreadMessage> {
         val state = loadState()
         return activeSession(state).messages.toList()

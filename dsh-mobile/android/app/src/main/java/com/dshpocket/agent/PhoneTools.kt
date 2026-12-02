@@ -35,6 +35,7 @@ private fun recordElementTouch(bounds: android.graphics.Rect, displayId: Int) {
 fun interface HandoffGate {
     /** Blocks until the user resumes or stops; true means resume. */
     fun await(reason: String): Boolean
+    val unattended: Boolean get() = false
 
     /** Optional model-facing note about how the handoff ended (R17 takeover). */
     fun lastOutcomeNote(): String? = null
@@ -677,6 +678,7 @@ private class PhoneHandoffTool(private val handoff: HandoffGate) : AgentTool {
     )
 
     override fun execute(call: ToolCall): ToolOutput {
+        if (handoff.unattended) return ToolOutput(ToolStatus.DENIED, ActionSafetyPolicy.UNATTENDED_APPROVAL_UNAVAILABLE)
         val reason = stringArgument(call, "reason") ?: "user handoff requested"
         val resumed = handoff.await("需要你接管手机：$reason")
         return if (resumed) {

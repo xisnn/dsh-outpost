@@ -16,32 +16,16 @@ import com.dshpocket.MainActivity
  */
 class AgentReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != ACTION_FIRE) return
-        val id = intent.getStringExtra(EXTRA_ID)?.takeIf { it.isNotBlank() } ?: return
-        val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Rurea 提醒"
-        val body = intent.getStringExtra(EXTRA_BODY).orEmpty()
-        val skillSlug = intent.getStringExtra(EXTRA_SKILL_SLUG)?.takeIf { it.isNotBlank() }
-        val skillPrompt = intent.getStringExtra(EXTRA_SKILL_PROMPT)?.takeIf { it.isNotBlank() }
-        val repeatDaily = intent.getBooleanExtra(EXTRA_REPEAT_DAILY, false)
-
-        val displayTitle = if (skillSlug != null) "定时技能 · /$skillSlug" else title
-        val displayBody = if (skillSlug != null) {
-            "点击打开 Rurea 填入并执行「$title」"
-        } else {
-            body.ifBlank { "提醒时间到了，打开 Rurea 查看" }
-        }
-        postNotification(context, id, displayTitle, displayBody, skillSlug, skillPrompt)
-        runCatching {
-            val store = AgentReminderStore(context)
-            if (repeatDaily) {
-                store.rescheduleDailyIfNeeded(id)
-            } else {
-                store.markFired(id)
-            }
+        when (intent?.action) {
+            ACTION_WAKE, ACTION_FIRE, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
+                AgentScheduledTasks.get(context).startWakeJob()
         }
     }
 
     companion object {
+        const val ACTION_WAKE = "com.dshpocket.agent.WAKE_SCHEDULES"
         const val ACTION_FIRE = "com.dshpocket.agent.FIRE_REMINDER"
         const val CHANNEL_ID = "outpost-agent-reminders"
         const val EXTRA_ID = "reminder_id"
@@ -58,14 +42,16 @@ class AgentReminderReceiver : BroadcastReceiver() {
             body: String,
             skillSlug: String? = null,
             skillPrompt: String? = null,
-        ) {
-            runCatching {
-                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        ): Boolean {
+            return runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+                if (!nm.areNotificationsEnabled()) return false
                 if (Build.VERSION.SDK_INT >= 26) {
                     nm.createNotificationChannel(
                         NotificationChannel(CHANNEL_ID, "Rurea 定时提醒", NotificationManager.IMPORTANCE_HIGH),
                     )
                 }
+                if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_ID).importance == NotificationManager.IMPORTANCE_NONE) return false
                 val tapIntent = Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .apply {
@@ -95,7 +81,8 @@ class AgentReminderReceiver : BroadcastReceiver() {
                     .build()
                 val notifId = (id.hashCode() and 0x7fffffff).coerceAtLeast(5000)
                 nm.notify(notifId, notification)
-            }
+                true
+            }.getOrDefault(false)
         }
     }
 }
