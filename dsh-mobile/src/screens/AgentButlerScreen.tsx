@@ -790,6 +790,36 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
     [clearError, refreshSessions, refreshThread, reportError],
   );
 
+  const confirmDeleteMessage = useCallback(
+    (index: number, message: AgentThreadMessage) => {
+      Alert.alert(
+        '删除这条消息？',
+        '仅从当前对话移除这一条记录与后续模型上下文，不影响其他消息与任务历史。',
+        [
+          { text: '取消', style: 'cancel' },
+          {
+            text: '删除',
+            style: 'destructive',
+            onPress: () => {
+              void (async () => {
+                clearError();
+                try {
+                  const next = await agentClient.deleteThreadMessage(index, message.role, message.at);
+                  setThread(next);
+                  haptic('tick');
+                  await Promise.all([refresh(), refreshSessions()]);
+                } catch (failure) {
+                  reportError('action', failure);
+                }
+              })();
+            },
+          },
+        ],
+      );
+    },
+    [clearError, refresh, refreshSessions, reportError],
+  );
+
   const clearThread = useCallback(() => {
     setMenuOpen(false);
     Alert.alert('清空当前对话？', '当前会话消息与后续模型上下文会清空，任务历史与其它会话会保留。', [
@@ -1496,6 +1526,7 @@ export function AgentButlerScreen({ active = true }: { active?: boolean }) {
             thread={thread}
             styles={styles}
             onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
+            onDeleteMessage={downgradeBlocked || running ? undefined : confirmDeleteMessage}
             onPreviewDeliverable={setPreviewDeliverable}
           />
 

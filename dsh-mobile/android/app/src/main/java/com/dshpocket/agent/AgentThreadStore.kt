@@ -6,6 +6,8 @@ import com.dshpocket.agent.core.ContextCompactor
 import com.dshpocket.agent.core.FileRunStore
 import com.dshpocket.agent.core.OfficeDeliverable
 import com.dshpocket.agent.core.StorageMigrator
+import com.dshpocket.agent.core.ThreadMessageDeletionPolicy
+import com.dshpocket.agent.core.ThreadMessageRef
 import com.dshpocket.agent.core.TokenEstimator
 import org.json.JSONArray
 import org.json.JSONObject
@@ -109,6 +111,33 @@ class AgentThreadStore(context: Context) {
         trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
+    }
+
+    @Synchronized
+    fun deleteMessage(index: Int, role: String, at: Long): Pair<AgentThreadMessage, Set<String>> {
+        val state = loadState()
+        val active = activeSession(state)
+        val otherRetained = buildSet {
+            addAll(active.compactedAttachmentIds)
+            for (session in state.sessions) {
+                if (session.id == active.id) continue
+                addAll(session.compactedAttachmentIds)
+                for (msg in session.messages) msg.attachments.mapTo(this) { it.id }
+            }
+        }
+        val refs = active.messages.map { msg ->
+            ThreadMessageRef(
+                role = msg.role,
+                at = msg.at,
+                attachmentIds = msg.attachments.mapTo(mutableSetOf()) { it.id },
+            )
+        }
+        val plan = ThreadMessageDeletionPolicy.plan(refs, index, role, at, otherRetained)
+            ?: throw IllegalArgumentException("MESSAGE_NOT_FOUND")
+        val removed = active.messages.removeAt(plan.targetIndex)
+        active.updatedAt = System.currentTimeMillis()
+        saveState(state)
+        return removed to plan.orphanAttachmentIds
     }
 
     @Synchronized

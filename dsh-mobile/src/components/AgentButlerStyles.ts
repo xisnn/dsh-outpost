@@ -62,6 +62,8 @@ export function makeAgentButlerStyles(tv: Theme) {
     systemCardWrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
     bubbleSaveBtn: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: tv.radius.xs },
     bubbleSaveText: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, fontWeight: '500' },
+    bubbleDeleteText: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, fontWeight: '500' },
+    userActions: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
     bubbleCopiedText: { color: C.brand },
     memoryToastRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
     draftKindRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: tv.space.sm },

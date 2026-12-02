@@ -26,7 +26,14 @@ import { AppAccessPanel } from '../components/AppAccessPanel';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
-import { haptic, loadHapticPreference, setHapticEnabled } from '../design/haptics';
+import {
+  haptic,
+  loadHapticIntensity,
+  loadHapticPreference,
+  setHapticEnabled,
+  setHapticIntensity,
+  type HapticIntensity,
+} from '../design/haptics';
 import { SlideSegmented } from '../components/SlideSegmented';
 import { SectionLabel } from '../components/ui';
 import { useTheme } from '../design/theme';
@@ -88,6 +95,12 @@ const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
   { value: 'system', label: '跟随系统' },
 ];
 
+const HAPTIC_INTENSITY_OPTIONS: Array<{ value: HapticIntensity; label: string }> = [
+  { value: 'gentle', label: '轻柔' },
+  { value: 'standard', label: '标准' },
+  { value: 'crisp', label: '清晰' },
+];
+
 function cloudBaseUrlAllowed(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -127,6 +140,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const [saved, setSaved] = useState(false);
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
+  const [hapticIntensity, setHapticIntensityState] = useState<HapticIntensity>('standard');
 
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [backgroundReady, setBackgroundReady] = useState<boolean | null>(null);
@@ -179,7 +193,12 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         agentClient.getWebSearchSettings().catch(() => null),
       ]);
       setModelReady(settings.hasKey && Boolean(settings.model.trim()));
-      loadHapticPreference().then(setHapticsEnabled).catch(() => undefined);
+      loadHapticPreference()
+        .then(async (on) => {
+          setHapticsEnabled(on);
+          setHapticIntensityState(await loadHapticIntensity());
+        })
+        .catch(() => undefined);
       setAllowWeChatFileTransfer(settings.allowWeChatFileTransfer === true);
       if (searchCfg) {
         setWebMode(searchCfg.mode);
@@ -1267,11 +1286,35 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <View style={styles.approvalHead}>
             <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
             <Switch value={hapticsEnabled} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
-              onValueChange={next => { setHapticsEnabled(next); haptic('tick'); void setHapticEnabled(next); }}
+              onValueChange={next => { setHapticsEnabled(next); void setHapticEnabled(next).then(() => { if (next) haptic('tick'); }); }}
               trackColor={{ false: tv.colors.borderStrong, true: tv.colors.brandWash }}
               thumbColor={hapticsEnabled ? tv.colors.brand : tv.colors.textTertiary} />
           </View>
-          <Text style={styles.hint}>开关、按钮、审批与副屏拖动采用分级触感。关闭后不影响视觉反馈。</Text>
+          {hapticsEnabled ? (
+            <View style={{ marginTop: tv.space.md, gap: tv.space.sm }}>
+              <View style={styles.approvalHead}>
+                <Text style={[styles.capSub, { flex: 1 }]}>震感档位</Text>
+                <Pressable
+                  onPress={() => haptic('confirm')}
+                  accessibilityRole="button"
+                  accessibilityLabel="试震当前触感强度"
+                  style={styles.effortChip}
+                >
+                  <Text style={styles.effortChipText}>试一下</Text>
+                </Pressable>
+              </View>
+              <SlideSegmented<HapticIntensity>
+                options={HAPTIC_INTENSITY_OPTIONS}
+                value={hapticIntensity}
+                onChange={(next) => {
+                  setHapticIntensityState(next);
+                  void setHapticIntensity(next).then(() => haptic('confirm'));
+                }}
+                accessibilityLabel="选择触感反馈强度"
+              />
+            </View>
+          ) : null}
+          <Text style={styles.hint}>开关、按钮、审批与副屏拖动采用分级触感；可按机型马达手感选轻柔、标准或清晰，关闭后不影响视觉反馈。</Text>
         </View>
       </>}
       {page === 'safety' && <>

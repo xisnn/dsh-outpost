@@ -50,12 +50,33 @@ object AgentTouchTelemetry {
 
 enum class HapticKind { TICK, TAP, LONG_PRESS, CONFIRM, REJECT }
 
+enum class HapticIntensity { GENTLE, STANDARD, CRISP }
+
 object HapticFeedbackPolicy {
-    @JvmStatic fun constantName(kind: HapticKind, sdkInt: Int): String = when (kind) {
-        HapticKind.TICK -> "CLOCK_TICK"
-        HapticKind.TAP -> "KEYBOARD_TAP"
-        HapticKind.LONG_PRESS -> "LONG_PRESS"
-        HapticKind.CONFIRM -> if (sdkInt >= 30) "CONFIRM" else "VIRTUAL_KEY"
-        HapticKind.REJECT -> if (sdkInt >= 30) "REJECT" else "LONG_PRESS"
+    @JvmStatic fun constantName(kind: HapticKind, sdkInt: Int): String =
+        constantName(kind, sdkInt, HapticIntensity.STANDARD)
+
+    @JvmStatic fun constantName(kind: HapticKind, sdkInt: Int, intensity: HapticIntensity): String = when (intensity) {
+        HapticIntensity.GENTLE -> when (kind) {
+            HapticKind.TICK -> if (sdkInt >= 27) "TEXT_HANDLE_MOVE" else "CLOCK_TICK"
+            HapticKind.TAP -> "CLOCK_TICK"
+            HapticKind.LONG_PRESS -> "CONTEXT_CLICK"
+            HapticKind.CONFIRM -> "CLOCK_TICK"
+            HapticKind.REJECT -> "VIRTUAL_KEY"
+        }
+        HapticIntensity.STANDARD -> when (kind) {
+            HapticKind.TICK -> "CLOCK_TICK"
+            HapticKind.TAP -> "KEYBOARD_TAP"
+            HapticKind.LONG_PRESS -> "LONG_PRESS"
+            HapticKind.CONFIRM -> if (sdkInt >= 30) "CONFIRM" else "VIRTUAL_KEY"
+            HapticKind.REJECT -> if (sdkInt >= 30) "REJECT" else "LONG_PRESS"
+        }
+        HapticIntensity.CRISP -> when (kind) {
+            HapticKind.TICK -> "KEYBOARD_TAP"
+            HapticKind.TAP -> "VIRTUAL_KEY"
+            HapticKind.LONG_PRESS -> "LONG_PRESS"
+            HapticKind.CONFIRM -> if (sdkInt >= 30) "CONFIRM" else "LONG_PRESS"
+            HapticKind.REJECT -> if (sdkInt >= 30) "REJECT" else "LONG_PRESS"
+        }
     }
 }
