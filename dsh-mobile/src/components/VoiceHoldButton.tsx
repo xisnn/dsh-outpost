@@ -1,0 +1,155 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, AppState, DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, View } from 'react-native';
+import { haptic } from '../design/haptics';
+import { MOTION, useMotionPreference } from '../design/motion';
+import { useTheme } from '../design/theme';
+import { releaseVoiceHold, voiceHoldZone, type VoiceHoldZone } from '../core/voiceHold';
+
+const voice = NativeModules.RureaVoiceInput as {
+  start(id: string): void;
+  stop(id: string): Promise<string>;
+  cancel(id: string): void;
+} | undefined;
+let nextId = 0;
+const prompts = { idle: '', listening: '正在聆听 · 上滑发送', release_to_send: '松开 发送', release_to_cancel: '松开 取消' };
+
+export function VoiceHoldButton({ enabled, onResult }: {
+  enabled: boolean;
+  onResult: (text: string, send: boolean) => void;
+}) {
+  const tv = useTheme();
+  const reduceMotion = useMotionPreference();
+  const alpha = useRef(new Animated.Value(1)).current;
+  const [zone, setZone] = useState<VoiceHoldZone>('idle');
+  const [transcript, setTranscript] = useState('');
+  const [notice, setNotice] = useState('');
+  const [finishing, setFinishing] = useState(false);
+  const gesture = useRef<{ id: string; y: number; zone: VoiceHoldZone; started: boolean } | undefined>(undefined);
+  const result = useRef(onResult);
+  result.current = onResult;
+
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener('rureaVoiceInput', (event: { id: string; type: string; value: string }) => {
+      const active = gesture.current;
+      if (!active || active.id !== event.id) return;
+      if (event.type === 'partial') {
+        setTranscript(event.value);
+      } else {
+        active.started = false;
+        setNotice(event.value);
+      }
+    });
+    return () => {
+      subscription.remove();
+      if (gesture.current) voice?.cancel(gesture.current.id);
+      gesture.current = undefined;
+    };
+  }, []);
+
+  const feedbackVisible = zone !== 'idle' || !!notice;
+  useEffect(() => {
+    if (!feedbackVisible || reduceMotion) { alpha.setValue(1); return; }
+    alpha.setValue(0.55);
+    const animation = Animated.timing(alpha, { toValue: 1, duration: MOTION.toggle, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [alpha, feedbackVisible, reduceMotion]);
+
+  if (Platform.OS !== 'android' || !voice) return null;
+
+  const begin = async (y: number) => {
+    if (!enabled || finishing || gesture.current) return;
+    const current = { id: String(++nextId), y, zone: 'listening' as VoiceHoldZone, started: false };
+    gesture.current = current;
+    setZone('listening');
+    setNotice('');
+    setTranscript('');
+    haptic('longPress');
+    try {
+      const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
+      if (!(await PermissionsAndroid.check(permission))) {
+        const granted = await PermissionsAndroid.request(permission, {
+          title: '按住说话需要麦克风', message: '语音由 Android 语音服务转写。', buttonPositive: '继续', buttonNegative: '取消',
+        });
+        if (gesture.current === current || !gesture.current) {
+          setNotice(granted === PermissionsAndroid.RESULTS.GRANTED
+            ? '麦克风已授权，请再次按住说话。' : '未获麦克风权限，可以继续键入消息。');
+        }
+        return;
+      }
+      if (gesture.current !== current) return;
+      current.started = true;
+      voice.start(current.id);
+    } catch {
+      setNotice('麦克风暂不可用，可以继续键入消息。');
+    }
+  };
+
+  const move = (y: number) => {
+    const current = gesture.current;
+    if (!current) return;
+    const next = voiceHoldZone(current.y, y);
+    if (next === current.zone) return;
+    current.zone = next;
+    setZone(next);
+    haptic(next === 'release_to_cancel' ? 'reject' : next === 'release_to_send' ? 'tap' : 'tick');
+  };
+
+  const end = async (cancelled: boolean) => {
+    const current = gesture.current;
+    if (!current) return;
+    const action = cancelled ? 'cancel' : releaseVoiceHold(current.zone);
+    if (action === 'cancel' || !current.started) {
+      gesture.current = undefined;
+      voice.cancel(current.id);
+      setZone('idle');
+      setTranscript('');
+      if (action === 'cancel') haptic('reject');
+      return;
+    }
+    setFinishing(true);
+    try {
+      const text = (await voice.stop(current.id)).trim();
+      if (gesture.current !== current || AppState.currentState !== 'active') return;
+      if (text) {
+        haptic(action === 'send' ? 'confirm' : 'tick');
+        result.current(text, action === 'send');
+        setNotice('');
+      } else {
+        setNotice(previous => previous || '没有听清，请再按住说一次。');
+      }
+    } catch {
+      setNotice('语音识别暂不可用，可以继续键入消息。');
+    } finally {
+      if (gesture.current === current) gesture.current = undefined;
+      setFinishing(false);
+      setZone('idle');
+      setTranscript('');
+    }
+  };
+
+  const tint = zone === 'release_to_send' ? tv.colors.success : zone === 'release_to_cancel' ? tv.colors.warning : tv.colors.accent;
+  return <View style={styles.anchor}>
+    {feedbackVisible ? <Animated.View pointerEvents="none" style={[styles.feedback, { opacity: alpha, backgroundColor: tv.colors.bgRaised, borderColor: tint }]}>
+      <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600' }}>{finishing ? '正在转写…' : prompts[zone] || notice}</Text>
+      {!!transcript && <Text numberOfLines={3} style={{ color: tv.colors.text, marginTop: 5 }}>{transcript}</Text>}
+    </Animated.View> : null}
+    <View accessible accessibilityRole="button" accessibilityLabel="按住说话" accessibilityHint="上滑发送，继续上滑取消"
+      accessibilityState={{ disabled: !enabled, busy: finishing }}
+      onStartShouldSetResponder={() => enabled && !finishing}
+      onResponderGrant={event => { void begin(event.nativeEvent.pageY); }}
+      onResponderMove={event => { if (!finishing) move(event.nativeEvent.pageY); }}
+      onResponderRelease={event => { move(event.nativeEvent.pageY); void end(false); }}
+      onResponderTerminationRequest={() => false}
+      onResponderTerminate={() => { void end(true); }}
+      style={[styles.control, { backgroundColor: zone === 'idle' ? tv.colors.bgCard : tint }]}>
+      <Text style={{ color: zone === 'idle' ? tv.colors.textSecondary : tv.colors.bgRaised, fontSize: 14, fontWeight: '600' }}>语音</Text>
+    </View>
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  anchor: { zIndex: 10 },
+  control: { minWidth: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  feedback: { position: 'absolute', bottom: 52, right: 0, width: 218, padding: 12, borderRadius: 14, borderWidth: 1, elevation: 5 },
+});

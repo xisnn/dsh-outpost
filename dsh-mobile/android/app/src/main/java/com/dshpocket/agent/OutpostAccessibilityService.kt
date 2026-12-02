@@ -259,12 +259,15 @@ class OutpostAccessibilityService : AccessibilityService() {
     private val screenCounter = AtomicInteger(0)
     private val capturedDisplaySizes = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, Int>>()
     private var quickPass: QuickPassAccessibility? = null
+    private var capsule: FloatingCapsuleController? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         quickPass?.clear()
         quickPass = QuickPassAccessibility(this)
         synchronized(Companion) { frameworkBinding = this; instance = this }
+        capsule?.close()
+        capsule = FloatingCapsuleController(this).also { it.start() }
         com.dshpocket.agent.background.BackgroundDisplayController.onAccessibilityBindingChanged()
         Log.i("DshPhoneA11y", "service connected")
         PhoneBridge.notifyCapabilitiesChanged("accessibility_connected")
@@ -274,17 +277,45 @@ class OutpostAccessibilityService : AccessibilityService() {
         private set
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowRevision++
-        if (event != null) PhoneScreenEvents.signal()
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            windowRevision++
+            capsule?.onWindowChanged()
+        }
+        if (event != null) {
+            PhoneScreenEvents.signal()
+            TeachRureaSession.record(this, event)
+        }
         quickPass?.onWindowEvent(event)
         com.dshpocket.agent.background.MainScreenSpillMonitor.onAccessibilityEvent(this, event)
     }
 
     override fun onInterrupt() {
         quickPass?.clear()
+        TeachRureaSession.interrupted(this)
     }
 
+    internal fun setDemonstrationEvents(enabled: Boolean) {
+        val info = serviceInfo
+        val types = AccessibilityEvent.TYPE_VIEW_CLICKED or AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
+        info.eventTypes = if (enabled) info.eventTypes or types else info.eventTypes and types.inv()
+        serviceInfo = info
+    }
+
+    internal fun isMainScreenLocked(): Boolean =
+        getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+            !getSystemService(android.os.PowerManager::class.java).isInteractive
+
+    internal fun mainApplicationPackage(windowId: Int? = null): String? = runCatching {
+        val mainWindows = if (Build.VERSION.SDK_INT >= 30) windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY).orEmpty() else windows
+        val active = if (windowId == null) rootInActiveWindow?.windowId ?: return null else windowId
+        mainWindows.firstOrNull { it.id == active && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            ?.root?.packageName?.toString()
+    }.getOrNull()
+
     private fun clearFrameworkBinding() {
+        capsule?.close()
+        capsule = null
+        TeachRureaSession.interrupted(this)
         synchronized(Companion) {
             if (frameworkBinding !== this) return
             frameworkBinding = null
@@ -1500,6 +1531,25 @@ class OutpostAccessibilityService : AccessibilityService() {
             return Result.failure(IllegalStateException("SCREENSHOT_UNSUPPORTED: requires Android 11+ (API 30)"))
         }
         return captureDisplayJpegApi30(displayId, maxSidePx, timeoutMs)
+    }
+
+    /** A capsule summary needs the platform's secure-window verdict, without copying frame bytes. */
+    internal fun verifyWindowCapture(windowId: Int): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        val latch = CountDownLatch(1)
+        var verified = false
+        return runCatching {
+            takeScreenshotOfWindow(windowId, { it.run() }, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    try {
+                        screenshot.hardwareBuffer.use { frame -> verified = frame.width > 0 && frame.height > 0 }
+                    } finally { latch.countDown() }
+                }
+
+                override fun onFailure(errorCode: Int) { latch.countDown() }
+            })
+            latch.await(3_000, TimeUnit.MILLISECONDS) && verified
+        }.getOrDefault(false)
     }
 
     internal fun captureOcrWindow(displayId: Int, windowId: Int): Pair<ByteArray, Rect>? {

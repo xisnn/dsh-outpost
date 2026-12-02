@@ -124,6 +124,9 @@ const EXPECTED = {
   'RunSteerInboxTest.kt': 6,
   'StopSummaryBuilderTest.kt': 2,
   'ScreenOcrFallbackPolicyTest.kt': 3,
+  'FloatingCapsulePolicyTest.kt': 4,
+  'DemonstrationRecorderTest.kt': 4,
+  'DemonstrationDraftBuilderTest.kt': 2,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

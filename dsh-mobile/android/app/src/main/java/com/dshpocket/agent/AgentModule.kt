@@ -75,6 +75,37 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     override fun getName() = "OutpostAgent"
 
+    @ReactMethod
+    fun setFloatingCapsule(enabled: Boolean, promise: Promise) {
+        packageExecutor.execute { promise.resolve(AgentSettingsStore(react).setCapsuleEnabled(enabled)) }
+    }
+
+    @ReactMethod
+    fun takeRureaOverlayAction(canStage: Boolean, promise: Promise) {
+        packageExecutor.execute {
+            try { promise.resolve(RureaOverlayInbox.take(react, canStage)?.toString()) }
+            catch (error: Exception) { fail(promise, error) }
+        }
+    }
+
+    @ReactMethod
+    fun teachRurea(action: String, value: String?, edits: String?, promise: Promise) {
+        streamMain.post {
+            try {
+                val result = when (action) {
+                    "start" -> TeachRureaSession.start(OutpostAccessibilityService.instance
+                        ?: error("请先在系统设置启用 Rurea 无障碍服务"), value.orEmpty())
+                    "finish" -> TeachRureaSession.finish()
+                    "discard" -> { TeachRureaSession.discard(); TeachRureaSession.state() }
+                    "save" -> TeachRureaSession.save(AgentRuntime.get(react), value.orEmpty(), edits.orEmpty())
+                    "state" -> TeachRureaSession.state()
+                    else -> error("未知的示范操作")
+                }
+                promise.resolve(result.toString())
+            } catch (error: Exception) { fail(promise, error) }
+        }
+    }
+
     private val workspaceDocuments = AgentWorkspaceDocuments(react)
     private val streamListeners = AtomicInteger(0)
     private val streamLock = Any()
@@ -102,6 +133,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
     private val capabilityListener: (String) -> Unit = { reason ->
         streamMain.post { emitCapabilitiesNow() }
+        if (reason == "r21_overlay_open") streamMain.post {
+            if (react.hasActiveReactInstance()) runCatching {
+                react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("rureaOverlayAction", null)
+            }
+        }
         if (reason == "activity_resume" || reason == "window_focus") {
             streamMain.removeCallbacks(capabilityEmitRunnable)
             streamMain.postDelayed(capabilityEmitRunnable, 600L)
@@ -1626,6 +1662,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                     .put("recommended", com.dshpocket.agent.core.AppAccessPolicy.isRecommendedBlocked(app.packageName)) }
                 promise.resolve(org.json.JSONObject().put("apps", org.json.JSONArray(rows))
                     .put("repairEnabled", settings.accessibilityRepairEnabled())
+                    .put("floatingCapsule", settings.capsuleEnabled())
                     .put("autoMute", settings.backgroundAutoMuteEnabled()).toString())
             } catch (error: Exception) { promise.reject("APP_ACCESS", error) }
         }
@@ -2060,7 +2097,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
 class AgentPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-        listOf(AgentModule(reactContext), HapticFeedbackModule(reactContext))
+        listOf(AgentModule(reactContext), HapticFeedbackModule(reactContext), VoiceInputModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()

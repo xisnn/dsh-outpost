@@ -6,6 +6,7 @@ import { useTheme } from '../design/theme';
 import { decelerate, MOTION, useMotionPreference } from '../design/motion';
 import { formatBytes } from '../core/picker';
 import { FileTypeBadge } from './FileTypeBadge';
+import { VoiceHoldButton } from './VoiceHoldButton';
 
 interface ComposerAttachment {
   id: string;
@@ -19,7 +20,7 @@ export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
   queueOnly = false, defaultMode = 'queue', attachmentsEnabled = true, placeholder = '发消息…',
-  brandSend = false, footerLeft, tools,
+  brandSend = false, footerLeft, tools, onVoiceResult,
 }: {
   value: string;
   attachments: readonly ComposerAttachment[];
@@ -48,6 +49,7 @@ export function ChatComposer({
   onAddAttachment: () => void;
   onRemoveAttachment: (id: string) => void;
   onSend: (mode: 'queue' | 'steer') => void;
+  onVoiceResult?: (text: string, send: boolean) => void;
   onStop: () => void;
 }) {
   const tv = useTheme();
@@ -197,6 +199,8 @@ export function ChatComposer({
             </Pressable>
           ) : null}
         </View>
+        <View style={styles.actions}>
+        {onVoiceResult && <VoiceHoldButton enabled={enabled && !sending && !uploading} onResult={onVoiceResult} />}
         <Pressable
           onPress={submit}
           disabled={!canSend}
@@ -210,6 +214,7 @@ export function ChatComposer({
         >
           {sending ? <ActivityIndicator color={tv.colors.textSecondary} size="small" /> : <Text style={[styles.sendIcon, brandSend ? styles.sendBrandIcon : null, !canSend ? styles.sendIconDisabled : null]}>↑</Text>}
         </Pressable>
+        </View>
       </View>
       {open && tools && <View style={styles.tools}>
         {tools.map(tool => <Pressable key={tool.title} accessibilityRole="button" accessibilityLabel={tool.label} onPress={() => { setOpen(false); tool.run(); }} style={styles.tool}>

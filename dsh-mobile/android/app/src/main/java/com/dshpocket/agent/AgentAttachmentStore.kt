@@ -44,6 +44,7 @@ data class AgentAttachmentMeta(
     val height: Int? = null,
     val pageCount: Int? = null,
     val workspacePath: String? = null,
+    val screenSourcePackage: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -58,6 +59,7 @@ data class AgentAttachmentMeta(
             if (height != null && height > 0) put("height", height)
             if (pageCount != null && pageCount > 0) put("pageCount", pageCount)
             if (!workspacePath.isNullOrBlank()) put("workspacePath", workspacePath)
+            if (!screenSourcePackage.isNullOrBlank()) put("screenSourcePackage", screenSourcePackage)
         }
 
     companion object {
@@ -87,6 +89,7 @@ data class AgentAttachmentMeta(
                 height = height,
                 pageCount = pageCount,
                 workspacePath = workspacePath,
+                screenSourcePackage = obj.optString("screenSourcePackage").takeIf { it.isNotBlank() },
             )
         }
 
@@ -116,7 +119,7 @@ class AgentAttachmentStore(
     private val pdfCache = PdfPreviewCache(File(app.cacheDir, "agent-pdf-pages"))
 
     @Synchronized
-    fun stageItems(sessionId: String, items: JSONArray): JSONArray {
+    fun stageItems(sessionId: String, items: JSONArray, screenSourcePackage: String? = null): JSONArray {
         require(items.length() <= MAX_ATTACHMENTS_PER_MESSAGE) {
             "ATTACHMENTS_LIMIT_EXCEEDED: 单条消息最多上传 $MAX_ATTACHMENTS_PER_MESSAGE 个附件"
         }
@@ -141,7 +144,8 @@ class AgentAttachmentStore(
                     prepareModelImage(destFile, File(sessionDir, "model_$id.jpg"), MAX_MODEL_IMAGE_SIDE_PX, 85)
                 } else null
                 val pageCount = if (!isImage && isPdf(safeName, resolvedMime)) readPdfPageCount(destFile) else null
-                val workspacePath = workspaceCopies.upload(sessionDir, id, safeName, destFile)
+                // A captured summary belongs to the draft and must not appear in a running task's workspace.
+                val workspacePath = if (screenSourcePackage == null) workspaceCopies.upload(sessionDir, id, safeName, destFile) else null
 
                 result.put(AgentAttachmentMeta(
                     id = id,
@@ -155,6 +159,7 @@ class AgentAttachmentStore(
                     height = dimensions?.second,
                     pageCount = pageCount,
                     workspacePath = workspacePath,
+                    screenSourcePackage = screenSourcePackage,
                 ).toJson())
             }
             result
@@ -233,6 +238,7 @@ class AgentAttachmentStore(
         val imageParts = mutableListOf<ModelImagePart>()
 
         for (att in attachments) {
+            require(att.screenSourcePackage !in AgentSettingsStore(app).blockedPackages()) { "APP_BLOCKED: 屏幕摘要所属应用已禁用" }
             val file = runCatching { verifyAccessibleStoredFile(att.localPath) }.getOrNull()
             if (att.kind == "image") {
                 val wsHint = att.workspacePath?.takeIf { it.isNotBlank() }?.let { " (workspacePath=\"$it\")" }.orEmpty()
