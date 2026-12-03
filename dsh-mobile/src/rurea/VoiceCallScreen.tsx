@@ -28,9 +28,11 @@ export function CallBanner() {
     previous.current = call.state;
   }, [call.state, call.sessionId, nav.popToRoot]);
   if (!callActive(call.state) || nav.stack.at(-1)?.name === 'VoiceCall') return null;
-  return <Pressable accessibilityRole="button" onPress={() => nav.push('VoiceCall')} style={[styles.banner, {backgroundColor: tv.colors.brandWash, marginTop: insets.top + 3}]}>
-    <Text style={{color: tv.colors.brand}}>通话中 · {callTime(call.elapsed)} · 点击回到通话</Text>
-  </Pressable>;
+  return <View style={{backgroundColor: tv.colors.bg}}>
+    <Pressable accessibilityRole="button" onPress={() => nav.push('VoiceCall')} style={[styles.banner, {backgroundColor: tv.colors.brandWash, marginTop: insets.top + 3}]}>
+      <Text style={{color: tv.colors.brand}}>通话中 · {callTime(call.elapsed)} · 点击回到通话</Text>
+    </Pressable>
+  </View>;
 }
 
 const icons = {mute: require('./assets/call-mic.png'), end: require('./assets/call-hangup.png'), speaker: require('./assets/call-speaker.png')};
