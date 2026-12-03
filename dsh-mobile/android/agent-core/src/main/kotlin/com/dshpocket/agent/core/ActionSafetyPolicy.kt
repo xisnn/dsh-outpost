@@ -354,7 +354,9 @@ object ActionSafetyPolicy {
         // This dispatcher has no action of its own. The runner reports even the first refused child.
         if (ctx.toolName == "phone_do_steps") return Verdict(Tier.AUTONOMOUS, "BATCH_DISPATCH", "each child is independently gated")
         // R16 iron rules: no approval mode may ever approve these.
-        if (ctx.targetPassword && ctx.toolName in INTERACTION_TOOLS) {
+        // Password screens redact their nodes, so an input request can have no resolved target.
+        val typingOnPasswordScreen = ctx.toolName == "phone_type" && ctx.screenSensitiveReason == "password field"
+        if (typingOnPasswordScreen || (ctx.targetPassword && ctx.toolName in INTERACTION_TOOLS)) {
             return Verdict(Tier.HARD_DENY, "PASSWORD_FIELD_BLOCKED", "password fields can never be filled or tapped")
         }
         if (ctx.selfScreen && ctx.toolName in INTERACTION_TOOLS) {

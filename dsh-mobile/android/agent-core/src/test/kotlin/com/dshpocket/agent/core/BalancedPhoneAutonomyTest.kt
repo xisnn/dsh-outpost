@@ -113,7 +113,7 @@ class BalancedPhoneAutonomyTest {
             search.copy(arguments = search.arguments + ("requireApproval" to true)),
             search.copy(targetResolved = false, arguments = mapOf("text" to "雨伞")),
             search.copy(screenSensitive = true),
-            search.copy(screenSensitiveReason = "password field"),
+            search.copy(screenSensitiveReason = "sensitive screen"),
             search.copy(sensitiveScreenPackage = true),
         ) + listOf("", "  ", "a\nb", "a\rb", "a b", "x".repeat(121)).map {
             search.copy(arguments = mapOf("element" to "n3", "text" to it))

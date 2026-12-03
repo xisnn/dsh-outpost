@@ -115,7 +115,7 @@ const EXPECTED = {
   'SensitiveEscapePolicyTest.kt': 4,
   'ElementRelocatorTest.kt': 5,
   'TapFallbackDecisionTest.kt': 4,
-  'FullAccessModeTest.kt': 7,
+  'FullAccessModeTest.kt': 8,
   // R17：真·副屏人工接管状态机（21）/ 主屏溢出拉回策略（13）/ 系统弹窗让位守卫（8）。
   'VirtualDisplayTakeoverTest.kt': 21,
   'MainScreenSpillPolicyTest.kt': 13,
@@ -127,7 +127,7 @@ const EXPECTED = {
   'PhoneDataPolicyTest.kt': 9,
   'StopSummaryBuilderTest.kt': 2,
   'ScreenOcrFallbackPolicyTest.kt': 3,
-  'FloatingCapsulePolicyTest.kt': 4,
+  'FloatingCapsulePolicyTest.kt': 5,
   'DemonstrationRecorderTest.kt': 4,
   'ScheduleCalculatorTest.kt': 5,
   'ScheduledTaskStoreTest.kt': 4,

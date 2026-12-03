@@ -4,7 +4,7 @@ object FloatingCapsulePolicy {
     const val MIN_DOUBLE_TAP_MS = 65L
     const val DOUBLE_TAP_MS = 300L
 
-    enum class CaptureBlock { UNAVAILABLE, PAYMENT, APP_ACCESS, SENSITIVE, UNVERIFIED }
+    enum class CaptureBlock { UNAVAILABLE, PAYMENT, APP_ACCESS, SENSITIVE, UNVERIFIED, WINDOW_CAPTURE_UNSUPPORTED }
 
     fun visible(state: FloatingCapsuleState): Boolean = state.enabled && !state.locked &&
         !state.foregroundPackage.isNullOrBlank() && state.foregroundPackage != state.ownPackage
@@ -32,11 +32,13 @@ object FloatingCapsulePolicy {
         appAllowed: Boolean,
         sensitive: Boolean,
         verified: Boolean,
+        sdk: Int,
     ): CaptureBlock? = when {
         !visible(state) -> CaptureBlock.UNAVAILABLE
         AppCatalog.isPaymentRestricted(requireNotNull(state.foregroundPackage)) -> CaptureBlock.PAYMENT
         !appAllowed -> CaptureBlock.APP_ACCESS
         sensitive -> CaptureBlock.SENSITIVE
+        !CapsuleCaptureSafety.supportsWindowCapture(sdk) -> CaptureBlock.WINDOW_CAPTURE_UNSUPPORTED
         !verified -> CaptureBlock.UNVERIFIED
         else -> null
     }

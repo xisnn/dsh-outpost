@@ -88,6 +88,22 @@ class FullAccessModeTest {
     }
 
     @Test
+    fun typingOnRedactedPasswordScreenIsDeniedBeforeApproval() {
+        for (mode in ApprovalMode.entries) {
+            val input = ActionContext(
+                toolName = "phone_type", risk = ToolRisk.PHONE, approvalMode = mode,
+                arguments = mapOf("text" to "fixture"), screenSensitive = true,
+                screenSensitiveReason = "password field",
+            )
+            val verdict = evaluate(input)
+            assertEquals(Tier.HARD_DENY, verdict.tier)
+            assertEquals("PASSWORD_FIELD_BLOCKED", verdict.code)
+            val back = input.copy(toolName = "phone_key", arguments = mapOf("key" to "back"))
+            assertEquals(Tier.AUTONOMOUS, evaluate(back).tier)
+        }
+    }
+
+    @Test
     fun writesAgainstRureaOwnUiAreHardDeniedInEveryMode() {
         for (mode in ApprovalMode.entries) {
             for (tool in listOf("phone_tap", "phone_tap_xy", "phone_type", "phone_gesture")) {
