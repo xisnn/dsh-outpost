@@ -18,6 +18,26 @@ test('only live states keep the collapsed call available', () => {
   assert.deepEqual(Object.keys(callLabels).filter(callActive), ['Connecting','Listening','Thinking','Speaking']);
 });
 
+test('the collapsed call paints the active theme behind its translucent button', () => {
+  const {darkPalette, warmPalette} = loadSource('design/tokens.ts');
+  for (const colors of [darkPalette, warmPalette]) {
+    const {render} = componentHarness('rurea/VoiceCallScreen.tsx', 'CallBanner', {}, {
+      '../design/theme': {useTheme: () => ({colors})},
+      '../components/MotionPressable': {MotionPressable: 'Button'},
+      '../components/RureaDialog': {}, '../core/agent': {}, './CallPortrait': {},
+      'react-native-safe-area-context': {useSafeAreaInsets: () => ({top: 24})},
+      '../nav/NavHost': {useNav: () => ({stack: [{name: 'AgentButler'}]})},
+      './voiceCallStore': {useCall: () => ({state: 'Listening', elapsed: 1000})},
+    });
+    const surface = render();
+    assert.equal(surface.type, 'View');
+    assert.equal(surface.props.style.backgroundColor, colors.bg);
+    const button = surface.children[0];
+    assert.equal(button.props.style.at(-1).backgroundColor, colors.brandWash);
+    assert.equal(button.children[0].props.style.color, colors.brand);
+  }
+});
+
 test('the call footer exposes exactly three equally allocated actions, in order, with native commands', () => {
   const commands = [];
   let reduced = true;
