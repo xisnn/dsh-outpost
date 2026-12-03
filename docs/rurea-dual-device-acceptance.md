@@ -65,7 +65,7 @@
 | 项目与全局记忆（R23.6） | ☑ 回环模型在项目 A 收到全局及 A 专属两条，在项目 B 只收到全局条目。强杀隔离包并重启后，A 的两条记忆再次进入系统提示词 | ☐ |
 | QuickPass（R23.11） | ☑ 冷启动文字 207–225 ms、吞点击手势兜底 350 ms、无字小图标 153 ms、大图/密码/验证码/禁用零误点；点击内容区学会 `tour_end` 后二次无字 `recall` 182 ms 命中，主题弹窗清除记忆后归空不再点击；已修复悬浮胶囊非应用窗口污染前景纪元的竞态 | ☐ |
 | 手机座位与多对话（R23.12） | ☑ A 等待接管时 B 完成工作区查询，C 显示占用者并可跳至 A。A 放行后 C 自动打开合成夹具，三对话的模型请求各自独立 | ☐ |
-| 手机数据读写（R23.13） | ☑ API 31 四项权限授权无崩溃；授权前 `PHONE_DATA_PERMISSION_REQUIRED`；日历查询命中、创建审批拒不写/批可复查；联系人命中与空词硬拒；测试图 122 字节逐字节拷入工作区且 `SOUL_PATH_DENIED` 硬拒 | ☐ |
+| 手机数据读写（R23.13） | ☑ API 31 四项权限授权无崩溃；授权前 `PHONE_DATA_PERMISSION_REQUIRED`；日历查询命中、创建审批拒不写/批可复查；联系人命中与空词硬拒；测试图 122 字节逐字节拷入工作区且 `SOUL_PATH_DENIED` 硬拒 | API 34 已实测 `READ_CALENDAR`、`WRITE_CALENDAR`、`READ_CONTACTS`、`READ_MEDIA_IMAGES`。空联系人关键词返回 `INVALID_PHONE_DATA_ARGUMENT`，非空合成联系人查询为空；空时间窗口日历查询返回 `events: []`。合成图按 MediaStore ID 1000054382 精确列出后逐字节拷入工作区，随后已删除并复核不存在。`READ_MEDIA_VISUAL_USER_SELECTED` 部分授权路径与非空联系人、审批创建日历事件未取得可靠命中回执，保留为待测。[数据回执](../_test-artifacts/r24-xiaomi-real-acceptance/owner-data-acceptance.json) |
 
 ## Android 14 / API 34 专项补充
 
@@ -73,10 +73,10 @@
 |---|---|
 | 单窗口图文采集 | 合成阅读器内双击采集两张 576×1280 JPEG，角标 1→2；点外收起、拖动换边、FLAG_SECURE 与密码页拒绝、回到 Rurea 派发草稿均已完成，修复版显示缩略图与摘要。 |
 | 真副屏人工接管与静音账本 | 任务 4938 在副屏 2 执行并静音，接管到主屏 0 后恢复声音，交还副屏 2 后再次静音，模型收到 HANDOFF_COMPLETE；结束后恢复默认音频权限。 |
-| R23.14 全屏通话 | 合成语音驱动下，暖白和深色主窗口 P95 均为 12 ms，超时分别为 14/886、17/794，采样区间分别为 73.34 和 120.09 fps。两次眨眼间隔为 8.376 s、8.025 s。916234 暖白收起条对比度为 4.258∶1，916235 已修改文字颜色，待机主空间复测。[帧时和颜色](../_test-artifacts/r24-xiaomi-real-acceptance/call-visual-metrics.json) · [眨眼](../_test-artifacts/r24-xiaomi-real-acceptance/call-blink.json) |
+| R23.14 全屏通话 | 合成语音驱动下，暖白和深色主窗口 P95 均为 12 ms，超时分别为 14/886、17/794，采样区间分别为 73.34 和 120.09 fps。两次眨眼间隔为 8.376 s、8.025 s。916234 暖白收起条为 4.258∶1。916235 在机主空间从验收包窗口复测，暖白为 5.662∶1，深色为 5.306∶1。[暖白取色](../_test-artifacts/r24-xiaomi-real-acceptance/owner-banner-warm.json) · [深色取色](../_test-artifacts/r24-xiaomi-real-acceptance/owner-banner-dark.json) [帧时和颜色](../_test-artifacts/r24-xiaomi-real-acceptance/call-visual-metrics.json) · [眨眼](../_test-artifacts/r24-xiaomi-real-acceptance/call-blink.json) |
 | R23.15 排队、修改与插话 | 暖白、深色均实测运行中自动排队，底栏无分段条。气泡下展开「修改／插话」，修改后原文回到草稿。重新排队并点插话后，两次均观察到旧连接断开、新模型请求到达，同一对话标记 applied。[暖白回执](../_test-artifacts/r24-xiaomi-real-acceptance/owner-queue-warm.json) · [深色回执](../_test-artifacts/r24-xiaomi-real-acceptance/owner-queue-dark.json) |
 | 系统语音服务 | 主空间可解析小米识别与 TTS 组件，隔离测试用户没有注册服务，通话页如实显示不可用。 |
-| 手机数据权限、后台与聊天回归 | 聊天滚动、末行与键盘收起均已实测，见 U-8、U-9、U-10。手机数据权限与后台专项待测。 |
+| 手机数据权限、后台与聊天回归 | 聊天滚动、末行与键盘收起均已实测，见 U-8、U-9、U-10。API 34 的日历空窗口、空联系人拒绝和合成图片读取已实测。后台息屏分流、定时任务与部分授权路径仍待测。 |
 
 ## 五、验后强制清理核对
 
