@@ -226,3 +226,10 @@ test('the more menu displays live status and opens the screen in both applicatio
   for (const file of ['App.tsx', 'rurea/RureaApp.tsx']) assert.match(source(file), /case 'QuickPass':[\s\S]*?<QuickPassScreen active=\{active\}/);
   assert.match(source('screens/AgentButlerScreen.tsx'), /onOpenQuickPass=\{\(\) => nav.push\('QuickPass'\)\}/);
 });
+
+
+test('non-application overlays do not clobber QuickPass foreground epoch or departure memory', () => {
+  const native = readFileSync(new URL('../android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt', import.meta.url), 'utf8');
+  assert.match(native, /TYPE_WINDOW_STATE_CHANGED[\s\S]*?if \(isApplicationWindow\(display, event\.windowId\)\) noteForeground\(display, pkg\)/);
+  assert.match(native, /fun isApplicationWindow\(display: Int, windowId: Int\)[\s\S]*?window\.type == AccessibilityWindowInfo\.TYPE_APPLICATION/);
+});

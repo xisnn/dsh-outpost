@@ -70,7 +70,7 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         val pkg = event.packageName?.toString() ?: return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val display = if (Build.VERSION.SDK_INT >= 33) event.displayId else Display.DEFAULT_DISPLAY
-            noteForeground(display, pkg)
+            if (isApplicationWindow(display, event.windowId)) noteForeground(display, pkg)
         }
         val window = Window(pkg, event.windowId, AndroidQuickPass.task)
         val config = store.config()
@@ -300,6 +300,13 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         }
     }
 
+
+    private fun isApplicationWindow(display: Int, windowId: Int): Boolean {
+        if (windowId < 0) return true
+        val windows = if (Build.VERSION.SDK_INT >= 30) service.windowsOnAllDisplays[display].orEmpty() else service.windows
+        val window = windows.firstOrNull { it.id == windowId }
+        return window == null || window.type == AccessibilityWindowInfo.TYPE_APPLICATION
+    }
 
     private fun pointInTopWindow(display: Int, id: Int, bounds: SplashBounds): Boolean {
         val windows = if (Build.VERSION.SDK_INT >= 30) service.windowsOnAllDisplays[display].orEmpty() else service.windows

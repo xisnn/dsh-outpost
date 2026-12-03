@@ -14,6 +14,14 @@ test('the reminder facade, tool and Android receiver use the persistent schedule
   assert.match(native('AgentReminderReceiver'), /Intent\.ACTION_BOOT_COMPLETED[\s\S]*startWakeJob\(\)/);
 });
 
+test('arming the next due time registers a system job even when the alarm receiver never runs', () => {
+  const schedules = native('AgentScheduledTasks');
+  const rearm = schedules.slice(schedules.indexOf('fun rearm()'), schedules.indexOf('fun startWakeJob()'));
+  assert.match(rearm, /next == null[\s\S]*?scheduler\.cancel\(TIMER_JOB_ID\)[\s\S]*?return/);
+  assert.match(rearm, /val delay = whenAt - now[\s\S]*JobInfo\.Builder\(TIMER_JOB_ID,[\s\S]*setMinimumLatency\(delay\)[\s\S]*setOverrideDeadline\(delay\)[\s\S]*schedule\(timer\)/);
+  assert.match(schedules, /params\.jobId == AgentScheduledTasks\.TIMER_JOB_ID\) \{[\s\S]*?tasks\.startWakeJob\(\)[\s\S]*?return false/);
+});
+
 test('scheduled windows get their own task and return to the originating conversation', () => {
   const runtime = native('AgentRuntime');
   const enqueue = runtime.slice(runtime.indexOf('internal fun enqueueScheduled'), runtime.indexOf('private fun reserveQueuedRunLocked'));

@@ -65,8 +65,10 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
             Intent(app, AgentReminderReceiver::class.java).setAction(AgentReminderReceiver.ACTION_WAKE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         main.removeCallbacks(alarmCallback)
+        val scheduler = app.getSystemService(JobScheduler::class.java)
         if (next == null) {
             alarm.cancel(pending)
+            scheduler.cancel(TIMER_JOB_ID)
             return
         }
         val whenAt = maxOf(now + 1_000L, next)
@@ -80,6 +82,13 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         } catch (_: SecurityException) {
             alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenAt, pending)
         }
+        // Some devices skip alarm broadcasts to cached processes. Arm an independent system wakeup.
+        val delay = whenAt - now
+        val timer = JobInfo.Builder(TIMER_JOB_ID, ComponentName(app, AgentScheduledWakeJob::class.java))
+            .setMinimumLatency(delay)
+            .setOverrideDeadline(delay)
+            .build()
+        if (scheduler.schedule(timer) != JobScheduler.RESULT_SUCCESS) Log.w(TAG, "Could not register scheduled wake job")
     }
 
     fun startWakeJob() {
@@ -168,6 +177,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
 
     companion object {
         private const val JOB_ID = 2201
+        internal const val TIMER_JOB_ID = 2202
         private const val TAG = "RureaScheduledTasks"
         @Volatile private var instance: AgentScheduledTasks? = null
 
@@ -184,6 +194,11 @@ class AgentScheduledWakeJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val tasks = AgentScheduledTasks.get(this)
+        if (params.jobId == AgentScheduledTasks.TIMER_JOB_ID) {
+            // The execution job can keep its wake lease while rearm replaces or cancels the timer.
+            tasks.startWakeJob()
+            return false
+        }
         tasks.dispatch()
         check = object : Runnable {
             override fun run() {
@@ -195,6 +210,7 @@ class AgentScheduledWakeJob : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        if (params.jobId == AgentScheduledTasks.TIMER_JOB_ID) return false
         check?.let(main::removeCallbacks)
         check = null
         return true
