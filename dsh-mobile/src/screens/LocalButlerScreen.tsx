@@ -544,7 +544,6 @@ export function LocalButlerScreen({ active = true }: { active?: boolean }) {
                 sending={sending}
                 uploading={false}
                 running={Boolean(activeTask)}
-                queueOnly
                 attachmentsEnabled={false}
                 placeholder={queued || activeTask ? '再交代一个目标，结束后执行…' : '交代一个本机目标…'}
                 maxLength={MAX_DRAFT_CHARS}

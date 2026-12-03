@@ -79,7 +79,7 @@ class AgentLoop(
             while (true) {
                 val steers = control.claimSteers()
                 if (steers.isNotEmpty()) {
-                    messages.addAll(steers.map { AgentMessage.User(it) })
+                    messages.addAll(steers)
                     request = buildRequest(ContextCompactor.compactForRequest(messages, contextBudget).first)
                 }
                 reply = try {

@@ -47,6 +47,7 @@ function harness(patch = {}) {
     './MotionCollapse': { MotionCollapse: 'MotionCollapse' },
     './MotionPressable': { MotionPressable: 'Pressable' },
     './FileTypeBadge': { FileTypeBadge: 'FileTypeBadge' },
+    '../core/voiceCall': load('core/voiceCall.ts', {}),
     './VoiceHoldButton': { VoiceHoldButton: 'VoiceHoldButton' },
     '../design/theme': { useTheme: () => theme },
     '../core/picker': { formatBytes: bytes => `${bytes} B` },
@@ -90,55 +91,35 @@ test('compact input expands for wrapping without a height loop, then contracts a
   h.render({value: 'short'}); assert.ok(!h.text().includes('添加'));
   h.render({value: '第一行\n第二行'}); assert.ok(h.text().includes('添加'));
   h.render({value: '', uploading: true}); assert.ok(h.text().includes('添加'));
-  h.render({uploading: false, running: true}); assert.ok(h.button('插话到当前轮')); assert.ok(h.button('打断当前回复'));
+  h.render({uploading: false, running: true}); assert.equal(h.button('插话到当前轮'), undefined); assert.ok(h.button('打断当前回复'));
   assert.equal(h.calls.length, 0, 'Layout changes never send or mutate the controlled draft');
 });
 
-test('running selection forwards steer for this message and resets the next message to queue', () => {
-  const h = harness({ running: true, value: '先检查配置' });
-  assert.equal(h.button('下一轮处理').props.accessibilityState.checked, true);
-  h.button('插话到当前轮').props.onPress(); h.render();
-  assert.equal(h.button('插话到当前轮').props.accessibilityState.checked, true);
-  assert.match(h.text(), /不会强停/);
-  h.button('发送消息').props.onPress();
-  assert.deepEqual(h.calls.at(-1), ['onSend', 'steer']);
-  h.button('发送消息').props.onPress();
-  assert.equal(h.calls.filter(c => c[0] === 'onSend').length, 1, 'Same-frame double tap cannot duplicate send');
-  h.render({ value: '下一条' });
-  assert.equal(h.button('下一轮处理').props.accessibilityState.checked, true);
-  h.button('发送消息').props.onPress();
-  assert.deepEqual(h.calls.at(-1), ['onSend', 'queue']);
+test('R23.15 running send queues once without mode controls or a hint row', () => {
+  const h = harness({running: true, value: '先检查配置'});
+  assert.equal(h.find(node => node.props.accessibilityRole === 'radiogroup'), undefined);
+  assert.doesNotMatch(h.text(), /插话|下一轮|当前轮结束后/);
+  const send = h.button('发送消息');
+  assert.match(send.props.accessibilityHint, /下一轮/);
+  send.props.onPress(); send.props.onPress();
+  assert.deepEqual(h.calls, [['onSend', 'queue']]);
 });
 
-test('scope changes, end of run and disabled ownership invalidate old mode and send handlers', () => {
-  const h = harness({ running: true, value: '中文', sendScope: {} });
-  h.button('插话到当前轮').props.onPress(); h.render();
+test('conversation switches invalidate stale send handlers', () => {
+  const h = harness({running: true, value: '中文', sendScope: {}});
   const oldSend = h.button('发送消息').props.onPress;
-  const oldSelect = h.button('插话到当前轮').props.onPress;
-  h.render({ sendScope: {} });
-  oldSend(); oldSelect(); h.render();
-  assert.equal(h.calls.length, 0);
-  assert.equal(h.button('下一轮处理').props.accessibilityState.checked, true);
-  h.button('插话到当前轮').props.onPress(); h.render();
-  h.render({ running: false });
-  assert.equal(h.button('插话到当前轮'), undefined);
+  h.render({sendScope: {}}); oldSend();
+  assert.deepEqual(h.calls, []);
   h.button('发送消息').props.onPress();
-  assert.deepEqual(h.calls.at(-1), ['onSend', 'queue']);
-  h.render({ running: true, enabled: false });
-  assert.equal(h.button('发送消息').props.disabled, true);
-  h.button('发送消息').props.onPress();
-  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.calls, [['onSend', 'queue']]);
 });
 
-test('sending locks mode changes and pure attachments can be sent as steer', () => {
-  const h = harness({ running: true, attachments: [{ id: 'f', kind: 'file', name: '文档.txt', uri: 'content://f' }] });
-  h.button('插话到当前轮').props.onPress(); h.render();
-  h.render({ sending: true });
-  assert.equal(h.button('插话到当前轮').props.disabled, true);
-  h.button('下一轮处理').props.onPress(); h.render();
-  assert.equal(h.button('插话到当前轮').props.accessibilityState.checked, true);
-  h.render({ sending: false }); h.button('发送消息').props.onPress();
-  assert.deepEqual(h.calls.at(-1), ['onSend', 'steer']);
+test('pure attachments queue after the current send completes', () => {
+  const h = harness({running: true, sending: true, attachments: [{id: 'f', kind: 'file', uri: 'content://f', name: '文档.txt'}]});
+  h.button('发送消息').props.onPress();
+  assert.deepEqual(h.calls, []);
+  h.render({sending: false}); h.button('发送消息').props.onPress();
+  assert.deepEqual(h.calls, [['onSend', 'queue']]);
 });
 
 test('mixed attachments remain controlled and each removal identifies the original attachment', () => {

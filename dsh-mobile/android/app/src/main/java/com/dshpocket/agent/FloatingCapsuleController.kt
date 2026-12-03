@@ -452,7 +452,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 when (CapsuleGesture.outcome(target, duration, transcript)) {
                     Zone.CANCEL -> setExpanded(false)
                     Zone.DRAFT -> dispatch(transcript, true)
-                    Zone.SEND -> dispatch(transcript, false, steer = true)
+                    Zone.SEND -> dispatch(transcript, false)
                 }
             }
         }
@@ -525,7 +525,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         tray.clear()
     }
 
-    private fun dispatch(text: String, draft: Boolean, steer: Boolean = false) {
+    private fun dispatch(text: String, draft: Boolean) {
         if (dispatching || closed) return
         if (pendingCaptures > 0) { explain("正在校验屏幕，完成后即可处理"); return }
         if (!draft && !settings.overlayDataConsent()) { explain("请先在 Rurea 中确认发送数据说明"); return }
@@ -561,10 +561,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                     RureaOverlayInbox.open(service, "tray_draft", text, attachments, runtime.threadId, ::complete)
                 } else {
                     val result = runCatching {
-                        val steerId = if (steer && batch.isEmpty()) runtime.overlaySnapshot().let {
-                            if (it.optBoolean("active")) it.optString("runId").takeIf(String::isNotBlank) else null
-                        } else null
-                        AgentService.launchCloud(service, text, attachments.toString(), steerId, threadId = runtime.threadId)
+                        AgentService.launchCloud(service, text, attachments.toString(), threadId = runtime.threadId)
                     }.getOrNull()
                     val accepted = result != null && result.optBoolean("ok", true)
                     complete(accepted)

@@ -272,6 +272,24 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun withdrawQueuedMessage(threadId: String, itemId: String, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react, threadId).withdrawQueuedMessage(itemId).toString()) }
+        catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun promoteQueuedToSteer(threadId: String, itemId: String, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react, threadId).promoteQueuedToSteer(itemId).toString()) }
+        catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun withdrawThreadSteer(threadId: String, itemId: String, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react, threadId).withdrawSteer(itemId).toString()) }
+        catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
     fun withdrawSteer(id: String, promise: Promise) {
         try { promise.resolve(AgentRuntime.get(react).withdrawSteer(id).toString()) } catch (e: Exception) { fail(promise, e) }
     }

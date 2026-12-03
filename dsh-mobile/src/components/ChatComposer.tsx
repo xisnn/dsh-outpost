@@ -23,7 +23,7 @@ interface ComposerAttachment {
 export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
-  queueOnly = false, defaultMode = 'queue', attachmentsEnabled = true, placeholder = '发消息…',
+  attachmentsEnabled = true, placeholder = '发消息…',
   brandSend = false, footerLeft, tools, onVoiceResult, onVoiceCall,
 }: {
   value: string;
@@ -32,12 +32,9 @@ export function ChatComposer({
   uploading: boolean;
   running: boolean;
   maxLength: number;
-  /** New connection / conversation / visibility invalidates a previous choice. */
-  sendScope?: object;
+  /** New connection / conversation / visibility invalidates a previous send handler. */
+  sendScope?: object | string;
   enabled?: boolean;
-  /** 本机管家只有显式排队，没有「插话」；隐藏队列/插话选择器。 */
-  queueOnly?: boolean;
-  defaultMode?: 'queue' | 'steer';
   /** 本机管家暂不支持附件上传。 */
   attachmentsEnabled?: boolean;
   placeholder?: string;
@@ -112,30 +109,13 @@ export function ChatComposer({
   }, [callAction, morph, reduceMotion, hasVoiceCall]);
   const actionDisabled = callAction ? !enabled || uploading : !canSend;
   const scope = useMemo(() => ({}), [sendScope, running, enabled]);
-  const [choice, setChoice] = useState<{ scope: object; mode: 'queue' | 'steer' }>({ scope, mode: defaultMode });
-  const mode = running && !queueOnly ? (choice.scope === scope ? choice.mode : defaultMode) : 'queue';
-  const modePosition = useRef(new Animated.Value(mode === 'steer' ? 1 : 0)).current;
-  const [modeWidth, setModeWidth] = useState(0);
-  const [modeHeight, setModeHeight] = useState(0);
-  useEffect(() => {
-    const target = mode === 'steer' ? 1 : 0;
-    if (reduceMotion || !running) { modePosition.setValue(target); return; }
-    const animation = Animated.timing(modePosition, { toValue: target, duration: MOTION.segment, easing: continuity, useNativeDriver: true });
-    animation.start();
-    return () => animation.stop();
-  }, [modePosition, mode, reduceMotion, running]);
-  const live = useRef({ scope, canSend, sending });
-  live.current = { scope, canSend, sending };
-  const select = (next: 'queue' | 'steer') => {
-    if (live.current.scope === scope && !live.current.sending && enabled) setChoice({ scope, mode: next });
-  };
+  const live = useRef({ scope, canSend });
+  live.current = { scope, canSend };
   const submit = () => {
     if (live.current.scope !== scope || !live.current.canSend) return;
-    // The mode belongs to this message, never changes a persisted retry.
     live.current.canSend = false;
-    setChoice({ scope, mode: defaultMode });
     closeDrawer();
-    onSend(mode);
+    onSend('queue');
   };
 
   const actions = (tools ?? []).map(tool => ({ ...tool, run: () => { closeDrawer(); tool.run(); } }));
@@ -207,27 +187,6 @@ export function ChatComposer({
         <Text style={styles.limitHint}>已达 {maxLength} 字草稿上限，继续输入请先发送或删减</Text>
       ) : null}
 
-      {running && !queueOnly ? <View style={styles.sendModeWrap}>
-        <View style={styles.sendModes} onLayout={e => setModeWidth(e.nativeEvent.layout.width / 2)} accessibilityRole="radiogroup" accessibilityLabel="运行中的消息处理方式">
-          {modeWidth > 0 && modeHeight > 0 && <Animated.View accessible={false} pointerEvents="none" style={[styles.modeThumb, {
-            width: modeWidth, height: modeHeight, transform: [
-              { translateX: reduceMotion ? (mode === 'steer' ? modeWidth : 0) : modePosition.interpolate({ inputRange: [0, 1], outputRange: [0, modeWidth] }) },
-              { scaleX: reduceMotion ? 1 : modePosition.interpolate({ inputRange: [0, 0.35, 1], outputRange: [1, 1.08, 1] }) },
-            ],
-          }]} />}
-          {(['queue', 'steer'] as const).map(option => <Pressable
-            key={option}
-            accessibilityRole="radio"
-            accessibilityLabel={option === 'queue' ? '下一轮处理' : '插话到当前轮'}
-            accessibilityState={{ checked: mode === option, disabled: sending || !enabled }}
-            disabled={sending || !enabled}
-            onPress={() => select(option)}
-            style={[styles.sendModeTarget, sending || !enabled ? styles.muted : null]}
-          ><View onLayout={e => setModeHeight(e.nativeEvent.layout.height)} style={styles.sendMode}><Text style={[styles.sendModeText, mode === option ? styles.sendModeTextSelected : null]}>{option === 'queue' ? '下一轮' : '插话'}</Text></View></Pressable>)}
-        </View>
-        <Text style={styles.sendModeHint}>{mode === 'steer' ? '交给当前轮尽快处理，不会强停正在运行的工具' : '当前轮结束后，再处理这条消息'}</Text>
-      </View> : null}
-
       <View pointerEvents="box-none" style={[styles.toolbar, !expanded && styles.toolbarCompact]}>
         <View pointerEvents="box-none" style={styles.actions}>
           {tools && <Pressable accessibilityRole="button" accessibilityLabel={open ? '收起工具' : '展开工具'} accessibilityState={{expanded: open}}
@@ -265,7 +224,7 @@ export function ChatComposer({
           accessibilityLabel={callAction ? '进入语音通话' : '发送消息'}
           feedback="button"
           haptic="tap"
-          accessibilityHint={!callAction && running ? queueOnly ? '排到当前任务之后执行' : mode === 'steer' ? '将这条消息插话到当前轮' : '将这条消息排到下一轮' : undefined}
+          accessibilityHint={!callAction && running ? '将这条消息排到下一轮' : undefined}
           accessibilityState={{ disabled: actionDisabled, busy: sending }}
         >
           {sending ? <ActivityIndicator color={tv.colors.textSecondary} size="small" /> : onVoiceCall ? <>
@@ -358,14 +317,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     remove: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     removeText: { color: C.textSecondary, fontSize: 22 },
     limitHint: { color: C.warning, fontSize: tv.type.xs, paddingHorizontal: tv.space.lg, paddingTop: tv.space.xs },
-    sendModeWrap: { paddingHorizontal: tv.space.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-    sendModes: { flexDirection: 'row', alignItems: 'center' },
-    sendModeTarget: { minHeight: 44, minWidth: 52, justifyContent: 'center' },
-    sendMode: { alignItems: 'center', paddingVertical: 4, paddingHorizontal: 8, borderRadius: tv.radius.sm },
-    modeThumb: { position: 'absolute', left: 0, backgroundColor: C.brandWash, borderRadius: tv.radius.sm },
-    sendModeText: { color: C.textSecondary, fontSize: tv.type.sm },
-    sendModeTextSelected: { color: C.brand, fontWeight: tv.weight.semibold },
-    sendModeHint: { flex: 1, minWidth: 96, color: C.textSecondary, fontSize: tv.type.xs },
     toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: tv.space.xs, paddingTop: tv.space.xs },
     actions: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
     add: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44, paddingHorizontal: tv.space.sm, borderRadius: tv.radius.md },

@@ -3,11 +3,12 @@ import { Image, Text, View } from 'react-native';
 
 import { AgentDeliverableList } from './AgentDeliverableCard';
 import { AgentMessageAttachments } from './AgentMessageAttachments';
+import { MotionCollapse } from './MotionCollapse';
 import { MarkdownView } from './MarkdownView';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { type AgentButlerStyles } from './AgentButlerStyles';
 import { copyTextToClipboard } from './clipboard';
-import { type AgentDeliverable, type AgentThreadMessage } from '../core/agent';
+import { type AgentDeliverable, type AgentQueuedTask, type AgentThreadMessage } from '../core/agent';
 
 const RUREA_AVATAR_STATIC = require('../rurea/assets/rurea-avatar.jpg');
 
@@ -97,6 +98,40 @@ export const AgentUserBubble = React.memo(function AgentUserBubble({
     </View>
   );
 });
+
+export function QueuedMessageRow({task, styles, onAction}: {
+  task: AgentQueuedTask;
+  styles: AgentButlerStyles;
+  onAction: (action: 'edit' | 'steer') => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const act = (action: 'edit' | 'steer') => {
+    setOpen(false);
+    onAction(action);
+  };
+  return <View style={styles.userRow}>
+    {task.attachments?.length ? <AgentMessageAttachments attachments={task.attachments} /> : null}
+    {task.goal ? <View style={styles.userBubble}><Text selectable style={styles.userText}>{task.goal}</Text></View> : null}
+    {task.scheduled ? <Text style={styles.queueStatus}>定时任务 · 已排队</Text> : <>
+      <Pressable accessibilityRole="button" accessibilityLabel="排队消息操作" accessibilityState={{expanded: open}}
+        onPress={() => setOpen(previous => !previous)} style={styles.queueTarget}>
+        <Text style={styles.queueStatus}>已排队 · 下一轮 {open ? '▴' : '▾'}</Text>
+      </Pressable>
+      <View style={styles.queueMenu}>
+        <MotionCollapse open={open}>
+          <View style={[styles.userActions, {justifyContent: 'flex-end'}]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="修改排队消息" onPress={() => act('edit')} style={styles.queueTarget}>
+              <Text style={styles.smallActionText}>修改</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="将排队消息插话到当前轮" onPress={() => act('steer')} style={styles.queueTarget}>
+              <Text style={styles.smallActionText}>插话</Text>
+            </Pressable>
+          </View>
+        </MotionCollapse>
+      </View>
+    </>}
+  </View>;
+}
 
 export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
   index,

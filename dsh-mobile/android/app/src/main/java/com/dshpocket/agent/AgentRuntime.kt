@@ -278,7 +278,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private val appPlaybooks get() = process.appPlaybooks
     private var recovery by process::recovery
     @Volatile private var activeUnattended = false
-    private val steerInbox = com.dshpocket.agent.core.RunSteerInbox(QueuedTask::id)
+    private val steerInbox = com.dshpocket.agent.core.RunSteerInbox(QueuedTask::id, ::signalSteerLocked)
     private var closingRun = false
     @Volatile private var claimedRevision = 0L
     private fun directionChanged() = steerInbox.revision != claimedRevision
@@ -294,6 +294,29 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         if (!steerInbox.withdraw(id)) return error("STEER_ALREADY_CONSUMED")
         snapshotLocked()
     }
+
+    fun withdrawQueuedMessage(itemId: String): JSONObject = lock.withLock {
+        if (steerInbox.queued().any { it.id == itemId && it.scheduled != null }) return error("SCHEDULED_TASK")
+        val item = steerInbox.removeQueued(itemId) ?: return error("QUEUE_ALREADY_CONSUMED")
+        snapshotLocked().put("withdrawn", item.toQueueJson())
+    }
+
+    fun promoteQueuedToSteer(itemId: String): JSONObject = lock.withLock {
+        val item = steerInbox.queued().firstOrNull { it.id == itemId } ?: return error("QUEUE_ALREADY_CONSUMED")
+        if (!active || closingRun || stopped || activeUnattended || item.scheduled != null) return error("STEER_UNAVAILABLE")
+        if (item.attachments.any { it.screenSourcePackage in AgentSettingsStore(app).blockedPackages() }) return error("APP_BLOCKED")
+        steerInbox.promoteQueuedToSteer(itemId) ?: return error("QUEUE_ALREADY_CONSUMED")
+        snapshotLocked()
+    }
+
+    private fun signalSteerLocked() {
+        scheduler.directionChanged()
+        if (networkInFlight) activeModel?.cancelInFlight()
+        PhoneScreenEvents.signal()
+        approvalChanged.signalAll()
+        controlChanged.signalAll()
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private val approvalChanged = lock.newCondition()
     private val controlChanged = lock.newCondition()
@@ -593,6 +616,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val scheduled: ScheduledTask? = null,
     )
 
+    private fun QueuedTask.toQueueJson() = JSONObject().put("id", id).put("goal", goal)
+        .put("scheduled", scheduled != null).put("attachments", JSONArray(attachments.map { it.toJson() }))
+
     fun setOnFinished(callback: (() -> Unit)?) = lock.withLock {
         finished = callback
         // The bridge starts the run right after startForegroundService, so a
@@ -658,7 +684,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         lock.lock()
         val inUse = try {
             process.lanes.values.any { lane -> (lane.active && id in lane.activeAttachmentIds) ||
-                lane.steerInbox.queued().any { task -> task.attachments.any { it.id == id } } }
+                (lane.steerInbox.queued() + lane.steerInbox.pending()).any { task -> task.attachments.any { it.id == id } } }
         } finally {
             lock.unlock()
         }
@@ -757,11 +783,6 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             if (active) {
                 if (steerRunId != null && steerRunId == runId && !closingRun && !stopped && attachments.isEmpty()) {
                     steerInbox.offer(QueuedTask(UUID.randomUUID().toString(), cleanGoal, config, backgroundExpected, activeProfileId, forwarded = true))
-                    scheduler.directionChanged()
-                    if (networkInFlight) activeModel?.cancelInFlight()
-                    PhoneScreenEvents.signal()
-                    approvalChanged.signalAll()
-                    controlChanged.signalAll()
                     return@synchronized snapshotLocked()
                 }
                 steerInbox.enqueue(
@@ -1535,21 +1556,26 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         closingRun = true
                         true
                     }
-                    override fun claimSteers(): List<String> {
+                    override fun claimSteers(): List<AgentMessage.User> {
                         val claimed = lock.withLock {
                             if (stopped) return emptyList()
                             val changed = directionChanged()
                             claimedRevision = steerInbox.revision
                             val fragment = if (steerInbox.hasPending() && liveText.isNotEmpty()) liveText.toString() else null
                             if (changed) liveText.setLength(0)
-                            fragment to steerInbox.drain()
+                            val items = steerInbox.drain()
+                            activeAttachmentIds = activeAttachmentIds + items.flatMap { task -> task.attachments.map { it.id } }
+                            fragment to items
                         }
                         if (recordThread) {
                             claimed.first?.let { thread.appendToSession(targetSessionId, "assistant", redactRunText(it) + "\n（被插话打断）") }
-                            claimed.second.forEach { thread.appendToSession(targetSessionId, "user", it.goal, steerStatus = "applied") }
+                            claimed.second.forEach { thread.appendToSession(targetSessionId, "user", it.goal, it.attachments, steerStatus = "applied") }
                             if (claimed.first != null || claimed.second.isNotEmpty()) emitThreadChanged()
                         }
-                        return claimed.second.map { it.goal }
+                        return claimed.second.map { task ->
+                            val (appendix, images) = attachmentStore.buildModelPayload(task.attachments)
+                            AgentMessage.User(listOf(task.goal, appendix).filter { it.isNotBlank() }.joinToString("\n\n"), images)
+                        }
                     }
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
                     override fun beforeTool(call: ToolCall): Boolean {
@@ -1712,7 +1738,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     fallbackPhase = "idle"
                 }
                 closingRun = false
-                steerInbox.finish(stopped && stopReason == "stopped-by-user")
+                steerInbox.finish(stopped && stopReason == "stopped-by-user") { it.copy(forwarded = true) }
                 claimedRevision = steerInbox.revision
                 val candidate = if (demonstrationActive) null else steerInbox.nextQueued()
                 if (candidate != null) {
@@ -3010,7 +3036,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             .put("ok", true)
             .put("runId", id ?: JSONObject.NULL)
             .put("active", active)
-            .put("pendingSteers", JSONArray(steerInbox.pending().map { JSONObject().put("id", it.id).put("text", it.goal) }))
+            .put("pendingSteers", JSONArray(steerInbox.pending().map { it.toQueueJson().put("text", it.goal) }))
             .put("goal", currentGoal ?: run?.goal ?: JSONObject.NULL)
             .put("phase", if (holder != null) "waiting_phone_seat" else phase)
             .put("step", run?.step ?: 0)
@@ -3066,27 +3092,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     .put("problem", state?.problem?.name ?: JSONObject.NULL)
             } ?: JSONObject.NULL,
         )
-        result.put(
-            "queue",
-            JSONArray().apply {
-                for (task in steerInbox.queued()) {
-                    put(
-                        JSONObject()
-                            .put("id", task.id)
-                            .put(
-                                "goal",
-                                task.goal.ifBlank { "[附件] ${task.attachments.joinToString("、") { it.name }}" },
-                            )
-                            .put(
-                                "attachments",
-                                JSONArray().apply {
-                                    for (att in task.attachments) put(att.toJson())
-                                },
-                            ),
-                    )
-                }
-            },
-        )
+        result.put("queue", JSONArray(steerInbox.queued().map { it.toQueueJson() }))
         result.put(
             "recovery",
             recovery?.takeIf { it.sessionId == null || it.sessionId == threadId }?.let {

@@ -30,9 +30,9 @@ class RunSteerInboxTest {
         var revision = 0L
         val control = object : RunControl {
             override fun beforeStep() = true
-            override fun claimSteers(): List<String> {
+            override fun claimSteers(): List<AgentMessage.User> {
                 revision = inbox.revision
-                return inbox.drain().map { it.text }
+                return inbox.drain().map { AgentMessage.User(it.text) }
             }
             override fun directionChanged() = revision != inbox.revision
         }
@@ -51,7 +51,8 @@ class RunSteerInboxTest {
                 requests += request
                 return when (requests.size) {
                     1 -> {
-                        inbox.offer(Message("a", "new direction"))
+                        inbox.enqueue(Message("a", "new direction"))
+                        assertNotNull(inbox.promoteQueuedToSteer("a"))
                         ModelReply.Calls(listOf(ToolCall("stale", tool.spec.name)))
                     }
                     2 -> ModelReply.Calls(listOf(ToolCall("first", tool.spec.name), ToolCall("sibling", tool.spec.name)))
@@ -71,7 +72,7 @@ class RunSteerInboxTest {
         var finals = 0
         val control = object : RunControl {
             override fun beforeStep() = true
-            override fun claimSteers() = inbox.drain().map { it.text }
+            override fun claimSteers() = inbox.drain().map { AgentMessage.User(it.text) }
             override fun acceptFinalReply(): Boolean {
                 if (++finals == 1) inbox.offer(Message("s", "change"))
                 return !inbox.hasPending()
@@ -93,6 +94,45 @@ class RunSteerInboxTest {
             val inbox = RunSteerInbox(Message::id); inbox.offer(Message("1","go"))
             val recalled = java.util.concurrent.FutureTask { inbox.withdraw("1") }; Thread(recalled).start()
             val claimed = inbox.drain(); assertEquals(claimed.isEmpty(), recalled.get())
+        }
+    }
+
+    @Test fun editingReturnsOriginalAndPreservesOtherMessagesInOrder() {
+        val inbox = RunSteerInbox(Message::id)
+        val items = listOf(Message("a", "one"), Message("b", "two"), Message("c", "three"))
+        items.forEach(inbox::enqueue)
+        assertSame(items[1], inbox.removeQueued("b"))
+        assertEquals(listOf(items[0], items[2]), inbox.queued())
+        assertNull(inbox.promoteQueuedToSteer("b"))
+        assertEquals(0L, inbox.revision)
+    }
+
+    @Test fun promotionIsLocalToTheConversationAndOnlyInterruptsOnce() {
+        val first = RunSteerInbox(Message::id)
+        val other = RunSteerInbox(Message::id)
+        val item = Message("id", "edited")
+        first.enqueue(item)
+        assertNull(other.removeQueued(item.id))
+        assertNull(other.promoteQueuedToSteer(item.id))
+        assertSame(item, first.promoteQueuedToSteer(item.id))
+        assertNull(first.promoteQueuedToSteer(item.id))
+        assertEquals(listOf(item), first.drain())
+        assertNull(first.nextQueued())
+        assertEquals(1L, first.revision)
+        assertEquals(0L, other.revision)
+    }
+
+    @Test fun consumptionRacingWithEditOrPromotionDeliversExactlyOnce() {
+        for (promote in listOf(false, true)) repeat(50) {
+            val inbox = RunSteerInbox(Message::id)
+            val item = Message("id", "keep me")
+            inbox.enqueue(item)
+            val consumed = java.util.concurrent.FutureTask { inbox.nextQueued() }
+            Thread(consumed).start()
+            val result = if (promote) inbox.promoteQueuedToSteer(item.id) else inbox.removeQueued(item.id)
+            assertEquals(listOf(item), listOfNotNull(consumed.get(), result))
+            assertEquals(if (promote && result != null) listOf(item) else emptyList(), inbox.drain())
+            assertNull(inbox.removeQueued(item.id))
         }
     }
 }
