@@ -13,8 +13,8 @@ test('latest user direction supersedes prior tool results and queued history', (
   assert.equal(action([{role:'user',content:'R19 steer'},screen,{role:'user',content:'R19 adjust'}]),'Adjusted task finished');
   assert.equal(action([{role:'user',content:'R19 queued'}]),'Queued task finished');
 });
-test('normal composer and native bridge expose steer, recall, and status', () => {
-  const chat = read('src/screens/AgentButlerScreen.tsx'); assert.match(chat,/defaultMode="steer"/); assert.match(chat,/agentClient.withdrawSteer/);
+test('queued message actions and native bridge expose steer, recall, and status', () => {
+  const chat = read('src/screens/AgentButlerScreen.tsx'); assert.match(chat,/agentClient.promoteQueuedToSteer/); assert.match(chat,/agentClient.withdrawThreadSteer/);
   assert.match(read('src/components/AgentThreadMessageRow.tsx'),/当前任务已结束，已排到下一件/);
   const module = read('android/app/src/main/java/com/dshpocket/agent/AgentModule.kt'); assert.match(module,/fun steer\(/); assert.match(module,/fun withdrawSteer\(/);
 });

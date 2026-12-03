@@ -230,7 +230,7 @@ export interface AgentSnapshot {
   threadId?: string;
   holderThreadId?: string | null;
   holderThreadTitle?: string | null;
-  pendingSteers?: Array<{ id: string; text: string }>;
+  pendingSteers?: Array<{ id: string; text: string; attachments?: AgentAttachment[] }>;
   supported: boolean;
   /** False only on a refused action; `parse` turns that into a thrown code. */
   ok: boolean;
@@ -261,11 +261,13 @@ export interface AgentSnapshot {
   pendingApproval: AgentApproval | null;
   pendingHandoff: AgentHandoff | null;
   queue: AgentQueuedTask[];
+  withdrawn?: AgentQueuedTask;
   recovery: AgentRecovery | null;
   remoteMcp?: AgentMcpNodeSummary;
 }
 
 export interface AgentQueuedTask {
+  scheduled?: boolean;
   id: string;
   goal: string;
   attachments?: AgentAttachment[];
@@ -698,6 +700,9 @@ interface NativeAgent {
   decideInThread(threadId: string, runId: string, callId: string, digest: string, allow: boolean): Promise<string>;
   controlThread(threadId: string, runId: string, action: string): Promise<string>;
   steer(goal: string, runId: string): Promise<string>;
+  withdrawQueuedMessage(threadId: string, itemId: string): Promise<string>;
+  promoteQueuedToSteer(threadId: string, itemId: string): Promise<string>;
+  withdrawThreadSteer(threadId: string, itemId: string): Promise<string>;
   withdrawSteer(id: string): Promise<string>;
   snapshot(): Promise<string>;
   startDemo(): Promise<string>;
@@ -929,6 +934,9 @@ export const agentClient = {
   startInThread: async (threadId: string, goal: string, files: readonly AgentAttachment[], steerId?: string) =>
     parse(await native().startInThread(threadId, goal, files.length ? JSON.stringify(files) : null, steerId ?? null)),
   steer: async (goal: string, runId: string) => parse(await native().steer(goal, runId)),
+  editQueuedMessage: async (threadId: string, itemId: string) => parse(await native().withdrawQueuedMessage(threadId, itemId)),
+  promoteQueuedToSteer: async (threadId: string, itemId: string) => parse(await native().promoteQueuedToSteer(threadId, itemId)),
+  withdrawThreadSteer: async (threadId: string, itemId: string) => parse(await native().withdrawThreadSteer(threadId, itemId)),
   withdrawSteer: async (id: string) => parse(await native().withdrawSteer(id)),
   snapshot: async () => parse(await native().snapshot()),
   startDemo: async () => parse(await native().startDemo()),

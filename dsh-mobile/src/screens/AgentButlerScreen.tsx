@@ -28,7 +28,8 @@ import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
 import { AgentMoreMenuSheet } from '../components/AgentMoreMenuSheet';
 import { AgentSessionsSheet, PhoneSeatNotice } from '../components/AgentSessionsSheet';
 import { AgentStreamingReply } from '../components/AgentStreamingReply';
-import { AgentThreadHistory } from '../components/AgentThreadMessageRow';
+import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
+import { AgentThreadHistory, QueuedMessageRow } from '../components/AgentThreadMessageRow';
 import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
 import { OnboardingFlow, dataNotice } from '../components/OnboardingFlow';
@@ -70,6 +71,7 @@ import {
   type BackgroundDisplayStatus,
   type AgentSnapshot,
   type AgentThreadMessage,
+  type AgentQueuedTask,
   type PhoneCapabilities,
 } from '../core/agent';
 import { formatTokenUsage, THINKING_EFFORT_OPTIONS } from '../core/agentR4';
@@ -634,7 +636,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   }, []);
 
   const submitGoal = useCallback(
-    (rawGoal: string, clearMatchingDraft: boolean, attachmentsToSend: readonly AgentAttachment[] = [], steerRunId?: string) => {
+    (rawGoal: string, clearMatchingDraft: boolean, attachmentsToSend: readonly AgentAttachment[] = []) => {
       const text = rawGoal.trim();
       if ((!text && attachmentsToSend.length === 0) || busy || stagingBusy) return;
       if (storageStatus?.downgradeBlocked) {
@@ -657,10 +659,10 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       void (async () => {
         try {
           const origin = selectedThread.current;
-          const nextSnapshot = origin ? await agentClient.startInThread(origin, text, attachmentsToSend, steerRunId) :
+          const nextSnapshot = origin ? await agentClient.startInThread(origin, text, attachmentsToSend) :
             attachmentsToSend.length > 0
               ? await agentClient.startCloudWithAttachments(text, attachmentsToSend)
-              : steerRunId ? await agentClient.steer(text, steerRunId) : await agentClient.startCloud(text);
+              : await agentClient.startCloud(text);
           setSnapshot(nextSnapshot);
           if (nextSnapshot.threadId && selectedThread.current !== nextSnapshot.threadId) return;
           if (clearMatchingDraft) {
@@ -696,10 +698,59 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     ],
   );
 
-  const send = useCallback((mode: 'queue' | 'steer') => {
+  const send = useCallback(() => {
     setSlashTrayOpen(false);
-    submitGoal(draft, true, stagedAttachments, mode === 'steer' ? snapshot?.runId ?? undefined : undefined);
-  }, [draft, stagedAttachments, submitGoal, snapshot?.runId]);
+    submitGoal(draft, true, stagedAttachments);
+  }, [draft, stagedAttachments, submitGoal]);
+
+  const queueActionBusy = useRef(false);
+  const actOnQueue = async (origin: string, task: AgentQueuedTask, action: 'edit' | 'steer') => {
+    if (queueActionBusy.current || selectedThread.current !== origin) return;
+    const current = liveComposer.current;
+    if (action === 'edit' && ([current.text, task.goal].filter(Boolean).join('\n').length > MAX_DRAFT ||
+        mergeCapsuleAttachments(current.files, task.attachments ?? []).length > MAX_STAGED_ATTACHMENTS)) {
+      showDialog('草稿空间不足', '请先发送或缩短当前草稿，再修改这条排队消息。');
+      return;
+    }
+    queueActionBusy.current = true;
+    try {
+      const next = action === 'edit' ? await agentClient.editQueuedMessage(origin, task.id) :
+        await agentClient.promoteQueuedToSteer(origin, task.id);
+      if (selectedThread.current === origin) {
+        ++snapshotReadId.current;
+        setSnapshot(next);
+      }
+      if (next.withdrawn) {
+        const visibleHere = selectedThread.current === origin;
+        const prior = visibleHere ? liveComposer.current : composers.current.get(origin);
+        const restored = {
+          text: [prior?.text, next.withdrawn.goal].filter(Boolean).join('\n'),
+          files: mergeCapsuleAttachments(prior?.files ?? [], next.withdrawn.attachments ?? []),
+        };
+        if (visibleHere) {
+          liveComposer.current = restored;
+          setDraft(restored.text);
+          setStagedAttachments(restored.files);
+          setComposerFocus(value => (value ?? 0) + 1);
+        } else {
+          composers.current.set(origin, restored);
+        }
+      }
+    } catch (failure) {
+      if (selectedThread.current !== origin) return;
+      const code = extractAgentError(failure).code;
+      if (code === 'QUEUE_ALREADY_CONSUMED') {
+        showDialog(action === 'edit' ? '已开始处理，无法修改' : '已开始处理，无法插话', '这条消息已由当前对话接手。');
+      } else if (code === 'STEER_UNAVAILABLE') {
+        showDialog('当前轮无法接收插话', '这条消息会按原顺序处理。');
+      } else {
+        reportError('action', failure);
+      }
+      void refresh();
+    } finally {
+      queueActionBusy.current = false;
+    }
+  };
 
   const voiceResult = useCallback((text: string, sendNow: boolean) => {
     if (!isAppForeground()) return;
@@ -709,12 +760,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       return;
     }
     handleDraftChange(merged);
-    if (sendNow) {
-      const steerId = isActiveAgentPhase(snapshot?.phase ?? 'idle') ? snapshot?.runId ?? undefined : undefined;
-      // The active-turn steer protocol carries text. Keep staged files in the composer for the next message.
-      submitGoal(merged, true, steerId ? [] : stagedAttachments, steerId);
-    }
-  }, [draft, handleDraftChange, reportError, snapshot?.phase, snapshot?.runId, stagedAttachments, submitGoal]);
+    if (sendNow) submitGoal(merged, true, stagedAttachments);
+  }, [draft, handleDraftChange, reportError, stagedAttachments, submitGoal]);
 
   const handleOverlay = useRef<() => Promise<void>>(async () => {});
   handleOverlay.current = async () => {
@@ -1606,10 +1653,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
 
           {snapshot?.pendingSteers?.map(message => (
             <View key={message.id} style={styles.userRow}>
+              {message.attachments?.length ? <AgentMessageAttachments attachments={message.attachments} /> : null}
               <Pressable accessibilityLabel="长按撤回插话" onLongPress={() => {
-                void agentClient.withdrawSteer(message.id).then(setSnapshot).catch(failure => reportError('action', failure));
+                if (!snapshot.threadId || selectedThread.current !== snapshot.threadId) return;
+                void agentClient.withdrawThreadSteer(snapshot.threadId, message.id).then(setSnapshot).catch(failure => reportError('action', failure));
               }} style={styles.userBubble}><Text style={styles.userText}>{message.text}</Text></Pressable>
-              <Text style={styles.bubbleSaveText}>已收到，下一步调整当前任务</Text>
+              <Text style={styles.bubbleSaveText}>插话已收到 · 正在加入当前轮</Text>
             </View>
           ))}
 
@@ -1909,19 +1958,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             />
           ) : null}
 
-          {queue.length > 0 ? (
-            <View style={styles.queueWrap}>
-              <View style={styles.queueChip}>
-                <Text style={styles.queueTitle}>排队中（{queue.length}）</Text>
-                {queue.map((task, index) => (
-                  <Text key={task.id} style={styles.queueLine} numberOfLines={1}>
-                    {index + 1}. {task.goal}
-                  </Text>
-                ))}
-                <Text style={styles.queueHint}>当前回答结束后按顺序开始；点停止可清空队列。</Text>
-              </View>
-            </View>
-          ) : null}
+          {queue.map(task => <QueuedMessageRow key={task.id} task={task} styles={styles}
+            onAction={action => { if (snapshot?.threadId) void actOnQueue(snapshot.threadId, task, action); }} />)}
         </ScrollView>
 
         <AgentFloatingPip
@@ -1993,8 +2031,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           uploading={stagingBusy}
           running={running}
           maxLength={MAX_DRAFT}
-          queueOnly={stagedAttachments.length > 0}
-          defaultMode="steer"
+          sendScope={snapshot?.threadId}
           attachmentsEnabled={false}
           brandSend
           enabled={consent !== null}

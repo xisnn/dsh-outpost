@@ -490,3 +490,22 @@ test('drawer allows selecting a running holder and creating a thread while prote
   h.button('切换到会话 A').props.onPress(); h.button('在抽屉中新建对话').props.onPress();
   assert.deepEqual(actions, ['A', 'new']); assert.ok(h.button('删除会话 A').props.disabled);
 });
+
+test('R23.15 queued bubble expands, dispatches the selected action and collapses', () => {
+  const actions = [];
+  const task = {id: 'q1', goal: '改过的消息'};
+  const h = componentHarness('components/AgentThreadMessageRow.tsx', 'QueuedMessageRow', {
+    task, styles: {}, onAction: action => actions.push(action),
+  }, {'./MarkdownView': {}, './AgentDeliverableCard': {}, './AgentMessageAttachments': {}, './clipboard': {}});
+  assert.match(h.text(), /改过的消息/);
+  assert.equal(h.button('修改排队消息'), undefined);
+  for (const label of ['修改排队消息', '将排队消息插话到当前轮']) {
+    h.button('排队消息操作').props.onPress(); h.render();
+    assert.equal(h.button('排队消息操作').props.accessibilityState.expanded, true);
+    h.button(label).props.onPress(); h.render();
+    assert.equal(h.button('排队消息操作').props.accessibilityState.expanded, false);
+  }
+  assert.deepEqual(actions, ['edit', 'steer']);
+  h.render({task: {...task, scheduled: true}});
+  assert.equal(h.button('排队消息操作'), undefined);
+});

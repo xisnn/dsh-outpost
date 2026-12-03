@@ -42,14 +42,14 @@ test('capsule attachment stays private while staged and is rechecked before mode
   assert.match(source('src/screens/AgentButlerScreen.tsx'), /mergeCapsuleAttachments\(previous, next\.attachments\)/);
 });
 
-test('voice uses partial Android recognition and the existing foreground steer lane', () => {
+test('voice uses partial Android recognition and the foreground queue', () => {
   assert.match(native('VoiceInputModule'), /EXTRA_PARTIAL_RESULTS, true/);
   assert.match(native('VoiceInputModule'), /onHostPause\(\) = reset\(\)/);
   const ui = source('src/components/VoiceHoldButton.tsx');
   assert.match(ui, /PermissionsAndroid\.request/);
   assert.match(ui, /if \(!feedbackVisible \|\| reduceMotion\)/);
   assert.match(ui, /releaseVoiceHold\(current\.zone\)/);
-  assert.match(source('src/screens/AgentButlerScreen.tsx'), /submitGoal\(merged, true, steerId \? \[\] : stagedAttachments, steerId\)/);
+  assert.match(source('src/screens/AgentButlerScreen.tsx'), /if \(sendNow\) submitGoal\(merged, true, stagedAttachments\)/);
 });
 
 test('demonstration attaches a visible bar first, records filtered semantics and fences task execution', () => {
