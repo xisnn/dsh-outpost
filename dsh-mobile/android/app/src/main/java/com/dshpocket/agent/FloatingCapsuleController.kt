@@ -478,7 +478,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         if (tray.full) { explain("收集篮已满（6/6），单击胶囊处理或删掉一项"); return }
         val before = state()
         val pkg = before.foregroundPackage
-        val blocked = FloatingCapsulePolicy.captureBlock(before, pkg !in settings.blockedPackages(), protectedPackage(pkg), true)
+        val blocked = FloatingCapsulePolicy.captureBlock(before, pkg !in settings.blockedPackages(), protectedPackage(pkg), true, Build.VERSION.SDK_INT)
         if (blocked != null || pkg == null) { explainCaptureBlock(blocked); return }
         if (pendingCaptures + tray.items.size >= CaptureTray.LIMIT) { explain("请等本屏校验完成"); return }
         pendingCaptures++
@@ -505,7 +505,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 pendingCaptures--
                 if (closed || ticket != generation) return@post
                 val latest = FloatingCapsulePolicy.captureBlock(state(), pkg !in settings.blockedPackages(), protectedPackage(pkg),
-                    revision == service.captureRevision && service.mainApplicationPackage() == pkg)
+                    revision == service.captureRevision && service.mainApplicationPackage() == pkg, Build.VERSION.SDK_INT)
                 if (capture == null || latest != null) explainCaptureBlock(latest ?: reason)
                 else {
                     val label = runCatching { service.packageManager.getApplicationLabel(service.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
@@ -580,6 +580,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         FloatingCapsulePolicy.CaptureBlock.APP_ACCESS -> "此应用已在应用访问中禁用"
         FloatingCapsulePolicy.CaptureBlock.PAYMENT -> "支付或银行应用的屏幕无法添加"
         FloatingCapsulePolicy.CaptureBlock.SENSITIVE -> "当前屏幕包含敏感内容，无法添加"
+        FloatingCapsulePolicy.CaptureBlock.WINDOW_CAPTURE_UNSUPPORTED -> "单窗口截图需要 Android 14 或更高版本，未添加附件"
         else -> "无法验证当前屏幕，未添加附件"
     })
 

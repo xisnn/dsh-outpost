@@ -40,9 +40,11 @@ class CaptureTray(private val directory: File) {
 }
 
 object CapsuleCaptureSafety {
+    fun supportsWindowCapture(sdk: Int) = sdk >= 34
+
     fun completeNode(sameWindow: Boolean, sensitive: Boolean, labelLength: Int, limit: Int) =
         sameWindow && !sensitive && labelLength <= limit
 
     fun allowsPixels(sdk: Int, window: Int, complete: Boolean, sensitive: Boolean, filteredNodes: Boolean) =
-        sdk >= 34 && window >= 0 && complete && !sensitive && !filteredNodes
+        supportsWindowCapture(sdk) && window >= 0 && complete && !sensitive && !filteredNodes
 }

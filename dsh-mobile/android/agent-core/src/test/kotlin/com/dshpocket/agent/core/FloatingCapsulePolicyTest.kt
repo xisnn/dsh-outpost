@@ -32,9 +32,20 @@ class FloatingCapsulePolicyTest {
         assertEquals(CapsuleTap.EXPAND, FloatingCapsulePolicy.tap(1_000, 999))
     }
 
+    @Test fun oldAndroidReportsThePlatformLimitBeforeWindowVerification() {
+        for (sdk in listOf(31, 33)) {
+            for (verified in listOf(true, false)) {
+                assertEquals(FloatingCapsulePolicy.CaptureBlock.WINDOW_CAPTURE_UNSUPPORTED,
+                    FloatingCapsulePolicy.captureBlock(ready, true, false, verified, sdk))
+            }
+            assertEquals(FloatingCapsulePolicy.CaptureBlock.APP_ACCESS,
+                FloatingCapsulePolicy.captureBlock(ready, false, false, true, sdk))
+        }
+    }
+
     @Test fun captureRejectsEachIndependentBoundary() {
         fun block(state: FloatingCapsuleState = ready, allowed: Boolean = true, sensitive: Boolean = false, verified: Boolean = true) =
-            FloatingCapsulePolicy.captureBlock(state, allowed, sensitive, verified)
+            FloatingCapsulePolicy.captureBlock(state, allowed, sensitive, verified, 34)
         assertNull(block())
         assertEquals(FloatingCapsulePolicy.CaptureBlock.UNAVAILABLE, block(ready.copy(locked = true)))
         assertEquals(FloatingCapsulePolicy.CaptureBlock.PAYMENT, block(ready.copy(foregroundPackage = "com.eg.android.AlipayGphone")))
