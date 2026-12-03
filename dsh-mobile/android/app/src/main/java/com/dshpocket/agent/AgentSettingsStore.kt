@@ -33,31 +33,35 @@ import javax.crypto.spec.GCMParameterSpec
  * encrypting each API key in Android Keystore AES/GCM. Plaintext keys are never
  * returned back to JS; only [hasKey] booleans are exposed.
  */
-class AgentSettingsStore(context: Context) {
-    private companion object {
-        const val PREFS = "outpost-agent-model"
-        const val KEY_PROTOCOL = "protocol"
-        const val KEY_BASE_URL = "baseUrl"
-        const val KEY_MODEL = "model"
-        const val KEY_CIPHER = "apiKeyCipher"
-        const val KEY_ACTIVE_PROFILE_ID = "activeProfileId"
-        const val KEY_THINKING_EFFORT = "thinkingEffort"
-        const val KEY_APPROVAL_MODE = "approvalMode"
-        const val KEY_WECHAT_FILE_TRANSFER = "allowWeChatFileTransfer"
-        const val KEY_ACCESSIBILITY_REPAIR = "accessibilityRepair"
-        val appAccessLock = Any()
-        const val KEY_AUTO_MUTE = "backgroundAutoMute"
-        const val KEY_BLOCKED_PACKAGES = "blockedPackages"
-        const val KEY_CONTEXT_WINDOW = "contextWindow"
-        const val KEY_WEB_SEARCH_MODE = "webSearchMode"
-        const val KEY_WEB_SEARCH_PROVIDER = "webSearchProvider"
-        const val KEY_WEB_SEARCH_BASE_URL = "webSearchBaseUrl"
-        const val KEY_WEB_SEARCH_CIPHER = "webSearchApiKeyCipher"
-        const val KEY_WEB_SEARCH_ALLOW_LAN_HTTP = "webSearchAllowLanHttp"
-        const val PROFILE_CIPHER_PREFIX = "profileCipher_"
-        const val KEY_ALIAS = "dsh.agent.model.key.v1"
-        const val PROFILES_FILE = "agent-model-profiles.json"
-        const val MAX_PROFILES = 12
+class AgentSettingsStore private constructor(context: Context) {
+    companion object {
+        @Volatile private var shared: AgentSettingsStore? = null
+        operator fun invoke(context: Context): AgentSettingsStore = shared ?: synchronized(this) {
+            shared ?: AgentSettingsStore(context.applicationContext).also { shared = it }
+        }
+        private const val PREFS = "outpost-agent-model"
+        private const val KEY_PROTOCOL = "protocol"
+        private const val KEY_BASE_URL = "baseUrl"
+        private const val KEY_MODEL = "model"
+        private const val KEY_CIPHER = "apiKeyCipher"
+        private const val KEY_ACTIVE_PROFILE_ID = "activeProfileId"
+        private const val KEY_THINKING_EFFORT = "thinkingEffort"
+        private const val KEY_APPROVAL_MODE = "approvalMode"
+        private const val KEY_WECHAT_FILE_TRANSFER = "allowWeChatFileTransfer"
+        private const val KEY_ACCESSIBILITY_REPAIR = "accessibilityRepair"
+        private val appAccessLock = Any()
+        private const val KEY_AUTO_MUTE = "backgroundAutoMute"
+        private const val KEY_BLOCKED_PACKAGES = "blockedPackages"
+        private const val KEY_CONTEXT_WINDOW = "contextWindow"
+        private const val KEY_WEB_SEARCH_MODE = "webSearchMode"
+        private const val KEY_WEB_SEARCH_PROVIDER = "webSearchProvider"
+        private const val KEY_WEB_SEARCH_BASE_URL = "webSearchBaseUrl"
+        private const val KEY_WEB_SEARCH_CIPHER = "webSearchApiKeyCipher"
+        private const val KEY_WEB_SEARCH_ALLOW_LAN_HTTP = "webSearchAllowLanHttp"
+        private const val PROFILE_CIPHER_PREFIX = "profileCipher_"
+        private const val KEY_ALIAS = "dsh.agent.model.key.v1"
+        private const val PROFILES_FILE = "agent-model-profiles.json"
+        private const val MAX_PROFILES = 12
     }
 
     private val app = context.applicationContext
@@ -312,7 +316,7 @@ class AgentSettingsStore(context: Context) {
         val arr = JSONArray()
         for (row in rows) {
             val id = row.optString("id")
-            val cipher = prefs.getString(PROFILE_CIPHER_PREFIX + id, null)
+            val cipher = row.optString("keyCipher").takeIf(String::isNotEmpty)
             val hasKey = cipher != null && runCatching { decrypt(cipher) }.isSuccess
             val modelName = row.optString("model")
             val explicitWindow = row.optInt("contextWindow", 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
@@ -403,18 +407,14 @@ class AgentSettingsStore(context: Context) {
             throw IllegalArgumentException("maximum of $MAX_PROFILES model profiles reached")
         }
 
-        val cipherKey = PROFILE_CIPHER_PREFIX + targetId
-        val edit = prefs.edit()
-        val cleanKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
-        if (cleanKey != null) {
-            edit.putString(cipherKey, encrypt(cleanKey))
-        } else if (clearKey || (previousEndpoint != null && previousEndpoint != endpointIdentity(cleanUrl))) {
-            edit.remove(cipherKey)
+        val cipher = when {
+            !apiKey.isNullOrBlank() -> encrypt(apiKey.trim())
+            clearKey || previousEndpoint != endpointIdentity(cleanUrl) -> ""
+            else -> rows.getOrNull(existingIdx)?.optString("keyCipher").orEmpty()
         }
-        check(edit.commit()) { "could not persist profile credential" }
-
         val record = JSONObject()
             .put("id", targetId)
+            .put("keyCipher", cipher)
             .put("name", cleanName)
             .put("protocol", parsedProtocol.name)
             .put("baseUrl", cleanUrl)
@@ -475,7 +475,7 @@ class AgentSettingsStore(context: Context) {
         val model = profile.optString("model")
         val effort = ThinkingEffort.fromWire(profile.optString("thinkingEffort")).name.lowercase()
         val explicitWindow = profile.optInt("contextWindow", 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
-        val cipher = prefs.getString(PROFILE_CIPHER_PREFIX + profileId, null)
+        val cipher = profile.optString("keyCipher").takeIf(String::isNotEmpty)
         val edit = prefs.edit()
             .putString(KEY_ACTIVE_PROFILE_ID, profileId)
             .putString(KEY_PROTOCOL, protocol.name)
@@ -502,6 +502,7 @@ class AgentSettingsStore(context: Context) {
         val updated = JSONObject()
             .put("id", targetId)
             .put("name", existingName ?: model)
+            .put("keyCipher", cipher.orEmpty())
             .put("protocol", protocol.name)
             .put("baseUrl", baseUrl)
             .put("model", model)
@@ -509,9 +510,7 @@ class AgentSettingsStore(context: Context) {
             .put("updatedAt", now)
         if (idx >= 0) rows[idx] = updated else rows += updated
         writeProfilesLocked(rows)
-        val edit = prefs.edit().putString(KEY_ACTIVE_PROFILE_ID, targetId)
-        if (cipher != null) edit.putString(PROFILE_CIPHER_PREFIX + targetId, cipher) else edit.remove(PROFILE_CIPHER_PREFIX + targetId)
-        edit.commit()
+        check(prefs.edit().putString(KEY_ACTIVE_PROFILE_ID, targetId).commit())
     }
 
     private fun loadAndMigrateProfilesLocked(): List<JSONObject> {
@@ -527,6 +526,8 @@ class AgentSettingsStore(context: Context) {
                 rows += JSONObject()
                     .put("id", id)
                     .put("name", obj.optString("name").trim().ifEmpty { model })
+                    .put("keyCipher", obj.optString("keyCipher", prefs.getString(PROFILE_CIPHER_PREFIX + id, "").orEmpty()))
+                    .apply { if (obj.has("contextWindow")) put("contextWindow", obj.getInt("contextWindow")) }
                     .put("protocol", (ModelProtocol.fromWire(obj.optString("protocol")) ?: ModelProtocol.OPENAI_COMPAT).name)
                     .put("baseUrl", baseUrl)
                     .put("model", model)
@@ -543,6 +544,8 @@ class AgentSettingsStore(context: Context) {
                 val seeded = JSONObject()
                     .put("id", id)
                     .put("name", legacyModel)
+                    .put("keyCipher", prefs.getString(KEY_CIPHER, "").orEmpty())
+                    .apply { if (prefs.contains(KEY_CONTEXT_WINDOW)) put("contextWindow", prefs.getInt(KEY_CONTEXT_WINDOW, 0)) }
                     .put("protocol", legacyProtocol.name)
                     .put("baseUrl", legacyUrl)
                     .put("model", legacyModel)
@@ -550,10 +553,7 @@ class AgentSettingsStore(context: Context) {
                     .put("updatedAt", System.currentTimeMillis())
                 rows += seeded
                 writeProfilesLocked(rows)
-                val legacyCipher = prefs.getString(KEY_CIPHER, null)
-                val edit = prefs.edit().putString(KEY_ACTIVE_PROFILE_ID, id)
-                if (legacyCipher != null) edit.putString(PROFILE_CIPHER_PREFIX + id, legacyCipher)
-                edit.commit()
+                check(prefs.edit().putString(KEY_ACTIVE_PROFILE_ID, id).commit())
             }
         }
         return rows
@@ -584,6 +584,9 @@ class AgentSettingsStore(context: Context) {
             bytes = payload.toString().toByteArray(Charsets.UTF_8),
             tempPrefix = ".agent-profiles-",
         )
+        // The complete row is durable before retiring credentials from older installations.
+        val legacyKeys = prefs.all.keys.filter { it.startsWith(PROFILE_CIPHER_PREFIX) }
+        if (legacyKeys.isNotEmpty()) prefs.edit().apply { legacyKeys.forEach(::remove) }.apply()
     }
 
     /**
@@ -653,6 +656,23 @@ class AgentSettingsStore(context: Context) {
             apiKey = resolvedKey,
             maxOutputTokens = 32,
         )
+    }
+
+    /** Select credentials and endpoint from one profile while its writers hold the same monitor. */
+    @Synchronized
+    fun runProfile(preferred: String?, selected: Boolean): Pair<String?, ModelConfig?> {
+        val rows = loadAndMigrateProfilesLocked()
+        val active = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
+        val id = preferred ?: if (selected) active else rows.singleOrNull()?.optString("id")
+        if (id == null) return null to if (selected) modelConfig() else null
+        val row = rows.firstOrNull { it.optString("id") == id } ?: return id to null
+        val cipher = row.optString("keyCipher").takeIf(String::isNotEmpty) ?: return id to null
+        val key = runCatching { decrypt(cipher) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return id to null
+        val model = row.getString("model")
+        return id to ModelConfig(protocol = ModelProtocol.fromWire(row.getString("protocol")) ?: return id to null,
+            baseUrl = row.getString("baseUrl"), model = model, apiKey = key,
+            thinkingEffort = ThinkingEffort.fromWire(row.optString("thinkingEffort")),
+            contextWindowTokens = ModelWindowCatalog.inferContextWindow(model, row.optInt("contextWindow").takeIf { it > 0 }))
     }
 
     /** Returns null when metadata or the API key is missing/unreadable. */

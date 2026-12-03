@@ -6,6 +6,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class CaptureTrayTest {
+    @Test fun incompleteOrSensitiveWindowMetadataCannotAuthorizePixels() {
+        for (valid in listOf(CapsuleCaptureSafety.completeNode(false, false, 1, 160),
+            CapsuleCaptureSafety.completeNode(true, true, 1, 160), CapsuleCaptureSafety.completeNode(true, false, 161, 160)))
+            org.junit.Assert.assertFalse(CapsuleCaptureSafety.allowsPixels(34, 7, valid, false, false))
+        org.junit.Assert.assertTrue(CapsuleCaptureSafety.completeNode(true, false, 160, 160))
+    }
     @get:Rule val folder = TemporaryFolder()
     private fun collect(tray: CaptureTray, n: Int) = tray.add("app$n", "App $n", "Page $n", byteArrayOf(n.toByte()))
 
@@ -29,6 +35,35 @@ class CaptureTrayTest {
         tray.clear()
         assertTrue(tray.items.isEmpty())
         assertTrue(folder.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun failedRemovalDoesNotPreventCleanupOfLaterImages() {
+        val tray = CaptureTray(folder.root)
+        repeat(2) { collect(tray, it) }
+        val first = tray.items.first().image
+        assertTrue(first.delete()); assertTrue(first.mkdir())
+        first.resolve("busy").writeText("fixture")
+        val later = tray.items.last().image
+        tray.clear()
+        assertFalse(later.exists()); assertEquals(1, tray.items.size)
+        assertTrue(first.resolve("busy").delete()); tray.clear(); assertTrue(tray.items.isEmpty())
+    }
+
+    @Test fun restartReapsOnlyUnsentScreenStaging() {
+        val root = folder.newFolder("attachments")
+        val session = root.resolve("conversation")
+        val copies = AttachmentWorkspaceCopies(Workspace(folder.newFolder("workspace").toPath()), root)
+        fun stage(mark: Boolean): String = copies.stageBatch(session) { newId ->
+            newId().also { id ->
+                if (mark) copies.markCollectedScreen(session, id)
+                session.resolve(id + "_sample.jpg").writeText("sample")
+                session.resolve("model_$id.jpg").writeText("thumbnail")
+            }
+        }
+        val staged = stage(true); val sent = stage(true); val regular = stage(false)
+        copies.reapCollectedScreens(setOf(sent))
+        assertFalse(session.list()!!.any { staged in it })
+        assertTrue(session.resolve(sent + "_sample.jpg").isFile); assertTrue(session.resolve("model_$regular.jpg").isFile)
     }
 
     @Test fun newServiceReapsOnlyAbandonedCapsuleFiles() {

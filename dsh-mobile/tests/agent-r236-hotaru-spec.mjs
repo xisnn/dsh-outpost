@@ -38,3 +38,35 @@ test('PC approval preserves path guards and binary fallback', t => {
   fs.writeFileSync(path.join(root, 'binary'), Buffer.from([0, 1]));
   assert.match(JSON.parse(call('rurea_file_approval_base', {path:'binary'}).text).note, /非文本/);
 });
+
+test('PC approval bounds proposed bytes and masks complete quoted values in old and new lines', t => {
+  const {root, call} = fixture(t);
+  fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({password: 'old example value'}));
+  const args = {path: 'settings.json', content: JSON.stringify({password: 'new example value'})};
+  const base = call('rurea_file_approval_base', args);
+  assert.equal(base.isError, false);
+  assert.doesNotMatch(base.text, /example value/);
+  assert.equal(JSON.parse(base.text).added, 1);
+  fs.writeFileSync(path.join(root, args.path), 'Authorization: Bearer example-value');
+  assert.doesNotMatch(call('rurea_file_approval_base', args).text, /example-value/);
+  fs.writeFileSync(path.join(root, args.path), Buffer.concat([Buffer.alloc(5000, 65), Buffer.from([0])]));
+  assert.match(JSON.parse(call('rurea_file_approval_base', args).text).note, /非文本/);
+  assert.equal(call('rurea_file_approval_base', {...args, content: 'x'.repeat(262145)}).isError, true);
+});
+
+test('PC large diffs preserve unchanged lines between separate edits', t => {
+  const {root, call} = fixture(t);
+  const preface = 'heading\n'.repeat(700);
+  fs.writeFileSync(path.join(root, 'log.txt'), preface + 'old\nkeep\ntail\n');
+  const diff = JSON.parse(call('rurea_file_approval_base', {path:'log.txt', content:preface + 'new\nkeep\nend\n'}).text);
+  assert.deepEqual([diff.added, diff.removed], [2, 2]);
+  assert.ok(diff.lines.some(line => line.kind === 'ctx' && line.text === 'keep'));
+});
+
+test('only ordinary directories can own a pending PC file change', t => {
+  const {root, call} = fixture(t);
+  fs.mkdirSync(path.join(root, 'folder'));
+  fs.symlinkSync(path.join(root, 'folder'), path.join(root, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(call('rurea_file_approval_base', {path: 'alias/note.txt', content: 'sample'}).isError, true);
+  assert.equal(call('rurea_file_approval_base', {path: 'folder/note.txt', content: 'sample'}).isError, false);
+});

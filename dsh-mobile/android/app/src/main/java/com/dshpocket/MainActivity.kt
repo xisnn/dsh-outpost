@@ -56,6 +56,10 @@ class MainActivity : ReactActivity() {
   }
 
   private fun captureSkillLaunch(incoming: Intent?) {
+    incoming?.data?.takeIf { it.scheme == "rurea-attention" }?.schemeSpecificPart?.let {
+      AgentRuntime.get(this).openAttention(it)
+      incoming.data = null
+    }
     val prompt = incoming?.getStringExtra(AgentReminderReceiver.EXTRA_SKILL_PROMPT)
       ?.takeIf { it.isNotBlank() } ?: return
     val slug = incoming.getStringExtra(AgentReminderReceiver.EXTRA_SKILL_SLUG)

@@ -357,17 +357,39 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   }, []);
 
   const sessionsReadId = useRef(0);
+  const liveComposer = useRef({text: draft, files: stagedAttachments});
+  liveComposer.current = {text: draft, files: stagedAttachments};
+  const showSession = useCallback((next: AgentSessionsState) => {
+    ++sessionsReadId.current;
+    if (selectedThread.current && selectedThread.current !== next.activeSessionId) {
+      ++snapshotReadId.current;
+      ++threadReadId.current;
+      composers.current.set(selectedThread.current, liveComposer.current);
+      const saved = composers.current.get(next.activeSessionId) ?? {text: '', files: []};
+      liveComposer.current = saved;
+      setDraft(saved.text);
+      setStagedAttachments(saved.files);
+      setThread([]);
+      storeSnapshot(null);
+      setSlashTrayOpen(false);
+      setOverlayAttention(false);
+    }
+    selectedThread.current = next.activeSessionId;
+    setSessionsState(next);
+  }, []);
+
   const refreshSessions = useCallback(async () => {
     const request = ++sessionsReadId.current;
     try {
       const next = await agentClient.sessions();
       if (request !== sessionsReadId.current) return;
-      selectedThread.current = next.activeSessionId;
-      setSessionsState(next);
+      const switched = selectedThread.current !== null && selectedThread.current !== next.activeSessionId;
+      showSession(next);
+      if (switched) await Promise.all([refreshThread(), refresh()]);
     } catch {
       // Session list stays optional when native bridge is unavailable.
     }
-  }, []);
+  }, [showSession, refreshThread, refresh]);
 
   useEffect(() => {
     if (!visible || !sessionsOpen) return;
@@ -707,6 +729,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       else if (next.route === 'voice_draft' || next.route === 'voice_send') voiceResult(next.text, next.route === 'voice_send');
       else if (next.route === 'compose') setComposerFocus(value => (value ?? 0) + 1);
       else if (next.route === 'tray_draft') {
+        if (selectedThread.current !== next.sessionId) {
+          const saved = composers.current.get(next.sessionId) ?? {text: '', files: []};
+          composers.current.set(next.sessionId, {text: next.text ? appendVoiceTranscript(saved.text, next.text, MAX_DRAFT) : saved.text,
+            files: mergeCapsuleAttachments(saved.files, next.attachments)});
+          return;
+        }
         setStagedAttachments(previous => mergeCapsuleAttachments(previous, next.attachments));
         if (next.text) setDraft(previous => appendVoiceTranscript(previous, next.text ?? '', MAX_DRAFT));
         setComposerFocus(value => (value ?? 0) + 1);
@@ -833,6 +861,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
 
   const confirmDeleteMessage = useCallback(
     (index: number, message: AgentThreadMessage) => {
+      const origin = selectedThread.current;
+      if (!origin) return;
       showDialog(
         '删除这条消息？',
         '仅从当前对话移除这一条记录与后续模型上下文，不影响其他消息与任务历史。',
@@ -845,8 +875,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               void (async () => {
                 clearError();
                 try {
-                  const next = await agentClient.deleteThreadMessage(index, message.role, message.at);
-                  setThread(next);
+                  const next = await agentClient.deleteThreadMessage(index, message.role, message.at, origin);
+                  if (selectedThread.current === origin) setThread(next);
                   haptic('tick');
                   await Promise.all([refresh(), refreshSessions()]);
                 } catch (failure) {
@@ -884,24 +914,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     ]);
   }, [showDialog, clearError, refreshSessions, refreshThread, reportError]);
 
-
-  const showSession = useCallback((next: AgentSessionsState) => {
-    ++sessionsReadId.current;
-    ++snapshotReadId.current;
-    ++threadReadId.current;
-    if (selectedThread.current !== next.activeSessionId) {
-      if (selectedThread.current) composers.current.set(selectedThread.current, { text: draft, files: stagedAttachments });
-      const saved = composers.current.get(next.activeSessionId);
-      setDraft(saved?.text ?? '');
-      setStagedAttachments(saved?.files ?? []);
-      setThread([]);
-      storeSnapshot(null);
-      setSlashTrayOpen(false);
-      setOverlayAttention(false);
-    }
-    selectedThread.current = next.activeSessionId;
-    setSessionsState(next);
-  }, [draft, stagedAttachments]);
 
   const createNewSession = useCallback(async () => {
     if (sessionBusy) return;

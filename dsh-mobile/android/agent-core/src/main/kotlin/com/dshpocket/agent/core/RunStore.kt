@@ -49,9 +49,12 @@ interface RunStore {
 
 internal fun sanitizeRunEventDetail(raw: String, maxLen: Int = 120): String = redactRunCredentials(raw).take(maxLen)
 
+private val credentialField = Regex("""(?i)(\b(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|(?:client[_-]?)?secret|pass(?:word|wd)|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)""")
+
 fun redactRunCredentials(raw: String): String {
     if (raw.isEmpty()) return ""
-    val redacted = raw
+    val headerSafe = raw.replace(Regex("""(?im)(\bauthorization\s*:\s*)[^\r\n]+"""), "$1[REDACTED]")
+    val redacted = headerSafe.replace(credentialField) { match -> match.groupValues[1] + "[REDACTED]" }
         .replace(Regex("""\bsk-[A-Za-z0-9_-]{8,}"""), "[REDACTED]")
         .replace(Regex("""\bAIza[A-Za-z0-9_-]{8,}"""), "[REDACTED]")
         .replace(Regex("""(?i)\bBearer\s+[A-Za-z0-9._-]{8,}"""), "Bearer [REDACTED]")

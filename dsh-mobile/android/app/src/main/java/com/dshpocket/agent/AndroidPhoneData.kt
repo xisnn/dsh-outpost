@@ -89,7 +89,7 @@ internal class AndroidPhoneData(private val context: Context) {
                     }
                 }
                 // Some providers interpret punctuation as a wildcard. Enforce a literal match on returned fields.
-                if (name.contains(search.keyword, true) || numbers.any { it.contains(search.keyword, true) }) {
+                if (PhoneDataPolicy.matchesContact(search.keyword, name, numbers)) {
                     rows.put(JSONObject().put("name", name).put("numbers", JSONArray(numbers)).put("note", note))
                 }
             }

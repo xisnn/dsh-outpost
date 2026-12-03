@@ -25,6 +25,9 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
     private val foreground = ConcurrentHashMap<Int, Foreground>()
     private val watches = mutableMapOf<Int, Pair<Window, Long?>>()
     private val pending = mutableMapOf<Int, Attempt>()
+    private data class Departure(val pkg: String, val epoch: Long, val id: String, val window: Int, val generation: Long, val since: Long,
+        val config: QuickPassConfig, val task: AndroidQuickPass.Task?)
+    private val departures = ConcurrentHashMap<Int, Departure>()
     private val legacyChecks = mutableMapOf<Int, Window>()
     @Volatile private var closed = false
 
@@ -35,7 +38,34 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         var acted: Boolean, var gestures: Int = 0, var exhausted: Boolean = false, var reviewQueued: Boolean = false, var extraChecks: Int = 2)
 
     @Synchronized fun onWindowEvent(event: AccessibilityEvent?) {
-        if (closed || event == null || (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+        if (closed || event == null) return
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            val source = event.source ?: return
+            try {
+                val pkg = event.packageName?.toString() ?: return
+                val candidate = departures.entries.firstOrNull { (_, d) -> d.pkg == pkg && d.window == event.windowId } ?: return
+                val display = candidate.key
+                val d = candidate.value
+                if (source.packageName?.toString() != pkg || source.windowId != d.window || source.viewIdResourceName == d.id ||
+                    !SplashSkipPolicy.confirmsDeparture(d.epoch == epoch(display), event.eventTime - d.since)) return
+                handler.post {
+                    if (!departures.remove(display, d) || epoch(display) != d.epoch || !store.config().enabled) return@post
+                    val w = Window(pkg, d.window, d.task)
+                    if (store.config() !== d.config || !allowed(w, d.config, display)) return@post
+                    val live = findRoot(d.window, display)?.second ?: return@post
+                    try {
+                        val revision = service.captureRevision
+                        guarded(w, d.config, display, revision) {
+                            if (live.packageName?.toString() != pkg || epoch(display) != d.epoch) return@guarded false
+                            store.splashMemory.confirm(pkg, d.id, pkg, true, d.generation)
+                            true
+                        }
+                    } finally { live.recycle() }
+                }
+            } finally { source.recycle() }
+            return
+        }
+        if ((event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
                 event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) return
         val pkg = event.packageName?.toString() ?: return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -68,6 +98,7 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         val previous = foreground[key]
         if (previous?.pkg == pkg) return previous.epoch
         val visit = Foreground(pkg, (previous?.epoch ?: 0) + 1)
+        departures.remove(key)
         foreground[key] = visit
         return visit.epoch
     }
@@ -157,7 +188,8 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
                 return
             }
             val match = engine.match(c, screen, w.task?.displayId, SystemClock.uptimeMillis()) ?: return
-            val appName = readAppName(w.pkg)
+            if (w.pkg in PhoneBridge.collectionInfrastructurePackages(service)) return
+            val appName = readAppName(w.pkg) ?: return
             if (QuickPassStore.isFinancialAppLabel(appName)) return
             val target = snapshots[match.targetIndex]
             var initialEpoch: Long? = null
@@ -237,7 +269,7 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
                 }
                 val verified = guarded(a.window, a.config, a.display, revision) {
                     if (epoch(a.display) != a.epoch) return@guarded false
-                    store.splashMemory.confirm(a.window.pkg, id, screen.packageName, true, a.generation)
+                    a.epoch?.let { departures[a.display] = Departure(a.window.pkg, it, id, root.windowId, a.generation, SystemClock.uptimeMillis(), a.config, a.window.task) }
                     record(screen, a.match, a.appName)
                     true
                 }
@@ -348,10 +380,10 @@ internal class QuickPassAccessibility(private val service: OutpostAccessibilityS
         node.refresh() && node.packageName?.toString() == pkg && node.windowId == windowId && snapshot(node, value.parent) == value
 
     @Suppress("DEPRECATION")
-    private fun readAppName(pkg: String): String = runCatching {
+    private fun readAppName(pkg: String): String? = runCatching {
         val manager = service.packageManager
         manager.getApplicationLabel(manager.getApplicationInfo(pkg, 0)).toString()
-    }.getOrDefault(pkg)
+    }.getOrNull()?.takeIf(String::isNotBlank)
 
 
 }

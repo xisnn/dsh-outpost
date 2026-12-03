@@ -25,6 +25,13 @@ class SplashSkipPolicyTest {
         assertNull(match(icon, c = config.copy(disabledTemplates = setOf("generic_skip"))))
     }
 
+    @Test fun wideLabeledBannerAndSensitiveInputIdBlockClicks() {
+        assertNull(match(icon.copy(text = "跳过", bounds = SplashBounds(0, 4, 400, 50))))
+        assertNull(match(icon, root.copy(editable = true, resourceId = "$pkg:id/verification_code")))
+        assertFalse(SplashSkipPolicy.confirmsDeparture(false, 500)); assertFalse(SplashSkipPolicy.confirmsDeparture(true, 140))
+        assertTrue(SplashSkipPolicy.confirmsDeparture(true, 1200)); assertFalse(SplashSkipPolicy.confirmsDeparture(true, 30_001))
+    }
+
     @Test fun geometryRejectsCenterOutsideLargeAndEmpty() {
         assertTrue(badge.badgeIn(frame)); assertTrue(SplashBounds(2, 720, 80, 770).badgeIn(frame))
         for (bad in listOf(frame, SplashBounds(0,0,200,60), SplashBounds(120,300,160,350), SplashBounds(-1,0,20,20),

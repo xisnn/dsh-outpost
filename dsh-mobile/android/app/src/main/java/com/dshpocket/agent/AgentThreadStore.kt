@@ -192,23 +192,21 @@ class AgentThreadStore(context: Context) {
     fun priorMessages(attachmentStore: AgentAttachmentStore? = null): List<AgentMessage> =
         priorMessagesForSession(activeSession(loadState()), attachmentStore)
 
+    data class CompactionInput(val sessionId: String, val summary: String?, val messages: List<AgentThreadMessage>)
+
     @Synchronized
-    fun compactionContext(sessionId: String): Triple<String?, List<Pair<String, String>>, Int> {
-        val active = loadState().sessions.first { it.id == sessionId }
-        val turns = active.messages.filter { it.role != "voice_marker" }.map { it.role to it.text }
-        return Triple(active.compactedSummary, turns, turns.size)
+    fun compactionContext(sessionId: String): CompactionInput {
+        val session = loadState().sessions.first { it.id == sessionId }
+        return CompactionInput(sessionId, session.compactedSummary, session.messages.toList())
     }
 
     @Synchronized
-    fun applyCompactionSummary(
-        sessionId: String? = null,
-        summary: String,
-        keepRecent: Int = 6,
-    ): Int {
+    fun applyCompactionSummary(input: CompactionInput, summary: String, keepRecent: Int): Int {
         val cleanSummary = summary.trim().take(MAX_SUMMARY_CHARS)
         if (cleanSummary.isEmpty()) return 0
         val state = loadState()
-        val target = if (sessionId == null) activeSession(state) else state.sessions.find { it.id == sessionId } ?: return 0
+        val target = state.sessions.firstOrNull { it.id == input.sessionId }
+        check(target != null && target.compactedSummary == input.summary && target.messages == input.messages) { "THREAD_CHANGED" }
         val kept = keepRecent.coerceAtLeast(2)
         val turns = target.messages.withIndex().filter { it.value.role != "voice_marker" }
         if (turns.size <= kept) return 0
@@ -228,8 +226,8 @@ class AgentThreadStore(context: Context) {
     @Synchronized
     fun setPreferredProfile(sessionId: String?, profileId: String?): JSONObject {
         val state = loadState()
-        val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
-            ?: activeSession(state)
+        val target = if (sessionId == null) activeSession(state) else state.sessions.firstOrNull { it.id == sessionId }
+            ?: throw IllegalArgumentException("SESSION_DELETED")
         target.preferredProfileId = profileId?.trim()?.takeIf { it.isNotEmpty() }
         saveState(state)
         return buildSessionsStateJson(state)
@@ -238,9 +236,8 @@ class AgentThreadStore(context: Context) {
     @Synchronized
     fun preferredProfileId(sessionId: String? = null): String? {
         val state = loadState()
-        val target = sessionId?.let { sid -> state.sessions.firstOrNull { it.id == sid } }
-            ?: activeSession(state)
-        return target.preferredProfileId
+        return if (sessionId == null) activeSession(state).preferredProfileId
+            else state.sessions.firstOrNull { it.id == sessionId }?.preferredProfileId
     }
 
     @Synchronized
@@ -319,13 +316,13 @@ class AgentThreadStore(context: Context) {
         val now = System.currentTimeMillis()
         if (state.sessions.isEmpty()) {
             state.sessions += SessionRecord(
-                id = DEFAULT_SESSION_ID,
+                id = java.util.UUID.randomUUID().toString(),
                 title = DEFAULT_SESSION_TITLE,
                 createdAt = now,
                 updatedAt = now,
                 messages = mutableListOf(),
             )
-            state.activeSessionId = DEFAULT_SESSION_ID
+            state.activeSessionId = state.sessions.single().id
         } else if (state.activeSessionId == sessionId) {
             state.activeSessionId = state.sessions.maxByOrNull { it.updatedAt }!!.id
         }

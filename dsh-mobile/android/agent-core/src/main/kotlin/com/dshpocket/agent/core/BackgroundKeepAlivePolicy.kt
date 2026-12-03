@@ -8,6 +8,9 @@ object BackgroundKeepAlivePolicy {
         "phone_scroll", "phone_key", "phone_handoff", "phone_share_file")
     private val mainTools = setOf("phone_share", "phone_open_url")
 
+    fun renewLease(sameRuns: Boolean, hasRuns: Boolean, held: Boolean, elapsedMs: Long) =
+        !sameRuns || hasRuns && (!held || elapsedMs >= WAKE_TIMEOUT_MS / 2)
+
     fun needsPhoneSeat(tool: String, risk: ToolRisk) = risk == ToolRisk.PHONE || tool in displayTools || tool in mainTools
 
     fun needsMainScreen(tool: String?, displayId: Int, handedOver: Boolean): Boolean =

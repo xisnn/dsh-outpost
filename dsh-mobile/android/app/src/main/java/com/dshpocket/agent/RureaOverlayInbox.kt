@@ -11,7 +11,7 @@ import org.json.JSONObject
 /** Only the in-process overlay may hand a draft to the composer. Staged files have one owner. */
 internal object RureaOverlayInbox {
     private val main = Handler(Looper.getMainLooper())
-    private data class Item(val route: String, val text: String?, val attachments: JSONArray,
+    private data class Item(val route: String, val text: String?, val attachments: JSONArray, val origin: String?,
         val finish: (Boolean) -> Unit)
     private var pending: Item? = null
     private val timeout = Runnable { cancel() }
@@ -26,9 +26,9 @@ internal object RureaOverlayInbox {
     }
 
     @Synchronized fun open(context: Context, route: String, value: String? = null,
-        attachments: JSONArray = JSONArray(), completed: (Boolean) -> Unit = {}) {
+        attachments: JSONArray = JSONArray(), origin: String? = null, completed: (Boolean) -> Unit = {}) {
         finish(false)
-        pending = Item(route, value, attachments, completed)
+        pending = Item(route, value, attachments, origin, completed)
         main.postDelayed(timeout, 120_000)
         try {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -43,6 +43,7 @@ internal object RureaOverlayInbox {
         val item = pending ?: return null
         try {
             if (item.route == "tray_draft") {
+                check(item.origin != null && item.origin == AgentRuntime.get(context).threadId) { "对话已切换，素材已保留在胶囊中" }
                 val blocked = AgentSettingsStore(context).blockedPackages()
                 check((0 until item.attachments.length()).none { item.attachments.getJSONObject(it).optString("screenSourcePackage") in blocked }) {
                     "应用访问权限已变更，素材已保留在胶囊中"
@@ -50,7 +51,7 @@ internal object RureaOverlayInbox {
                 check(item.attachments.length() <= room) { "草稿附件空间不足，素材已保留在胶囊中" }
                 check(item.text.orEmpty().length <= textRoom || item.text.isNullOrEmpty()) { "草稿字数不足，素材已保留在胶囊中" }
             }
-            return JSONObject().put("route", item.route).put("text", item.text).put("attachments", item.attachments)
+            return JSONObject().put("route", item.route).put("text", item.text).put("attachments", item.attachments).put("sessionId", item.origin)
                 .also { finish(true) }
         } catch (e: Exception) { finish(false); throw e }
     }

@@ -91,7 +91,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
 
     fun close() {
         closed = true
-        main.removeCallbacksAndMessages(null)
+        // Staging completions must still release private copies after teardown.
+        main.removeCallbacks(poll)
         discardTray()
         worker.shutdown()
         hide()
@@ -461,8 +462,15 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         val filtered = elements.any { element -> element.isPassword || element.masked || element.paymentTarget ||
             (element.editable && element.text.isNotBlank() && !element.textIsHint) ||
             listOf(element.text, element.description, element.hintText).any { it.isNotBlank() && !DemonstrationDraftBuilder.safe(it) } }
-        return !CapsuleCaptureSafety.allowsPixels(Build.VERSION.SDK_INT, windowId, error == null && !truncated,
+        return !CapsuleCaptureSafety.allowsPixels(Build.VERSION.SDK_INT, windowId, pixelsVerified && error == null && !truncated,
             sensitive || locked, filtered)
+    }
+
+    private fun protectedPackage(pkg: String?): Boolean {
+        if (pkg == null || PhoneBridge.isSensitivePackage(pkg) || com.dshpocket.agent.core.AppCatalog.isPaymentRestricted(pkg)) return true
+        val pm = service.packageManager
+        return runCatching { com.dshpocket.agent.core.QuickPassStore.isFinancialAppLabel(
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()) }.getOrDefault(true)
     }
 
     private fun captureScreen() {
@@ -470,7 +478,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         if (tray.full) { explain("收集篮已满（6/6），单击胶囊处理或删掉一项"); return }
         val before = state()
         val pkg = before.foregroundPackage
-        val blocked = FloatingCapsulePolicy.captureBlock(before, pkg !in settings.blockedPackages(), PhoneBridge.isSensitivePackage(pkg), true)
+        val blocked = FloatingCapsulePolicy.captureBlock(before, pkg !in settings.blockedPackages(), protectedPackage(pkg), true)
         if (blocked != null || pkg == null) { explainCaptureBlock(blocked); return }
         if (pendingCaptures + tray.items.size >= CaptureTray.LIMIT) { explain("请等本屏校验完成"); return }
         pendingCaptures++
@@ -496,7 +504,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             main.post {
                 pendingCaptures--
                 if (closed || ticket != generation) return@post
-                val latest = FloatingCapsulePolicy.captureBlock(state(), pkg !in settings.blockedPackages(), PhoneBridge.isSensitivePackage(pkg),
+                val latest = FloatingCapsulePolicy.captureBlock(state(), pkg !in settings.blockedPackages(), protectedPackage(pkg),
                     revision == service.captureRevision && service.mainApplicationPackage() == pkg)
                 if (capture == null || latest != null) explainCaptureBlock(latest ?: reason)
                 else {
@@ -550,7 +558,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 if (draft) {
                     launchUntil = SystemClock.uptimeMillis() + 1000
                     hide()
-                    RureaOverlayInbox.open(service, "tray_draft", text, attachments, ::complete)
+                    RureaOverlayInbox.open(service, "tray_draft", text, attachments, runtime.threadId, ::complete)
                 } else {
                     val result = runCatching {
                         val steerId = if (steer && batch.isEmpty()) runtime.overlaySnapshot().let {

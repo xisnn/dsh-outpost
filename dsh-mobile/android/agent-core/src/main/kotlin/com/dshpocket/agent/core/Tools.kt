@@ -62,6 +62,12 @@ fun interface ApprovalGate {
     fun decide(request: ApprovalRequest): ApprovalDecision
 }
 
+private fun freezeArgument(value: Any?): Any? = when (value) {
+    is Map<*, *> -> java.util.Collections.unmodifiableMap(value.entries.associate { it.key to freezeArgument(it.value) })
+    is List<*> -> java.util.Collections.unmodifiableList(value.map(::freezeArgument))
+    else -> value
+}
+
 /**
  * The only place a tool is allowed to run. Approval binds to the exact tool call
  * id and argument digest; a gate that answers for a different call cannot approve
@@ -106,7 +112,10 @@ class ActionExecutor(
     fun requiresApproval(tool: AgentTool, call: ToolCall): Boolean =
         evaluateSafety(tool, call).tier == ActionSafetyPolicy.Tier.REQUIRE_APPROVAL
 
-    fun execute(runId: String, call: ToolCall, batchGuard: (() -> String?)? = null, onExecuting: (() -> Unit)? = null): ToolResult {
+    fun execute(runId: String, call: ToolCall, batchGuard: (() -> String?)? = null, onExecuting: (() -> Unit)? = null): ToolResult =
+        executeFrozen(runId, call.copy(arguments = java.util.Collections.unmodifiableMap(call.arguments.mapValues { freezeArgument(it.value) })), batchGuard, onExecuting)
+
+    private fun executeFrozen(runId: String, call: ToolCall, batchGuard: (() -> String?)?, onExecuting: (() -> Unit)?): ToolResult {
         val tool = registry.find(call.name)
             ?: return ToolResult(call.id, call.name, ToolStatus.ERROR, "unknown tool: ${call.name}", digestArguments(call.arguments))
         var digest = digestArguments(call.arguments)
@@ -205,9 +214,10 @@ class Workspace(root: Path) {
     fun resolve(relative: String): Path {
         SoulPersonaPolicy.checkPath(relative)
         require(relative.isNotBlank()) { "empty path" }
-        require(!relative.startsWith("/") && !relative.startsWith("\\") && !relative.matches(Regex("^[A-Za-z]:"))) {
+        require(!relative.startsWith("/") && !relative.startsWith("\\") && !Regex("^[A-Za-z]:").containsMatchIn(relative)) {
             "absolute path is not allowed"
         }
+        require(!Files.isSymbolicLink(root)) { "symlink is not allowed" }
         val candidate = root.resolve(relative).normalize()
         require(candidate.startsWith(root)) { "path escapes workspace" }
         var current = root

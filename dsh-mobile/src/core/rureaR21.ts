@@ -8,7 +8,7 @@ export type TeachState =
 export type OverlayAction =
   | { route: 'teach' | 'attention' | 'compose' }
   | { route: 'voice_draft' | 'voice_send'; text: string }
-  | { route: 'tray_draft'; text?: string; attachments: AgentAttachment[] };
+  | { route: 'tray_draft'; sessionId: string; text?: string; attachments: AgentAttachment[] };
 
 const bridge = NativeModules.OutpostAgent as {
   teachRurea?(action: string, value: string | null, edits: string | null): Promise<string>;

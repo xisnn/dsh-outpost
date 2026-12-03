@@ -14,7 +14,7 @@ object SoulPersonaPolicy {
         require(count(text) <= LIMIT) { "人格最多可保存 2500 字，请缩短后再保存。" }
         return text
     }
-    fun reserved(path: String) = path.split('/', '\\').any { it.equals("SOUL.md", ignoreCase = true) }
+    fun reserved(path: String) = path.split('/', '\\').any { it.substringBefore(':').trimEnd('.', ' ').equals("SOUL.md", ignoreCase = true) }
     fun checkPath(path: String) = require(!reserved(path)) { "$RESERVED: 人格文件仅可在设置中管理" }
 
     fun prompt(enabled: Boolean, text: String): String {

@@ -52,6 +52,14 @@ object PhoneDataPolicy {
 
     fun search(args: Map<String, Any?>) = Search(field(args, "keyword", 128), limit(args, 15))
 
+    fun matchesContact(keyword: String, name: String, numbers: List<String>): Boolean {
+        if (keyword.isBlank()) return false
+        if (name.contains(keyword, true) || numbers.any { it.contains(keyword, true) }) return true
+        fun digits(value: String) = value.filter(Char::isDigit)
+        val dial = digits(keyword)
+        return dial.isNotEmpty() && keyword.all { it.isDigit() || it in "+-(). " } && numbers.any { digits(it).contains(dial) }
+    }
+
     fun gallery(args: Map<String, Any?>, now: Long) = Gallery(
         time(args, "sinceMs", (now - 30 * DAY).coerceAtLeast(0)), field(args, "album", 200, true), limit(args, 20),
     )

@@ -69,6 +69,18 @@ class VoiceCallTest {
         assertEquals(End, idle.check(300020)); idle.content(400000)
         assertEquals(Wait, idle.check(400000)); assertEquals(Remind, idle.check(670000)); assertEquals(End, idle.check(999999))
     }
+    @Test fun playbackRecognitionCanOnlyInterruptAndWritesNeedAnIndependentDecision() {
+        assertTrue(VoiceTurnPolicy.interruptOnly(Speaking)); assertTrue(VoiceTurnPolicy.interruptOnly(Thinking))
+        assertFalse(VoiceTurnPolicy.interruptOnly(Listening))
+        val auto = ActionSafetyPolicy.Verdict(ActionSafetyPolicy.Tier.AUTONOMOUS, "test", "sample")
+        val denied = auto.copy(tier = ActionSafetyPolicy.Tier.HARD_DENY)
+        assertEquals(auto, VoiceTurnPolicy.approval(ToolRisk.READ, auto))
+        for (risk in listOf(ToolRisk.WRITE, ToolRisk.DANGEROUS, ToolRisk.PHONE)) {
+            assertEquals(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, VoiceTurnPolicy.approval(risk, auto).tier)
+            assertEquals(denied, VoiceTurnPolicy.approval(risk, denied))
+        }
+    }
+
     @Test fun routesAndSavedMode() {
         for (speaker in listOf(false, true)) {
             assertEquals(Bluetooth, VoiceCallAudioRoute.select(speaker, setOf(Speaker, Earpiece, Bluetooth)))

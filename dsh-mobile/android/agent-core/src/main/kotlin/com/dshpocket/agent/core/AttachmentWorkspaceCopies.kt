@@ -40,6 +40,22 @@ class AttachmentWorkspaceCopies(
         }
     }
 
+    fun markCollectedScreen(sessionDir: File, id: String) {
+        require(ATTACHMENT_ID.matches(id))
+        Files.createFile(sessionDir.toPath().resolve(".screen-$id"))
+    }
+
+    fun reapCollectedScreens(retained: Set<String>) = synchronized(workspace) {
+        for (session in attachmentsRoot.listFiles().orEmpty()) {
+            if (!session.isDirectory || Files.isSymbolicLink(session.toPath())) continue
+            for (marker in session.listFiles().orEmpty()) {
+                if (!marker.name.startsWith(".screen-")) continue
+                val id = marker.name.removePrefix(".screen-")
+                if (ATTACHMENT_ID.matches(id) && id !in retained) removeAttachmentIn(session, id)
+            }
+        }
+    }
+
     fun upload(sessionDir: File, id: String, name: String, source: File): String = synchronized(workspace) {
         val uploads = workspace.resolve("uploads")
         Files.createDirectories(uploads)
@@ -113,6 +129,9 @@ class AttachmentWorkspaceCopies(
                 if (file.delete()) deleted = true
             }
         }
+        if (sessionDir.list().orEmpty().none { it.startsWith(id + "_") || it == "model_$id.jpg" }) {
+            if (File(sessionDir, ".screen-$id").delete()) deleted = true
+        }
         if (deleted) sessionDir.delete() // Succeeds only when all other attachments have been removed.
         deleted
     }
@@ -153,6 +172,7 @@ class AttachmentWorkspaceCopies(
     }
 
     private fun publish(owner: Path, name: String, fingerprint: Fingerprint): Boolean {
+        SoulPersonaPolicy.checkPath(name)
         val destination = uploadPath(name)
         // The anchor and its record precede publication so a successful link always has provenance.
         writeRecord(owner, Record(name, fingerprint))

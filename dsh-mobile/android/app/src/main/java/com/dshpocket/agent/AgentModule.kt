@@ -202,9 +202,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             return
         }
         try {
-            val intent = Intent(react, AgentService::class.java).setAction(AgentService.ACTION_RUN)
-            if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)
-            promise.resolve(AgentRuntime.get(react).startDemo().toString())
+            promise.resolve(AgentRuntime.get(react).startDemo { AgentService.keepAlive(react) }.toString())
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -260,13 +258,13 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             check(owner.overlaySnapshot().optString("runId") == runId) { "STALE_RUN" }
             val result = when (action) {
                 "stop" -> { owner.stopNotificationRun(runId); owner.snapshot() }
-                "resumeHandoff" -> owner.resumeHandoff()
-                "handoffTakeOver" -> owner.handoffTakeOver()
-                "handoffHandBack" -> owner.handoffHandBack()
-                "handoffFinishedMyself" -> owner.handoffFinishedMyself()
-                "handoffSkip" -> owner.handoffSkip()
-                "handoffResetDisplay" -> owner.handoffResetDisplay()
-                "handoffPauseToMain" -> owner.handoffPauseToMain()
+                "resumeHandoff" -> owner.resumeHandoff(runId)
+                "handoffTakeOver" -> owner.handoffTakeOver(runId)
+                "handoffHandBack" -> owner.handoffHandBack(runId)
+                "handoffFinishedMyself" -> owner.handoffFinishedMyself(runId)
+                "handoffSkip" -> owner.handoffSkip(runId)
+                "handoffResetDisplay" -> owner.handoffResetDisplay(runId)
+                "handoffPauseToMain" -> owner.handoffPauseToMain(runId)
                 else -> error("UNKNOWN_ACTION")
             }
             promise.resolve(result.toString())
@@ -448,10 +446,10 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun deleteThreadMessage(index: Int, role: String, at: Double, promise: Promise) {
+    fun deleteThreadMessage(index: Int, role: String, at: Double, sessionId: String, promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {
-            promise.resolve(AgentRuntime.get(react).deleteThreadMessage(index, role, at.toLong()).toString())
+            promise.resolve(AgentRuntime.get(react, sessionId).deleteThreadMessage(index, role, at.toLong()).toString())
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -1653,7 +1651,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {
             promise.resolve(
-                AgentSettingsStore(react).saveProfile(
+                AgentRuntime.get(react).updateSelectedProfile(activate) { settings -> settings.saveProfile(
                     id = id,
                     name = name,
                     protocol = protocol,
@@ -1663,7 +1661,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                     clearKey = clearKey,
                     thinkingEffort = thinkingEffort ?: "auto",
                     activate = activate,
-                ).toString(),
+                ) }.toString(),
             )
         } catch (error: Exception) {
             fail(promise, error)
@@ -1674,8 +1672,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     fun selectModelProfile(id: String, promise: Promise) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try {
-            val result = AgentSettingsStore(react).selectProfile(id)
-            runCatching { AgentRuntime.get(react).setSessionProfile(null, id) }
+            val result = AgentRuntime.get(react).updateSelectedProfile(true) { it.selectProfile(id) }
             promise.resolve(result.toString())
         } catch (error: Exception) {
             fail(promise, error)
@@ -2135,6 +2132,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         // waiting" and returns rather than blocking on a module being torn down.
         runCatching { startExecutor.shutdownNow() }
         runCatching { probeExecutor.shutdownNow() }
+        personaDocuments.close()
         packageExecutor.shutdownNow()
         acceptanceExecutor.shutdownNow()
         workspaceDocuments.close()

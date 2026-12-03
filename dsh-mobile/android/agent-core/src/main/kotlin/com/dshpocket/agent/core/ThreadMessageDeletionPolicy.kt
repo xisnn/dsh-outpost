@@ -18,6 +18,10 @@ data class SingleMessageDeletionPlan(
 )
 
 object ThreadMessageDeletionPolicy {
+    fun clearsFinal(removedRun: String?, currentRun: String?, removedText: String, finalText: String?): Boolean =
+        if (removedRun != null || currentRun != null) removedRun != null && removedRun == currentRun
+        else finalText != null && removedText.trim() == finalText.trim()
+
     fun plan(
         messages: List<ThreadMessageRef>,
         index: Int,

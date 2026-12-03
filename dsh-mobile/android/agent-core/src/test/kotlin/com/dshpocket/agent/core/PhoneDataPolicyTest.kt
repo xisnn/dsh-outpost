@@ -9,6 +9,14 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class PhoneDataPolicyTest {
+    @Test fun formattedPhoneNumbersMatchANumericQueryLiterally() {
+        for (word in listOf("", " ")) assertTrue(runCatching { PhoneDataPolicy.search(mapOf("keyword" to word)) }.isFailure)
+        assertFalse(PhoneDataPolicy.matchesContact("", "Sample", emptyList()))
+        val numbers = listOf("+886 900-123-456")
+        org.junit.Assert.assertTrue(PhoneDataPolicy.matchesContact("900123", "联系人", numbers))
+        org.junit.Assert.assertFalse(PhoneDataPolicy.matchesContact("x123", "联系人", numbers))
+        org.junit.Assert.assertFalse(PhoneDataPolicy.matchesContact("%", "联系人", numbers))
+    }
     @get:Rule val temp = TemporaryFolder()
     private val day = PhoneDataPolicy.DAY
     private val args = mapOf("startMs" to 0L, "endMs" to 1L, "title" to "  Meeting  ")

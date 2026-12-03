@@ -12,6 +12,15 @@ import android.widget.TextView;
 public final class ReaderActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().hasExtra("skipScene")) {
+            skipScene(getIntent().getStringExtra("skipScene"));
+            return;
+        }
+        if (getIntent().hasExtra("privateArticle")) {
+            startActivity(new Intent(this, PrivateActivity.class).putExtra("article", getIntent().getBooleanExtra("privateArticle", false)));
+            finish();
+            return;
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setContentDescription("Saved articles list");
         LinearLayout column = new LinearLayout(this);
@@ -34,6 +43,36 @@ public final class ReaderActivity extends Activity {
         }
         scroll.addView(column);
         setContentView(scroll);
+    }
+
+    private void skipScene(String scene) {
+        android.widget.FrameLayout page = new android.widget.FrameLayout(this);
+        int unit = Math.round(getResources().getDisplayMetrics().density);
+        TextView status = new TextView(this);
+        status.setText(scene + " ready");
+        android.widget.FrameLayout.LayoutParams info = new android.widget.FrameLayout.LayoutParams(-2, -2);
+        info.topMargin = 160 * unit;
+        page.addView(status, info);
+        if ("otp".equals(scene)) {
+            TextView field = new TextView(this);
+            field.setText("输入验证码");
+            page.addView(field);
+        } else if ("password".equals(scene)) {
+            android.widget.EditText field = new android.widget.EditText(this);
+            field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            page.addView(field);
+        }
+        Button skip = new Button(this);
+        skip.setId(R.id.splash_skip);
+        skip.setText("跳过");
+        boolean large = "large".equals(scene);
+        page.addView(skip, new android.widget.FrameLayout.LayoutParams(large ? -1 : 76 * unit, 38 * unit, android.view.Gravity.TOP | android.view.Gravity.RIGHT));
+        skip.setOnClickListener(v -> {
+            page.removeView(skip);
+            status.setText(scene + " complete");
+            if ("external".equals(scene)) startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+        });
+        setContentView(page);
     }
 
     private void addButton(LinearLayout column, String label, View.OnClickListener onClick) {

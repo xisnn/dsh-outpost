@@ -66,6 +66,15 @@ class VoiceCallEchoGuard {
     private fun normalize(text: String) = text.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
 }
 
+/** Speech overlapping playback or a pending answer may interrupt, but cannot start another task. */
+object VoiceTurnPolicy {
+    fun interruptOnly(state: VoiceCallState) = state == VoiceCallState.Speaking || state == VoiceCallState.Thinking
+    fun approval(risk: ToolRisk, verdict: ActionSafetyPolicy.Verdict): ActionSafetyPolicy.Verdict {
+        if (risk == ToolRisk.READ || verdict.tier != ActionSafetyPolicy.Tier.AUTONOMOUS) return verdict
+        return ActionSafetyPolicy.Verdict(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, "VOICE_ACTION_APPROVAL", "语音操作需要在聊天中确认")
+    }
+}
+
 class VoiceExecutionGate {
     private var next = 0L
     private var current: Long? = null

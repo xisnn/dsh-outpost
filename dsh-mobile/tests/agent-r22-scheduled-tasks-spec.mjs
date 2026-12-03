@@ -43,3 +43,9 @@ test('chat and settings lead to the shared workbench management panel', () => {
   assert.match(panel, /task\.nextRunAt/);
   assert.match(panel, /task\.lastSummary/);
 });
+
+test('a delivered reminder records its actual notification receipt once', () => {
+  const schedules = native('AgentScheduledTasks');
+  assert.match(schedules, /fireReminder\(task:[\s\S]*val sent = AgentReminderReceiver.postNotification[\s\S]*notify = false, delivered = sent/);
+  assert.match(schedules, /store\.finish\([^\n]+notified \|\| delivered\)/);
+});
