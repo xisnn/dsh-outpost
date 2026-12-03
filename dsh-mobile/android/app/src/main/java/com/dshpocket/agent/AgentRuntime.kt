@@ -232,7 +232,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val skills = AgentSkillStore(app)
         val reminders = AgentReminderStore(app)
         val schedules = AgentScheduledTasks.get(app)
-        val configuration = LocalConfiguration(app, soul, memory, skills, schedules, thread).also {
+        val miniApps = com.dshpocket.agent.core.MiniAppStore(File(app.noBackupFilesDir, "mini-apps").toPath())
+        val configuration = LocalConfiguration(app, soul, memory, skills, schedules, thread, miniApps).also {
             if (migrationReport.status != StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) it.recover()
         }
         var recovery: RunSnapshot? = if (migrationReport.status == StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) {
@@ -277,6 +278,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         }
         schedules.rearm(); schedules.dispatch(); return style
     }
+    internal val miniApps = process.miniApps
     internal val outputs = process.outputs
     private val memory = process.memory
     private val thread = process.thread
@@ -980,6 +982,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val unattended = scheduled != null
         val stopSummary = com.dshpocket.agent.core.StopSummaryBuilder()
         var batchSummary: String? = null
+        val miniAppCards = linkedMapOf<String, JSONObject>()
         val outwardCalls = mutableSetOf<String>()
         runStartedAt = System.currentTimeMillis()
         var targetSessionId: String? = null
@@ -1077,6 +1080,10 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             )
             val memoryProject = thread.projectOf(targetSessionId)
             val localUtilityTools = LocalUtilityTools(app, memory, reminders, memoryProject)
+            toolList += com.dshpocket.agent.core.miniAppTools(miniApps) { summary ->
+                val card = JSONObject(summary.toString())
+                miniAppCards[card.getString("id")] = card
+            }
             toolList += localUtilityTools.all()
             toolList += phoneDataTools(AndroidPhoneData(app), workspace)
             toolList += SystemControlTools(app).tools()
@@ -1757,7 +1764,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         }
                     val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
                     val safeAnswer = redactRunText(listOfNotNull(answer, batchSummary).joinToString("\n\n"))
-                    thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id)
+                    thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id, miniApps = miniAppCards.values.toList())
                     emitThreadChanged()
                     writtenScheduleSummary = safeAnswer
                 }

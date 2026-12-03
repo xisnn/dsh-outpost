@@ -51,6 +51,21 @@ import java.util.concurrent.atomic.AtomicInteger
 /** P6-0 thin bridge: the native runtime owns the run; RN reads snapshots and decides approvals. */
 class AgentModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
     private val packageExecutor = Executors.newSingleThreadExecutor()
+    private val miniDocuments = MiniAppDocuments(react, packageExecutor)
+    @ReactMethod fun transferMiniApp(id: String?, promise: Promise) = miniDocuments.choose(id, promise)
+    @ReactMethod fun manageMiniApp(op: String, id: String, promise: Promise) = packageExecutor.execute {
+        try {
+            val store = AgentRuntime.get(react).miniApps
+            val result = when (op) {
+                "list" -> store.list().toString()
+                "data" -> store.data(id).toString()
+                "clear" -> { store.clear(id); "true" }
+                "delete" -> { store.delete(id); "true" }
+                else -> error("未知的小工具操作")
+            }
+            promise.resolve(result)
+        } catch (e: Exception) { fail(promise, e) }
+    }
     private val backups = BackupDocuments(react, packageExecutor)
     @ReactMethod fun transferConfiguration(export: Boolean, password: String, style: String, promise: Promise) = backups.choose(export, password, style, promise)
     @ReactMethod fun pendingAppearance(promise: Promise) { promise.resolve(react.getSharedPreferences("configuration-import", 0).getString("appearance", null)) }
@@ -2184,6 +2199,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         // waiting" and returns rather than blocking on a module being torn down.
         runCatching { startExecutor.shutdownNow() }
         runCatching { probeExecutor.shutdownNow() }
+        miniDocuments.close()
         backups.close()
         personaDocuments.close()
         packageExecutor.shutdownNow()
@@ -2258,5 +2274,5 @@ class AgentPackage : ReactPackage {
         listOf(AgentModule(reactContext), HapticFeedbackModule(reactContext), MotionPreferenceModule(reactContext), VoiceInputModule(reactContext), VoiceCallModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
-        emptyList()
+        listOf(MiniAppViewManager())
 }

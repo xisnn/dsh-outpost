@@ -47,7 +47,7 @@ export function LocalConfigurationPanel() {
           onDelete={() => dialog('删除产出文件', f.relativePath, [{text: '取消', style: 'cancel'}, {text: '删除', style: 'destructive', onPress: () => void config.deleteOutput(f.relativePath).then(refresh).catch(e => dialog('删除失败', String(e)))}])} />)}
         {!matches.length && <Text style={{color: colors.textSecondary}}>{query ? '没有匹配的文件' : '尚无产出文件'}</Text>}</>}
       {button('本机加密备份与迁移', () => { setSection(section === 'backup' ? null : 'backup'); setPassword(''); }, busy)}
-      {section === 'backup' && <><Text style={{color: colors.textSecondary}}>备份人格、记忆、自建技能、计划、应用名单与外观触感。API Key 保留在当前设备。</Text>
+      {section === 'backup' && <><Text style={{color: colors.textSecondary}}>备份人格、记忆、自建技能、计划、小工具及其本地数据、应用名单与外观触感。API Key 保留在当前设备。</Text>
         <ThemedTextInput secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={512} accessibilityLabel="备份口令" placeholderTextColor={colors.textTertiary} placeholder="备份口令" value={password} onChangeText={setPassword} style={field} />
         {button('导出加密备份', () => void transfer(true), busy || !password)}
         {button('恢复加密备份', () => dialog('恢复本机配置', '所选备份将替换本机对应配置。缺少原对话的计划会关联当前对话。', [{text: '取消', style: 'cancel'}, {text: '选择备份文件', onPress: () => void transfer(false)}]), busy || !password)}</>}

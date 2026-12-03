@@ -439,6 +439,7 @@ export interface AgentDocumentSaveResult {
 }
 
 export interface AgentThreadMessage {
+  miniApps?: import('./miniApps').MiniAppSummary[];
   steerStatus?: 'applied' | 'forwarded';
   role: 'user' | 'assistant' | 'voice_marker';
   text: string;

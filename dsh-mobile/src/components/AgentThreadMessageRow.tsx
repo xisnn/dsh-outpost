@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 
+import type {MiniAppSummary} from '../core/miniApps';
 import { AgentDeliverableList } from './AgentDeliverableCard';
 import { AgentMessageAttachments } from './AgentMessageAttachments';
 import { MotionCollapse } from './MotionCollapse';
@@ -18,6 +19,7 @@ type HistoryRowProps = {
   styles: AgentButlerStyles;
   onSaveToMemory?: (message: AgentThreadMessage) => void;
   onDeleteMessage?: (index: number, message: AgentThreadMessage) => void;
+  onOpenMiniApp?: (app: MiniAppSummary) => void;
   onPreviewDeliverable?: (deliverable: AgentDeliverable) => void;
 };
 
@@ -27,6 +29,7 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
   onSaveToMemory,
   onDeleteMessage,
   onPreviewDeliverable,
+  onOpenMiniApp,
 }: Omit<HistoryRowProps, 'index' | 'message'> & { thread: AgentThreadMessage[] }) {
   return (
     <>
@@ -41,6 +44,7 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
             styles={styles}
             onSaveToMemory={onSaveToMemory}
             onDeleteMessage={onDeleteMessage}
+            onOpenMiniApp={onOpenMiniApp}
             onPreviewDeliverable={onPreviewDeliverable}
           />
         );
@@ -140,6 +144,7 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
   onSaveToMemory,
   onDeleteMessage,
   onPreviewDeliverable,
+  onOpenMiniApp,
 }: HistoryRowProps) {
   const { text, deliverables } = message;
   const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
@@ -170,6 +175,12 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
           <Text style={styles.assistantLabel}>Rurea</Text>
         </View>
         {hasText ? <MarkdownView text={text} inset={false} /> : null}
+        {message.miniApps?.map(app => <View key={app.id} style={[styles.menuRow, {alignItems: 'flex-start', flexDirection: 'column'}]}>
+          <Text style={styles.menuLabel}>{app.icon}  {app.name}</Text>
+          <Text style={styles.menuDesc}>{app.description}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="打开小工具" onPress={() => onOpenMiniApp?.(app)}
+            style={{minWidth: 44, minHeight: 44, justifyContent: 'center'}}><Text style={styles.smallActionText}>打开小工具</Text></Pressable>
+        </View>)}
         {deliverables?.length ? (
           <AgentDeliverableList deliverables={deliverables} onPreview={onPreviewDeliverable} />
         ) : null}

@@ -79,6 +79,8 @@ import { AgentSettingsScreen } from './screens/AgentSettingsScreen';
 import { AgentMemoryScreen } from './screens/AgentMemoryScreen';
 import { AgentHistoryScreen } from './screens/AgentHistoryScreen';
 import { AgentNodesScreen } from './screens/AgentNodesScreen';
+import {MiniAppsScreen, MiniAppRunner} from './screens/MiniAppsScreen';
+import {DialogProvider} from './components/RureaDialog';
 import { AgentWorkspaceScreen } from './screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from './screens/BackgroundDisplayScreen';
 
@@ -1650,6 +1652,8 @@ function renderScreen(screen: Screen, active: boolean) {
       return <AgentHistoryScreen active={active} />;
     case 'AgentNodes':
       return <AgentNodesScreen active={active} />;
+    case 'MiniApps': return <DialogProvider><MiniAppsScreen active={active} /></DialogProvider>;
+    case 'MiniAppRunner': return <MiniAppRunner id={String(screen.params?.id)} title={String(screen.params?.title ?? '小工具')} />;
     case 'AgentWorkspace':
       return (
         <AgentWorkspaceScreen

@@ -22,6 +22,7 @@ data class AgentThreadMessage(
     val deliverables: List<OfficeDeliverable> = emptyList(),
     val runId: String? = null,
     val steerStatus: String? = null,
+    val miniApps: List<JSONObject> = emptyList(),
 )
 
 internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONArray().apply {
@@ -110,11 +111,12 @@ class AgentThreadStore(context: Context) {
         deliverables: List<OfficeDeliverable> = emptyList(),
         runId: String? = null,
         steerStatus: String? = null,
+        miniApps: List<JSONObject> = emptyList(),
     ) {
         if (role !in setOf("user", "assistant", "voice_marker")) return
         val clean = text.trim()
         val files = if (role == "assistant") deliverables.takeLast(FileRunStore.MAX_REFERENCES) else emptyList()
-        if (clean.isEmpty() && attachments.isEmpty() && files.isEmpty()) return
+        if (clean.isEmpty() && attachments.isEmpty() && files.isEmpty() && miniApps.isEmpty()) return
         val state = loadState()
         val target = if (sessionId == null) activeSession(state) else {
             state.sessions.firstOrNull { it.id == sessionId } ?: return
@@ -134,7 +136,7 @@ class AgentThreadStore(context: Context) {
             it.role == "voice_marker" && it.runId == runId
         } else -1
         target.messages.add(if (end < 0) target.messages.size else end,
-            AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus))
+            AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus, miniApps))
         trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
@@ -510,6 +512,7 @@ class AgentThreadStore(context: Context) {
     }
 
     private fun JSONObject.putDeliveryFields(item: AgentThreadMessage): JSONObject = apply {
+        if (item.miniApps.isNotEmpty()) put("miniApps", JSONArray(item.miniApps))
         if (item.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(item.deliverables))
         item.runId?.let { put("runId", it) }
         item.steerStatus?.let { put("steerStatus", it) }
@@ -531,12 +534,13 @@ class AgentThreadStore(context: Context) {
             val role = row.optString("role")
             val text = row.optString("text").trim()
             val attachments = AgentAttachmentMeta.listFromJsonArray(row.optJSONArray("attachments"))
+            val miniApps = row.optJSONArray("miniApps")?.let { arr -> (0 until minOf(32, arr.length())).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
             val deliverables = if (role == "assistant") parseDeliverables(row.optJSONArray("deliverables")) else emptyList()
             val runId = (row.opt("runId") as? String)?.takeIf { it.isNotBlank() }
             if (role in setOf("user", "assistant", "voice_marker") &&
-                (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty())
+                (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty() || miniApps.isNotEmpty())
             ) {
-                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String)
+                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String, miniApps)
             }
         }
         return rows

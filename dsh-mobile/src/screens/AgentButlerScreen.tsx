@@ -1650,6 +1650,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
             onDeleteMessage={downgradeBlocked || running ? undefined : confirmDeleteMessage}
             onPreviewDeliverable={setPreviewDeliverable}
+            onOpenMiniApp={app => nav.push('MiniAppRunner', {id: app.id, title: app.name})}
           />
 
           {snapshot?.pendingSteers?.map(message => (
@@ -2071,6 +2072,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           }
           tools={[
             { title: '技能', icon: '✦', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
+            { title: '小工具', icon: '▧', label: '管理小工具', run: () => nav.push('MiniApps') },
             { title: '工作台', icon: '▦', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
             { title: '定时任务', icon: '◷', label: '定时任务', run: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }) },
             { title: '附件', icon: '⊕', label: '添加附件', run: () => setAttachSheetOpen(true) },

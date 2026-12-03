@@ -85,6 +85,12 @@ function renderScreen(screen: Screen, active: boolean) {
       return <AgentHistoryScreen active={active} />;
     case 'AgentNodes':
       return <AgentNodesScreen active={active} />;
+    case 'MiniApps':
+    case 'MiniAppRunner': {
+      const {MiniAppsScreen, MiniAppRunner} = require('../screens/MiniAppsScreen') as typeof import('../screens/MiniAppsScreen');
+      return screen.name === 'MiniApps' ? <MiniAppsScreen active={active} /> :
+        <MiniAppRunner id={String(screen.params?.id)} title={String(screen.params?.title ?? '小工具')} />;
+    }
     case 'AgentWorkspace':
       return (
         <AgentWorkspaceScreen

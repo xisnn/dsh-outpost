@@ -122,6 +122,7 @@ const EXPECTED = {
   'DisplayDialogGuardTest.kt': 8,
   'BatchStepRunnerTest.kt': 5,
   'BatchConfigurationTest.kt': 10,
+  'MiniAppTest.kt': 6,
   'StepWaitPolicyTest.kt': 5,
   'RunSteerInboxTest.kt': 9,
   'AgentRuntimeQueueTest.kt': 1,

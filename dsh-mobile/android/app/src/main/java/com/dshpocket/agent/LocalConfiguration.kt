@@ -10,7 +10,7 @@ import java.io.File
 
 internal class LocalConfiguration(private val app: Context, private val soul: SoulPersonaStore,
     private val memory: AgentMemoryStore, private val skills: AgentSkillStore, private val schedules: AgentScheduledTasks,
-    private val thread: AgentThreadStore) {
+    private val thread: AgentThreadStore, private val miniApps: MiniAppStore) {
     private val settings = AgentSettingsStore(app)
     private val journal = File(app.noBackupFilesDir, "pending-config-restore.json")
     private fun JSONArray.rows() = (0 until length()).map { getJSONObject(it) }
@@ -19,13 +19,14 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         require(raw.getString("intensity") in setOf("standard", "gentle", "crisp") && raw.get("haptics") is Boolean)
         return JSONObject().put("theme", raw.getString("theme")).put("intensity", raw.getString("intensity")).put("haptics", raw.getBoolean("haptics"))
     }
-    private fun <T> locked(body: () -> T): T = synchronized(schedules.store) { synchronized(memory) { synchronized(skills) { synchronized(soul) { body() } } } }
+    private fun <T> locked(body: () -> T): T = synchronized(schedules.store) { synchronized(memory) { synchronized(skills) { synchronized(soul) { synchronized(miniApps) { body() } } } } }
     fun export(style: JSONObject): ByteArray = locked {
         val persona = soul.read()
         JSONObject().put("version", 1).put("appearance", appearance(style))
             .put("soul", JSONObject().put("enabled", persona.enabled).put("text", persona.text)).put("memory", memory.list())
             .put("skills", JSONArray(skills.list().rows().filterNot { it.getBoolean("builtin") }))
             .put("schedules", JSONArray(schedules.store.list().map { JSONObject(ScheduledTaskJson.encode(it.copy(pending = null)).toString()) }))
+            .put("miniApps", JSONObject(miniApps.snapshot()))
             .put("blocked", JSONArray(settings.blockedPackages().sorted())).toString().toByteArray()
     }
     fun recover() { if (journal.exists()) restore(journal.readBytes(), true) }
@@ -33,6 +34,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         val data = JSONObject(payload.toString(Charsets.UTF_8))
         require(data.getInt("version") == 1) { "暂不支持此备份版本" }
         val style = appearance(data.getJSONObject("appearance"))
+        val apps = if (data.has("miniApps")) data.getJSONObject("miniApps").toString().also { MiniAppStore.validateSnapshot(it) } else null
         val persona = data.getJSONObject("soul")
         val body = SoulPersonaPolicy.validate(persona.getString("text")); val enabled = persona.getBoolean("enabled")
         val notes = data.getJSONArray("memory").rows()
@@ -53,6 +55,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         require(plans.size <= 100 && plans.distinctBy { it.id }.size == plans.size)
         if (!recovering) StorageMigrator.atomicWriteBytes(journal.toPath(), payload, ".restore-", requireAtomicMove = true)
         memory.restoreNotes(notes); skills.restoreCustom(all); soul.save(enabled, body)
+        apps?.let(miniApps::restore)
         settings.replaceBlocked(blocked); schedules.store.replacePlans(plans)
         check(app.getSharedPreferences("configuration-import", 0).edit().putString("appearance", style.toString()).commit())
         check(journal.delete()) { "配置已写入，等待完成恢复" }
