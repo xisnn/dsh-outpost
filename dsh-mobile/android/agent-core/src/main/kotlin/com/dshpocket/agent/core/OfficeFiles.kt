@@ -54,12 +54,12 @@ data class OfficeDeliverable(
                 ?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it.length <= max && officeXml(it) == it }
             val path = text("relativePath", 512) ?: return null
             val name = text("name", 255) ?: return null
-            val kind = text("kind", 4)?.takeIf { it in setOf("docx", "xlsx", "pptx", "pdf") } ?: return null
+            val kind = text("kind", 4)?.takeIf { it in setOf("docx", "xlsx", "pptx", "pdf", "file") } ?: return null
             val size = (value["sizeBytes"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
-                ?.takeIf { it in 1..OfficeFiles.MAX_FILE_BYTES } ?: return null
+                ?.takeIf { if (kind == "file") it >= 0 else it in 1..OfficeFiles.MAX_FILE_BYTES } ?: return null
             val summary = text("summary", 512) ?: return null
             val parts = runCatching { officePathParts(path) }.getOrNull() ?: return null
-            if (parts.last() != name || !name.substringAfterLast('.', "").equals(kind, ignoreCase = true)) return null
+            if (parts.last() != name || kind != "file" && !name.substringAfterLast('.', "").equals(kind, ignoreCase = true)) return null
             val pages = if (kind == "pdf") (value["pageCount"] as? JsonPrimitive)
                 ?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 } else null
             val paper = if (kind == "pdf") text("pageSize", 6)?.takeIf { it in setOf("A4", "Letter") } else null

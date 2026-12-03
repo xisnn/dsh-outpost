@@ -113,7 +113,7 @@ class AgentThreadStore(context: Context) {
     ) {
         if (role !in setOf("user", "assistant", "voice_marker")) return
         val clean = text.trim()
-        val files = if (role == "assistant") deliverables.takeLast(FileRunStore.MAX_DELIVERABLES) else emptyList()
+        val files = if (role == "assistant") deliverables.takeLast(FileRunStore.MAX_REFERENCES) else emptyList()
         if (clean.isEmpty() && attachments.isEmpty() && files.isEmpty()) return
         val state = loadState()
         val target = if (sessionId == null) activeSession(state) else {
@@ -517,7 +517,7 @@ class AgentThreadStore(context: Context) {
 
     private fun parseDeliverables(array: JSONArray?): List<OfficeDeliverable> = buildList {
         if (array == null) return@buildList
-        for (index in maxOf(0, array.length() - FileRunStore.MAX_DELIVERABLES) until array.length()) {
+        for (index in maxOf(0, array.length() - FileRunStore.MAX_REFERENCES) until array.length()) {
             val row = array.optJSONObject(index) ?: continue
             OfficeDeliverable.fromJsonString(row.toString())?.let { add(it) }
         }

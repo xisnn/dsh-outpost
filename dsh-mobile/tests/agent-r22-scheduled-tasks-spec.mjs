@@ -9,7 +9,7 @@ test('the reminder facade, tool and Android receiver use the persistent schedule
   const schedules = native('AgentScheduledTasks');
   assert.match(native('AgentReminderStore'), /AgentScheduledTasks\.get\(context\)/);
   assert.match(native('ScheduleTaskTool'), /name = "schedule_task"/);
-  assert.match(schedules, /store\.claimDue\(now\)/);
+  assert.match(schedules, /store\.claimDue\(now, settings\.paused\(\)\)/);
   assert.match(schedules, /canScheduleExactAlarms\(\)[\s\S]*setAndAllowWhileIdle/);
   assert.match(native('AgentReminderReceiver'), /Intent\.ACTION_BOOT_COMPLETED[\s\S]*startWakeJob\(\)/);
 });
@@ -27,7 +27,8 @@ test('scheduled windows get their own task and return to the originating convers
   const enqueue = runtime.slice(runtime.indexOf('internal fun enqueueScheduled'), runtime.indexOf('private fun reserveQueuedRunLocked'));
   assert.match(enqueue, /steerInbox\.enqueue\(next\)/);
   assert.doesNotMatch(enqueue, /steerInbox\.offer|cancelInFlight/);
-  assert.match(runtime, /schedules\.store\.start\(scheduled\.id, id,/);
+  assert.match(runtime, /schedules\.startIfEnabled\(scheduled\.id, id\)/);
+  assert.match(native('AgentScheduledTasks'), /if \(settings\.paused\(\)\) null else store\.start\(taskId, window,/);
   assert.match(runtime, /targetSessionId = origin/);
   assert.match(runtime, /thread\.priorMessagesIn\(it, attachmentStore\)/);
   assert.match(runtime, /quiet == null && writtenScheduleSummary != null/);

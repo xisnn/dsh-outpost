@@ -261,6 +261,7 @@ class OutpostAccessibilityService : AccessibilityService() {
     private val capturedDisplaySizes = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, Int>>()
     private var quickPass: QuickPassAccessibility? = null
     private var capsule: FloatingCapsuleController? = null
+    internal fun refreshCapsule() = android.os.Handler(android.os.Looper.getMainLooper()).post { capsule?.onWindowChanged() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()

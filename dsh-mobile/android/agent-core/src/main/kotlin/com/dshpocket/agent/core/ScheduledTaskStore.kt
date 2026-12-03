@@ -30,6 +30,12 @@ class ScheduledTaskStore(private val directory: Path) {
     }
 
     @Synchronized
+    fun replacePlans(plans: List<ScheduledTask>) {
+        val ids = plans.mapTo(hashSetOf()) { it.id }
+        plans.forEach { write(it) }; list().filterNot { it.id in ids }.forEach { delete(it.id) }
+    }
+
+    @Synchronized
     fun importLegacy(task: ScheduledTask) {
         if (get(task.id) == null) write(task)
     }
@@ -59,7 +65,16 @@ class ScheduledTaskStore(private val directory: Path) {
     fun delete(id: String): Boolean = Files.deleteIfExists(path(id))
 
     @Synchronized
-    fun claimDue(now: Long): List<ScheduledTask> = list().mapNotNull { task ->
+    fun advancePastPause(now: Long) {
+        for (task in list()) {
+            if (!task.enabled || task.pending != null || (task.nextRunAt ?: continue) > now) continue
+            val next = ScheduleCalculator.nextAfter(task.schedule, now)
+            write(task.copy(nextRunAt = next, enabled = next != null))
+        }
+    }
+
+    @Synchronized
+    fun claimDue(now: Long, paused: Boolean = false): List<ScheduledTask> = if (paused) emptyList() else list().mapNotNull { task ->
         val dueAt = task.nextRunAt ?: return@mapNotNull null
         if (!task.enabled || task.pending != null || dueAt > now) return@mapNotNull null
         val next = ScheduleCalculator.nextAfter(task.schedule, now)

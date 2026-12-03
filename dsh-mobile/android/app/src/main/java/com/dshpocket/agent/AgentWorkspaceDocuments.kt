@@ -123,6 +123,8 @@ internal class AgentWorkspaceDocuments(
 
     fun share(path: String, promise: Promise) = choose(path, promise, Intent.ACTION_SEND)
 
+    fun openMedia(path: String, promise: Promise) = choose(path, promise, Intent.ACTION_VIEW, true)
+
     fun open(path: String, promise: Promise) = choose(path, promise, Intent.ACTION_VIEW)
 
     fun outboundTools(): List<AgentTool> = listOf(
@@ -190,7 +192,7 @@ internal class AgentWorkspaceDocuments(
         pendingWeChatFile = null
     }
 
-    private fun submit(path: String, promise: Promise, operation: (Document) -> Unit) {
+    private fun submit(path: String, promise: Promise, media: Boolean = false, operation: (Document) -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             promise.reject("AGENT_UNSUPPORTED", "当前 Android 版本不支持工作区文档")
             return
@@ -202,7 +204,7 @@ internal class AgentWorkspaceDocuments(
         try {
             executor.execute {
                 try {
-                    operation(resolveDocument(path))
+                    operation(resolveDocument(path, allowMedia = media))
                 } catch (error: Exception) {
                     reject(promise, error)
                 }
@@ -362,7 +364,7 @@ internal class AgentWorkspaceDocuments(
         .put("sizeBytes", size)
         .put("uri", uri.toString())
 
-    private fun choose(path: String, promise: Promise, action: String) = submit(path, promise) { document ->
+    private fun choose(path: String, promise: Promise, action: String, media: Boolean = false) = submit(path, promise, media) { document ->
         val file = stage(document)
         try {
             val intent = documentIntent(document, file, action)

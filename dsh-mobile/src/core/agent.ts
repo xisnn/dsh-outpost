@@ -95,6 +95,7 @@ export interface AgentStreamEvent {
   phase: AgentPhase;
   step: number;
   threadChanged?: boolean;
+  batchEvent?: AgentRunEvent;
   deliverables?: AgentDeliverable[];
   streamText: string | null;
   thinkingText?: string | null;
@@ -409,7 +410,7 @@ export interface AgentPdfRenderResult {
 export interface AgentDeliverable {
   relativePath: string;
   name: string;
-  kind: 'docx' | 'xlsx' | 'pptx' | 'pdf';
+  kind: 'docx' | 'xlsx' | 'pptx' | 'pdf' | 'file';
   sizeBytes: number;
   summary: string;
   pageCount?: number;

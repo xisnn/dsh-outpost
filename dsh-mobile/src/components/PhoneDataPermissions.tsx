@@ -42,6 +42,10 @@ export function PhoneDataPermissions({status, refresh}: {status: PhoneCapabiliti
         <Text style={{flex: 1, color: colors.text, fontWeight: '600'}}>{row.label}</Text>
         <Text style={{color: colors.brand}}>{!status ? '读取中' : row.ready ? '已授权' : row.partial ? '部分照片 · 管理' : '申请权限'}</Text>
       </MotionPressable>)}
+      {([['应用使用时长访问', 'android.settings.USAGE_ACCESS_SETTINGS'], ['勿扰模式访问', 'android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS'],
+        ['系统亮度写入权限', 'android.settings.action.MANAGE_WRITE_SETTINGS']] as const).map(([label, action]) =>
+        <MotionPressable key={action} accessibilityRole="button" feedback="button" style={{minHeight: 44, justifyContent: 'center'}}
+          onPress={() => void Linking.sendIntent(action).catch(e => showDialog(label, String(e)))}><Text style={{color: colors.brand}}>{label}  ›</Text></MotionPressable>)}
       <MotionPressable accessibilityRole="button" feedback="button" onPress={settings} style={{padding: space.sm, minHeight: 44, justifyContent: 'center'}}>
         <Text style={{color: colors.brand}}>打开系统权限设置</Text>
       </MotionPressable>

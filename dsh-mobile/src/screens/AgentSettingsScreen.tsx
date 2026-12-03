@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
+import { LocalConfigurationPanel } from '../components/LocalConfigurationPanel';
 import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
@@ -724,7 +725,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   );
   if (!page) return <View style={styles.root}>
     <Header title="设置" subtitle="Rurea" />
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <LocalConfigurationPanel />
       <View style={styles.card}>
         <Text style={styles.label}>系统健康</Text>
         <Text style={[styles.capTitle, { color: health.ready ? tv.colors.success : tv.colors.text }]}>{health.ready ? '一切就绪' : '查看手机准备情况'}</Text>

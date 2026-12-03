@@ -225,12 +225,16 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val attachmentStore = AgentAttachmentStore(app, workspace)
         val attachmentLifecycle = Any()
         val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath())
+        val outputs = com.dshpocket.agent.core.OutputLibrary(workspace, File(app.filesDir, "generated-files.json").toPath()) { runs.list().flatMap { it.deliverables } }
         val memory = AgentMemoryStore(app)
         val thread = AgentThreadStore(app)
         val mcpStore = AgentMcpStore(app)
         val skills = AgentSkillStore(app)
         val reminders = AgentReminderStore(app)
         val schedules = AgentScheduledTasks.get(app)
+        val configuration = LocalConfiguration(app, soul, memory, skills, schedules, thread).also {
+            if (migrationReport.status != StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) it.recover()
+        }
         var recovery: RunSnapshot? = if (migrationReport.status == StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) {
             null
         } else {
@@ -265,6 +269,15 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private val attachmentStore = process.attachmentStore
     private val attachmentLifecycle = process.attachmentLifecycle
     private val runs = process.runs
+    internal fun exportConfiguration(style: JSONObject) = process.configuration.export(style)
+    internal fun restoreConfiguration(bytes: ByteArray): JSONObject {
+        val style = lock.withLock {
+            check(!isStorageDowngradeBlocked() && !anyActive() && !demonstrationActive) { "请先结束当前任务，再恢复配置" }
+            process.configuration.restore(bytes)
+        }
+        schedules.rearm(); schedules.dispatch(); return style
+    }
+    internal val outputs = process.outputs
     private val memory = process.memory
     private val thread = process.thread
     private val mcpStore = process.mcpStore
@@ -406,6 +419,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val retryNotice: String?,
         val immediate: Boolean,
         val threadChanged: Boolean = false,
+        val batchEvent: JSONObject? = null,
         val deliverables: List<OfficeDeliverable> = emptyList(),
     )
 
@@ -905,6 +919,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
 
     internal fun enqueueScheduled(task: ScheduledTask) {
+        if (AgentSettingsStore(app).paused()) return
         val window = task.pending ?: return
         val (profile, config) = modelForThread()
         val next = QueuedTask(window.id, task.goal, config, expectedBackground(), profile, scheduled = task)
@@ -964,6 +979,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     ) {
         val unattended = scheduled != null
         val stopSummary = com.dshpocket.agent.core.StopSummaryBuilder()
+        var batchSummary: String? = null
         val outwardCalls = mutableSetOf<String>()
         runStartedAt = System.currentTimeMillis()
         var targetSessionId: String? = null
@@ -975,7 +991,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         var recordedStopReason = "stopped-by-user"
         try {
             if (scheduled != null) {
-                val plan = schedules.store.start(scheduled.id, id, System.currentTimeMillis()) ?: return
+                val plan = schedules.startIfEnabled(scheduled.id, id) ?: return
                 scheduledStarted = plan
                 val origin = requireNotNull(plan.threadId)
                 if (!thread.hasSession(origin)) {
@@ -1063,6 +1079,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             val localUtilityTools = LocalUtilityTools(app, memory, reminders, memoryProject)
             toolList += localUtilityTools.all()
             toolList += phoneDataTools(AndroidPhoneData(app), workspace)
+            toolList += SystemControlTools(app).tools()
             if (recordThread && !unattended) toolList += ScheduleTaskTool { op, args ->
                 manageScheduledTasks(op, args, ownerThreadId = targetSessionId)
             }
@@ -1094,6 +1111,33 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             lateinit var executor: ActionExecutor
             lateinit var batchObserver: RunObserver
+            toolList += com.dshpocket.agent.core.DoEachTool(
+                stopped = { isRunStopped() || steerInbox.hasPending() },
+                publish = { progress ->
+                    batchSummary = progress.summary()
+                    appendEvent(id, "batch_progress", "do_each", null, progress.copy(item = redactRunText(progress.item)).json())
+                    emitStream(lock.withLock {
+                        buildStreamUpdateLocked(immediate = true).copy(batchEvent = liveEvents.lastOrNull { it.optString("type") == "batch_progress" })
+                    })
+                },
+                executeChild = child@{ child ->
+                    val tool = executor.registry.find(child.name) ?: return@child ToolStatus.ERROR
+                    if (BackgroundKeepAlivePolicy.needsPhoneSeat(child.name, tool.risk) && !acquirePhone(id, child, backgroundExpected)) return@child ToolStatus.DENIED
+                    if (!beforeStep(reportBackgroundLoss = child.name in ON_DEMAND_DISPLAY_TOOLS)) return@child ToolStatus.DENIED
+                    val track = navigationBudget.needsScreen(child)
+                    val screen = if (track) navigationScreen() else null
+                    if (navigationBudget.before(child, currentStep, screen) != null) return@child ToolStatus.DENIED
+                    batchObserver.onToolStarted(child)
+                    val receipt = executor.execute(id, child) {
+                        runs.toolStarted(id, child.id, child.name, com.dshpocket.agent.core.digestArguments(child.arguments), tool.risk != ToolRisk.READ)
+                    }
+                    runs.toolFinished(id, child.id, receipt.status.name)
+                    receipt.deliverable?.let { runs.recordDeliverable(id, it) }
+                    navigationBudget.after(child, receipt.status, screen, if (track) navigationScreen() else null, currentStep, receipt.content)
+                    batchObserver.onToolFinished(child, receipt)
+                    receipt.status
+                },
+            )
             var executingBatchChild = false
             if (phoneToolsConnected) {
                 toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments, object : HandoffGate {
@@ -1339,7 +1383,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     toolStartTimes[call.id] = System.currentTimeMillis()
                     // Shortcut queries can contain private terms; keep only the bound package in the event.
                     val argsPreview = when {
-                        call.name in setOf("app_playbook_save", "phone_do_steps", "phone_type") || call.arguments.isEmpty() -> null
+                        call.name in setOf("app_playbook_save", "phone_do_steps", "do_each", "phone_type", "phone_clipboard_write") || call.arguments.isEmpty() -> null
                         call.name in setOf("workspace_write", "workspace_append") || call.name.endsWith("pc_write_file") ->
                             (call.arguments["path"] as? String)?.let { JSONObject().put("path", redactRunText(it)).toString().take(260) }
                         call.name == "app_shortcut_open" -> runCatching {
@@ -1386,7 +1430,14 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         fullDetail = eventContent.take(2400),
                         durationMs = durationMs,
                     )
-                    if (result.status == ToolStatus.OK && result.deliverable != null) {
+                    val produced = if (result.status == ToolStatus.OK) when (call.name) {
+                        "workspace_write", "workspace_append", "phone_gallery_copy_to_workspace" -> call.arguments["path"] as? String
+                        "media_latest_output" -> runCatching { JSONObject(result.content).getString("workspacePath") }.getOrNull()
+                        else -> result.deliverable?.relativePath
+                    } else null
+                    if (produced != null) {
+                        runCatching { outputs.record(produced, result.deliverable) }.onSuccess { runs.recordDeliverable(id, it) }
+                            .onFailure { Log.w("Rurea", "Could not index output", it) }
                         val documents = runs.snapshot(id)?.deliverables.orEmpty()
                         val update = lock.withLock {
                             if (runId != id) return@withLock null
@@ -1483,7 +1534,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         // display disappeared. Fail closed right before execution;
                         // the next beforeStep pauses the Run.
                         if (ActionSafetyPolicy.createsWorkspaceDocument(tool.spec.name) &&
-                            lock.withLock { liveDeliverables.size >= FileRunStore.MAX_DELIVERABLES }
+                            lock.withLock { liveDeliverables.count { it.kind != "file" } >= FileRunStore.MAX_DELIVERABLES }
                         ) {
                             ToolOutput(ToolStatus.ERROR, "DOCUMENT_LIMIT: this turn already generated ${FileRunStore.MAX_DELIVERABLES} documents")
                         } else if (tool.risk == ToolRisk.PHONE && PhoneBridge.runBackgroundLost()) {
@@ -1656,6 +1707,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     runResult.phase.name.lowercase()
                 }
                 finalText = if (stopped && stopReason == "stopped-by-user") stopSummary.build(currentStep) else runResult.finalText
+                if (batchSummary != null && finalText != null) finalText = listOf(finalText, batchSummary).joinToString("\n\n")
                 lastError = if (abortedInFlight) recordedStopReason else runResult.error
                 lastRetryNotice = null
                 terminalUpdate = buildStreamUpdateLocked(immediate = true)
@@ -1704,7 +1756,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                                 ?: "任务失败：${lastError ?: "未知错误"}$trail"
                         }
                     val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
-                    val safeAnswer = redactRunText(answer)
+                    val safeAnswer = redactRunText(listOfNotNull(answer, batchSummary).joinToString("\n\n"))
                     thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id)
                     emitThreadChanged()
                     writtenScheduleSummary = safeAnswer
@@ -1843,7 +1895,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         fullDetail: String? = null,
         durationMs: Long? = null,
     ) {
-        val safeDetail = redactRunText(detail)
+        val safeDetail = if (type == "batch_progress") detail else redactRunText(detail)
         val safeArgs = argsPreview?.let { redactRunText(it) }
         val safeFull = fullDetail?.let { redactRunText(it) }
         val record: RunEventRecord
@@ -2306,6 +2358,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         )
         val rel = workspace.root.relativize(target).toString().replace('\\', '/')
         val updatedAt = runCatching { Files.getLastModifiedTime(target).toMillis() }.getOrDefault(System.currentTimeMillis())
+        outputs.record(rel)
         JSONObject()
             .put("path", rel)
             .put("size", bytes.size.toLong())

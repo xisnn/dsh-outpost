@@ -273,6 +273,9 @@ class AgentMemoryStore(context: Context) {
         else -> "事实"
     }
 
+    @Synchronized internal fun restoreNotes(rows: List<JSONObject>) = write(JSONObject().put("version", StorageMigrator.CURRENT_SCHEMA_VERSION)
+        .put("entries", JSONArray(rows.map { requireNotNull(normalizeEntry(it)) })))
+
     private fun cloneJson(source: JSONObject): JSONObject = JSONObject(source.toString())
 
     private fun read(): JSONObject {

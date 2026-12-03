@@ -1,7 +1,9 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { agentClient, type AgentDeliverable } from '../core/agent';
+import { localConfiguration } from '../core/localConfiguration';
+import { useDialog } from './RureaDialog';
 import { formatFileSize } from '../core/agentSkills';
 import { useTheme } from '../design/theme';
 import { AgentPptPreviewModal } from './AgentPptPreviewModal';
@@ -9,6 +11,7 @@ import { DocumentViewer } from './DocumentViewer';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 const FORMAT_LABEL: Record<AgentDeliverable['kind'], string> = {
+  file: '文件',
   docx: 'Word',
   xlsx: 'Excel',
   pptx: 'PowerPoint',
@@ -60,6 +63,17 @@ export function AgentDeliverableCard({
   const [previewOpen, setPreviewOpen] = useState(false);
   const { kind, name, relativePath, sizeBytes, summary, pageCount, pageSize } = deliverable;
   const { pending, feedback, runAction } = useDocumentActions(relativePath);
+  const dialog = useDialog();
+  const [content, setContent] = useState<{image?: string; text?: string} | null>(null);
+  if (kind === 'file') return <View style={styles.card}>
+    <Pressable accessibilityRole="button" accessibilityLabel={'预览 ' + name} style={styles.previewIdentity}
+      onPress={() => content ? setContent(null) : void localConfiguration.preview(relativePath).then(setContent).catch(e => dialog('预览文件', String(e)))}>
+      <View style={styles.header}><Text style={[styles.badge, styles.badgeText]}>{name.includes('.') ? name.split('.').pop()?.toUpperCase() : '文件'}</Text>
+        <Text style={[styles.name, styles.identity]} numberOfLines={2}>{name}</Text><Text style={styles.detail}>{formatFileSize(sizeBytes)}</Text></View></Pressable>
+    {content?.image && <Image accessibilityLabel={name} resizeMode="contain" source={{uri: content.image}} style={{height: 220, width: '100%'}} />}
+    {content?.text != null && <Text selectable style={styles.detail}>{content.text || '空文件'}</Text>}
+    {onDelete && <Pressable accessibilityRole="button" style={styles.button} onPress={onDelete}><Text style={styles.buttonLabel}>删除文件</Text></Pressable>}
+  </View>;
   const detail = kind === 'pdf'
     ? [summary || (pageCount ? `PDF 文档 · ${pageCount} 页` : ''), pageSize].filter(Boolean).join(' · ')
     : summary;

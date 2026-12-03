@@ -341,7 +341,7 @@ object ActionSafetyPolicy {
             if (base.tier == Tier.HARD_DENY) return base
             if (ctx.arguments["requireApproval"] == true) return unattendedDenied()
             return when {
-                ctx.toolName == "phone_do_steps" -> base
+                ctx.toolName in setOf("phone_do_steps", "do_each") -> base
                 ctx.toolName in setOf("phone_handoff", "schedule_task", "phone_clipboard_read", "phone_remind") -> unattendedDenied()
                 ctx.toolName in UNATTENDED_LOCAL_TOOLS || createsWorkspaceDocument(ctx.toolName) ->
                     Verdict(Tier.AUTONOMOUS, "UNATTENDED_LOCAL_WORKSPACE", "local workspace write")
@@ -352,7 +352,7 @@ object ActionSafetyPolicy {
         }
         ctx.explorePackage?.let { return explore(ctx, it) }
         // This dispatcher has no action of its own. The runner reports even the first refused child.
-        if (ctx.toolName == "phone_do_steps") return Verdict(Tier.AUTONOMOUS, "BATCH_DISPATCH", "each child is independently gated")
+        if (ctx.toolName in setOf("phone_do_steps", "do_each")) return Verdict(Tier.AUTONOMOUS, "BATCH_DISPATCH", "each child is independently gated")
         // R16 iron rules: no approval mode may ever approve these.
         // Password screens redact their nodes, so an input request can have no resolved target.
         val typingOnPasswordScreen = ctx.toolName == "phone_type" && ctx.screenSensitiveReason == "password field"
@@ -474,6 +474,7 @@ object ActionSafetyPolicy {
             return Verdict(Tier.AUTONOMOUS, "READ_AUTONOMOUS", "read-only tool")
         }
 
+        if (ctx.toolName in SystemControlPolicy.writes) return Verdict(Tier.REQUIRE_APPROVAL, "SYSTEM_CONTROL_APPROVAL", "将更改手机系统设置")
         if (ctx.toolName == "phone_calendar_create") {
             return Verdict(Tier.REQUIRE_APPROVAL, "CALENDAR_CREATE_APPROVAL", "允许后将写入系统日历")
         }

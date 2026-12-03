@@ -24,6 +24,7 @@ test('WeChat opt-in defaults off and renders native preference and saved toggle 
     },
   };
   const components = {
+    '../components/LocalConfigurationPanel': { LocalConfigurationPanel: 'LocalConfigurationPanel' },
     '../components/AgentHealthChecklistCard': { AgentHealthChecklistCard: 'AgentHealthChecklistCard' },
     '../components/AgentRecoveryCard': { AgentRecoveryCard: 'AgentRecoveryCard' },
     '../components/Header': { Header: 'Header' },

@@ -213,6 +213,8 @@ class AgentSkillStore(context: Context) {
         }
     }
 
+    @Synchronized internal fun restoreCustom(rows: List<JSONObject>) = writeLocked(rows.map { requireNotNull(normalizeSkill(it, System.currentTimeMillis())) })
+
     private fun writeLocked(rows: List<JSONObject>) {
         val payload = JSONObject()
             .put("version", 1)

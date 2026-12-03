@@ -35,7 +35,7 @@ export interface Theme {
 }
 
 interface ThemeContextValue extends Theme {
-  setMode: (m: ThemeMode) => void;
+  setMode: (m: ThemeMode) => void | Promise<void>;
   modes: ThemeMode[];
 }
 
@@ -47,7 +47,7 @@ export function ThemeProvider({
   children,
 }: {
   initial?: ThemeMode;
-  onChange?: (m: ThemeMode) => void;
+  onChange?: (m: ThemeMode) => void | Promise<void>;
   children: React.ReactNode;
 }) {
   const [mode, setModeState] = useState<ThemeMode>(initial);
@@ -57,7 +57,7 @@ export function ThemeProvider({
   const setMode = useCallback(
     (m: ThemeMode) => {
       setModeState(m);
-      onChange?.(m);
+      return onChange?.(m);
     },
     [onChange],
   );

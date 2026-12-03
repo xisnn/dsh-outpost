@@ -49,6 +49,8 @@ interface RunStore {
 
 internal fun sanitizeRunEventDetail(raw: String, maxLen: Int = 120): String = redactRunCredentials(raw).take(maxLen)
 
+private fun RunEventRecord.safeDetail() = if (type == "batch_progress") detail.take(1024) else sanitizeRunEventDetail(detail)
+
 private val credentialField = Regex("""(?i)(\b(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|(?:client[_-]?)?secret|pass(?:word|wd)|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)""")
 
 fun redactRunCredentials(raw: String): String {
@@ -67,13 +69,16 @@ internal fun appendBoundedRunEvent(
     event: RunEventRecord,
     maxEvents: Int = FileRunStore.MAX_EVENTS,
 ): List<RunEventRecord> {
-    val clean = event.copy(detail = sanitizeRunEventDetail(event.detail))
+    val clean = event.copy(detail = event.safeDetail())
     val combined = existing + clean
     return if (combined.size <= maxEvents) combined else combined.takeLast(maxEvents)
 }
 
 private fun mergeDeliverable(existing: List<OfficeDeliverable>, item: OfficeDeliverable): List<OfficeDeliverable> =
-    (existing.filterNot { it.relativePath == item.relativePath } + item).takeLast(FileRunStore.MAX_DELIVERABLES)
+    (existing.filterNot { it.relativePath == item.relativePath } + item).let { rows ->
+        val sameKind = rows.filter { (it.kind == "file") == (item.kind == "file") }
+        if (sameKind.size > FileRunStore.MAX_DELIVERABLES) rows - sameKind.first() else rows
+    }
 
 class MemoryRunStore : RunStore {
     private val runs = LinkedHashMap<String, RunSnapshot>()
@@ -421,7 +426,7 @@ class FileRunStore(root: Path) : RunStore {
     private fun decodeDeliverables(raw: String?): List<OfficeDeliverable> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
-            Json.parseToJsonElement(raw).jsonArray.takeLast(MAX_DELIVERABLES)
+            Json.parseToJsonElement(raw).jsonArray.takeLast(MAX_REFERENCES)
                 .mapNotNull { (it as? JsonObject)?.let(OfficeDeliverable::fromJson) }
         }.getOrDefault(emptyList())
     }
@@ -499,7 +504,7 @@ class FileRunStore(root: Path) : RunStore {
                         put("type", JsonPrimitive(event.type))
                         event.toolName?.let { put("toolName", JsonPrimitive(it)) }
                         event.status?.let { put("status", JsonPrimitive(it)) }
-                        put("detail", JsonPrimitive(sanitizeRunEventDetail(event.detail)))
+                        put("detail", JsonPrimitive(event.safeDetail()))
                         put("at", JsonPrimitive(event.at))
                     },
                 )
@@ -583,6 +588,7 @@ class FileRunStore(root: Path) : RunStore {
         const val MAX_RUN_FILES = 60
         const val MAX_EVENTS = 20
         const val MAX_DELIVERABLES = 32
+        const val MAX_REFERENCES = 2 * MAX_DELIVERABLES
         const val MAX_CHECKPOINT_LINES = 16
         val TERMINAL_PHASES = setOf(RunPhase.COMPLETED, RunPhase.FAILED, RunPhase.INTERRUPTED)
     }

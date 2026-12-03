@@ -31,6 +31,7 @@ import { AgentStreamingReply } from '../components/AgentStreamingReply';
 import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
 import { AgentThreadHistory, QueuedMessageRow } from '../components/AgentThreadMessageRow';
 import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
+import { BatchProgressCard } from '../components/BatchProgressCard';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
 import { OnboardingFlow, dataNotice } from '../components/OnboardingFlow';
 import { mergeCapsuleAttachments } from '../core/capsuleDraft';
@@ -1796,8 +1797,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </View>
           ) : null}
 
+          <BatchProgressCard events={events} running={running} stop={stop} />
           <AgentExecutionTimeline
-            events={events}
+            events={events.filter(event => event.type !== 'batch_progress')}
             running={running}
             onOpenAccessibility={showTimelineA11yNotice || events.length > 0 ? () => void openAccessibility() : undefined}
           />

@@ -21,6 +21,7 @@ import { ThemeProvider, useTheme } from '../design/theme';
 import { DialogProvider, LegacyDialogScope } from '../components/RureaDialog';
 import { MotionProvider } from '../design/motion';
 import { themeLabels, type ThemeMode } from '../design/tokens';
+import { localConfiguration } from '../core/localConfiguration';
 import { agentClient } from '../core/agent';
 import { RUREA_SPLASH_PALETTE } from '../core/rureaSplash';
 import { NavHost, type Screen } from '../nav/NavHost';
@@ -49,9 +50,10 @@ function ThemeHydrator({ onReady }: { onReady: () => void }) {
     AsyncStorage.getItem(THEME_KEY)
       .then((v) => {
         if (!cancelled && v && v in themeLabels) {
-          setMode(readThemeMode(v));
+          return setMode(readThemeMode(v));
         }
       })
+      .then(() => { if (!cancelled) return localConfiguration.applyAppearance(setMode); })
       .catch(() => {})
       .finally(() => {
         if (!cancelled) onReady();
@@ -123,7 +125,7 @@ export default function RureaApp() {
   const handleHydrated = useCallback(() => setThemeHydrated(true), []);
   const handleSplashFinished = useCallback(() => setShowSplash(false), []);
   const onThemeChange = useCallback((m: ThemeMode) => {
-    void AsyncStorage.setItem(THEME_KEY, m);
+    return AsyncStorage.setItem(THEME_KEY, m);
   }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

@@ -51,6 +51,13 @@ import java.util.concurrent.atomic.AtomicInteger
 /** P6-0 thin bridge: the native runtime owns the run; RN reads snapshots and decides approvals. */
 class AgentModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
     private val packageExecutor = Executors.newSingleThreadExecutor()
+    private val backups = BackupDocuments(react, packageExecutor)
+    @ReactMethod fun transferConfiguration(export: Boolean, password: String, style: String, promise: Promise) = backups.choose(export, password, style, promise)
+    @ReactMethod fun pendingAppearance(promise: Promise) { promise.resolve(react.getSharedPreferences("configuration-import", 0).getString("appearance", null)) }
+    @ReactMethod fun appliedAppearance(style: String, promise: Promise) {
+        val prefs = react.getSharedPreferences("configuration-import", 0)
+        promise.resolve(prefs.getString("appearance", null) != style || prefs.edit().remove("appearance").commit())
+    }
     private val personaDocuments = PersonaDocuments(react, packageExecutor)
 
     @ReactMethod
@@ -95,6 +102,33 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     override fun getName() = "OutpostAgent"
+
+    @ReactMethod fun listOutputs(promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(deliverablesJson(AgentRuntime.get(react).outputs.list()).toString()) } catch (e: Exception) { fail(promise, e) }
+    }
+    @ReactMethod fun deleteOutput(path: String, promise: Promise) = packageExecutor.execute {
+        try { AgentRuntime.get(react).outputs.remove(path); promise.resolve(true) } catch (e: Exception) { fail(promise, e) }
+    }
+    @ReactMethod fun previewOutput(path: String, promise: Promise) = packageExecutor.execute {
+        try {
+            val runtime = AgentRuntime.get(react)
+            val file = runtime.outputs.resolve(path).toFile()
+            val mediaType = com.dshpocket.agent.core.MediaPipeline.mime(file.name)
+            val image = mediaType?.startsWith("image/") == true
+            val result = if (image) JSONObject().put("image", android.net.Uri.fromFile(file).toString())
+                else if (mediaType != null) {
+                    workspaceDocuments.openMedia(path, promise); return@execute
+                } else JSONObject().put("text", file.bufferedReader().use { reader ->
+                    val buffer = CharArray(32768); val count = reader.read(buffer); String(buffer, 0, count.coerceAtLeast(0))
+                })
+            promise.resolve(result.toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod fun getRureaPaused(promise: Promise) { promise.resolve(AgentSettingsStore(react).paused()) }
+    @ReactMethod fun setRureaPaused(value: Boolean, promise: Promise) = packageExecutor.execute {
+        try { AgentScheduledTasks.get(react).setPaused(value); promise.resolve(value) } catch (e: Exception) { fail(promise, e) }
+    }
 
     @ReactMethod
     fun setFloatingCapsule(enabled: Boolean, promise: Promise) {
@@ -2150,6 +2184,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         // waiting" and returns rather than blocking on a module being torn down.
         runCatching { startExecutor.shutdownNow() }
         runCatching { probeExecutor.shutdownNow() }
+        backups.close()
         personaDocuments.close()
         packageExecutor.shutdownNow()
         acceptanceExecutor.shutdownNow()
@@ -2189,7 +2224,10 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             .put("compactionNotice", update.compactionNotice ?: JSONObject.NULL)
             .put("retryNotice", update.retryNotice ?: JSONObject.NULL)
             .put("deliverables", deliverablesJson(update.deliverables))
-            .apply { if (update.threadChanged) put("threadChanged", true) }
+            .apply {
+                update.batchEvent?.let { put("batchEvent", it) }
+                if (update.threadChanged) put("threadChanged", true)
+            }
             .toString()
         runCatching {
             react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)

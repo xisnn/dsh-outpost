@@ -108,12 +108,12 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     }
 
     private fun state(pkg: String? = service.mainApplicationPackage()) = FloatingCapsuleState(
-        settings.capsuleEnabled(), pkg, service.packageName, service.isMainScreenLocked(), edge = dock,
+        settings.capsuleVisible(), pkg, service.packageName, service.isMainScreenLocked(), edge = dock,
     )
 
     private fun update() {
         if (closed) return
-        if (!settings.capsuleEnabled()) {
+        if (!settings.capsuleVisible()) {
             if (window != null || tray.items.isNotEmpty()) { discardTray(); hide() }
             return
         }
@@ -566,7 +566,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                     dispatching = false
                     if (!closed) update()
                 }
-                if (closed || ticket != generation || !settings.capsuleEnabled()) { complete(false); return@post }
+                if (closed || ticket != generation || !settings.capsuleVisible()) { complete(false); return@post }
                 if (attachments == null || batch.any { it.source in settings.blockedPackages() }) {
                     complete(false); explain("无法交付素材，请检查应用访问及附件状态"); return@post
                 }

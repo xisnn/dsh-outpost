@@ -120,6 +120,7 @@ export function applyStreamEvent(
       compactionNotice: event.compactionNotice ?? null,
       retryNotice: event.retryNotice ?? null,
       deliverables: event.deliverables,
+      events: event.batchEvent ? [event.batchEvent] : [],
     };
   }
   if (sameRun && isTerminalAgentPhase(prev.phase) && !isTerminalAgentPhase(event.phase)) {
@@ -133,6 +134,8 @@ export function applyStreamEvent(
     ...prev,
     runId: event.runId ?? prev.runId,
     phase: nextPhase,
+    ...(event.batchEvent && !prev.events?.some(e => e.seq >= event.batchEvent!.seq && e.type === 'batch_progress')
+      ? {events: [...(prev.events ?? []), event.batchEvent].slice(-40)} : {}),
     step: sameRun ? Math.max(prev.step, event.step) : event.step,
     streamText: event.streamText,
     ...(event.thinkingText !== undefined ? { thinkingText: event.thinkingText } : {}),

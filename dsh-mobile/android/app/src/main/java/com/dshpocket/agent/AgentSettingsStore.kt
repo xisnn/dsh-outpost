@@ -74,11 +74,17 @@ class AgentSettingsStore private constructor(context: Context) {
     fun setBackgroundAutoMuteEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MUTE, value).commit()
     fun overlayDataConsent() = prefs.getBoolean("overlayDataConsent", false)
     fun confirmOverlayDataNotice() = prefs.edit().putBoolean("overlayDataConsent", true).apply()
+    fun paused() = prefs.getBoolean("rureaPaused", false)
+    fun setPaused(value: Boolean) = check(prefs.edit().putBoolean("rureaPaused", value).commit())
+    fun capsuleVisible() = !paused() && capsuleEnabled()
     fun capsuleEnabled(): Boolean = prefs.getBoolean("floatingCapsule", false)
     fun setCapsuleEnabled(value: Boolean): Boolean = prefs.edit().putBoolean("floatingCapsule", value).commit()
     fun blockedPackages(): Set<String> = AppAccessPolicy.normalizeBlocked(prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet()).orEmpty())
     internal fun ifAppAccessible(packageName: String, action: () -> Boolean): Boolean = synchronized(appAccessLock) {
         packageName !in blockedPackages() && action()
+    }
+    internal fun replaceBlocked(packages: Set<String>) = synchronized(appAccessLock) {
+        check(prefs.edit().putStringSet(KEY_BLOCKED_PACKAGES, packages).commit()); PhoneScreenEvents.signal()
     }
     fun setPackageBlocked(packageName: String, blocked: Boolean): Boolean = synchronized(appAccessLock) {
         val pkg = AppAccessPolicy.normalize(packageName) ?: return false

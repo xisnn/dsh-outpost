@@ -5,9 +5,10 @@
  * - 运行中显示陶土色安静脉冲与实时工具动作，正常完成后默认收起（出错时自动展开）。
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
+import { useDialog } from './RureaDialog';
 import { Collapse } from './ui';
 import { copyTextToClipboard } from './clipboard';
 import { useTheme } from '../design/theme';
@@ -30,6 +31,7 @@ export function AgentExecutionTimeline({
   onOpenAccessibility?: () => void;
 }) {
   const tv = useTheme();
+  const dialog = useDialog();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const summary = useMemo(() => summarizeTimelineSteps(events, running), [events, running]);
   const steps = useMemo(() => pairTimelineSteps(events), [events]);
@@ -51,6 +53,9 @@ export function AgentExecutionTimeline({
 
   const expanded = userExpanded ?? (running || summary.hasAlerts);
   const showA11yShortcut = !running && hasAccessibilityToolError(events) && Boolean(onOpenAccessibility);
+  const permissionEvent = events.slice().reverse().find(event => event.type === 'tool_finished' && event.status === 'DENIED' && event.fullDetail?.includes('SYSTEM_PERMISSION_REQUIRED'));
+  const permissionAction = permissionEvent?.toolName ? ({phone_usage_stats: 'android.settings.USAGE_ACCESS_SETTINGS',
+    phone_brightness_set: 'android.settings.action.MANAGE_WRITE_SETTINGS', phone_dnd_set: 'android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS'} as Record<string, string>)[permissionEvent.toolName] : null;
   const visibleSteps = steps.slice(-10);
 
   const toneDotColor =
@@ -210,6 +215,9 @@ export function AgentExecutionTimeline({
           </View>
         </Collapse>
 
+        {permissionAction && <Pressable accessibilityRole="button" style={{minHeight: 44, justifyContent: 'center'}}
+          onPress={() => void Linking.sendIntent(permissionAction).catch(error => dialog('系统权限设置', String(error)))}>
+          <Text style={{color: tv.colors.brand}}>打开系统授权页</Text></Pressable>}
         {showA11yShortcut ? (
           <View style={styles.footerBar}>
             <Pressable

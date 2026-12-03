@@ -11,7 +11,7 @@ object BackgroundKeepAlivePolicy {
     fun renewLease(sameRuns: Boolean, hasRuns: Boolean, held: Boolean, elapsedMs: Long) =
         !sameRuns || hasRuns && (!held || elapsedMs >= WAKE_TIMEOUT_MS / 2)
 
-    fun needsPhoneSeat(tool: String, risk: ToolRisk) = risk == ToolRisk.PHONE || tool in displayTools || tool in mainTools
+    fun needsPhoneSeat(tool: String, risk: ToolRisk) = risk == ToolRisk.PHONE || tool in displayTools || tool in mainTools || tool in SystemControlPolicy.writes
 
     fun needsMainScreen(tool: String?, displayId: Int, handedOver: Boolean): Boolean =
         handedOver || tool in mainTools || (tool in displayTools && displayId == 0)

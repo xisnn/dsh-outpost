@@ -40,11 +40,27 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         initialized = true
     }
 
+    private val settings = AgentSettingsStore(app)
+    @Synchronized fun setPaused(value: Boolean) {
+        if (value == settings.paused()) return
+        if (!value) store.advancePastPause(System.currentTimeMillis())
+        settings.setPaused(value)
+        rearm()
+        OutpostAccessibilityService.instance?.refreshCapsule()
+        if (!value) dispatch()
+    }
+
+    @Synchronized fun startIfEnabled(taskId: String, window: String): ScheduledTask? =
+        if (settings.paused()) null else store.start(taskId, window, System.currentTimeMillis())
+
     fun dispatch() = worker.execute {
         runCatching {
             initialize()
             val now = System.currentTimeMillis()
-            store.claimDue(now)
+            synchronized(this) {
+                if (settings.paused()) return@runCatching
+                store.claimDue(now, settings.paused())
+            }
             val runtime = AgentRuntime.get(app)
             if (runtime.isStorageDowngradeBlocked()) return@runCatching
             store.list().filter { it.pending?.startedAt == null && it.pending != null }
@@ -66,7 +82,8 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         main.removeCallbacks(alarmCallback)
         val scheduler = app.getSystemService(JobScheduler::class.java)
-        if (next == null) {
+        if (settings.paused() || next == null) {
+            if (settings.paused()) scheduler.cancel(JOB_ID)
             alarm.cancel(pending)
             scheduler.cancel(TIMER_JOB_ID)
             return
@@ -92,6 +109,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
     }
 
     fun startWakeJob() {
+        if (settings.paused()) return
         val scheduler = app.getSystemService(JobScheduler::class.java)
         if (scheduler.getPendingJob(JOB_ID) != null) {
             dispatch()
@@ -124,13 +142,14 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
     fun finish(task: ScheduledTask, outcome: ScheduledOutcome, summary: String, notify: Boolean, delivered: Boolean = false) {
         val id = task.pending?.id ?: return
         val silenced = notify && quietHours().silenceScheduledResult(LocalTime.now(), task.pending?.userInitiated == true)
-        val notified = notify && !silenced && store.get(task.id)?.pending?.id == id &&
+        val notified = notify && !settings.paused() && !silenced && store.get(task.id)?.pending?.id == id &&
             AgentReminderReceiver.postNotification(app, id, task.title, summary.take(350))
         store.finish(task.id, id, System.currentTimeMillis(), outcome, if (silenced) "安静时段 · 已静默写入原对话\n$summary" else summary, notified || delivered)
         rearm()
     }
 
-    private fun fireReminder(task: ScheduledTask) {
+    @Synchronized private fun fireReminder(task: ScheduledTask) {
+        if (settings.paused()) return
         val id = task.pending?.id ?: return
         store.start(task.id, id, System.currentTimeMillis()) ?: return
         val isLegacySkill = task.legacySkillSlug != null
@@ -193,6 +212,7 @@ class AgentScheduledWakeJob : JobService() {
     private var check: Runnable? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (AgentSettingsStore(this).paused()) return false
         val tasks = AgentScheduledTasks.get(this)
         if (params.jobId == AgentScheduledTasks.TIMER_JOB_ID) {
             // The execution job can keep its wake lease while rearm replaces or cancels the timer.
@@ -213,6 +233,6 @@ class AgentScheduledWakeJob : JobService() {
         if (params.jobId == AgentScheduledTasks.TIMER_JOB_ID) return false
         check?.let(main::removeCallbacks)
         check = null
-        return true
+        return !AgentSettingsStore(this).paused()
     }
 }
