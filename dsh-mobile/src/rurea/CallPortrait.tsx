@@ -1,5 +1,6 @@
-import React, {memo, useEffect, useRef, useState} from 'react';
+import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, Easing, Image, StyleSheet, View} from 'react-native';
+import {RUREA_AVATAR_TIMING} from '../core/rureaAvatarMotion';
 
 const openFrame = require('./assets/rurea-voice-call-bg.jpg');
 // Lossless crop of rurea-voice-call-bg-blink.jpg at (445,434), sized in source pixels.
@@ -7,24 +8,32 @@ const closedEye = require('./assets/call-eyelid.png');
 const petals = [0.02, 0.17, 0.31, 0.52, 0.68];
 
 function useBlink(enabled: boolean) {
-  const [closed, setClosed] = useState(false);
+  const elapsed = useRef(new Animated.Value(0)).current;
+  const duration = RUREA_AVATAR_TIMING.tapBlinkMs;
+  const opacity = useMemo(() => elapsed.interpolate({
+    inputRange: [0, 55, duration - 65, duration],
+    outputRange: [0, 1, 1, 0],
+  }), [elapsed, duration]);
   useEffect(() => {
-    setClosed(false);
     if (!enabled) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const schedule = () => { timer = setTimeout(() => blink(Math.random() < 0.14), 3500 + Math.random() * 2000); };
-    const blink = (twice: boolean) => {
-      setClosed(true);
-      timer = setTimeout(() => {
-        setClosed(false);
-        if (twice) timer = setTimeout(() => blink(false), 175);
-        else schedule();
-      }, 120);
+    let active = true;
+    let animation: Animated.CompositeAnimation;
+    const schedule = (previousBlinkMs: number) => {
+      elapsed.setValue(0);
+      animation = Animated.timing(elapsed, {
+        toValue: duration, duration, delay: 5500 + Math.random() * 3000 - previousBlinkMs,
+        easing: Easing.linear, useNativeDriver: true, isInteraction: false,
+      });
+      animation.start(({finished}) => { if (active && finished) schedule(duration); });
     };
-    schedule();
-    return () => clearTimeout(timer);
-  }, [enabled]);
-  return enabled && closed;
+    schedule(0);
+    return () => {
+      active = false;
+      animation.stop();
+      elapsed.setValue(0);
+    };
+  }, [enabled, elapsed, duration]);
+  return enabled ? opacity : 0;
 }
 
 const Petal = memo(function Petal({index, width, height}: {index: number; width: number; height: number}) {
@@ -46,7 +55,7 @@ export const CallPortrait = memo(function CallPortrait({width, height, animate, 
   width: number; height: number; animate: boolean; dark: boolean; energy: Animated.Value;
 }) {
   const [loaded, setLoaded] = useState(false);
-  const closed = useBlink(animate && loaded);
+  const eyelidOpacity = useBlink(animate && loaded);
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     pulse.setValue(0);
@@ -61,8 +70,8 @@ export const CallPortrait = memo(function CallPortrait({width, height, animate, 
   const moon = 840 * scale;
   return <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
     <Image accessible={false} source={openFrame} resizeMode="stretch" fadeDuration={0} style={[styles.absolute, frame, {left, top}]} />
-    <Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
-      style={[styles.absolute, {left: left + 445 * scale, top: top + 434 * scale, width: 98 * scale, height: 67 * scale, opacity: closed ? 1 : 0}]} />
+    <Animated.Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
+      style={[styles.absolute, {left: left + 445 * scale, top: top + 434 * scale, width: 98 * scale, height: 67 * scale, opacity: eyelidOpacity}]} />
     {dark && <View style={[StyleSheet.absoluteFill, {backgroundColor: 'rgba(32,21,49,0.56)'}]} />}
     <Animated.Image source={require('./assets/call-moon.png')} style={[styles.absolute,
       {width: moon, height: moon, left: left + 377 * scale - moon / 2, top: top + 498 * scale - moon / 2,

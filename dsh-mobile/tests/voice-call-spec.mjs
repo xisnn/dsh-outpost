@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import {loadSource, componentHarness} from './support/component-harness.mjs';
 import {callTime, callActive, callLabels, showsCallButton} from '../src/core/voiceCall.ts';
+import {RUREA_AVATAR_TIMING} from '../src/core/rureaAvatarMotion.ts';
 
 test('call action yields its place to pending text or attachments and stays scoped to supported composers', () => {
   for (const input of ['', '  ']) assert.equal(showsCallButton(true, input, 0, false), true);
@@ -65,17 +66,59 @@ test('the call footer exposes exactly three equally allocated actions, in order,
   assert.deepEqual(commands, ['mute','end','speaker','interrupt']);
 });
 
+test('the eyelid fades through a single chat-paced blink and cancels on deactivation', () => {
+  const pending = [];
+  class Value {
+    setValue(value) { this.value = value; }
+    interpolate(range) { return range; }
+  }
+  const Animated = {
+    Image: 'Animated.Image', Value, add() {}, multiply() {},
+    timing(value, config) {
+      return {
+        start(finish) { pending.push({value, config, finish}); },
+        stop() { pending.at(-1).finish({finished: false}); },
+      };
+    },
+  };
+  const portrait = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: true}, {
+    'react-native': {Animated, Easing: {linear: x => x}, Image: 'Image', View: 'View', StyleSheet: {create: x => x}},
+  });
+  const eyelid = () => portrait.render().children.find(node => node?.props?.onLoad);
+  eyelid().props.onLoad();
+  const {inputRange, outputRange} = eyelid().props.style[1].opacity;
+  const duration = RUREA_AVATAR_TIMING.tapBlinkMs;
+  assert.deepEqual(Array.from(inputRange), [0, 55, duration - 65, duration]);
+  assert.deepEqual(Array.from(outputRange), [0, 1, 1, 0]);
+  const stop = portrait.effects[0]();
+  const first = pending[0];
+  assert.equal(first.config.useNativeDriver, true);
+  assert.equal(first.config.duration, duration);
+  assert.equal(first.config.toValue, duration);
+  assert.ok(first.config.delay >= 5500 && first.config.delay <= 8500);
+  first.finish({finished: true});
+  assert.equal(pending.length, 2);
+  const interval = duration + pending[1].config.delay;
+  assert.ok(interval >= 5500 && interval <= 8500);
+  stop();
+  pending[1].finish({finished: true});
+  assert.equal(pending.length, 2);
+  assert.equal(first.value.value, 0);
+});
+
 test('reduced motion holds the open frame with fixed moonlight and no falling petals', () => {
   const portrait = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: false, dark: false});
   for (const effect of portrait.effects) effect();
-  const images = portrait.nodes().filter(n => n.type === 'Image');
-  assert.equal(images.length, 2);
-  assert.notEqual(images[0].props.source, images[1].props.source);
+  const open = portrait.find(n => n.type === 'Image');
+  const eyelid = portrait.find(n => n.type === 'Animated.Image' && n.props.onLoad);
+  assert.notEqual(open.props.source, eyelid.props.source);
+  eyelid.props.onLoad();
+  portrait.render();
   for (const name of ['rurea-voice-call-bg.jpg','rurea-voice-call-bg-blink.jpg']) {
     const bytes = fs.readFileSync(new URL('../src/rurea/assets/' + name, import.meta.url));
     assert.equal(bytes.readUInt16BE(), 0xffd8);
   }
-  assert.equal(images[1].props.style[1].opacity, 0);
-  assert.equal(portrait.find(n => n.type === 'Animated.Image').props.style[1].transform[0].scale, 1);
+  assert.equal(portrait.find(n => n.props.onLoad).props.style[1].opacity, 0);
+  assert.equal(portrait.find(n => n.type === 'Animated.Image' && !n.props.onLoad).props.style[1].transform[0].scale, 1);
   assert.equal(portrait.nodes().filter(n => n.type === 'Animated.View').length, 0);
 });
