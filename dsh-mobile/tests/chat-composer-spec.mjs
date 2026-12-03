@@ -39,7 +39,7 @@ function harness(patch = {}) {
       return [states[i].value, value => { states[i].value = typeof value === 'function' ? value(states[i].value) : value; }];
     },
   };
-  const { ChatComposer } = load('components/ChatComposer.tsx', {
+  const { ChatComposer, formatComposerAttachmentTitle, composerScreenBadge } = load('components/ChatComposer.tsx', {
     react: { ...react, default: react },
     'react-native': { Animated: { Value: class { interpolate() { return 0; } } }, ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Text', 'TextInput', 'View'].map(name => [name, name])), Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale: 1}), StyleSheet: { create: value => value, hairlineWidth: 1 } },
     '../design/motion': { useMotionPreference: () => true },
@@ -55,7 +55,8 @@ function harness(patch = {}) {
   const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...node.children.flat(Infinity).flatMap(nodes)];
   const render = (patch = {}) => { Object.assign(props, patch); cursor = memoCursor = refCursor = 0; tree = ChatComposer(props); return tree; };
   render();
-  return { props, calls, render, theme,
+  return { props, calls, render, theme, formatComposerAttachmentTitle, composerScreenBadge,
+    nodes: () => nodes(tree),
     find: predicate => nodes(tree).find(predicate),
     button: label => nodes(tree).find(node => node.props.accessibilityLabel === label),
     text: () => nodes(tree).filter(node => node.type === 'Text').map(node => node.children.join('')).join(' '),
@@ -131,12 +132,94 @@ test('mixed attachments remain controlled and each removal identifies the origin
   assert.equal(h.button('发送消息').props.disabled, false, 'Pure attachments can still be sent');
   assert.equal(h.find(node => node.type === 'Image').props.source.uri, attachments[0].uri);
   assert.equal(h.find(node => node.type === 'FileTypeBadge').props.name, attachments[1].name);
-  assert.ok(h.find(node => node.type === 'Text' && node.children.includes(attachments[1].name)).props.ellipsizeMode === 'middle');
+  assert.equal(h.find(node => node.type === 'FileTypeBadge').props.compact, true);
+  assert.equal(h.find(node => node.type === 'Text' && node.children.includes(attachments[1].name)).props.ellipsizeMode, 'tail');
   h.button('移除 ' + attachments[1].name).props.onPress();
   assert.deepEqual(h.calls, [['onRemoveAttachment', 'file-1']]);
   assert.equal(attachments.length, 2, 'The surface never mutates the owner draft array');
   h.render({ attachments: [] });
   assert.equal(h.button('发送消息').props.disabled, true);
+});
+
+test('R23.16 image attachments render compact square tiles with concentric clipping and >=44dp remove targets', () => {
+  const attachments = [
+    { id: 'img-1', kind: 'image', uri: 'file:///a.jpg', name: '相册照片.jpg', size: 2048 },
+    { id: 'scr-1', kind: 'image', uri: 'file:///s1.jpg', name: '屏幕 1 · R21 Reader Fixture.jpg', summary: 'Open favorites\nAccidental tap' },
+    { id: 'scr-2', kind: 'image', uri: 'file:///s2.jpg', name: '捕获画面.jpg', summary: 'Train notes' },
+    { id: 'doc-1', kind: 'file', uri: 'file:///note.jpg', name: '现场扫描件.jpg', size: 512 },
+  ];
+  const h = harness({ attachments, onVoiceCall: () => {} });
+  const surface = h.render();
+  const surfaceStyle = surface.props.style[0];
+  assert.equal(surfaceStyle.overflow, 'hidden');
+
+  // Viewport inset + inner corner radius equals surface outer borderRadius (20 = 12 + 8).
+  const scroll = h.find(node => node.type === 'ScrollView');
+  const viewport = h.find(node => node.type === 'View' && node.children.includes(scroll));
+  assert.equal(viewport.props.style.overflow, 'hidden');
+  assert.equal(viewport.props.style.marginHorizontal + viewport.props.style.borderRadius, surfaceStyle.borderRadius);
+  assert.equal(scroll.props.horizontal, true);
+  assert.equal(scroll.props.fadingEdgeLength, undefined, 'Avoid Android Skia fadingEdgeLength corner artifacts');
+
+  // Soft edge fade renders only on sides that actually overflow.
+  const fadeSides = () => h.nodes()
+    .filter(node => node.type === 'View' && Array.isArray(node.props.style) && node.props.style[0]?.width === 18)
+    .map(n => ('left' in n.props.style[1] ? 'left' : 'right'));
+  assert.deepEqual(fadeSides(), []);
+  viewport.props.onLayout({ nativeEvent: { layout: { width: 320 } } });
+  scroll.props.onContentSizeChange(420, 60);
+  h.render();
+  assert.deepEqual(fadeSides(), ['right']);
+  h.find(node => node.type === 'ScrollView').props.onScroll({ nativeEvent: { contentOffset: { x: 40 } } });
+  h.render();
+  assert.deepEqual(fadeSides(), ['left', 'right']);
+  h.find(node => node.type === 'ScrollView').props.onScroll({ nativeEvent: { contentOffset: { x: 100 } } });
+  h.render();
+  assert.deepEqual(fadeSides(), ['left']);
+
+  // Image tiles stay compact squares without exposing raw .jpg names or widening for summaries.
+  const imageCards = h.nodes().filter(node => node.type === 'View' && node.props.style?.width === 60 && node.props.style?.height === 60);
+  assert.equal(imageCards.length, 3);
+  for (const card of imageCards) {
+    assert.equal(card.props.style.borderRadius, viewport.props.style.borderRadius);
+    assert.equal(card.props.style.overflow, 'hidden');
+  }
+  const images = h.nodes().filter(node => node.type === 'Image');
+  assert.equal(images.length, 3);
+  for (const img of images) {
+    assert.equal(img.props.resizeMode, 'cover');
+  }
+
+  // Raw .jpg names and verbose screen summaries do not render as wide text banners.
+  assert.doesNotMatch(h.text(), /\.jpg|Open favorites|Accidental tap|Train notes/);
+  assert.match(h.text(), /屏幕 1/);
+  assert.match(h.text(), /截屏/);
+  assert.match(h.text(), /现场扫描件/);
+
+  // Compact file card narrows width, uses tail ellipsis, and strips redundant .jpg.
+  const fileCard = h.find(node => node.type === 'View' && node.props.style?.maxWidth === 184);
+  assert.ok(fileCard);
+  assert.equal(fileCard.props.style.height, 60);
+  assert.equal(fileCard.props.style.borderRadius, viewport.props.style.borderRadius);
+  assert.equal(h.formatComposerAttachmentTitle('屏幕 1 · 示例.JPG'), '屏幕 1 · 示例');
+  assert.equal(h.formatComposerAttachmentTitle('验收报告.docx'), '验收报告.docx');
+  assert.equal(h.composerScreenBadge('屏幕 2 · 浏览器.jpg'), '屏幕 2');
+  assert.equal(h.composerScreenBadge('custom.jpg'), '截屏');
+
+  // Every remove button preserves >=44dp hit target, accessible label, and summary hint on captured screens.
+  for (const att of attachments) {
+    const btn = h.button(`移除 ${att.name}`);
+    assert.ok(btn, `Missing remove button for ${att.name}`);
+    assert.equal(btn.props.accessibilityRole, 'button');
+    assert.ok(btn.props.style.width >= 44 && btn.props.style.height >= 44);
+  }
+  assert.match(h.button(`移除 ${attachments[1].name}`).props.accessibilityHint, /Open favorites/);
+  h.button(`移除 ${attachments[1].name}`).props.onPress();
+  assert.deepEqual(h.calls, [['onRemoveAttachment', 'scr-1']]);
+
+  // Dual-mode voice button morphs to send arrow while attachments are staged.
+  assert.ok(h.button('发送消息'));
+  assert.equal(h.button('进入语音通话'), undefined);
 });
 
 test('sending locks add/send, keeps stop available, and preserves the draft limit and focus styling', () => {

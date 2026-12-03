@@ -20,6 +20,19 @@ interface ComposerAttachment {
   summary?: string;
 }
 
+const IMAGE_TILE_SIZE = 60;
+
+export function formatComposerAttachmentTitle(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/\.jpe?g$/i, '');
+  return stripped || trimmed;
+}
+
+export function composerScreenBadge(name: string): string {
+  const match = name.trim().match(/^屏幕\s*(\d+)/);
+  return match ? `屏幕 ${match[1]}` : '截屏';
+}
+
 export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
@@ -89,6 +102,19 @@ export function ChatComposer({
   }, [focusRequest, enabled]);
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [focused, setFocused] = useState(false);
+  const [railViewportWidth, setRailViewportWidth] = useState(0);
+  const [railContentWidth, setRailContentWidth] = useState(0);
+  const [railScrollX, setRailScrollX] = useState(0);
+  useEffect(() => {
+    if (attachments.length === 0) {
+      setRailContentWidth(0);
+      setRailScrollX(0);
+    }
+  }, [attachments.length]);
+  const railOverflows = railViewportWidth > 0 && railContentWidth > railViewportWidth + 2;
+  const fadeLeft = railOverflows && railScrollX > 2;
+  const fadeRight = railOverflows && railScrollX < railContentWidth - railViewportWidth - 2;
+  const surfaceBg = brandSend ? tv.colors.surfaceElevated : tv.colors.bgRaised;
   const {fontScale} = useWindowDimensions();
   const [surfaceWidth, setSurfaceWidth] = useState(0);
   const [wrapped, setWrapped] = useState<{length: number; width: number; scale: number} | null>(null);
@@ -128,37 +154,99 @@ export function ChatComposer({
     <View style={[styles.surface, focused ? styles.surfaceFocused : null, !expanded && styles.surfaceCompact, brandSend ? styles.surfaceBrand : null]}
       onLayout={event => setSurfaceWidth(event.nativeEvent.layout.width)}>
       {attachments.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          style={styles.attachmentScroll}
-          contentContainerStyle={styles.attachmentRail}
+        <View
+          style={styles.attachmentViewport}
+          onLayout={event => setRailViewportWidth(event.nativeEvent.layout.width)}
         >
-          {attachments.map(attachment => {
-            return (
-              <View key={attachment.id} style={styles.attachment}>
-                {attachment.kind === 'image' ? (
-                  <Image source={{ uri: attachment.uri }} style={styles.thumbnail} resizeMode="cover" />
-                ) : (
-                  <FileTypeBadge name={attachment.name} />
-                )}
-                <View style={styles.fileBody}>
-                  <Text style={styles.fileName} numberOfLines={1} ellipsizeMode="middle">{attachment.name}</Text>
-                  {attachment.summary ? <Text style={styles.fileSize} numberOfLines={2}>{attachment.summary}</Text> : attachment.size !== undefined ? <Text style={styles.fileSize}>{formatBytes(attachment.size)}</Text> : null}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={32}
+            onContentSizeChange={width => setRailContentWidth(width)}
+            onScroll={event => setRailScrollX(event.nativeEvent.contentOffset.x)}
+            style={styles.attachmentScroll}
+            contentContainerStyle={styles.attachmentRail}
+          >
+            {attachments.map(attachment => {
+              if (attachment.kind === 'image') {
+                const summaryHint = attachment.summary?.replace(/\s+/g, ' ').trim();
+                return (
+                  <View key={attachment.id} style={styles.imageCard}>
+                    <Image source={{ uri: attachment.uri }} style={styles.imageThumb} resizeMode="cover" />
+                    {summaryHint ? (
+                      <View
+                        style={styles.screenBadge}
+                        pointerEvents="none"
+                        accessible={false}
+                        importantForAccessibility="no-hide-descendants"
+                      >
+                        <Text style={styles.screenBadgeText} numberOfLines={1}>
+                          {composerScreenBadge(attachment.name)}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <Pressable
+                      onPress={() => onRemoveAttachment(attachment.id)}
+                      style={styles.imageRemove}
+                      hitSlop={4}
+                      feedback="opacity"
+                      haptic="tap"
+                      accessibilityRole="button"
+                      accessibilityLabel={`移除 ${attachment.name}`}
+                      accessibilityHint={summaryHint ? `含屏幕摘要：${summaryHint.slice(0, 60)}` : undefined}
+                    >
+                      <View style={styles.imageRemoveBadge}>
+                        <Text style={styles.imageRemoveText}>×</Text>
+                      </View>
+                    </Pressable>
+                  </View>
+                );
+              }
+              const displayName = formatComposerAttachmentTitle(attachment.name);
+              const sizeLabel = attachment.size !== undefined ? formatBytes(attachment.size) : '';
+              return (
+                <View key={attachment.id} style={styles.fileCard}>
+                  <FileTypeBadge name={attachment.name} compact />
+                  <View style={styles.fileBody}>
+                    <Text style={styles.fileName} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
+                    {attachment.summary ? (
+                      <Text style={styles.fileSize} numberOfLines={1} ellipsizeMode="tail">{attachment.summary}</Text>
+                    ) : sizeLabel ? (
+                      <Text style={styles.fileSize} numberOfLines={1}>{sizeLabel}</Text>
+                    ) : null}
+                  </View>
+                  <Pressable
+                    onPress={() => onRemoveAttachment(attachment.id)}
+                    style={styles.fileRemove}
+                    feedback="opacity"
+                    haptic="tap"
+                    accessibilityRole="button"
+                    accessibilityLabel={`移除 ${attachment.name}`}
+                  >
+                    <View style={styles.fileRemoveBadge}>
+                      <Text style={styles.fileRemoveText}>×</Text>
+                    </View>
+                  </Pressable>
                 </View>
-                <Pressable
-                  onPress={() => onRemoveAttachment(attachment.id)}
-                  style={styles.remove}
-                  accessibilityRole="button"
-                  accessibilityLabel={`移除 ${attachment.name}`}
-                >
-                  <Text style={styles.removeText}>×</Text>
-                </Pressable>
-              </View>
-            );
-          })}
-        </ScrollView>
+              );
+            })}
+          </ScrollView>
+          {fadeLeft ? (
+            <View pointerEvents="none" style={[styles.edgeFade, styles.edgeFadeLeft]}>
+              {[0.88, 0.56, 0.24].map((opacity, idx) => (
+                <View key={idx} style={[styles.edgeFadeBand, { backgroundColor: surfaceBg, opacity }]} />
+              ))}
+            </View>
+          ) : null}
+          {fadeRight ? (
+            <View pointerEvents="none" style={[styles.edgeFade, styles.edgeFadeRight]}>
+              {[0.24, 0.56, 0.88].map((opacity, idx) => (
+                <View key={idx} style={[styles.edgeFadeBand, { backgroundColor: surfaceBg, opacity }]} />
+              ))}
+            </View>
+          ) : null}
+        </View>
       ) : null}
 
       <TextInput
@@ -272,6 +360,9 @@ export function ChatComposer({
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
+  // Concentric geometry: outer surface radius (20) = inner card/viewport radius (12) + rail inset (8).
+  const railInset = tv.space.sm;
+  const innerRadius = Math.max(tv.radius.sm, tv.radius.xl - railInset);
   return StyleSheet.create({
     surface: {
       marginHorizontal: tv.layout.screenPadding,
@@ -279,8 +370,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderRadius: tv.radius.xl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
-      paddingTop: tv.space.sm,
+      paddingTop: railInset,
       paddingBottom: tv.space.xs,
+      overflow: 'hidden',
     },
     surfaceFocused: { borderColor: C.accentDim },
     surfaceBrand: { backgroundColor: C.surfaceElevated },
@@ -298,24 +390,122 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingBottom: Platform.OS === 'ios' ? 8 : 6,
       textAlignVertical: 'top',
     },
+    attachmentViewport: {
+      position: 'relative',
+      marginHorizontal: railInset,
+      marginBottom: tv.space.xs,
+      borderRadius: innerRadius,
+      overflow: 'hidden',
+    },
     attachmentScroll: { flexGrow: 0 },
-    attachmentRail: { paddingHorizontal: tv.space.sm, paddingBottom: tv.space.xs, gap: tv.space.sm },
-    attachment: {
+    attachmentRail: {
       flexDirection: 'row',
       alignItems: 'center',
-      minWidth: 176,
-      maxWidth: 240,
-      minHeight: 60,
-      paddingLeft: tv.space.sm,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgCard,
+      gap: tv.space.sm,
     },
-    thumbnail: { width: 40, height: 40, borderRadius: tv.radius.sm, backgroundColor: C.bgOverlay },
-    fileBody: { flexShrink: 1, minWidth: 64, marginLeft: tv.space.sm },
+    edgeFade: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      width: 18,
+      flexDirection: 'row',
+    },
+    edgeFadeLeft: { left: 0 },
+    edgeFadeRight: { right: 0 },
+    edgeFadeBand: { flex: 1 },
+    imageCard: {
+      width: IMAGE_TILE_SIZE,
+      height: IMAGE_TILE_SIZE,
+      borderRadius: innerRadius,
+      backgroundColor: C.bgOverlay,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.borderStrong,
+      overflow: 'hidden',
+      position: 'relative',
+    },
+    imageThumb: {
+      width: '100%',
+      height: '100%',
+    },
+    screenBadge: {
+      position: 'absolute',
+      left: 4,
+      bottom: 4,
+      maxWidth: IMAGE_TILE_SIZE - 8,
+      paddingHorizontal: 4,
+      paddingVertical: 1.5,
+      borderRadius: 6,
+      backgroundColor: tv.isDark ? 'rgba(16, 14, 22, 0.78)' : 'rgba(26, 22, 34, 0.68)',
+    },
+    screenBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 9,
+      lineHeight: 11,
+      fontWeight: tv.weight.semibold,
+      includeFontPadding: false,
+    },
+    imageRemove: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      width: 44,
+      height: 44,
+      alignItems: 'flex-end',
+      justifyContent: 'flex-start',
+      paddingTop: 4,
+      paddingRight: 4,
+    },
+    imageRemoveBadge: {
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      backgroundColor: tv.isDark ? 'rgba(20, 18, 27, 0.80)' : 'rgba(28, 24, 36, 0.72)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    imageRemoveText: {
+      color: '#FFFFFF',
+      fontSize: 13,
+      lineHeight: 15,
+      fontWeight: tv.weight.semibold,
+      includeFontPadding: false,
+      marginTop: Platform.OS === 'android' ? -0.5 : -1,
+    },
+    fileCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minWidth: 132,
+      maxWidth: 184,
+      height: IMAGE_TILE_SIZE,
+      paddingLeft: tv.space.sm,
+      paddingRight: 2,
+      borderRadius: innerRadius,
+      backgroundColor: C.bgCard,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    fileBody: { flexShrink: 1, minWidth: 44, marginLeft: tv.space.sm },
     fileName: { color: C.text, fontSize: tv.type.sm, fontWeight: tv.weight.medium },
     fileSize: { color: C.textSecondary, fontSize: tv.type.xs, marginTop: 2 },
-    remove: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-    removeText: { color: C.textSecondary, fontSize: 22 },
+    fileRemove: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    fileRemoveBadge: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      backgroundColor: C.fillControl,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    fileRemoveText: {
+      color: C.textSecondary,
+      fontSize: 14,
+      lineHeight: 16,
+      fontWeight: tv.weight.semibold,
+      includeFontPadding: false,
+      marginTop: Platform.OS === 'android' ? -0.5 : -1,
+    },
     limitHint: { color: C.warning, fontSize: tv.type.xs, paddingHorizontal: tv.space.lg, paddingTop: tv.space.xs },
     toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: tv.space.xs, paddingTop: tv.space.xs },
     actions: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
