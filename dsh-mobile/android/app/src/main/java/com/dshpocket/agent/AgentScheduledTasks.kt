@@ -112,12 +112,12 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         return JSONObject().put("enabled", hours.enabled).put("start", hours.start.toString()).put("end", hours.end.toString())
     }
 
-    fun finish(task: ScheduledTask, outcome: ScheduledOutcome, summary: String, notify: Boolean) {
+    fun finish(task: ScheduledTask, outcome: ScheduledOutcome, summary: String, notify: Boolean, delivered: Boolean = false) {
         val id = task.pending?.id ?: return
         val silenced = notify && quietHours().silenceScheduledResult(LocalTime.now(), task.pending?.userInitiated == true)
         val notified = notify && !silenced && store.get(task.id)?.pending?.id == id &&
             AgentReminderReceiver.postNotification(app, id, task.title, summary.take(350))
-        store.finish(task.id, id, System.currentTimeMillis(), outcome, if (silenced) "安静时段 · 已静默写入原对话\n$summary" else summary, notified)
+        store.finish(task.id, id, System.currentTimeMillis(), outcome, if (silenced) "安静时段 · 已静默写入原对话\n$summary" else summary, notified || delivered)
         rearm()
     }
 
@@ -130,7 +130,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         val sent = AgentReminderReceiver.postNotification(app, id, task.title, body,
             task.legacySkillSlug, task.goal.takeIf { isLegacySkill })
         finish(task, if (sent) ScheduledOutcome.COMPLETED else ScheduledOutcome.FAILED,
-            if (sent) body else "系统通知不可用，请检查通知权限", notify = false)
+            if (sent) body else "系统通知不可用，请检查通知权限", notify = false, delivered = sent)
     }
 
     private fun migrateReminders() {

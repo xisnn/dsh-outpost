@@ -141,6 +141,7 @@ class AgentAttachmentStore(
                 val rawName = obj.optString("name").trim().ifEmpty { "attachment_${i + 1}" }
                 val safeName = sanitizeFileName(rawName)
                 val id = newId()
+                if (screen != null) workspaceCopies.markCollectedScreen(sessionDir, id)
                 val destFile = File(sessionDir, "${id}_$safeName")
                 val sizeBytes = copySourceWithLimit(rawUri, destFile)
                 val declaredMime = obj.optString("mime").trim().takeIf { it.isNotEmpty() }
@@ -175,6 +176,9 @@ class AgentAttachmentStore(
 
     @Synchronized
     fun removeAttachment(id: String): Boolean = workspaceCopies.removeAttachment(id)
+
+    @Synchronized
+    fun reapCollectedScreens(retained: Set<String>) = workspaceCopies.reapCollectedScreens(retained)
 
     @Synchronized
     fun deleteSessionAttachments(sessionId: String, removedIds: Set<String>, retainedIds: Set<String>) =

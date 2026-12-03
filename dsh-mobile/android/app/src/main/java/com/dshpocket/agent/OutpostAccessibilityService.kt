@@ -72,6 +72,7 @@ data class PhoneSnapshot(
     val displayId: Int = Display.DEFAULT_DISPLAY,
     val explorePageKey: String? = null,
     val windowId: Int = -1,
+    val pixelsVerified: Boolean = false,
 )
 
 /**
@@ -305,7 +306,7 @@ class OutpostAccessibilityService : AccessibilityService() {
 
     internal fun setDemonstrationEvents(enabled: Boolean) {
         val info = serviceInfo
-        val types = AccessibilityEvent.TYPE_VIEW_CLICKED or AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
+        val types = AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
         info.eventTypes = if (enabled) info.eventTypes or types else info.eventTypes and types.inv()
         serviceInfo = info
     }
@@ -366,9 +367,11 @@ class OutpostAccessibilityService : AccessibilityService() {
         }
         val elements = mutableListOf<PhoneElement>()
         var truncated = false
+        var pixelsVerified = true
+        var visited = 0
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || elements.size >= MAX_ELEMENTS) {
-                if (node != null) truncated = true
+            if (node == null || ++visited > MAX_ELEMENTS * 4 || elements.size >= MAX_ELEMENTS) {
+                truncated = true
                 return
             }
             if (depth > MAX_DEPTH) {
@@ -379,21 +382,28 @@ class OutpostAccessibilityService : AccessibilityService() {
             node.getBoundsInScreen(bounds)
             val text = node.text?.toString()?.trim().orEmpty()
             val description = node.contentDescription?.toString()?.trim().orEmpty()
+            val sensitiveData = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
+            if (!com.dshpocket.agent.core.CapsuleCaptureSafety.completeNode(
+                    node.windowId == root.windowId && node.packageName?.toString() == foreground,
+                    sensitiveData || node.isPassword,
+                    maxOf(text.length, description.length, if (Build.VERSION.SDK_INT >= 26) node.hintText?.length ?: 0 else 0), MAX_TEXT)) {
+                pixelsVerified = false
+            }
             val interesting = text.isNotEmpty() || description.isNotEmpty() ||
-                node.isClickable || node.isEditable || node.isScrollable || node.isPassword
+                node.isClickable || node.isEditable || node.isScrollable || node.isPassword || sensitiveData
             if (interesting && node.isVisibleToUser && bounds.width() > 0 && bounds.height() > 0) {
                 elements += PhoneElement(
                     id = "n${elements.size + 1}",
-                    text = if (node.isPassword) "" else text.take(MAX_TEXT),
-                    description = if (node.isPassword) "" else description.take(MAX_TEXT),
+                    text = if (node.isPassword || sensitiveData) "" else text.take(MAX_TEXT),
+                    description = if (node.isPassword || sensitiveData) "" else description.take(MAX_TEXT),
                     className = node.className?.toString()?.take(160).orEmpty(),
                     clickable = node.isClickable,
                     editable = node.isEditable,
                     scrollable = node.isScrollable,
                     enabled = node.isEnabled,
-                    isPassword = node.isPassword,
+                    isPassword = node.isPassword || sensitiveData,
                     bounds = bounds,
-                    hintText = hintTextOf(node),
+                    hintText = if (sensitiveData) "" else hintTextOf(node),
                     resourceId = resourceIdOf(node),
                     textIsHint = textIsHint(node),
                     browsingContent = isBrowsingContent(node),
@@ -402,15 +412,12 @@ class OutpostAccessibilityService : AccessibilityService() {
                 )
             }
             for (index in 0 until node.childCount) {
-                visit(node.getChild(index), depth + 1)
+                if (truncated) break
+                val child = node.getChild(index)
+                try { visit(child, depth + 1) } finally { if (Build.VERSION.SDK_INT < 33) child?.recycle() }
             }
         }
-        try {
-            visit(root, 0)
-        } finally {
-            // AccessibilityNodeInfo.recycle is deprecated/no-op on modern
-            // Android; no explicit recycle is needed here.
-        }
+        visit(root, 0)
         val pkg = root.packageName?.toString()
         // R16.2: high-confidence scenes lock the whole screen; ordinary feed
         // wording is masked per node so browsing keeps working.
@@ -447,6 +454,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             sensitiveReason = sensitivity.sensitiveReason,
             locked = false,
             truncated = truncated,
+            pixelsVerified = pixelsVerified && !truncated,
             error = null,
             displayId = displayId,
         )

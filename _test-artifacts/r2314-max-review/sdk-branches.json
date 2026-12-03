@@ -1,0 +1,372 @@
+[
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    1293,
+    "if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    1411,
+    "val supported = Build.VERSION.SDK_INT >= 31"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    1415,
+    "val postPermGranted = if (Build.VERSION.SDK_INT >= 33) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    1422,
+    "val ignoringBatteryOptimizations = if (Build.VERSION.SDK_INT >= 23) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    1522,
+    "val opened = if (Build.VERSION.SDK_INT >= 26) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    1550,
+    "if (Build.VERSION.SDK_INT >= 23) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    1699,
+    "if (Build.VERSION.SDK_INT >= 26) react.startForegroundService(intent) else react.startService(intent)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentModule.kt",
+    2189,
+    "private fun supported() = Build.VERSION.SDK_INT >= 26"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentReminderReceiver.kt",
+    49,
+    "if (Build.VERSION.SDK_INT >= 26) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentReminderReceiver.kt",
+    54,
+    "if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_ID).importance == NotificationManager.IMPORTANCE_NONE) return false"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentReminderReceiver.kt",
+    69,
+    "val builder = if (Build.VERSION.SDK_INT >= 26) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt",
+    199,
+    "val timeLabel = if (Build.VERSION.SDK_INT >= 26) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt",
+    1063,
+    "val phoneToolsConnected = Build.VERSION.SDK_INT >= 31 && (PhoneBridge.isConnected() || PhoneBridge.isEnabled(app))"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentRuntime.kt",
+    3206,
+    "if (Build.VERSION.SDK_INT >= 31 && !OutpostAccessibilityService.hasResponsiveBinding()) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentScheduledTasks.kt",
+    75,
+    "if (Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentService.kt",
+    31,
+    "if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentService.kt",
+    111,
+    "if (Build.VERSION.SDK_INT >= 26) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentService.kt",
+    123,
+    "if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AgentService.kt",
+    166,
+    "val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, if (attention) ATTENTION else CHANNEL)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AndroidPhoneData.kt",
+    29,
+    "val imagePermission get() = if (Build.VERSION.SDK_INT >= 33) permission.READ_MEDIA_IMAGES else permission.READ_EXTERNAL_STORAGE"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AndroidPhoneData.kt",
+    31,
+    "fun partialImages() = Build.VERSION.SDK_INT >= 34 && granted(permission.READ_MEDIA_VISUAL_USER_SELECTED)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AndroidPhoneData.kt",
+    105,
+    "if (Build.VERSION.SDK_INT >= 29) add(\"${Media.IS_PENDING} = 0\")"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/AndroidPhoneData.kt",
+    106,
+    "if (Build.VERSION.SDK_INT >= 30) add(\"${Media.IS_TRASHED} = 0\")"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/CallRecognizer.kt",
+    14,
+    "private fun onDevice() = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/CallRecognizer.kt",
+    17,
+    "val current = if (Build.VERSION.SDK_INT >= 31 && onDevice()) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/FloatingCapsuleController.kt",
+    232,
+    "if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, size, size))"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/FloatingCapsuleController.kt",
+    465,
+    "return !CapsuleCaptureSafety.allowsPixels(Build.VERSION.SDK_INT, windowId, pixelsVerified && error == null && !truncated,"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/HapticFeedbackModule.kt",
+    23,
+    "val constant = when (HapticFeedbackPolicy.constantName(kind, Build.VERSION.SDK_INT, intensity)) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/HapticFeedbackModule.kt",
+    24,
+    "\"TEXT_HANDLE_MOVE\" -> if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.TEXT_HANDLE_MOVE else HapticFeedbackConstants.CLOCK_TICK"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/HapticFeedbackModule.kt",
+    28,
+    "\"CONFIRM\" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/HapticFeedbackModule.kt",
+    29,
+    "\"REJECT\" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/LocalUtilityTools.kt",
+    142,
+    ".put(\"androidSdk\", Build.VERSION.SDK_INT)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/LocalUtilityTools.kt",
+    146,
+    ".put(\"accessibilityConnected\", Build.VERSION.SDK_INT >= 31 && PhoneBridge.isConnected())"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/LocalUtilityTools.kt",
+    155,
+    "if (Build.VERSION.SDK_INT < 23) return@runCatching \"unknown\""
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/MotionPreferenceModule.kt",
+    21,
+    "return scale > 0f && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    319,
+    "val mainWindows = if (Build.VERSION.SDK_INT >= 30) windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY).orEmpty() else windows"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    385,
+    "val sensitiveData = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    389,
+    "maxOf(text.length, description.length, if (Build.VERSION.SDK_INT >= 26) node.hintText?.length ?: 0 else 0), MAX_TEXT)) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    417,
+    "try { visit(child, depth + 1) } finally { if (Build.VERSION.SDK_INT < 33) child?.recycle() }"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    652,
+    "if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(displayId)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    908,
+    "if (Build.VERSION.SDK_INT >= 28) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    1149,
+    "internal fun unobscuredBounds(display: Int, windowId: Int, windowOnlyCapture: Boolean = Build.VERSION.SDK_INT >= 34): Rect? {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    1526,
+    "if (node.isPassword || Build.VERSION.SDK_INT < 26) return \"\""
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    1535,
+    "!node.isPassword && Build.VERSION.SDK_INT >= 26 && node.isShowingHintText"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    1547,
+    "if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    1555,
+    "if (Build.VERSION.SDK_INT < 34 || windowId < 0) return null"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    1560,
+    "if (Build.VERSION.SDK_INT < 34) return null"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/OutpostAccessibilityService.kt",
+    1643,
+    "else if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, { it.run() }, callback)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    72,
+    "val display = if (Build.VERSION.SDK_INT >= 33) event.displayId else Display.DEFAULT_DISPLAY"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    97,
+    "val key = if (Build.VERSION.SDK_INT >= 33) display else Display.DEFAULT_DISPLAY"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    106,
+    "private fun epoch(display: Int) = foreground[if (Build.VERSION.SDK_INT >= 33) display else Display.DEFAULT_DISPLAY]?.epoch"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    289,
+    "if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(a.display) else if (a.display != Display.DEFAULT_DISPLAY) return@guarded false"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    305,
+    "val windows = if (Build.VERSION.SDK_INT >= 30) service.windowsOnAllDisplays[display].orEmpty() else service.windows"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    315,
+    "if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    347,
+    "node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)) return false"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    369,
+    "hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString().orEmpty() else \"\","
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/QuickPassAccessibility.kt",
+    373,
+    "password = node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive),"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/TeachRureaSession.kt",
+    118,
+    "val hint = if (Build.VERSION.SDK_INT >= 26) source?.hintText?.toString().orEmpty() else \"\""
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallAudio.kt",
+    116,
+    "private val modern = Build.VERSION.SDK_INT >= 31"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallAudio.kt",
+    128,
+    "private val focus = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallAudio.kt",
+    137,
+    "val result = if (Build.VERSION.SDK_INT >= 26) manager.requestAudioFocus(requireNotNull(focus))"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallAudio.kt",
+    150,
+    "if (Build.VERSION.SDK_INT >= 31) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallAudio.kt",
+    178,
+    "if (Build.VERSION.SDK_INT >= 31) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallAudio.kt",
+    189,
+    "if (Build.VERSION.SDK_INT >= 26) manager.abandonAudioFocusRequest(requireNotNull(focus))"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallController.kt",
+    84,
+    "if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceCallService.kt",
+    27,
+    "val builder = if (Build.VERSION.SDK_INT >= 26) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/VoiceInputModule.kt",
+    54,
+    "Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayController.kt",
+    350,
+    ".put(\"supported\", Build.VERSION.SDK_INT >= 31)"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayController.kt",
+    533,
+    "val postGranted = if (Build.VERSION.SDK_INT >= 33) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayController.kt",
+    569,
+    "if (Build.VERSION.SDK_INT < 31) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayController.kt",
+    625,
+    "if (Build.VERSION.SDK_INT < 31) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/background/BackgroundPairingNotification.kt",
+    31,
+    "if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/background/BackgroundPairingNotification.kt",
+    45,
+    "if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {"
+  ],
+  [
+    "dsh-mobile/android/app/src/main/java/com/dshpocket/agent/background/BackgroundPairingNotification.kt",
+    93,
+    "val mutableFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {"
+  ]
+]

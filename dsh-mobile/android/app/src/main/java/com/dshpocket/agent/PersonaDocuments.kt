@@ -14,9 +14,21 @@ import java.util.concurrent.Executor
 internal class PersonaDocuments(private val react: ReactApplicationContext, private val io: Executor) : BaseActivityEventListener() {
     private var pending: Promise? = null
     private var exportText: String? = null
+    @Volatile private var closed = false
     init { react.addActivityEventListener(this) }
 
+    fun close() {
+        closed = true
+        react.removeActivityEventListener(this)
+        react.runOnUiQueueThread {
+            pending?.reject("PERSONA_PICKER_CLOSED", "文件选择已结束")
+            pending = null
+            exportText = null
+        }
+    }
+
     fun choose(text: String?, promise: Promise) = react.runOnUiQueueThread {
+        if (closed) { promise.reject("PERSONA_PICKER_CLOSED", "文件选择已结束"); return@runOnUiQueueThread }
         if (pending != null) { promise.reject("PICKER_BUSY", "文件选择器已打开"); return@runOnUiQueueThread }
         try {
             val activity = requireNotNull(react.currentActivity) { "请打开人格设置页" }
@@ -41,7 +53,7 @@ internal class PersonaDocuments(private val react: ReactApplicationContext, priv
         pending = null
         exportText = null
         if (resultCode != Activity.RESULT_OK) { promise.resolve(null); return }
-        io.execute {
+        val transfer = Runnable {
             try {
                 val uri = requireNotNull(data?.data)
                 require(uri.scheme == "content" && uri.authority != null) { "请选择文档" }
@@ -57,6 +69,9 @@ internal class PersonaDocuments(private val react: ReactApplicationContext, priv
                     promise.resolve(true)
                 }
             } catch (failure: Exception) { promise.reject("PERSONA_DOCUMENT", failure) }
+        }
+        try { io.execute(transfer) } catch (e: java.util.concurrent.RejectedExecutionException) {
+            promise.reject("PERSONA_PICKER_CLOSED", e)
         }
     }
 

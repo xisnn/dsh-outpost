@@ -44,12 +44,15 @@ class AgentService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastNotification: Pair<String?, String>? = null
     private var latestStart = 0
-    private var lastAttention: String? = null
+    private var attentionNotices = emptyMap<String, Pair<String, String>>()
+    private var observing = false
+    private var renewedAt = 0L
     private var powerRuns = emptySet<String>()
     private var wakeLock: PowerManager.WakeLock? = null
 
     private fun setPowerRuns(ids: Set<String>) {
-        if (ids == powerRuns) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!BackgroundKeepAlivePolicy.renewLease(ids == powerRuns, ids.isNotEmpty(), wakeLock?.isHeld == true, now - renewedAt)) return
         powerRuns = ids
         if (ids.isEmpty()) {
             wakeLock?.let { if (it.isHeld) it.release() }
@@ -58,6 +61,7 @@ class AgentService : Service() {
             val lease = wakeLock ?: getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Rurea:Run").apply { setReferenceCounted(false) }.also { wakeLock = it }
             lease.acquire(BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS)
+            renewedAt = now
         }
     }
 
@@ -68,6 +72,12 @@ class AgentService : Service() {
     }
     private val tick = object : Runnable {
         override fun run() {
+            if (!runtime.hasServiceRuns()) {
+                if (latestStart != 0) stopSelfResult(latestStart)
+                handler.postDelayed(this, 500)
+                return
+            }
+            setPowerRuns(powerRuns)
             val state = runtime.attentionRun().overlaySnapshot()
             val run = state.optString("runId").takeUnless { it.isBlank() || it == "null" }
             val approval = state.optJSONObject("pendingApproval")
@@ -86,16 +96,12 @@ class AgentService : Service() {
                 lastNotification = current
                 runCatching { manager.notify(NOTIFICATION_ID, notification(progress, run)) }
             }
-            val attention = when {
-                handoff != null -> "$run/handoff"
-                approval != null -> run + "/" + approval.optString("callId")
-                else -> null
+            val notices = runtime.pendingNotices()
+            for (id in attentionNotices.keys - notices.keys) manager.cancel(id, ATTENTION_ID)
+            for ((id, notice) in notices) if (attentionNotices[id] != notice) {
+                runCatching { manager.notify(id, ATTENTION_ID, notification(notice.second, id, true)) }
             }
-            if (attention != lastAttention) {
-                lastAttention = attention
-                if (attention == null) manager.cancel(ATTENTION_ID)
-                else runCatching { manager.notify(ATTENTION_ID, notification(text, run, true)) }
-            }
+            attentionNotices = notices
             handler.postDelayed(this, 500)
         }
     }
@@ -106,9 +112,12 @@ class AgentService : Service() {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Rurea 任务进度", NotificationManager.IMPORTANCE_LOW))
             manager.createNotificationChannel(NotificationChannel(ATTENTION, "Rurea 审批与接管", NotificationManager.IMPORTANCE_HIGH))
         }
-        startForeground(NOTIFICATION_ID, notification("正在准备任务", null))
+        try { startForeground(NOTIFICATION_ID, notification("正在准备任务", null)) }
+        catch (_: IllegalStateException) { stopSelf(); return }
+        catch (_: SecurityException) { stopSelf(); return }
+        observing = true
         RunWindowPower.observe(::setPowerRuns)
-        runtime.setOnFinished { if (latestStart != 0 && !runtime.anyActive()) stopSelfResult(latestStart) }
+        runtime.setOnFinished { if (latestStart != 0 && !runtime.hasServiceRuns()) stopSelfResult(latestStart) }
         overlay = AgentOverlayController(this, runtime).also { it.start() }
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -122,21 +131,25 @@ class AgentService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!observing) { stopSelf(startId); return START_NOT_STICKY }
         latestStart = startId
-        if (intent?.action == ACTION_RUN && !runtime.anyActive()) stopSelfResult(startId)
+        if (intent?.action == ACTION_RUN && !runtime.hasServiceRuns()) stopSelfResult(startId)
         if (intent?.action == ACTION_STOP) {
             val intended = intent.getStringExtra("runId")
-            if (!runtime.anyActive()) stopSelf(startId)
+            if (!runtime.hasServiceRuns()) stopSelf(startId)
             else runtime.stopById(intended)
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        if (!observing) { super.onDestroy(); return }
         handler.removeCallbacks(tick)
         RunWindowPower.observe(null)
         setPowerRuns(emptySet())
-        manager.cancel(ATTENTION_ID)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        manager.cancel(NOTIFICATION_ID)
+        for (id in attentionNotices.keys) manager.cancel(id, ATTENTION_ID)
         unregisterReceiver(receiver)
         overlay?.destroy()
         runtime.setOnFinished(null)
@@ -147,7 +160,9 @@ class AgentService : Service() {
 
     private fun notification(text: String, run: String?, attention: Boolean = false): Notification {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val content = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val open = Intent(this, MainActivity::class.java)
+        if (attention && run != null) open.setData(Uri.fromParts("rurea-attention", run, null))
+        val content = PendingIntent.getActivity(this, 0, open, flags)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, if (attention) ATTENTION else CHANNEL)
             else @Suppress("DEPRECATION") Notification.Builder(this)
         if (run != null) {

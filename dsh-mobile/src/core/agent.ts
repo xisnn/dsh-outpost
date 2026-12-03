@@ -730,7 +730,7 @@ interface NativeAgent {
   switchSession(sessionId: string): Promise<string>;
   renameSession(sessionId: string, title: string): Promise<string>;
   deleteSession(sessionId: string): Promise<string>;
-  deleteThreadMessage(index: number, role: string, at: number): Promise<string>;
+  deleteThreadMessage(index: number, role: string, at: number, sessionId: string): Promise<string>;
   clearThread(): Promise<string>;
   bindMemoryProject(id: string, name: string): Promise<boolean>;
   saveScopedMemory(id: string | null, key: string, value: string, kind: AgentMemoryKind, pinned: boolean, enabled: boolean,
@@ -980,8 +980,8 @@ export const agentClient = {
     JSON.parse(await native().renameSession(sessionId, title)) as AgentSessionsState,
   deleteSession: async (sessionId: string) =>
     JSON.parse(await native().deleteSession(sessionId)) as AgentSessionsState,
-  deleteThreadMessage: async (index: number, role: AgentThreadMessage['role'], at: number) =>
-    JSON.parse(await native().deleteThreadMessage(index, role, at)) as AgentThreadMessage[],
+  deleteThreadMessage: async (index: number, role: AgentThreadMessage['role'], at: number, sessionId: string) =>
+    JSON.parse(await native().deleteThreadMessage(index, role, at, sessionId)) as AgentThreadMessage[],
   clearThread: async () => parse(await native().clearThread()),
   bindMemoryProject: (id: string, name: string) => native().bindMemoryProject(id, name),
   getMemory: async () => JSON.parse(await native().getMemory()) as AgentMemoryEntry[],

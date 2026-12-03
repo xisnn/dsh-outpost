@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "result": {
+    "ok": true,
+    "udid": "EDF194E5-1D51-4C72-AF6A-C09BFD030477",
+    "bundleId": "com.dshoutpost.p1.r2310",
+    "installed": true,
+    "versionName": "1.0",
+    "versionCode": "1",
+    "fingerprint": "04b2a3e29a0f2759ef72444a61645a1a3f7482c91fc6bf3b64ce698b669c0548",
+    "verification": "confirmed",
+    "matchesLocal": true,
+    "local": {
+      "appPath": "E:\\work\\dsBot-p1-polish\\_test-artifacts\\r2314-max-review\\rurea-x86_64.apk",
+      "bundleId": "com.dshoutpost.p1.r2310",
+      "versionName": "1.0",
+      "versionCode": 1,
+      "fingerprint": "04b2a3e29a0f2759ef72444a61645a1a3f7482c91fc6bf3b64ce698b669c0548"
+    }
+  }
+}

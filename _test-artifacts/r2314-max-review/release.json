@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "result": {
+    "ok": true,
+    "udid": "EDF194E5-1D51-4C72-AF6A-C09BFD030477",
+    "execution": "executed",
+    "activeTasks": 0,
+    "thisTaskActive": false,
+    "note": "Task activity released; device and App keep running."
+  }
+}

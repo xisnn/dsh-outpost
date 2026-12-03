@@ -52,6 +52,8 @@ object SplashSkipPolicy {
         }
     }
 
+    fun confirmsDeparture(sameVisit: Boolean, elapsedMs: Long) = sameVisit && elapsedMs in 350L..30_000L
+
     enum class FollowUp { FINISH, GESTURE, STOP }
     fun followUp(sameApp: Boolean, present: Boolean, sameButton: Boolean, safeBadge: Boolean, gestures: Int): FollowUp = when {
         !sameApp -> FollowUp.STOP

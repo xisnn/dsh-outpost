@@ -28,8 +28,11 @@ class CaptureTray(private val directory: File) {
 
     fun remove(item: CollectedScreen) {
         if (item in screens) {
-            check(item.image.delete() || !item.image.exists()) { "无法清理收集图片" }
-            screens.remove(item)
+            if (runCatching { item.image.delete() || !item.image.exists() }.getOrDefault(false)) {
+                screens.remove(item)
+            } else if (item.image.isFile && runCatching { item.image.writeBytes(byteArrayOf()) }.isSuccess) {
+                screens.remove(item)
+            }
         }
     }
 
@@ -37,6 +40,9 @@ class CaptureTray(private val directory: File) {
 }
 
 object CapsuleCaptureSafety {
+    fun completeNode(sameWindow: Boolean, sensitive: Boolean, labelLength: Int, limit: Int) =
+        sameWindow && !sensitive && labelLength <= limit
+
     fun allowsPixels(sdk: Int, window: Int, complete: Boolean, sensitive: Boolean, filteredNodes: Boolean) =
         sdk >= 34 && window >= 0 && complete && !sensitive && !filteredNodes
 }

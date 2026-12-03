@@ -1,0 +1,34 @@
+{
+  "localDrafts": {
+    "firstRestored": "draft-A-2314",
+    "secondRestored": "draft-B-2314",
+    "firstVisibleInSecond": false
+  },
+  "deletion": {
+    "backPreservedBoth": true,
+    "confirmationRemovedOnlySelected": true,
+    "draftPreserved": true
+  },
+  "call": {
+    "openedListening": true,
+    "collapsedBannerImage": "final-ui-banner.jpg",
+    "reopenedImage": "final-ui-motion-a.jpg",
+    "endedMarker": "02:20",
+    "remainingServices": 0,
+    "remainingNotifications": 0
+  },
+  "reducedMotion": {
+    "before": "1.0",
+    "during": "0",
+    "voiceServiceDuring": true,
+    "restored": "1.0",
+    "region": [
+      0,
+      155,
+      411,
+      776
+    ],
+    "changedPixels": 0,
+    "totalPixels": 255231
+  }
+}

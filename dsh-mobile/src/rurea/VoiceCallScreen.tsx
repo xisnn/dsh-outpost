@@ -52,7 +52,7 @@ const Wave = memo(function Wave({state, muted, animate, energy, ink}: {
       {translateX: animate && !muted ? phase.interpolate({inputRange: [0, 1], outputRange: [0, -92]}) : 0}, {scaleY}]}} /></View>;
 });
 
-export function VoiceCallScreen() {
+export function VoiceCallScreen({focused}: {focused: boolean}) {
   const call = useCall();
   const nav = useNav();
   const dialog = useDialog();
@@ -61,13 +61,16 @@ export function VoiceCallScreen() {
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const [size, setSize] = useState({width: window.width, height: window.height});
+  const [windowFocused, setWindowFocused] = useState(true);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
-    return () => sub.remove();
+    const blur = AppState.addEventListener('blur', () => setWindowFocused(false));
+    const focus = AppState.addEventListener('focus', () => setWindowFocused(true));
+    return () => { sub.remove(); blur.remove(); focus.remove(); };
   }, []);
   const active = callActive(call.state);
-  const animate = !reduced && active && foreground;
+  const animate = !reduced && active && foreground && focused && windowFocused;
   const energy = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!animate || call.muted) { energy.setValue(0); return; }
@@ -115,7 +118,7 @@ export function VoiceCallScreen() {
         <View style={[styles.topDisc, styles.dots, {backgroundColor: paper}]}>{[0, 1, 2].map(i => <View key={i} style={[styles.dot, {backgroundColor: ink}]} />)}</View>
       </Pressable>
     </View>
-    <Pressable accessibilityRole="button" accessible={call.state === 'Speaking'} accessibilityLabel="打断播报" disabled={call.state !== 'Speaking'}
+    <Pressable accessibilityRole="button" accessible={call.state === 'Speaking' || call.state === 'Thinking'} accessibilityLabel="打断播报" disabled={call.state !== 'Speaking' && call.state !== 'Thinking'}
       onPress={() => void callCommand('interrupt')} feedback="none" style={styles.portraitTarget} />
     <View style={[styles.footer, {paddingBottom: Math.max(18, insets.bottom + 8), experimental_backgroundImage: fog}]} pointerEvents="box-none">
       {call.state === 'Error' ? <View style={[styles.caption, {backgroundColor: paper}]}>

@@ -81,7 +81,7 @@ export class WorkspaceGuard {
     if (segments.length === 0 || (segments.length === 1 && segments[0] === '.')) {
       throw new Error('cannot overwrite workspace root directory');
     }
-    if (segments.some((s) => s.replace(/[. ]+$/, '').toLowerCase() === 'soul.md')) throw new Error('SOUL_PATH_DENIED');
+    if (segments.some((s) => s.split(':', 1)[0].replace(/[. ]+$/, '').toLowerCase() === 'soul.md')) throw new Error('SOUL_PATH_DENIED');
     if (segments.some((s) => s.toLowerCase() === '.git')) {
       throw new Error('writing inside .git is forbidden');
     }
@@ -90,32 +90,19 @@ export class WorkspaceGuard {
       throw new Error(`path escapes workspace: ${relPath}`);
     }
 
-    // Walk up to the nearest existing ancestor so creating nested dirs cannot follow an out-of-root symlink.
-    let probe = path.dirname(lexical);
-    while (probe && probe !== this.root && !fs.existsSync(probe)) {
-      const parent = path.dirname(probe);
-      if (parent === probe) break;
-      probe = parent;
-    }
-    if (!fs.existsSync(probe)) {
-      throw new Error('parent directory lookup failed');
-    }
-    const realAncestor = fs.realpathSync(probe);
-    if (!isInsideRoot(realAncestor, this.root)) {
-      throw new Error(`symlink ancestor escapes workspace: ${relPath}`);
-    }
-
-    if (fs.existsSync(lexical)) {
-      const lstat = fs.lstatSync(lexical);
-      if (lstat.isSymbolicLink()) {
-        throw new Error(`refusing to overwrite symbolic link: ${relPath}`);
+    let current = this.root;
+    for (const segment of path.relative(this.root, lexical).split(path.sep)) {
+      current = path.join(current, segment);
+      const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (!stat) break;
+      if (stat.isSymbolicLink()) {
+        if (fs.existsSync(current) && !isInsideRoot(fs.realpathSync(current), this.root)) {
+          throw new Error('symlink target escapes workspace');
+        }
+        throw new Error('symbolic link in write path');
       }
-      if (lstat.isDirectory()) {
-        throw new Error(`target is a directory: ${relPath}`);
-      }
-      const realExisting = fs.realpathSync(lexical);
-      if (!isInsideRoot(realExisting, this.root)) {
-        throw new Error(`existing target escapes workspace: ${relPath}`);
+      if (current === lexical ? !stat.isFile() : !stat.isDirectory()) {
+        throw new Error('invalid write target');
       }
     }
     return lexical;

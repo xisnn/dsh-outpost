@@ -72,12 +72,12 @@ test('R17 takeover state machine covers every stage and terminal outcome', () =>
 
   const runtime = android('AgentRuntime');
   assert.match(runtime, /private var handoffTakeover: VirtualDisplayTakeover\? = null/);
-  assert.match(runtime, /fun handoffTakeOver\(\): JSONObject/);
-  assert.match(runtime, /fun handoffHandBack\(\): JSONObject/);
-  assert.match(runtime, /fun handoffFinishedMyself\(\): JSONObject/);
-  assert.match(runtime, /fun handoffSkip\(\): JSONObject/);
-  assert.match(runtime, /fun handoffResetDisplay\(\): JSONObject/);
-  assert.match(runtime, /fun handoffPauseToMain\(\): JSONObject/);
+  assert.match(runtime, /fun handoffTakeOver\(expectedRun: String\? = null\): JSONObject/);
+  assert.match(runtime, /fun handoffHandBack\(expectedRun: String\? = null\): JSONObject/);
+  assert.match(runtime, /fun handoffFinishedMyself\(expectedRun: String\? = null\): JSONObject/);
+  assert.match(runtime, /fun handoffSkip\(expectedRun: String\? = null\): JSONObject/);
+  assert.match(runtime, /fun handoffResetDisplay\(expectedRun: String\? = null\): JSONObject/);
+  assert.match(runtime, /fun handoffPauseToMain\(expectedRun: String\? = null\): JSONObject/);
   assert.match(runtime, /handoffTakeover = VirtualDisplayTakeover\(/);
   assert.match(runtime, /PhoneBridge\.setTakeoverHandedOver\(!stopped && takeover\?\.handedOver == true\)/);
   // Stale screen fingerprints are cleared before the loop re-reads.
@@ -118,9 +118,10 @@ test('R17 in-app and overlay cards offer the two-stage takeover interaction', ()
   for (const button of ['takeOverButton', 'skipButton', 'resetDisplayButton', 'pauseToMainButton', 'handBackButton', 'finishedMyselfButton']) {
     assert.ok(overlay.includes(button), `overlay button ${button}`);
   }
-  assert.match(overlay, /moveHandoff \{ it\.handoffTakeOver\(\)/);
-  assert.match(overlay, /moveHandoff \{ it\.handoffHandBack\(\)/);
-  assert.match(overlay, /moveHandoff \{ it\.handoffResetDisplay\(\)/);
+  assert.match(overlay, /moveHandoff \{ owner, run -> owner\.handoffTakeOver\(run\)/);
+  assert.match(overlay, /moveHandoff \{ owner, run -> owner\.handoffHandBack\(run\)/);
+  assert.match(overlay, /moveHandoff \{ owner, run -> owner\.handoffResetDisplay\(run\)/);
+  assert.match(overlay, /ensureCard\(palette\)\s+renderedHandoff = runtime to run/);
   assert.match(overlay, /"handed_over"\) "等你处理完" else "请接管手机"/);
   assert.match(overlay, /MOVE_TO_MAIN_UNSUPPORTED/);
 
@@ -231,4 +232,13 @@ test('handoff completion owns its slot through the move and spill rechecks the l
   assert.match(runtime,/while \(handoffMoving\) controlChanged\.await\(\)/);
   assert.match(runtime,/val ready = controller\.startAndWait[\s\S]*!ready\.optBoolean\("connected"\)\) return@completeHandoff false/);
   assert.match(android('background/MainScreenSpillMonitor'), /controller\.topTaskId\(0\) != top[\s\S]*PhoneBridge\.spillWindow\(\) != window[\s\S]*controller\.moveTaskToDisplay/);
+});
+
+test('an approved phone node keeps its identity until that call finishes', () => {
+  const runtime = android('AgentRuntime');
+  const approval = runtime.slice(runtime.indexOf('private fun awaitApproval'), runtime.indexOf('private fun acquirePhone'));
+  assert.match(approval, /approvalBoundCall = request\.call\.takeIf \{ result == ApprovalDecision\.ALLOW_ONCE && approvalBoundElement \}/);
+  assert.doesNotMatch(approval.slice(approval.indexOf('pending = null')), /approvalNodeIdentity = null|approvalBoundElement = false/);
+  assert.match(runtime, /approvalBoundCall === call[\s\S]*?ApprovalNodeBinding\.decision\(approvalNodeIdentity, live\)/);
+  assert.match(runtime, /override fun onToolFinished[\s\S]*?if \(approvalBoundCall\?\.id == call\.id\) \{\s*approvalBoundCall = null/);
 });

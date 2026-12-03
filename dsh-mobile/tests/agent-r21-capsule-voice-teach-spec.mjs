@@ -27,7 +27,8 @@ test('capsule uses accessibility overlay visibility, tap discrimination and fail
   assert.match(core('FloatingCapsulePolicy'), /state\.enabled && !state\.locked/);
   assert.match(core('FloatingCapsulePolicy'), /MIN_DOUBLE_TAP_MS\.\.DOUBLE_TAP_MS -> CapsuleTap\.CAPTURE/);
   const capsule = native('FloatingCapsuleController');
-  assert.match(capsule, /blockedPackages\(\).*PhoneBridge\.isSensitivePackage/);
+  assert.match(capsule, /PhoneBridge\.isSensitivePackage\(pkg\).*AppCatalog\.isPaymentRestricted/);
+  assert.match(capsule, /blockedPackages\(\).*protectedPackage\(pkg\)/);
   assert.match(capsule, /screen\.sensitive \|\| screen\.locked/);
   assert.match(capsule, /screen\.forbidsPixels\(\)[\s\S]*captureCapsuleWindow\(screen\.windowId\)/);
   assert.match(capsule, /fingerprintOf\(after\) == OutpostAccessibilityService\.fingerprintOf\(screen\)/);

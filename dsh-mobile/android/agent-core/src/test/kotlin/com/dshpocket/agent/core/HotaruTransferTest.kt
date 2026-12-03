@@ -12,6 +12,42 @@ class HotaruTransferTest {
     private val workspace get() = Workspace(temp.root.toPath())
     private fun call(tool: AgentTool, text: String) = ToolCall("call", tool.spec.name, mapOf("path" to "周报.md", "content" to text))
 
+    @Test fun quotedCredentialsAreMaskedBeforeClipping() {
+        val text = """{"password":"example two words","access_token":"example-value","visible":true}"""
+        val safe = redactRunCredentials(text)
+        for (scheme in listOf("Bearer", "Basic", "Token")) {
+            assertFalse(redactRunCredentials("Authorization: $scheme synthetic-value").contains("synthetic-value"))
+        }
+        assertFalse(safe.contains("example")); assertTrue(safe.contains("visible"))
+    }
+
+    @Test fun reservedAttachmentRollsBackTheBatch() {
+        val ws = Workspace(temp.newFolder("workspace").toPath())
+        val attachments = temp.newFolder("attachments")
+        val owns = AttachmentWorkspaceCopies(ws, attachments)
+        val session = attachments.resolve("session")
+        val source = temp.newFile("input.md").apply { writeText("example") }
+        assertThrows(IllegalArgumentException::class.java) {
+            owns.stageBatch(session) { id -> owns.upload(session, id(), "SOUL.md", source) }
+        }
+        assertFalse(ws.root.resolve("uploads/SOUL.md").toFile().exists())
+        assertTrue(SoulPersonaPolicy.reserved("notes/SOUL.md. "))
+    }
+
+    @Test fun approvalAndExecutionShareAnImmutableSnapshot() {
+        val tool = WorkspaceWriteTool(workspace)
+        val nested = mutableListOf("original")
+        val args = mutableMapOf<String, Any?>("path" to "note.md", "content" to "approved", "labels" to nested)
+        val executor = ActionExecutor(ToolRegistry(listOf(tool)), ApprovalGate { request ->
+            args["content"] = "changed"; nested += "later"
+            assertEquals("approved", request.call.arguments["content"])
+            assertEquals(listOf("original"), request.call.arguments["labels"])
+            ApprovalDecision.ALLOW_ONCE
+        })
+        assertEquals(ToolStatus.OK, executor.execute("run", ToolCall("id", tool.spec.name, args)).status)
+        assertEquals("approved", Files.readString(workspace.resolve("note.md")))
+    }
+
     @Test fun previewRejectionAndExactCommit() {
         val tool = WorkspaceWriteTool(workspace)
         val file = workspace.resolve("周报.md")

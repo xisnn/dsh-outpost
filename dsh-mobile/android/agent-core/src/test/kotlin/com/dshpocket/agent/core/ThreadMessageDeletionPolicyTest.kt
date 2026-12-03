@@ -6,6 +6,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ThreadMessageDeletionPolicyTest {
+    @Test fun repeatedAnswersOnlyClearTheOwningRun() {
+        org.junit.Assert.assertFalse(ThreadMessageDeletionPolicy.clearsFinal("old", "new", "完成", "完成"))
+        org.junit.Assert.assertFalse(ThreadMessageDeletionPolicy.clearsFinal(null, "new", "完成", "完成"))
+        org.junit.Assert.assertTrue(ThreadMessageDeletionPolicy.clearsFinal("new", "new", "完成", "完成"))
+        org.junit.Assert.assertTrue(ThreadMessageDeletionPolicy.clearsFinal(null, null, "完成", "完成"))
+    }
     @Test fun exactMatchDeletesTargetAndFindsOrphanAttachments() {
         val messages = listOf(
             ThreadMessageRef("user", 1000L, setOf("att-a", "att-shared")),

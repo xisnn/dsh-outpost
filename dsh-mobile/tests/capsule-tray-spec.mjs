@@ -15,7 +15,7 @@ test('draft intake keeps each image, originating app and summary in order throug
 test('background action uses the same attachment batch as the draft and waits for runtime acceptance', () => {
   const controller = native('FloatingCapsuleController');
   assert.match(controller, /stageAttachments\(items.toString\(\), batch\)/);
-  assert.match(controller, /"tray_draft", text, attachments, ::complete/);
+  assert.match(controller, /"tray_draft", text, attachments, runtime\.threadId, ::complete/);
   assert.match(controller, /launchCloud\(service, text, attachments.toString\(\), steerId, threadId = runtime\.threadId\)/);
   assert.match(controller, /if \(accepted\) batch.forEach\(tray::remove\)/);
   assert.match(native('AgentAttachmentStore'), /screenSummary = screen\?\.summary/);

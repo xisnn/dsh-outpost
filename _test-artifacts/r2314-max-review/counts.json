@@ -1,0 +1,51 @@
+{
+  "agent-core": {
+    "tests": 605,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 605,
+    "classes": 73
+  },
+  "adb-pairing": {
+    "tests": 4,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 4,
+    "classes": 1
+  },
+  "chain": {
+    "tests": 247,
+    "pass": 247,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "groups": 34
+  },
+  "ci": {
+    "pass": 105,
+    "fail": 0,
+    "skipped": 0
+  },
+  "pc": {
+    "tests": 5,
+    "pass": 5,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "groups": 1
+  },
+  "compileDebugKotlin": {
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0
+  },
+  "typecheck": {
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0
+  }
+}

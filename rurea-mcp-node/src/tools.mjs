@@ -23,6 +23,14 @@ function redact(text, secret) {
   return s.split(secret.trim()).join('[redacted]');
 }
 
+function redactPreview(text, secret) {
+  return redact(text, secret)
+    .replace(/(\bauthorization\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/(\b(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|(?:client[_-]?)?secret|pass(?:word|wd)|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/gi, '$1[REDACTED]')
+    .replace(/\b(?:sk-|AIza)[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
+    .replace(/\bBearer\s+[A-Za-z0-9._-]{8,}/gi, 'Bearer [REDACTED]');
+}
+
 function clipOutput(text, max = MAX_COMMAND_OUTPUT_CHARS) {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n…[truncated ${text.length - max} chars]`;
@@ -182,6 +190,9 @@ export function createWorkspaceTools({ workspaceRoot, readOnly = false, redactSe
   // Internal read-only request used by the approval UI. Legacy nodes reject the
   // distinct method before they can execute a write.
   function writeBase(target, previewContent) {
+    if (previewContent !== undefined && Buffer.byteLength(previewContent) > MAX_WRITE_BYTES) throw new Error('content exceeds write limit');
+    const binary = previewContent?.includes('\0');
+    if (binary && !fs.existsSync(target)) return { version: 'missing', exists: false, note: '非文本文件，无法显示行级预览' };
     if (!fs.existsSync(target)) return { version: 'missing', exists: false, before: '' };
     const fd = fs.openSync(target, 'r');
     try {
@@ -203,21 +214,40 @@ export function createWorkspaceTools({ workspaceRoot, readOnly = false, redactSe
       if (size > MAX_WRITE_BYTES) return { ...snapshot, note: '原文件较大，已省略行级预览' };
       const bytes = Buffer.concat(chunks);
       try {
-        if (!isLikelyBinary(bytes)) {
+        if (!binary && !bytes.includes(0)) {
           const before = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-          if (size <= 4096) return { ...snapshot, before };
+          if (size <= 4096 && redactPreview(before, redactSecret) === before) return { ...snapshot, before };
           const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
           const a = lines(before), b = lines(previewContent);
           let start = 0, end = 0;
           while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
           while (end < Math.min(a.length, b.length) - start && a[a.length-1-end] === b[b.length-1-end]) end++;
-          const oldHunk = a.slice(Math.max(0, start-2), a.length-Math.max(0, end-2)).join('');
-          const newHunk = b.slice(Math.max(0, start-2), b.length-Math.max(0, end-2)).join('');
-          if (oldHunk.length + newHunk.length <= 4096) return { ...snapshot, before: oldHunk, after: newHunk };
-          const removed = a.length - start - end, added = b.length - start - end;
-          const rows = [ ...a.slice(start, start + Math.min(4,removed)).map(text => ({kind:'del',text})),
-            ...b.slice(start, start + Math.min(4,added)).map(text => ({kind:'add',text})) ];
-          return { ...snapshot, removed, added, lines: rows.map(r => ({kind:r.kind,text:redact(r.text, redactSecret).replace(/\n$/, '').slice(0,240)})), note: '大文件按变更块统计，预览已截断' };
+          const old = a.slice(start, a.length - end), next = b.slice(start, b.length - end);
+          const bounded = old.length <= 1000 && next.length <= 1000 && old.length * next.length <= 160000;
+          const lcs = bounded ? Array.from({length: old.length + 1}, () => new Uint16Array(next.length + 1)) : null;
+          if (lcs) for (let i = old.length - 1; i >= 0; i--) for (let j = next.length - 1; j >= 0; j--) {
+            lcs[i][j] = old[i] === next[j] ? 1 + lcs[i + 1][j + 1] : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+          }
+          const rows = [];
+          let added = 0, removed = 0, clipped = false;
+          function row(kind, line) {
+            if (kind === 'add') added++;
+            if (kind === 'del') removed++;
+            if (rows.length === 12) { clipped = true; return; }
+            const display = line.replace(/\n$/, '').replaceAll('\r', '␍') + (line.endsWith('\n') ? '' : ' ↵缺失');
+            const text = redactPreview(display, redactSecret);
+            if (display.length > 240) clipped = true;
+            rows.push({kind, text: text.slice(0, 240)});
+          }
+          a.slice(Math.max(0, start - 2), start).forEach(line => row('ctx', line));
+          let i = 0, j = 0;
+          while (i < old.length || j < next.length) {
+            if (i < old.length && j < next.length && old[i] === next[j]) { row('ctx', old[i++]); j++; }
+            else if (i < old.length && (j === next.length || !lcs || lcs[i + 1][j] >= lcs[i][j + 1])) row('del', old[i++]);
+            else row('add', next[j++]);
+          }
+          a.slice(a.length - end, a.length - end + 2).forEach(line => row('ctx', line));
+          return { ...snapshot, removed, added, lines: rows, note: clipped ? '预览已截断' : '' };
         }
       } catch { /* Invalid UTF-8 is shown as a binary replacement. */ }
       return { ...snapshot, note: '非文本文件，无法显示行级预览' };
@@ -397,8 +427,9 @@ export function createWorkspaceTools({ workspaceRoot, readOnly = false, redactSe
 
         case 'rurea_file_approval_base': {
           if (readOnly) return formatErr('write disabled');
+          if (args.content !== undefined && typeof args.content !== 'string') return formatErr('argument content must be text');
           const target = guard.resolveWritable(args.path);
-          return { isError: false, text: JSON.stringify(writeBase(target, typeof args.content === 'string' ? args.content : '')) };
+          return { isError: false, text: JSON.stringify(writeBase(target, args.content ?? '')) };
         }
         case 'pc_write_file': {
           if (typeof args.path !== 'string' || !args.path.trim()) {

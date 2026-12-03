@@ -6,6 +6,14 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class BackgroundKeepAlivePolicyTest {
+    @Test fun liveRunsRenewBeforeTimeoutAndEmptyRunsReleaseOnce() {
+        val half = BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS / 2
+        assertFalse(BackgroundKeepAlivePolicy.renewLease(true, true, true, half - 1))
+        assertTrue(BackgroundKeepAlivePolicy.renewLease(true, true, true, half))
+        assertTrue(BackgroundKeepAlivePolicy.renewLease(true, true, false, 1))
+        assertTrue(BackgroundKeepAlivePolicy.renewLease(false, false, true, 1))
+        assertFalse(BackgroundKeepAlivePolicy.renewLease(true, false, false, half))
+    }
     @get:Rule val files = TemporaryFolder()
     @Test fun offScreenDependsOnRealToolAndDisplay() {
         for (id in listOf(-1, 0, 7)) for (name in listOf(null, "web_search", "workspace_write", "doc_create_pdf", "phone_device_info")) {

@@ -93,10 +93,10 @@ test('native and UI wiring enforces active-run/downgrade guards and haptic inten
   assert.match(threadStore, /fun deleteMessage\(index: Int, role: String, at: Long\)/);
   assert.match(threadStore, /ThreadMessageDeletionPolicy\.plan\(/);
   assert.match(runtime, /fun deleteThreadMessage\(index: Int, role: String, at: Long\)[\s\S]{0,160}ensureSessionMutable\(\)/);
-  assert.match(runtime, /fun deleteThreadMessage[\s\S]{0,600}finalText = null[\s\S]{0,120}resetVisualTelemetryLocked\(\)/);
-  assert.match(moduleKt, /fun deleteThreadMessage\(index: Int, role: String, at: Double, promise: Promise\)/);
+  assert.match(runtime, /fun deleteThreadMessage[\s\S]{0,900}finalText = null[\s\S]{0,120}resetVisualTelemetryLocked\(\)/);
+  assert.match(moduleKt, /fun deleteThreadMessage\(index: Int, role: String, at: Double, sessionId: String, promise: Promise\)/);
   assert.match(butler, /onDeleteMessage=\{downgradeBlocked \|\| running \? undefined : confirmDeleteMessage\}/);
-  assert.match(butler, /deleteThreadMessage\(index, message\.role, message\.at\)[\s\S]{0,160}Promise\.all\(\[refresh\(\), refreshSessions\(\)\]\)/);
+  assert.match(butler, /deleteThreadMessage\(index, message\.role, message\.at, origin\)[\s\S]{0,160}Promise\.all\(\[refresh\(\), refreshSessions\(\)\]\)/);
   assert.match(hapticKt, /fun performWithIntensity\(rawKind: String, rawIntensity: String\?\)/);
   assert.match(settings, /accessibilityLabel="选择触感反馈强度"/);
   assert.match(settings, /accessibilityLabel="试震当前触感强度"/);
@@ -136,4 +136,22 @@ test('A4 release script, signing workflow, and dual-device docs stay aligned and
 
   const knownIssues = readRepo('docs/known-issues.md');
   assert.match(knownIssues, /Rurea 当前平台边界与已知阻塞/);
+});
+
+test('notification and picker session changes use the same draft and attachment transfer', () => {
+  const ui = readRepo('dsh-mobile/src/screens/AgentButlerScreen.tsx');
+  const shared = ui.slice(ui.indexOf('const showSession ='), ui.indexOf('const refreshSessions ='));
+  assert.match(shared, /composers\.current\.set\(selectedThread\.current, liveComposer\.current\)/);
+  assert.match(shared, /liveComposer\.current = saved;\s*setDraft\(saved\.text/);
+  assert.match(shared, /setStagedAttachments\(saved\.files/);
+  assert.match(ui, /request !== sessionsReadId\.current\) return;[\s\S]{1,200}showSession\(next\)/);
+});
+
+test('manual compaction commits the originating snapshot before dropping messages', () => {
+  const native = 'dsh-mobile/android/app/src/main/java/com/dshpocket/agent/';
+  const runtime = readRepo(native + 'AgentRuntime.kt');
+  const store = readRepo(native + 'AgentThreadStore.kt');
+  assert.match(runtime, /val input = thread\.compactionContext\(threadId\)[\s\S]*?thread\.applyCompactionSummary\(\s*input = input,/);
+  const commit = store.slice(store.indexOf('fun applyCompactionSummary'), store.indexOf('fun setPreferredProfile'));
+  assert.match(commit, /it\.id == input\.sessionId[\s\S]*?target\.compactedSummary == input\.summary && target\.messages == input\.messages[\s\S]*?"THREAD_CHANGED"[\s\S]*?target\.messages\.removeAt/);
 });

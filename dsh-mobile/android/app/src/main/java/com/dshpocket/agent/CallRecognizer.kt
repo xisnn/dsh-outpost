@@ -36,5 +36,10 @@ internal class CallRecognizer(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         })
     }
-    fun close() { val old = recognizer; recognizer = null; old?.cancel(); old?.destroy() }
+    fun close() {
+        val old = recognizer ?: return
+        recognizer = null
+        runCatching { old.cancel() }
+        runCatching { old.destroy() }
+    }
 }

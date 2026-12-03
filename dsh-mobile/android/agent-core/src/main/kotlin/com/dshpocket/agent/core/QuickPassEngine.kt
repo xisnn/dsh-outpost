@@ -44,7 +44,7 @@ class QuickPassEngine {
     companion object {
         val updateLabels = setOf("以后再说", "以後再說", "暂不更新", "暫不更新", "下次再说", "下次再說", "忽略此版本", "not now", "later")
         val youthLabels = setOf("我知道了", "知道了")
-        fun sensitiveNode(node: QuickPassNode): Boolean = node.password || node.labels().any(QuickPassSafety::sensitiveText) ||
+        fun sensitiveNode(node: QuickPassNode): Boolean = node.password || QuickPassSafety.sensitiveText(node.resourceId.substringAfterLast('/')) || node.labels().any(QuickPassSafety::sensitiveText) ||
             (node.editable && node.labels().any(QuickPassSafety::riskyText))
     }
 
@@ -106,7 +106,7 @@ class QuickPassEngine {
                     if (!click.clickable && !badge) return@mapIndexedNotNull null
                     if (click.clickable && (unsafe[clickIndex] || !click.enabled)) return@mapIndexedNotNull null
                     if (click.clickable && frame != null && click.bounds != null &&
-                        (click.bounds.height > frame.height * 0.18 ||
+                        (click.bounds.width > frame.width * 0.60 || click.bounds.height > frame.height * 0.18 ||
                             ((source != "text" || (badge && clickIndex != index)) && !click.bounds.badgeIn(frame)))) return@mapIndexedNotNull null
                     Match(rule, index, if (click.clickable) clickIndex else index, labels[index] ?: node.resourceId, source)
                 }

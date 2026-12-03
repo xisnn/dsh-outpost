@@ -1,0 +1,47 @@
+{
+  "device": "emulator-5554",
+  "udid": "EDF194E5-1D51-4C72-AF6A-C09BFD030477",
+  "initial": {
+    "avd": "cindy_EDF194E51D514C72AF6AC09BFD030477",
+    "sdk": "36",
+    "abi": "x86_64",
+    "app": "",
+    "instrumentation": "",
+    "reverse": "",
+    "forward": "",
+    "accessibility_enabled": "1",
+    "enabled_accessibility_services": "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+    "animator_duration_scale": "1.0",
+    "window_animation_scale": "1.0",
+    "transition_animation_scale": "1.0"
+  },
+  "final": {
+    "avd": "cindy_EDF194E51D514C72AF6AC09BFD030477",
+    "sdk": "36",
+    "abi": "x86_64",
+    "app": "",
+    "instrumentation": "",
+    "reverse": "",
+    "forward": "",
+    "accessibility_enabled": "1",
+    "enabled_accessibility_services": "com.google.android.apps.accessibility.voiceaccess/.JustSpeakService",
+    "animator_duration_scale": "1.0",
+    "window_animation_scale": "1.0",
+    "transition_animation_scale": "1.0"
+  },
+  "matchesInitial": true,
+  "uninstalled": [
+    "com.dshoutpost.p1.r2310.test",
+    "com.dshoutpost.p1.r2310",
+    "com.example.rurea.r21fixture",
+    "dev.rurea.splashfixture"
+  ],
+  "remainingPackages": 0,
+  "remainingRunWakeLocks": 0,
+  "remainingServices": 0,
+  "modelLoopbackListener": false,
+  "modelPort": 29563,
+  "loopbackConnectResult": 10035,
+  "hostListeningSockets": 0,
+  "originalStubProcessesRemaining": 0
+}

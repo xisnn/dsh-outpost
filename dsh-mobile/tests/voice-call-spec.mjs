@@ -20,6 +20,7 @@ test('only live states keep the collapsed call available', () => {
 
 test('the call footer exposes exactly three equally allocated actions, in order, with native commands', () => {
   const commands = [];
+  let reduced = true;
   const react = {memo: fn => fn, useState: value => [value, () => {}], useRef: value => ({current: value}),
     useEffect() {}, createElement: (type, props, ...children) => ({type, props, children})};
   const {VoiceCallScreen} = loadSource('rurea/VoiceCallScreen.tsx', {
@@ -27,13 +28,16 @@ test('the call footer exposes exactly three equally allocated actions, in order,
       StyleSheet: {create: x => x}, View: 'View', Text: 'Text', useWindowDimensions: () => ({width: 360, height: 800})},
     'react-native-safe-area-context': {useSafeAreaInsets: () => ({top: 24, bottom: 0})}, '../core/agent': {},
     '../components/MotionPressable': {MotionPressable: 'Button'}, '../components/RureaDialog': {useDialog: () => () => {}},
-    '../design/theme': {useTheme: () => ({colors: {}})}, '../design/motion': {useMotionPreference: () => true},
+    '../design/theme': {useTheme: () => ({colors: {}})}, '../design/motion': {useMotionPreference: () => reduced},
     '../nav/NavHost': {useNav: () => ({})}, './CallPortrait': {CallPortrait: 'Portrait'},
     './voiceCallStore': {useCall: () => ({id: 1, state: 'Speaking', elapsed: 1500, muted: false, speaker: true, captions: []}),
       callCommand: action => commands.push(action)},
   });
-  const screen = VoiceCallScreen();
+  const screen = VoiceCallScreen({focused: true});
   assert.equal(screen.children[0].props.animate, false);
+  reduced = false;
+  assert.equal(VoiceCallScreen({focused: true}).children[0].props.animate, true);
+  assert.equal(VoiceCallScreen({focused: false}).children[0].props.animate, false);
   const controls = screen.children.at(-1).children.at(-1).children;
   assert.deepEqual(controls.map(x => x.props.accessibilityLabel), ['静音','挂断','扬声器']);
   assert.deepEqual(controls.map(x => x.props.style.flex), [1,1,1]);

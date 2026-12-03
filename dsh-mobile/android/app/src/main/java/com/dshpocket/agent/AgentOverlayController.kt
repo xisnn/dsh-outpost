@@ -44,11 +44,12 @@ class AgentOverlayController(
     private val main = Handler(Looper.getMainLooper())
     private val handoffWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val handoffBusy = java.util.concurrent.atomic.AtomicBoolean()
-    private fun moveHandoff(action: (AgentRuntime) -> Unit) {
+    private var renderedHandoff: Pair<AgentRuntime, String>? = null
+    private fun moveHandoff(action: (AgentRuntime, String) -> Unit) {
+        val (owner, run) = renderedHandoff ?: return
         if (!handoffBusy.compareAndSet(false, true)) return
-        val owner = runtime
         handoffWorker.execute {
-            try { action(owner) } catch (error: Exception) { android.util.Log.w("DshOverlay", "Handoff failed", error) }
+            try { action(owner, run) } catch (error: Exception) { android.util.Log.w("DshOverlay", "Handoff failed", error) }
             finally { handoffBusy.set(false) }
         }
     }
@@ -81,6 +82,7 @@ class AgentOverlayController(
     private var lastSignature = ""
     private var renderedApprovalCallId: String? = null
     private var renderedApprovalDigest: String? = null
+    private var renderedApprovalRun: String? = null
     private var touchView: View? = null
 
     init {
@@ -252,9 +254,9 @@ class AgentOverlayController(
             // suppress the duplicate system-overlay card so bottom sheets and composer stay clear.
             removeCard()
         } else if (approval != null) {
-            showApprovalCard(approval, palette)
+            showApprovalCard(approval, palette, snapshot.optString("runId"))
         } else if (handoff != null) {
-            showHandoffCard(handoff, palette)
+            showHandoffCard(handoff, palette, snapshot.optString("runId"))
         } else {
             dismissCard()
         }
@@ -277,7 +279,7 @@ class AgentOverlayController(
         return sb
     }
 
-    private fun showApprovalCard(approval: JSONObject, palette: OverlayPalette) {
+    private fun showApprovalCard(approval: JSONObject, palette: OverlayPalette, run: String) {
         ensureCard(palette)
         val backgroundLost = approval.optBoolean("backgroundLost", false)
         val callId = approval.optString("callId")
@@ -286,12 +288,14 @@ class AgentOverlayController(
         val now = System.currentTimeMillis()
         val remainingSec = if (expiresAt > 0L) ((expiresAt - now + 999L) / 1000L).coerceAtLeast(0L) else -1L
         val expired = expiresAt > 0L && now >= expiresAt
+        renderedHandoff = null
+        renderedApprovalRun = run
         renderedApprovalCallId = callId.takeIf { it.isNotBlank() }
         renderedApprovalDigest = digest.takeIf { it.isNotBlank() }
         // The digest belongs in the signature: a provider that reuses a call id
         // for a different call would otherwise leave the previous arguments on
         // screen while the buttons answer the new one.
-        val signature = "approval:$callId:$digest:$backgroundLost:$expired:$remainingSec:${palette.key}"
+        val signature = "approval:$run:$callId:$digest:$backgroundLost:$expired:$remainingSec:${palette.key}"
         if (signature != lastSignature) {
             val rawToolName = approval.optString("toolName")
             val humanTool = toolDisplayName(rawToolName)
@@ -359,14 +363,15 @@ class AgentOverlayController(
         retryApprovalButton?.visibility = if (backgroundLost) View.VISIBLE else View.GONE
     }
 
-    private fun showHandoffCard(handoff: JSONObject, palette: OverlayPalette) {
+    private fun showHandoffCard(handoff: JSONObject, palette: OverlayPalette, run: String) {
         ensureCard(palette)
+        renderedHandoff = runtime to run
         val background = handoff.optBoolean("background", false)
         val stage = handoff.optString("stage", "waiting")
         val problem = handoff.optString("problem", "")
         val moveSupported = handoff.optBoolean("moveSupported", true)
         val handedOver = background && stage == "handed_over"
-        val signature = "handoff:" + handoff.optString("reason") + ":" + background + ":" + stage + ":" + problem + ":" + palette.key
+        val signature = "handoff:$run:" + handoff.optString("reason") + ":" + background + ":" + stage + ":" + problem + ":" + palette.key
         if (signature != lastSignature) {
             renderedApprovalCallId = null
             renderedApprovalDigest = null
@@ -541,7 +546,7 @@ class AgentOverlayController(
             val pending = runtime.snapshot().optJSONObject("pendingApproval")
             val callId = pending?.optString("callId").orEmpty()
             if (expected != null && callId == expected) {
-                if (runtime.decide(callId, renderedApprovalDigest.orEmpty(), true).optBoolean("ok", true)) dismissCard()
+                if (runtime.decide(callId, renderedApprovalDigest.orEmpty(), true, renderedApprovalRun).optBoolean("ok", true)) dismissCard()
             }
         }
         rejectButton = smallButton("拒绝", palette.controlFill, palette.controlText) {
@@ -549,32 +554,32 @@ class AgentOverlayController(
             val pending = runtime.snapshot().optJSONObject("pendingApproval")
             val callId = pending?.optString("callId").orEmpty()
             if (expected != null && callId == expected) {
-                if (runtime.decide(callId, renderedApprovalDigest.orEmpty(), false).optBoolean("ok", true)) dismissCard()
+                if (runtime.decide(callId, renderedApprovalDigest.orEmpty(), false, renderedApprovalRun).optBoolean("ok", true)) dismissCard()
             }
         }
         retryApprovalButton = smallButton("重试后台屏", palette.accent, palette.onAccent) {
             BackgroundDisplayController.retryIfExists()
         }.apply { visibility = View.GONE }
         resumeHandoffButton = smallButton("已接管，继续", palette.brand, palette.onBrand) {
-            moveHandoff { it.resumeHandoff() }
+            moveHandoff { owner, run -> owner.resumeHandoff(run) }
         }
         takeOverButton = smallButton("我来处理", palette.brand, palette.onBrand) {
-            moveHandoff { it.handoffTakeOver() }
+            moveHandoff { owner, run -> owner.handoffTakeOver(run) }
         }.apply { visibility = View.GONE }
         skipButton = smallButton("跳过", palette.controlFill, palette.controlText) {
-            moveHandoff { it.handoffSkip() }
+            moveHandoff { owner, run -> owner.handoffSkip(run) }
         }.apply { visibility = View.GONE }
         resetDisplayButton = smallButton("重置副屏", palette.accent, palette.onAccent) {
-            moveHandoff { it.handoffResetDisplay() }
+            moveHandoff { owner, run -> owner.handoffResetDisplay(run) }
         }.apply { visibility = View.GONE }
         pauseToMainButton = smallButton("暂停副屏去主屏", palette.accent, palette.onAccent) {
-            moveHandoff { it.handoffPauseToMain() }
+            moveHandoff { owner, run -> owner.handoffPauseToMain(run) }
         }.apply { visibility = View.GONE }
         handBackButton = smallButton("处理好了", palette.brand, palette.onBrand) {
-            moveHandoff { it.handoffHandBack() }
+            moveHandoff { owner, run -> owner.handoffHandBack(run) }
         }.apply { visibility = View.GONE }
         finishedMyselfButton = smallButton("我自己做完了", palette.controlFill, palette.controlText) {
-            moveHandoff { it.handoffFinishedMyself() }
+            moveHandoff { owner, run -> owner.handoffFinishedMyself(run) }
         }.apply { visibility = View.GONE }
         actions.addView(retryApprovalButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
         actions.addView(allowButton)
@@ -621,6 +626,7 @@ class AgentOverlayController(
         if (!animationsEnabled(app)) { removeCard(); return }
         if (cardExiting) return
         cardExiting = true
+        renderedHandoff = null
         renderedApprovalCallId = null
         renderedApprovalDigest = null
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -646,6 +652,7 @@ class AgentOverlayController(
         pauseToMainButton = null
         handBackButton = null
         finishedMyselfButton = null
+        renderedHandoff = null
         renderedApprovalCallId = null
         renderedApprovalDigest = null
         lastSignature = ""

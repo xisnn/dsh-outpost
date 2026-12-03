@@ -9,6 +9,10 @@ import android.os.IBinder
 import com.dshpocket.MainActivity
 
 class VoiceCallService : Service() {
+    companion object {
+        private var promoted: VoiceCallService? = null
+        fun end(owner: Long) { promoted?.takeIf { it.owner == owner }?.stopSelf() }
+    }
     private var owner = 0L
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val call = VoiceCallController.get(this)
@@ -30,13 +34,14 @@ class VoiceCallService : Service() {
             .setContentText("正在通话").setOnlyAlertOnce(true).setOngoing(true).setUsesChronometer(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), pendingFlags))
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "挂断", PendingIntent.getService(this, 0, end, pendingFlags)).build()
-        try { startForeground(4210, notification) } catch (failure: SecurityException) {
+        try { startForeground(4210, notification); promoted = this } catch (failure: RuntimeException) {
             if (owner == call.id) call.finish("麦克风前台服务未获授权，请回到应用重试。")
         }
         if (!call.active) stopSelf(startId)
         return START_NOT_STICKY
     }
     override fun onDestroy() {
+        if (promoted === this) promoted = null
         val call = VoiceCallController.get(this)
         if (call.id == owner && call.active) call.finish()
         super.onDestroy()

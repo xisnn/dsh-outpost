@@ -1,0 +1,9 @@
+{
+  "progressNotification": [
+    "NotificationRecord(0x065aceec: pkg=com.dshoutpost.p1.r2310 user=UserHandle{0} id=4201 tag=null importance=2 key=0|com.dshoutpost.p1.r2310|4201|null|10329: Notification(channel=outpost-agent shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|ONLY_ALERT_ONCE|SILENT color=0x00000000 actions=1 vis=PRIVATE))"
+  ],
+  "agentServicePresent": false,
+  "fixtureLaunch": [
+    "12-03 15:00:35.405 I/ActivityTaskManager(  696): START u0 {flg=0x10000000 xflg=0x5 cmp=com.example.rurea.r21fixture/.ReaderActivity (has extras)} with LAUNCH_MULTIPLE from uid 10329 (BAL_ALLOW_PERMISSION) result code=3"
+  ]
+}
