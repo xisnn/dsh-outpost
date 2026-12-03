@@ -30,7 +30,7 @@ export function CallBanner() {
   if (!callActive(call.state) || nav.stack.at(-1)?.name === 'VoiceCall') return null;
   return <View style={{backgroundColor: tv.colors.bg}}>
     <Pressable accessibilityRole="button" onPress={() => nav.push('VoiceCall')} style={[styles.banner, {backgroundColor: tv.colors.brandWash, marginTop: insets.top + 3}]}>
-      <Text style={{color: tv.colors.brand}}>通话中 · {callTime(call.elapsed)} · 点击回到通话</Text>
+      <Text style={{color: tv.isDark ? tv.colors.brand : tv.colors.textSecondary}}>通话中 · {callTime(call.elapsed)} · 点击回到通话</Text>
     </Pressable>
   </View>;
 }

@@ -23,7 +23,7 @@ test('the collapsed call paints the active theme behind its translucent button',
   const {darkPalette, warmPalette} = loadSource('design/tokens.ts');
   for (const colors of [darkPalette, warmPalette]) {
     const {render} = componentHarness('rurea/VoiceCallScreen.tsx', 'CallBanner', {}, {
-      '../design/theme': {useTheme: () => ({colors})},
+      '../design/theme': {useTheme: () => ({colors, isDark: colors === darkPalette})},
       '../components/MotionPressable': {MotionPressable: 'Button'},
       '../components/RureaDialog': {}, '../core/agent': {}, './CallPortrait': {},
       'react-native-safe-area-context': {useSafeAreaInsets: () => ({top: 24})},
@@ -35,7 +35,7 @@ test('the collapsed call paints the active theme behind its translucent button',
     assert.equal(surface.props.style.backgroundColor, colors.bg);
     const button = surface.children[0];
     assert.equal(button.props.style.at(-1).backgroundColor, colors.brandWash);
-    assert.equal(button.children[0].props.style.color, colors.brand);
+    assert.equal(button.children[0].props.style.color, colors === darkPalette ? colors.brand : colors.textSecondary);
   }
 });
 

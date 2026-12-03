@@ -306,7 +306,7 @@ if ($apksigner) {
 
     # 签名方案
     $vOut = & $apksigner verify --verbose $apk 2>&1 | Out-String
-    $v2 = $vOut -match '(?m)^Verified using v2 scheme .*: true$'
+    $v2 = $LASTEXITCODE -eq 0 -and $vOut -match '(?m)^Verified using v2 scheme .*: true\r?$'
     Write-Host ("  签名方案 v2  : " + $(if ($v2) { 'true ✓（Android 7+ 必需）' } else { 'false ✗ 无法在 Android 7+ 安装' }))
     if (-not $v2) { $certOk = $false }
 

@@ -4,9 +4,11 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.res.ColorStateList
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -351,6 +353,19 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             for (item in tray.items) {
                 val row = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
                 val title = item.summary.lineSequence().first()
+                val preview = ImageView(service).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                row.addView(preview, LinearLayout.LayoutParams(ui.dp(36), ui.dp(48)).apply {
+                    marginEnd = ui.dp(6)
+                })
+                worker.execute {
+                    val thumbnail = BitmapFactory.decodeFile(item.image.path, BitmapFactory.Options().apply { inSampleSize = 8 })
+                    main.post {
+                        if (preview.isAttachedToWindow) preview.setImageBitmap(thumbnail)
+                    }
+                }
                 row.addView(ui.label(item.label+" · "+title, 12f).apply {
                     maxLines = 2
                     ellipsize = android.text.TextUtils.TruncateAt.END
