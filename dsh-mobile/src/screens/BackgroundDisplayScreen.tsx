@@ -156,8 +156,8 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
   }, [refresh]);
 
   useEffect(() => {
-    if (!status.connected) {
-      setFrame(null);
+    setFrame(null);
+    if (!status.connected || !status.frameAvailable || status.displayId <= 0) {
       return;
     }
     let stopped = false;
@@ -166,9 +166,9 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
       if (stopped) return;
       try {
         const next = await agentClient.backgroundFrame();
-        if (!stopped && next) setFrame(next);
+        if (!stopped) setFrame(next || null);
       } catch {
-        // The status poll reports connection errors; a dropped frame is harmless.
+        if (!stopped) setFrame(null);
       }
       if (!stopped) timer = setTimeout(tick, 700);
     };
@@ -177,7 +177,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [status.connected]);
+  }, [status.connected, status.displayId, status.frameAvailable]);
 
   useEffect(() => {
     let live = true;

@@ -138,8 +138,13 @@ test('R26.3: built-in document previews go through the shared floating viewer ho
 
   // 聊天页点「预览」时，字节读取交给同一个受控工作区读取器。
   const chat = readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
-  assert.match(chat, /readBytes: \(\) => agentClient\.readWorkspaceDocument\(relativePath\)/);
-  assert.match(chat, /openDocument\(\{/);
+  assert.match(chat, /openDocument\(workspaceDocument\(deliverable.name, deliverable.relativePath\)\)/);
+  const calls = [];
+  const card = componentHarness(cardSource, 'AgentDeliverableCard', { deliverable: document }, {
+    '../core/useDocumentViewer': { workspaceDocument: (name, uri) => ({ name, uri }), openDocument: entry => calls.push(entry) },
+  });
+  card.button('预览 ' + document.name).props.onPress({ nativeEvent: { pageX: 50, pageY: 300 } });
+  assert.deepEqual(calls, [{ name: document.name, uri: document.relativePath }]);
 });
 
 test('Download storage permission is requested only on Android API 26–28 saves', async () => {

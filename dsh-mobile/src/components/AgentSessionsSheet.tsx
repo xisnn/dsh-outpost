@@ -1,8 +1,8 @@
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import React from 'react';
-import { ScrollView, Text, View, StyleSheet } from 'react-native';
+import { Text, View, StyleSheet } from 'react-native';
 
-import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { type AgentSessionSummary, type AgentSnapshot } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
@@ -81,7 +81,7 @@ export function AgentSessionsSheet({
             </Pressable>
           </View>
 
-          <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
+          <SheetContentScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
             {sessions.map((session) => {
               const isActive = session.id === activeSessionId;
               const phase = session.runPhase;
@@ -155,7 +155,7 @@ export function AgentSessionsSheet({
                 </View>
               );
             })}
-          </ScrollView>
+          </SheetContentScrollView>
         </SheetPanel>
       </View>
     </Modal>

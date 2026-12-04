@@ -13,7 +13,7 @@
  *   - ✕ → 从查看器与书架彻底移除该引用，源文件保留；
  *   - 从原链接再次点开已收纳的文档 → 不重复入架，从书架上那本书的位置展开。
  */
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import {
   findShelfEntry,
@@ -28,6 +28,7 @@ import {
   subscribeShelf,
   unshelve,
 } from './documentShelfStore';
+import { agentClient } from './agent';
 import { consumeTapPoint, tapPointToRect } from './tapPoint';
 
 export interface DocumentEntry {
@@ -38,9 +39,9 @@ export interface DocumentEntry {
   /** 可选的 Office 文件 base64 读取器；调用方需保持引用稳定 */
   readBytes?: () => Promise<string>;
   /** 转发（系统分享面板） */
-  onShare?: () => void;
+  onShare?: () => void | Promise<unknown>;
   /** 保存到手机 */
-  onSave?: () => void;
+  onSave?: () => void | Promise<unknown>;
   /** 读取失败时重新下载并打开 */
   onRetry?: () => void;
 }
@@ -71,29 +72,43 @@ function getViewerSnapshot(): ViewerState {
   return current;
 }
 
-/**
- * 从某个屏幕位置点开一份文档。
- *
- * 首次打开时入架；已在架上则不重复入架（展开时仍从点击位置出发，
- * 从书架点开则由 openFromShelf 从那本书的位置出发）。
- */
+/** Mounted shelf supplies the visible slot after accounting for placement and scroll. */
+let locateBook: ((index: number) => ShelfRect | null) | null = null;
+export function registerShelfLayout(locate: NonNullable<typeof locateBook>) {
+  locateBook = locate;
+  return () => { if (locateBook === locate) locateBook = null; };
+}
+
+export function workspaceDocument(name: string, uri: string): DocumentEntry {
+  return { name, uri,
+    readBytes: () => agentClient.readWorkspaceDocument(uri),
+    onShare: () => agentClient.shareWorkspaceDocument(uri),
+    onSave: () => agentClient.saveWorkspaceDocument(uri),
+  };
+}
+
 export function openDocument(entry: DocumentEntry, originRect?: ShelfRect | null): void {
-  const from = originRect ?? tapPointToRect(consumeTapPoint());
-  publish({ open: entry, originRect: from });
-  const key = shelfKeyOf(entry.uri, entry.name);
-  if (!key) return;
-  if (findShelfEntry(getShelfSnapshot().entries, key)) return;
-  void shelve({ key, name: entry.name, uri: entry.uri });
+  const tap = tapPointToRect(consumeTapPoint());
+  const existing = findShelfEntry(getShelfSnapshot().entries, shelfKeyOf(entry.uri, entry.name));
+  const slot = existing ? locateBook?.(existing.index) : null;
+  publish({ open: entry, originRect: slot ?? originRect ?? tap });
 }
 
-/** 从书架上那本书展开（不重复入架）。 */
 export function openFromShelf(entry: ShelfEntry, from: ShelfRect): void {
-  publish({ open: { name: entry.name, uri: entry.uri }, originRect: from });
+  // Older shelves store workspace documents as relative paths and imports as absolute URIs.
+  const source = /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(entry.uri)
+    ? { name: entry.name, uri: entry.uri } : workspaceDocument(entry.name, entry.uri);
+  publish({ open: source, originRect: from });
 }
 
-/** 点卡片外空白处 / 菜单「收纳到书架」：折页收纳，引用留在书架上。 */
 export function stowDocument(): void {
-  publish(closed);
+  const entry = current.open;
+  if (!entry) return;
+  const key = shelfKeyOf(entry.uri, entry.name);
+  const list = getShelfSnapshot().entries;
+  const index = findShelfEntry(list, key)?.index ?? list.length;
+  void shelve({ key, name: entry.name, uri: entry.uri });
+  publish({ open: null, originRect: locateBook?.(index) ?? current.originRect });
 }
 
 /** ✕：从查看器与书架彻底移除该引用（源文件不动）。 */
@@ -119,11 +134,10 @@ export interface DocumentViewerController {
 /** 宿主用：订阅查看器与书架状态。 */
 export function useDocumentViewer(): DocumentViewerController {
   const viewer = useSyncExternalStore(subscribeViewer, getViewerSnapshot, getViewerSnapshot);
-  const [entries, setEntries] = useState<readonly ShelfEntry[]>(() => getShelfSnapshot().entries);
+  const { entries } = useSyncExternalStore(subscribeShelf, getShelfSnapshot, getShelfSnapshot);
 
   useEffect(() => {
-    void hydrateShelf().then((state) => setEntries(state.entries));
-    return subscribeShelf(() => setEntries(getShelfSnapshot().entries));
+    void hydrateShelf();
   }, []);
 
   const shelved = useMemo(() => {

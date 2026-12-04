@@ -135,6 +135,7 @@ test('shelf yields to top bar, composer/keyboard, and snaps to an edge rememberi
   const other = shelf.snapShelf({ x: shelf.SHELF_EDGE_MARGIN, y: rect.y + 40, startSide: 'end', viewport });
   assert.equal(other.side, 'start');
   assert.equal(other.rect.x, shelf.SHELF_EDGE_MARGIN);
+  assert.equal(shelf.snapShelf({ x: rect.x - 25, y: rect.y, startSide: 'start', viewport }).side, 'end');
 
   // Vertical clamping keeps the shelf inside the usable range.
   const clamped = shelf.snapShelf({ x: rect.x, y: 5000, startSide: 'end', viewport });
@@ -220,16 +221,11 @@ test('opening an already-shelved document expands from that book instead of shel
 });
 
 test('shelf is shared across conversations and only rendered on the chat page', () => {
+  const chat = read('src/screens/AgentButlerScreen.tsx');
+  assert.ok(chat.includes('visible && !sidebarGesture.interactive && <ChatDocumentShelf'));
+  assert.ok(chat.includes("pipModel.mode !== 'hidden' ? pipRect : null"));
   const host = read('src/components/DocumentViewerHost.tsx');
-  assert.match(host, /const SHELF_PAGES = new Set\(\['AgentButler'\]\)/);
-  assert.match(host, /showShelf = currentPage !== null && SHELF_PAGES\.has\(currentPage\)/);
-  // 宿主挂在 NavHost 之外，绝不能调用 useNav()（会抛 "useNav must be used inside NavHost"）。
-  assert.doesNotMatch(host, /useNav/);
-  assert.match(host, /useCurrentScreenName/);
-  const nav = read('src/nav/NavHost.tsx');
-  assert.match(nav, /export function useCurrentScreenName/);
-  assert.match(nav, /publishCurrentScreen\(topScreen\?\.name \?\? null\)/);
-  // 状态在模块级，跨对话共用同一份。
+  assert.ok(host.includes('useSyncExternalStore(subscribeShelf, getShelfSnapshot'));
   const store = read('src/core/documentShelfStore.ts');
   assert.match(store, /let current: ShelfState/);
   assert.match(store, /subscribeShelf/);
@@ -340,4 +336,45 @@ test('overlay differs from the user-opened in-app PiP and collection capsule', (
   assert.match(pip, /resolveClosedPipCapsule/);
   const overlay = read('android/app/src/main/java/com/dshpocket/agent/AgentOverlayController.kt');
   assert.match(overlay, /TYPE_APPLICATION_OVERLAY|overlayParams/);
+});
+
+
+test('shelf release checks both visible bounds before indexing scrolled content', () => {
+  const h = shelf.shelfVisibleHeight();
+  const y = shelf.shelfBookTop(0) + 12;
+  const stride = shelf.SHELF_BOOK_HEIGHT + shelf.SHELF_BOOK_GAP;
+  assert.equal(shelf.shelfHitIndex(20, y, h, stride, 6), 1);
+  for (const [x, endY] of [[-1, y], [shelf.SHELF_WIDTH, y], [20, -1], [20, h + 1], [20, shelf.shelfBookTop(1) - 1]]) {
+    assert.equal(shelf.shelfHitIndex(x, endY, h, stride, 6), null);
+  }
+});
+
+test('real workspace preview actions survive stowing and reopening at the book slot', async () => {
+  let state = { entries: [] };
+  const io = [];
+  const book = { x: 300, y: 120, width: 44, height: 52 };
+  const viewer = loadSource('core/useDocumentViewer.ts', {
+    react: { useSyncExternalStore: (_, read) => read(), useState: fn => [fn()], useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn },
+    './agent': { agentClient: Object.fromEntries(['read', 'save', 'share'].map(op => [op + 'WorkspaceDocument', uri => io.push([op, uri])])) },
+    './documentShelfStore': {
+      getShelfSnapshot: () => state,
+      shelve: entry => { state = { entries: shelf.shelveEntry(state.entries, entry) }; },
+      unshelve: key => { state = { entries: shelf.unshelveEntry(state.entries, key) }; },
+    },
+  });
+  viewer.registerShelfLayout(() => book);
+  const doc = viewer.workspaceDocument('sample.docx', 'docs/sample.docx');
+  viewer.openDocument(doc);
+  assert.equal(state.entries.length, 0);
+  viewer.stowDocument();
+  viewer.openDocument(doc);
+  assert.equal(viewer.useDocumentViewer().originRect, book);
+  viewer.stowDocument();
+  assert.equal(state.entries.length, 1);
+  viewer.openFromShelf(state.entries[0], book);
+  const opened = viewer.useDocumentViewer().open;
+  await opened.readBytes(); await opened.onSave(); await opened.onShare();
+  assert.deepEqual(io, ['read', 'save', 'share'].map(op => [op, doc.uri]));
+  viewer.dismissDocument();
+  assert.equal(state.entries.length, 0);
 });

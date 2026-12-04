@@ -164,8 +164,8 @@ export function snapShelf(input: {
   if (Math.abs(dx) >= SHELF_SNAP_MIN_DX) {
     // 往另一边拖过中线才换边；否则留在原边。
     const otherSide: ShelfSide = input.startSide === 'end' ? 'start' : 'end';
-    const otherX = shelfXForSide(otherSide, input.viewport);
-    const crossed = input.startSide === 'end' ? dx < 0 && input.x <= otherX + SHELF_WIDTH / 2 : dx > 0 && input.x >= otherX + SHELF_WIDTH / 2;
+    const mid = (startX + shelfXForSide(otherSide, input.viewport)) / 2;
+    const crossed = input.startSide === 'end' ? input.x < mid : input.x > mid;
     if (crossed) side = otherSide;
   }
   return {
@@ -253,6 +253,14 @@ export function shelfIndexAtY(contentY: number, count: number): number | null {
   if (index < 0) return null;
   if (count > 0 && index >= count) return null;
   return within >= 0 && within <= SHELF_BOOK_HEIGHT + SHELF_BOOK_GAP ? index : null;
+}
+
+/** Test the actual release position against the visible shelf before applying its scroll offset. */
+export function shelfHitIndex(x: number, y: number, height: number, scroll: number, count: number): number | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= SHELF_WIDTH || y < 0 || y >= height || count <= 0) return null;
+  const contentY = y + scroll;
+  const index = shelfIndexAtY(contentY, count);
+  return index !== null && contentY < shelfBookTop(index) + SHELF_BOOK_HEIGHT ? index : null;
 }
 
 /**

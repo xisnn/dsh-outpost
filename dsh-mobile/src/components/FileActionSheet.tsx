@@ -14,8 +14,8 @@
  */
 
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
+import { StyleSheet, Text, View } from 'react-native';
+import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -76,7 +76,7 @@ export function FileActionSheet({
             {title}
           </Text>
 
-          <ScrollView
+          <SheetContentScrollView
             style={{ maxHeight: 420 }}
             contentContainerStyle={{ paddingVertical: space.xs }}
           >
@@ -108,7 +108,7 @@ export function FileActionSheet({
                 </View>
               </Pressable>
             ))}
-          </ScrollView>
+          </SheetContentScrollView>
 
           <Pressable
             onPress={onClose}

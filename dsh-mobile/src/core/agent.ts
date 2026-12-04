@@ -926,15 +926,16 @@ interface NativeAgent {
   backgroundForegroundApp?(): Promise<string>;
   backgroundAudioState?(): Promise<string>;
   backgroundSetAudioMuted?(muted: boolean): Promise<string>;
-  backgroundInjectTap?(normalizedX: number, normalizedY: number): Promise<string>;
+  backgroundInjectTap?(normalizedX: number, normalizedY: number, displayId: number): Promise<string>;
   backgroundInjectSwipe?(
     fromX: number,
     fromY: number,
     toX: number,
     toY: number,
     durationMs: number,
+    displayId: number,
   ): Promise<string>;
-  backgroundInjectKey?(key: string): Promise<string>;
+  backgroundInjectKey?(key: string, displayId: number): Promise<string>;
   getSoulPersona(): Promise<string>;
   saveSoulPersona(enabled: boolean, text: string): Promise<boolean>;
   chooseSoulDocument(text: string | null): Promise<string | boolean | null>;
@@ -1350,10 +1351,10 @@ export const agentClient = {
     if (!fn) return { supported: false, muted: false, packageName: null };
     return JSON.parse(await fn(muted)) as BackgroundAudioState;
   },
-  backgroundInjectTap: async (normalizedX: number, normalizedY: number): Promise<BackgroundDirectInputResult> => {
+  backgroundInjectTap: async (normalizedX: number, normalizedY: number, displayId: number): Promise<BackgroundDirectInputResult> => {
     const fn = native().backgroundInjectTap;
     if (!fn) return { ok: false, code: 'UNSUPPORTED', message: '当前版本不支持直接点击注入。' };
-    return JSON.parse(await fn(normalizedX, normalizedY)) as BackgroundDirectInputResult;
+    return JSON.parse(await fn(normalizedX, normalizedY, displayId)) as BackgroundDirectInputResult;
   },
   backgroundInjectSwipe: async (
     fromX: number,
@@ -1361,15 +1362,16 @@ export const agentClient = {
     toX: number,
     toY: number,
     durationMs: number,
+    displayId: number,
   ): Promise<BackgroundDirectInputResult> => {
     const fn = native().backgroundInjectSwipe;
     if (!fn) return { ok: false, code: 'UNSUPPORTED', message: '当前版本不支持直接滑动注入。' };
-    return JSON.parse(await fn(fromX, fromY, toX, toY, durationMs)) as BackgroundDirectInputResult;
+    return JSON.parse(await fn(fromX, fromY, toX, toY, durationMs, displayId)) as BackgroundDirectInputResult;
   },
-  backgroundInjectKey: async (key: 'back'): Promise<BackgroundDirectInputResult> => {
+  backgroundInjectKey: async (key: 'back', displayId: number): Promise<BackgroundDirectInputResult> => {
     const fn = native().backgroundInjectKey;
     if (!fn) return { ok: false, code: 'UNSUPPORTED', message: '当前版本不支持直接按键注入。' };
-    return JSON.parse(await fn(key)) as BackgroundDirectInputResult;
+    return JSON.parse(await fn(key, displayId)) as BackgroundDirectInputResult;
   },
   getSoulPersona: async (): Promise<SoulPersona> => JSON.parse(await native().getSoulPersona()),
   saveSoulPersona: (enabled: boolean, text: string) => native().saveSoulPersona(enabled, text),

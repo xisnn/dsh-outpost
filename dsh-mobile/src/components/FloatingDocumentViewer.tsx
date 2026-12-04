@@ -11,6 +11,7 @@
  *   - ⋯ 展开圆角轻浮层：悬浮态含 全屏 / 分享 / 保存，全屏态含 退出全屏 / 收纳到书架 / 分享 / 保存。
  * 完整遵循 Reduce Motion。
  */
+import { useDialog } from './RureaDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -92,6 +93,7 @@ export function FloatingDocumentViewer({
   onFullscreenChange,
 }: FloatingDocumentViewerProps) {
   const tv = useTheme();
+  const dialog = useDialog();
   const insets = useSafeAreaInsets();
   const reduceMotion = useMotionPreference();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -328,9 +330,11 @@ export function FloatingDocumentViewer({
     if (key === 'fullscreen') setFullscreenMode(true);
     else if (key === 'exitFullscreen') setFullscreenMode(false);
     else if (key === 'shelve') onStow?.();
-    else if (key === 'share') onShare?.();
-    else if (key === 'save') onSave?.();
-  }, [onSave, onShare, onStow, setFullscreenMode]);
+    else if (key === 'share' || key === 'save') {
+      const action = key === 'share' ? onShare : onSave;
+      void Promise.resolve().then(() => action?.()).catch(error => dialog('文档操作失败', String(error)));
+    }
+  }, [dialog, onSave, onShare, onStow, setFullscreenMode]);
 
   // 点卡片外空白处：折页折叠收进小书架（悬浮态）；全屏态先退回悬浮态。
   const onBackdropPress = useCallback(() => {

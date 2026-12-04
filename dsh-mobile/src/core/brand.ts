@@ -139,6 +139,7 @@ interface NativeBrandBridge {
   syncDisplayName(name: string): Promise<boolean>;
   /** 打开系统图片选择器，安全导入并缩放一张自定义头像，返回 file:// URI */
   pickBrandIcon(): Promise<string | null>;
+  clearBrandIcon(): Promise<boolean>;
   /** 把自选图片 + 自填名字作为专属快捷方式发送到桌面 */
   requestPinnedShortcut(name: string, iconUri: string | null): Promise<boolean>;
 }
@@ -164,6 +165,7 @@ export const nativeBridge = {
     if (typeof native.syncDisplayName !== 'function') return false;
     return native.syncDisplayName(name);
   },
+  clearBrandIcon: async () => native.clearBrandIcon?.(),
   pickBrandIcon: async (): Promise<string | null> => {
     if (typeof native.pickBrandIcon !== 'function') throw unsupported('自定义图片导入');
     return native.pickBrandIcon();

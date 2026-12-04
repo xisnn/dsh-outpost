@@ -9,66 +9,37 @@
  *   - 小书架跨对话共用，只在聊天页显示。
  */
 import React from 'react';
-import { View, useWindowDimensions } from 'react-native';
+import { View } from 'react-native';
 
 import { FloatingDocumentViewer } from './FloatingDocumentViewer';
 import { DocumentShelf } from './DocumentShelf';
-import { useCurrentScreenName } from '../nav/NavHost';
 import { useDocumentViewer } from '../core/useDocumentViewer';
 import {
   getShelfSnapshot,
-  hydrateShelf,
+  subscribeShelf,
   rememberShelfPlacement,
 } from '../core/documentShelfStore';
-import type { ShelfSide } from '../core/documentShelf';
+import { shelfKeyOf, type ShelfRect, type ShelfViewport } from '../core/documentShelf';
 
-/** 小书架只在聊天页显示。 */
-const SHELF_PAGES = new Set(['AgentButler']);
+export function ChatDocumentShelf({ viewport, avoidRect }: { viewport: ShelfViewport; avoidRect: ShelfRect | null }) {
+  const viewer = useDocumentViewer();
+  const placement = React.useSyncExternalStore(subscribeShelf, getShelfSnapshot, getShelfSnapshot);
+  return <DocumentShelf entries={viewer.entries} viewport={viewport} avoidRect={avoidRect}
+    activeKey={viewer.open ? shelfKeyOf(viewer.open.uri, viewer.open.name) : null}
+    side={placement.side} offsetY={placement.offsetY} onOpen={viewer.openFromShelf}
+    onPlacementChange={rememberShelfPlacement} />;
+}
 
 export function DocumentViewerHost() {
   const viewer = useDocumentViewer();
-  // 本宿主挂在 NavHost 之外，读不到 NavContext；当前页面名由 NavHost 发布。
-  const currentPage = useCurrentScreenName();
-  const dims = useWindowDimensions();
-  const [side, setSide] = React.useState<ShelfSide>(() => getShelfSnapshot().side);
-  const [offsetY, setOffsetY] = React.useState(() => getShelfSnapshot().offsetY);
-
-  React.useEffect(() => {
-    void hydrateShelf().then((state) => {
-      setSide(state.side);
-      setOffsetY(state.offsetY);
-    });
-  }, []);
-
-  const showShelf = currentPage !== null && SHELF_PAGES.has(currentPage);
-
+  const lastFile = React.useRef(viewer.open);
+  if (viewer.open) lastFile.current = viewer.open;
+  const file = viewer.open ?? lastFile.current;
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}>
-      {showShelf ? (
-        <DocumentShelf
-          entries={viewer.entries}
-          viewport={{ width: dims.width, height: dims.height, top: 96, bottom: 132 }}
-          side={side}
-          offsetY={offsetY}
-          onOpen={viewer.openFromShelf}
-          onPlacementChange={(nextSide, nextOffset) => {
-            setSide(nextSide);
-            setOffsetY(nextOffset);
-            void rememberShelfPlacement(nextSide, nextOffset);
-          }}
-          activeKey={
-            viewer.open
-              ? viewer.entries.find(
-                  (entry) => entry.uri === viewer.open?.uri || entry.name === viewer.open?.name,
-                )?.key ?? null
-              : null
-          }
-        />
-      ) : null}
-
       <FloatingDocumentViewer
         visible={viewer.open !== null}
-        file={viewer.open ? { uri: viewer.open.uri, name: viewer.open.name } : null}
+        file={file}
         readBytes={viewer.open?.readBytes}
         originRect={viewer.originRect}
         shelved={viewer.shelved}

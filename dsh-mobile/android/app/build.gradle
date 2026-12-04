@@ -106,6 +106,10 @@ android {
         testBuildType isolatedType
     }
     packagingOptions { jniLibs { useLegacyPackaging = true } }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r264') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r264-instrumentation')
+        sourceSets.androidTest.manifest.srcFile('../../tests/acceptance/r264-instrumentation/AndroidManifest.xml')
+    }
     if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r258') {
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r258-instrumentation')
     }

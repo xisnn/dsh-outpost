@@ -23,6 +23,7 @@ object BackgroundDirectInputPolicy {
         val selfPackage: String,
         val foregroundPackage: String? = null,
         val screenPackage: String? = null,
+        val pageVerified: Boolean = false,
         val hasPasswordField: Boolean = false,
         val screenSensitive: Boolean = false,
         val screenSensitiveReason: String? = null,
@@ -73,14 +74,11 @@ object BackgroundDirectInputPolicy {
             return Decision(false, "PASSWORD_FIELD_BLOCKED", "安全护栏已拦截：当前页面包含密码输入框，请切回主屏亲自输入。")
         }
         if (kind != ActionKind.KEY && snapshot.screenSensitive) {
-            val reason = snapshot.screenSensitiveReason.orEmpty()
-            if (reason.contains("payment", ignoreCase = true) ||
-                reason.contains("pay", ignoreCase = true) ||
-                reason.contains("password", ignoreCase = true) ||
-                reason.contains("bank", ignoreCase = true)
-            ) {
-                return Decision(false, "PAYMENT_HARD_DENIED", "安全护栏已拦截：当前为支付或敏感校验页面，请在主屏亲自操作。")
-            }
+            return Decision(false, "SENSITIVE_SCREEN_BLOCKED", "当前页面包含敏感信息，请在主屏亲自操作。")
+        }
+        if (!snapshot.pageVerified || snapshot.foregroundPackage.isNullOrBlank() ||
+            snapshot.foregroundPackage != snapshot.screenPackage) {
+            return Decision(false, "PAGE_UNVERIFIED", "尚不能确认后台屏的当前页面，已停止操作。")
         }
 
         return Decision(true, "OK", "允许操作")

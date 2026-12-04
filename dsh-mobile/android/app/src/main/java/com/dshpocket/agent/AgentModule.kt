@@ -1525,11 +1525,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun backgroundInjectTap(normalizedX: Double, normalizedY: Double, promise: Promise) {
+    fun backgroundInjectTap(normalizedX: Double, normalizedY: Double, displayId: Int, promise: Promise) {
         probeExecutor.execute {
             try {
                 promise.resolve(
-                    BackgroundDisplayController.get(react).injectDirectTap(normalizedX, normalizedY).toString(),
+                    BackgroundDisplayController.get(react).injectDirectTap(normalizedX, normalizedY, displayId).toString(),
                 )
             } catch (error: Exception) {
                 fail(promise, error)
@@ -1544,13 +1544,14 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         toX: Double,
         toY: Double,
         durationMs: Int,
+        displayId: Int,
         promise: Promise,
     ) {
         probeExecutor.execute {
             try {
                 promise.resolve(
                     BackgroundDisplayController.get(react)
-                        .injectDirectSwipe(fromX, fromY, toX, toY, durationMs)
+                        .injectDirectSwipe(fromX, fromY, toX, toY, durationMs, displayId)
                         .toString(),
                 )
             } catch (error: Exception) {
@@ -1560,10 +1561,10 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun backgroundInjectKey(key: String, promise: Promise) {
+    fun backgroundInjectKey(key: String, displayId: Int, promise: Promise) {
         probeExecutor.execute {
             try {
-                promise.resolve(BackgroundDisplayController.get(react).injectDirectKey(key).toString())
+                promise.resolve(BackgroundDisplayController.get(react).injectDirectKey(key, displayId).toString())
             } catch (error: Exception) {
                 fail(promise, error)
             }
@@ -1741,7 +1742,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     fun syncDisplayName(name: String, promise: Promise) {
         try {
             val trimmed = name.trim()
-            require(trimmed.length in 1..24 && trimmed.none { it.isISOControl() }) { "显示名无效" }
+            require(trimmed.codePointCount(0, trimmed.length) in 1..24 && trimmed.none { it.isISOControl() }) { "显示名无效" }
             AgentService.setDisplayName(react, trimmed)
             promise.resolve(true)
         } catch (error: Exception) {

@@ -4,9 +4,9 @@
  * - 完整新建/编辑/测速保留在设置页，本组件职责轻量明确。
  */
 import React, { useMemo } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import {
@@ -195,7 +195,7 @@ export function AgentModelEffortSheet({
                 </Pressable>
               </View>
             ) : (
-              <ScrollView style={styles.profileList} nestedScrollEnabled>
+              <SheetContentScrollView style={styles.profileList} nestedScrollEnabled>
                 {profiles.map((profile) => {
                   const selected = profile.id === profilesState?.activeProfileId;
                   const winLabel = formatContextWindowLabel(profile.contextWindow);
@@ -238,7 +238,7 @@ export function AgentModelEffortSheet({
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </SheetContentScrollView>
             )}
           </View>
         </SheetPanel>

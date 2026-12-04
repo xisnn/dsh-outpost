@@ -4,6 +4,7 @@ import {
   Easing,
   Modal,
   PanResponder,
+  ScrollView,
   StyleSheet,
   type ColorValue,
   type LayoutChangeEvent,
@@ -32,6 +33,7 @@ interface SheetDragState {
 
 const SheetProgress = React.createContext<Animated.Value | null>(null);
 const SheetDragContext = React.createContext<SheetDragState | null>(null);
+const NestedScrollOffset = React.createContext<React.MutableRefObject<number | null> | null>(null);
 
 function usePanelStyle(dialog = false) {
   const progress = React.useContext(SheetProgress);
@@ -63,7 +65,7 @@ function usePanelStyle(dialog = false) {
   };
 }
 
-function useSheetDragGesture(scrollOffsetRef?: React.RefObject<number>, captureTopZone = false) {
+function useSheetDragGesture(scrollOffsetRef: React.RefObject<number | null>, captureTopZone = false) {
   const drag = React.useContext(SheetDragContext);
   const reduced = useMotionPreference();
   const sheetHeightRef = useRef(360);
@@ -88,11 +90,12 @@ function useSheetDragGesture(scrollOffsetRef?: React.RefObject<number>, captureT
     return PanResponder.create({
       // 冒泡阶段接管空白区/拉手起手，确保 Android Modal 内非交互拉手区也能稳定收到后续 MOVE 事件；
       // 子级 Pressable / TextInput / ScrollView 仍优先响应点击与输入。
-      onStartShouldSetPanResponder: () => !scrollOffsetRef && Boolean(dragRef.current),
+      onStartShouldSetPanResponder: () => scrollOffsetRef.current === null && Boolean(dragRef.current),
       onStartShouldSetPanResponderCapture: () => false,
       onMoveShouldSetPanResponderCapture: (evt, g) => {
         if (!dragRef.current) return false;
-        const offset = scrollOffsetRef?.current ?? 0;
+        const offset = scrollOffsetRef.current ?? 0;
+        if (offset > 0) return false;
         if (captureTopZone) {
           const startY = evt.nativeEvent.pageY - g.dy;
           const inHandleZone =
@@ -107,8 +110,8 @@ function useSheetDragGesture(scrollOffsetRef?: React.RefObject<number>, captureT
       },
       onMoveShouldSetPanResponder: (_evt, g) => {
         if (!dragRef.current) return false;
-        const offset = scrollOffsetRef?.current ?? 0;
-        if (!scrollOffsetRef && g.dy < -6 && Math.abs(g.dy) > Math.abs(g.dx) * 1.25) {
+        const offset = scrollOffsetRef.current ?? 0;
+        if (scrollOffsetRef.current === null && g.dy < -6 && Math.abs(g.dy) > Math.abs(g.dx) * 1.25) {
           return true;
         }
         return canStartSheetDrag(g.dx, g.dy, offset);
@@ -236,9 +239,10 @@ function useSheetDragGesture(scrollOffsetRef?: React.RefObject<number>, captureT
   return { panHandlers: pan?.panHandlers, onMeasureLayout };
 }
 
-export function SheetPanel({ style, onLayout, ...props }: ViewProps) {
+export function SheetPanel({ style, onLayout, children, ...props }: ViewProps) {
   const panelStyle = usePanelStyle();
-  const { panHandlers, onMeasureLayout } = useSheetDragGesture(undefined, true);
+  const scrollOffset = useRef<number | null>(null);
+  const { panHandlers, onMeasureLayout } = useSheetDragGesture(scrollOffset, true);
   return (
     <Animated.View
       {...props}
@@ -248,8 +252,23 @@ export function SheetPanel({ style, onLayout, ...props }: ViewProps) {
         onLayout?.(event);
       }}
       style={[style, panelStyle]}
-    />
+    >
+      <NestedScrollOffset.Provider value={scrollOffset}>{children}</NestedScrollOffset.Provider>
+    </Animated.View>
   );
+}
+
+export function SheetContentScrollView({ onScroll, scrollEventThrottle = 16, ...props }: ScrollViewProps) {
+  const offset = React.useContext(NestedScrollOffset);
+  React.useLayoutEffect(() => {
+    if (!offset) return;
+    offset.current = 0;
+    return () => { offset.current = null; };
+  }, [offset]);
+  return <ScrollView {...props} scrollEventThrottle={scrollEventThrottle} onScroll={event => {
+    if (offset) offset.current = event.nativeEvent.contentOffset.y;
+    onScroll?.(event);
+  }} />;
 }
 
 export function DialogPanel({ style, ...props }: ViewProps) {

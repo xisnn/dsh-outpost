@@ -8,8 +8,7 @@ import { useDialog } from './RureaDialog';
 import { formatFileSize } from '../core/agentSkills';
 import { useTheme } from '../design/theme';
 import { AgentPptPreviewModal } from './AgentPptPreviewModal';
-import { DocumentViewer } from './DocumentViewer';
-import { FloatingDocumentViewer } from './FloatingDocumentViewer';
+import { openDocument, workspaceDocument } from '../core/useDocumentViewer';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 const FORMAT_LABEL: Record<AgentDeliverable['kind'], string> = {
@@ -97,7 +96,8 @@ export function AgentDeliverableCard({
     // 记下真实点击位置：悬浮查看器从被点的这张卡拓开到屏幕正中。
     noteTapPoint(event);
     if (onPreview) onPreview(deliverable);
-    else setPreviewOpen(true);
+    else if (kind === 'pptx' || kind === 'pdf') setPreviewOpen(true);
+    else openDocument(workspaceDocument(name, relativePath));
   };
   const identity = (
     <>

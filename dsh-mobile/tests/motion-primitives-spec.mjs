@@ -4,6 +4,23 @@ import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 
+test('a sheet yields to a nested list until its scroll offset returns to the top', () => {
+  const f = fixture();
+  f.native.PanResponder = { create: handlers => ({ panHandlers: handlers }) };
+  const mod = f.load('components/MotionModal.tsx', 'exports.dragContext = SheetDragContext;');
+  mod.dragContext.value = {};
+  const panel = f.render(mod.SheetPanel, {});
+  const offset = panel.children[0].props.value;
+  const event = { nativeEvent: { pageY: 290, locationY: 150 } };
+  const movement = { dx: 1, dy: 26 };
+  offset.current = 80;
+  assert.equal(panel.props.onStartShouldSetPanResponder(), false);
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, movement), false);
+  assert.equal(panel.props.onMoveShouldSetPanResponder(event, movement), false);
+  offset.current = 0;
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, movement), true);
+});
+
 function fixture() {
   const slots = [], pending = [], animations = [];
   let cursor = 0, unmounted = false;

@@ -3,8 +3,8 @@
  * 再点某一张卡片才进入那个队员的事件流（他的会话）。
  */
 import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
+import { StyleSheet, Text, View } from 'react-native';
+import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -61,7 +61,7 @@ export function TeamSheet({
             </Text>
           </View>
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+          <SheetContentScrollView style={styles.list} contentContainerStyle={styles.listContent}>
             {states.map((s) => (
               <Pressable
                 key={s.member.id}
@@ -108,7 +108,7 @@ export function TeamSheet({
                 <Text style={styles.chevron}>›</Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </SheetContentScrollView>
 
           {onOpenTasks && states.length > 0 ? (
             <Pressable

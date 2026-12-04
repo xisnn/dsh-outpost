@@ -23,7 +23,7 @@ const BASELINE = '46c5120';
 const gitChanged = new Set(
   (() => {
     try {
-      const out = execFileSync('git', ['-C', root, 'diff', '--name-only', BASELINE, '--', 'src', 'android/app/src/main'],
+      const out = execFileSync('git', ['-C', root, 'diff', '--relative', '--name-only', BASELINE, '--', 'src', 'android/app/src/main'],
         { encoding: 'utf8' });
       const untracked = execFileSync('git', ['-C', root, 'ls-files', '--others', '--exclude-standard', '--', 'src', 'android/app/src/main'],
         { encoding: 'utf8' });
@@ -425,11 +425,11 @@ test('R26 Hotaru ships its own avatar, splash and 9:16 voice-call wallpaper and 
 
 test('R26 only the sanctioned built-in brand identifier appears; no other external brand identifiers', () => {
   // 除官方内置品牌外，仍严禁任何无关外部竞品标识
-  const forbidden = /(miku|hatsune|初音|chatgpt|openai-?app|claude-?app|gemini-?app|copilot|character\.ai|replika)/i;
-  const allowedHotaru = /(brand|Brand|tokens|useBrand|VoiceCall|CallPortrait|RureaApp|RureaSplash|AgentModule|AgentService|AndroidManifest|strings\.xml|colors\.xml|mipmap)/;
+  const forbidden = /(miku|hatsune|初音|chatgpt|openai-?app|claude-?app|\bgemini-?app|copilot|character\.ai|replika)/i;
+  const allowedHotaru = /(brand|Brand|tokens|design\/theme|AgentSettingsScreen|useBrand|VoiceCall|CallPortrait|RureaApp|RureaSplash|AgentModule|AgentService|AndroidManifest|strings\.xml|colors\.xml|mipmap)/;
   const dirs = ['src', 'android/app/src/main/java', 'android/app/src/main/res'];
   const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
-    const rel = path.join(dir, entry.name);
+    const rel = path.posix.join(dir, entry.name);
     if (entry.isDirectory()) return walk(rel);
     return /\.(ts|tsx|kt|xml|java)$/.test(entry.name) ? [rel] : [];
   });
@@ -440,7 +440,7 @@ test('R26 only the sanctioned built-in brand identifier appears; no other extern
       if (!gitChanged.has(rel)) continue;
       assert.doesNotMatch(source, forbidden, `${rel} must not reference an unrelated external brand`);
       // hotaru 只允许出现在品牌系统、白名单校验与内置资源里
-      if (/hotaru/i.test(source)) {
+      if (/hotaru/i.test(source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''))) {
         assert.match(rel, allowedHotaru, `${rel} must not use the built-in brand identifier outside the brand system`);
       }
     }

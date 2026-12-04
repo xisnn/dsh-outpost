@@ -991,7 +991,7 @@ class BackgroundDisplayController private constructor(
         }
     }
 
-    private fun buildDaemonLaunchCommand(
+    internal fun buildDaemonLaunchCommand(
         packageName: String,
         apkPath: String,
         authority: String,
@@ -1798,7 +1798,10 @@ class BackgroundDisplayController private constructor(
         }.getOrNull() ?: packageName
     }
 
-    private fun resolveDirectInputSnapshot(): Triple<IBackgroundDisplayService?, Int, BackgroundDirectInputPolicy.Snapshot> {
+    private data class DirectTarget(val remote: IBackgroundDisplayService?, val id: Int,
+        val snapshot: BackgroundDirectInputPolicy.Snapshot, val windowId: Int)
+
+    private fun resolveDirectInputSnapshot(expectedDisplayId: Int, back: Boolean = false): DirectTarget {
         val remote: IBackgroundDisplayService?
         val id: Int
         val size: Pair<Int, Int>?
@@ -1812,21 +1815,31 @@ class BackgroundDisplayController private constructor(
             if (task >= 0) packageOfTask(task) else null
         } else null
         val a11yScreen = if (id > 0) OutpostAccessibilityService.instance?.snapshotSummary(id) else null
-        val blocked = runCatching { AgentSettingsStore(react).blockedPackages() }.getOrDefault(emptySet())
+        val blocked = runCatching { AgentSettingsStore(react).blockedPackages() }.getOrNull()
         val snapshot = BackgroundDirectInputPolicy.Snapshot(
-            displayId = if (remote != null) id else -1,
+            displayId = if (remote != null && id == expectedDisplayId) id else -1,
             displayWidth = size?.first ?: 0,
             displayHeight = size?.second ?: 0,
             selfPackage = react.packageName,
             foregroundPackage = fgPkg,
+            pageVerified = blocked != null && a11yScreen != null && a11yScreen.displayId == id &&
+                a11yScreen.windowId >= 0 && a11yScreen.error == null && !a11yScreen.locked &&
+                (a11yScreen.pixelsVerified || (back && a11yScreen.elements.any { it.isPassword })) && !a11yScreen.truncated && a11yScreen.elements.isNotEmpty(),
             screenPackage = a11yScreen?.packageName,
             hasPasswordField = a11yScreen?.elements?.any { it.isPassword } == true,
             screenSensitive = a11yScreen?.sensitive == true,
             screenSensitiveReason = a11yScreen?.sensitiveReason,
-            blockedPackages = blocked,
+            blockedPackages = blocked.orEmpty(),
         )
-        return Triple(remote, id, snapshot)
+        return DirectTarget(remote, id, snapshot, a11yScreen?.windowId ?: -1)
     }
+
+    private fun verifiedTouchBounds(id: Int, windowId: Int): android.graphics.Rect? = runCatching {
+        OutpostAccessibilityService.instance?.unobscuredBounds(id, windowId, windowOnlyCapture = false)
+    }.getOrNull()
+
+    private fun unverifiedTarget() = JSONObject().put("ok", false).put("code", "PAGE_UNVERIFIED")
+        .put("message", "后台屏目标窗口已变化或被遮挡，已停止操作。")
 
     /** Returns the foreground app currently visible on the background virtual display. */
     fun foregroundAppInfo(): JSONObject {
@@ -1874,7 +1887,7 @@ class BackgroundDisplayController private constructor(
         val task = topTaskId(id)
         val pkg = if (task >= 0) packageOfTask(task) else null
         if (!muted) {
-            if (!pkg.isNullOrBlank()) BackgroundAudioController.restore(react, pkg)
+            if (!pkg.isNullOrBlank() && pkg != react.packageName && !pkg.startsWith("com.android.")) BackgroundAudioController.restore(react, pkg)
             else BackgroundAudioController.restoreAll(react)
         } else if (!pkg.isNullOrBlank() && pkg != react.packageName && !pkg.startsWith("com.android.")) {
             BackgroundAudioController.mute(react, pkg, mainForeground = react.packageName)
@@ -1883,8 +1896,8 @@ class BackgroundDisplayController private constructor(
     }
 
     /** User-initiated direct tap on the virtual display, guarded by double-layer safety policy. */
-    fun injectDirectTap(normalizedX: Double, normalizedY: Double): JSONObject {
-        val (remote, id, snapshot) = resolveDirectInputSnapshot()
+    fun injectDirectTap(normalizedX: Double, normalizedY: Double, expectedDisplayId: Int): JSONObject {
+        val (remote, id, snapshot, windowId) = resolveDirectInputSnapshot(expectedDisplayId)
         val verdict = BackgroundDirectInputPolicy.evaluate(snapshot, BackgroundDirectInputPolicy.ActionKind.TAP)
         if (!verdict.allowed || remote == null) {
             return JSONObject().put("ok", false).put("code", verdict.code).put("message", verdict.message)
@@ -1892,6 +1905,7 @@ class BackgroundDisplayController private constructor(
         val point = BackgroundDirectInputPolicy.mapNormalizedToPixel(
             normalizedX, normalizedY, snapshot.displayWidth, snapshot.displayHeight,
         ) ?: return JSONObject().put("ok", false).put("code", "INVALID_COORDINATES").put("message", "触点坐标无效。")
+        if (verifiedTouchBounds(id, windowId)?.contains(point.x, point.y) != true) return unverifiedTarget()
         return try {
             remote.injectTap(id, point.x, point.y)
             JSONObject().put("ok", true).put("code", "OK").put("message", "已发送点击")
@@ -1907,8 +1921,9 @@ class BackgroundDisplayController private constructor(
         toX: Double,
         toY: Double,
         durationMs: Int,
+        expectedDisplayId: Int,
     ): JSONObject {
-        val (remote, id, snapshot) = resolveDirectInputSnapshot()
+        val (remote, id, snapshot, windowId) = resolveDirectInputSnapshot(expectedDisplayId)
         val verdict = BackgroundDirectInputPolicy.evaluate(snapshot, BackgroundDirectInputPolicy.ActionKind.SWIPE)
         if (!verdict.allowed || remote == null) {
             return JSONObject().put("ok", false).put("code", verdict.code).put("message", verdict.message)
@@ -1922,6 +1937,8 @@ class BackgroundDisplayController private constructor(
         if (start == null || end == null || (start.x == end.x && start.y == end.y)) {
             return JSONObject().put("ok", false).put("code", "INVALID_COORDINATES").put("message", "滑动轨迹无效。")
         }
+        val bounds = verifiedTouchBounds(id, windowId) ?: return unverifiedTarget()
+        if (!bounds.contains(start.x, start.y) || !bounds.contains(end.x, end.y)) return unverifiedTarget()
         val clampedDuration = BackgroundDirectInputPolicy.clampSwipeDurationMs(durationMs)
         return try {
             remote.injectGesture(id, start.x, start.y, end.x, end.y, clampedDuration, false)
@@ -1932,8 +1949,8 @@ class BackgroundDisplayController private constructor(
     }
 
     /** User-initiated navigation key ("back" only) on the virtual display, guarded by safety policy. */
-    fun injectDirectKey(key: String): JSONObject {
-        val (remote, id, snapshot) = resolveDirectInputSnapshot()
+    fun injectDirectKey(key: String, expectedDisplayId: Int): JSONObject {
+        val (remote, id, snapshot) = resolveDirectInputSnapshot(expectedDisplayId, back = key == "back")
         val verdict = BackgroundDirectInputPolicy.evaluate(snapshot, BackgroundDirectInputPolicy.ActionKind.KEY, key)
         if (!verdict.allowed || remote == null) {
             return JSONObject().put("ok", false).put("code", verdict.code).put("message", verdict.message)

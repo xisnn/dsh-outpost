@@ -3,10 +3,10 @@ import { useDialog } from './RureaDialog';
 import { animateListEdit, useMotionPreference } from '../design/motion';
 import { switchColors } from '../design/switchColors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useTheme } from '../design/theme';
 import { agentClient, type AgentScheduledCondition, type AgentScheduledTask, type AgentTaskSchedule } from '../core/agent';
-import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
+import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 const kinds = { task: '代理任务', reminder: '本地提醒' } as const;
@@ -251,7 +251,7 @@ function ScheduleEditor({ task, onClose, onSaved }: {
       <SheetScrim color={theme.colors.scrim} />
       <SheetPanel style={styles.sheet}>
         <Text style={styles.heading}>{task ? '编辑定时任务' : '新建计划'}</Text>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.section}>
+        <SheetContentScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.section}>
           {!task && <View style={styles.options}>
             {choice(kinds.task, kind === 'task', () => setKind('task'))}
             {choice(kinds.reminder, kind === 'reminder', () => setKind('reminder'))}
@@ -292,7 +292,7 @@ function ScheduleEditor({ task, onClose, onSaved }: {
             {input('每日通知上限', limit, setLimit)}
           </>}
           {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-        </ScrollView>
+        </SheetContentScrollView>
         <View style={styles.options}>
           {choice('取消', false, onClose)}
           <Pressable accessibilityRole="button" onPress={() => void save()} disabled={busy} style={[styles.button, styles.primary, busy && styles.disabled]}>

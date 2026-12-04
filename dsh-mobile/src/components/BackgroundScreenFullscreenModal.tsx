@@ -96,6 +96,7 @@ export function BackgroundScreenFullscreenModal({
     lastX: 0,
     lastY: 0,
     startAt: 0,
+    displayId: -1,
     moved: false,
     multiTouch: false,
   });
@@ -144,14 +145,14 @@ export function BackgroundScreenFullscreenModal({
   }, [visible, resetZoom]);
 
   useEffect(() => {
-    if (!connected && mode === 'control') {
+    if ((!connected || !frame) && mode === 'control') {
       setMode('zoom');
     }
-  }, [connected, mode]);
+  }, [connected, frame, mode]);
 
   const performControl = useCallback(
     async (action: () => Promise<BackgroundDirectInputResult>) => {
-      if (controlBusy || !connected || displayId <= 0) return;
+      if (controlBusy || !frame || !connected || displayId <= 0) return;
       setControlBusy(true);
       try {
         const result = await action();
@@ -167,13 +168,15 @@ export function BackgroundScreenFullscreenModal({
         setControlBusy(false);
       }
     },
-    [connected, controlBusy, displayId, showFeedback],
+    [connected, controlBusy, displayId, frame, showFeedback],
   );
 
   const latestRef = useRef({
     mode,
     stageSize,
     frameSize,
+    displayId,
+    frame,
     connected,
     controlBusy,
     applyZoom,
@@ -185,6 +188,8 @@ export function BackgroundScreenFullscreenModal({
     mode,
     stageSize,
     frameSize,
+    displayId,
+    frame,
     connected,
     controlBusy,
     applyZoom,
@@ -208,6 +213,7 @@ export function BackgroundScreenFullscreenModal({
             lastX: evt.nativeEvent.locationX,
             lastY: evt.nativeEvent.locationY,
             startAt: Date.now(),
+            displayId: cur.displayId,
             moved: false,
             multiTouch: Boolean(touches && touches.length > 1),
           };
@@ -291,7 +297,7 @@ export function BackgroundScreenFullscreenModal({
 
         if (cur.mode === 'control') {
           const cg = controlGesture.current;
-          if (cg.multiTouch || cur.controlBusy || !cur.connected) return;
+          if (cg.multiTouch || cur.controlBusy || !cur.connected || !cur.frame || cg.displayId !== cur.displayId) return;
           const startNorm = mapPreviewPointToNormalized(
             cg.startX,
             cg.startY,
@@ -302,7 +308,7 @@ export function BackgroundScreenFullscreenModal({
           );
           if (!startNorm) return;
           if (!cg.moved) {
-            void cur.performControl(() => agentClient.backgroundInjectTap(startNorm.x, startNorm.y));
+            void cur.performControl(() => agentClient.backgroundInjectTap(startNorm.x, startNorm.y, cg.displayId));
             return;
           }
           const endNorm = mapPreviewPointToNormalized(
@@ -316,7 +322,7 @@ export function BackgroundScreenFullscreenModal({
           if (!endNorm) return;
           const elapsed = Math.max(250, Math.min(1500, Date.now() - cg.startAt));
           void cur.performControl(() =>
-            agentClient.backgroundInjectSwipe(startNorm.x, startNorm.y, endNorm.x, endNorm.y, elapsed),
+            agentClient.backgroundInjectSwipe(startNorm.x, startNorm.y, endNorm.x, endNorm.y, elapsed, cg.displayId),
           );
           return;
         }
@@ -523,7 +529,7 @@ export function BackgroundScreenFullscreenModal({
           ) : (
             <View style={styles.controlBar}>
               <Pressable
-                onPress={() => void performControl(() => agentClient.backgroundInjectKey('back'))}
+                onPress={() => void performControl(() => agentClient.backgroundInjectKey('back', displayId))}
                 disabled={controlBusy || !canDirectControl}
                 accessibilityRole="button"
                 accessibilityLabel="向后台屏发送返回键"

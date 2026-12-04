@@ -153,8 +153,8 @@ const EXPECTED = {
   'VoiceCallTest.kt': 8,
   'SpeechExtensionTest.kt': 12,
   'FileTransferRegressionTest.kt': 8,
-  // R26.2：后台虚拟屏安全直接操控双层硬拒与坐标映射策略（6）。
-  'BackgroundDirectInputPolicyTest.kt': 6,
+  // R26.4：后台虚拟屏需核实页面身份，缺失或敏感页 fail closed（7）。
+  'BackgroundDirectInputPolicyTest.kt': 7,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

@@ -111,7 +111,8 @@ import {
   hydrateFloatingAvatar,
   subscribeFloatingAvatar,
 } from '../core/chatAvatarPreference';
-import { useDocumentViewer, openDocument } from '../core/useDocumentViewer';
+import { ChatDocumentShelf } from '../components/DocumentViewerHost';
+import { workspaceDocument, openDocument } from '../core/useDocumentViewer';
 
 import {
   applySkillToDraft,
@@ -197,7 +198,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [thread, setThread] = useState<AgentThreadMessage[]>([]);
   const [previewDeliverable, setPreviewDeliverable] = useState<AgentDeliverable | null>(null);
   // R26.3 悬浮文档查看器 + 小书架（跨对话共用）
-  const docViewer = useDocumentViewer();
   /** 产出卡预览：记下点击位置并入架（同一文档只入架一次）。 */
   const previewDeliverableFromTap = useCallback((deliverable: AgentDeliverable) => {
     // PPT / PDF 仍走各自的专用查看器。
@@ -206,12 +206,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       return;
     }
     // 其余内置可看的文档统一走 App 根部的悬浮光晕查看器 + 小书架宿主。
-    const relativePath = deliverable.relativePath;
-    openDocument({
-      name: deliverable.name,
-      uri: relativePath,
-      readBytes: () => agentClient.readWorkspaceDocument(relativePath),
-    });
+    openDocument(workspaceDocument(deliverable.name, deliverable.relativePath));
   }, []);
   const [sessionsState, setSessionsState] = useState<AgentSessionsState | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -2319,6 +2314,11 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onChangeMode={setPipMode}
       />
 
+      {visible && !sidebarGesture.interactive && <ChatDocumentShelf
+        viewport={{ width: rootBounds?.width ?? windowDims.width, height: rootBounds?.height ?? windowDims.height,
+          top: Math.max(96, topBarHeight), bottom: Math.max(composerHeight, insets.bottom) }}
+        avoidRect={pipModel.visible && pipModel.mode !== 'hidden' ? pipRect : null}
+      />}
       <AgentSidebarDrawer
         open={sidebarOpen}
         controller={sidebarGesture}

@@ -61,7 +61,7 @@ class AgentService : Service() {
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private var overlay: AgentOverlayController? = null
     private val handler = Handler(Looper.getMainLooper())
-    private var lastNotification: Pair<String?, String>? = null
+    private var lastNotification: Triple<String?, String, String>? = null
     private var latestStart = 0
     private var attentionNotices = emptyMap<String, Pair<String, String>>()
     private var observing = false
@@ -110,14 +110,15 @@ class AgentService : Service() {
                 else -> "正在准备任务"
             }
             val progress = if (powerRuns.size > 1) "${powerRuns.size} 个任务 · $text" else text
-            val current = run to progress
+            val current = Triple(run, progress, displayName(this@AgentService))
+            val nameChanged = lastNotification?.third != current.third
             if (lastNotification != current) {
                 lastNotification = current
                 runCatching { manager.notify(NOTIFICATION_ID, notification(progress, run)) }
             }
             val notices = runtime.pendingNotices()
             for (id in attentionNotices.keys - notices.keys) manager.cancel(id, ATTENTION_ID)
-            for ((id, notice) in notices) if (attentionNotices[id] != notice) {
+            for ((id, notice) in notices) if (nameChanged || attentionNotices[id] != notice) {
                 runCatching { manager.notify(id, ATTENTION_ID, notification(notice.second, id, true)) }
             }
             attentionNotices = notices

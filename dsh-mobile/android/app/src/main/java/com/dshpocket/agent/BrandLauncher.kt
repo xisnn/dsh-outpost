@@ -182,7 +182,7 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
         check(temporary.renameTo(file) || (file.delete() && temporary.renameTo(file))) { "无法保存自定义头像" }
         if (scaled !== decoded) scaled.recycle()
         decoded.recycle()
-        return Uri.fromFile(file).toString()
+        return Uri.fromFile(file).buildUpon().appendQueryParameter("revision", java.util.UUID.randomUUID().toString()).build().toString()
     }
 
     private fun sampleSizeFor(width: Int, height: Int, target: Int): Int {
@@ -202,7 +202,7 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     fun requestPinnedShortcut(name: String, iconUri: String?): Boolean {
         val label = name.trim().takeIf { it.isNotEmpty() } ?: error("请填写快捷方式名称"
         )
-        require(label.length <= MAX_LABEL) { "名称过长，请控制在 $MAX_LABEL 个字符以内" }
+        require(label.codePointCount(0, label.length) <= MAX_LABEL) { "名称过长，请控制在 $MAX_LABEL 个字符以内" }
         require(label.none { it.isISOControl() }) { "名称包含不支持的字符" }
         val activity = requireNotNull(react.currentActivity) { "请在应用前台操作" }
         require(ShortcutManagerCompat.isRequestPinShortcutSupported(react)) { "当前桌面不支持添加快捷方式" }

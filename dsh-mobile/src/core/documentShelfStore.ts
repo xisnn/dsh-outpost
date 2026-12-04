@@ -102,36 +102,37 @@ export function hydrateShelf(): Promise<ShelfState> {
   return hydration;
 }
 
-async function persist(next: ShelfState): Promise<ShelfState> {
-  await hydrateShelf();
+let writes = Promise.resolve();
+async function persist(update: (state: ShelfState) => ShelfState): Promise<ShelfState> {
+  if (!hydrated) await hydrateShelf();
+  const next = update(current);
   publish(next);
-  try {
-    await AsyncStorage.multiSet([
+  writes = writes.then(() => AsyncStorage.multiSet([
       [SHELF_KEY, JSON.stringify(next.entries.map(({ key, name, uri }) => ({ key, name, uri })))],
       [SHELF_SIDE_KEY, next.side],
       [SHELF_OFFSET_KEY, String(Math.round(next.offsetY))],
-    ]);
-  } catch {
+    ])).catch(() => {
     // 持久化失败不影响当前会话内的书架；下次启动从旧值恢复。
-  }
+  });
+  await writes;
   return next;
 }
 
 /** 收纳一份文档：同一文档只入架一次，保留原位置。 */
 export function shelve(entry: { key: string; name: string; uri: string }): Promise<ShelfState> {
-  return persist({ ...current, entries: shelveEntry(current.entries, entry) });
+  return persist(state => ({ ...state, entries: shelveEntry(state.entries, entry) }));
 }
 
 /** 只有 ✕ 会走这里：彻底移除该引用（源文件不动）。 */
 export function unshelve(key: string): Promise<ShelfState> {
-  return persist({ ...current, entries: unshelveEntry(current.entries, key) });
+  return persist(state => ({ ...state, entries: unshelveEntry(state.entries, key) }));
 }
 
 /** 记住停靠边与纵向位置。 */
 export function rememberShelfPlacement(side: ShelfSide, offsetY: number): Promise<ShelfState> {
   const safeOffset = Number.isFinite(offsetY) && offsetY >= 0 ? offsetY : 0;
   if (side === current.side && Math.round(safeOffset) === Math.round(current.offsetY)) return Promise.resolve(current);
-  return persist({ ...current, side, offsetY: safeOffset });
+  return persist(state => ({ ...state, side, offsetY: safeOffset }));
 }
 
 /** 按当前停靠边与记住的偏移，求架子的实际矩形。 */

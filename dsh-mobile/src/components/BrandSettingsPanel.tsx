@@ -78,17 +78,17 @@ export function BrandSettingsPanel() {
   const styles = useMemo(() => makeStyles(tv), [tv]);
 
   const applyBrand = useCallback((brand: BrandId) => {
-    if (brand === identity.brand || busy) return;
+    if (busy || (brand === identity.brand && (!nativeBridge.supported || launcherBrand === brand))) return;
     setBusy(true);
-    const switchingLauncher = nativeBridge.supported && launcherBrand !== null && launcherBrand !== brand;
+    const switchingLauncher = nativeBridge.supported && launcherBrand !== brand;
     const commit = async () => {
       try {
-        await setBrand(brand);
         // The launcher alias is the OS-visible half of the same brand switch.
         if (switchingLauncher) {
           await nativeBridge.switchLauncherBrand(brand);
           refreshLauncher();
         }
+        await setBrand(brand);
         haptic('confirm');
       } catch (error) {
         showDialog('切换品牌', error instanceof Error ? error.message : String(error));
@@ -133,7 +133,7 @@ export function BrandSettingsPanel() {
   }, [showDialog]);
 
   const restoreImage = useCallback(() => {
-    void setCustomIcon(null).then(() => haptic('tick')).catch(error =>
+    void setCustomIcon(null).then(() => nativeBridge.clearBrandIcon()).then(() => haptic('tick')).catch(error =>
       showDialog('恢复默认头像', error instanceof Error ? error.message : String(error)));
   }, [showDialog]);
 
@@ -141,7 +141,7 @@ export function BrandSettingsPanel() {
     setBusy(true);
     nativeBridge.requestPinnedShortcut(displayName, identity.customIcon)
       .then(added => {
-        if (added) showDialog('已发送到桌面', `「${displayName}」专属图标已添加到桌面。若桌面未出现，请检查桌面是否允许添加快捷方式。`);
+        if (added) showDialog('已请求添加快捷方式', `「${displayName}」的添加请求已交给系统桌面，请在桌面提示中确认。`);
         else showDialog('未添加', '系统桌面拒绝了这次添加请求，或当前桌面不支持固定快捷方式。');
       })
       .catch(error => showDialog('发送到桌面', error instanceof Error ? error.message : String(error)))
@@ -209,10 +209,9 @@ export function BrandSettingsPanel() {
       <View style={styles.card}>
         <TextInput
           value={draft}
-          onChangeText={setDraft}
+          onChangeText={value => setDraft(Array.from(value).slice(0, CUSTOM_NAME_MAX).join(''))}
           onSubmitEditing={applyName}
           onBlur={applyName}
-          maxLength={CUSTOM_NAME_MAX}
           placeholder={brandNames[identity.brand]}
           placeholderTextColor={C.textFaint}
           accessibilityLabel="自定义软件显示名"

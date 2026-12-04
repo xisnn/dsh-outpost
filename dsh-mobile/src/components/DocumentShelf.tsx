@@ -17,9 +17,10 @@ import {
   StyleSheet,
   Text,
   View,
-  type LayoutChangeEvent,
+  type GestureResponderEvent,
 } from 'react-native';
 
+import { registerShelfLayout } from '../core/useDocumentViewer';
 import { BookSpineGlyph } from './VectorGlyphs';
 import { useTheme } from '../design/theme';
 import { haptic } from '../design/haptics';
@@ -34,12 +35,10 @@ import {
   bookRectInShelf,
   enterShelfLongPress,
   initialShelfGesture,
-  moveShelfGesture,
-  settleShelfGesture,
+  SHELF_LONG_PRESS_SLOP,
+  shelfHitIndex,
   shelfBookTop,
   shelfContentHeight,
-  shelfIndexAtY,
-  shelfNeedsScroll,
   shelfVisibleHeight,
   snapShelf,
   type ShelfEntry,
@@ -79,9 +78,9 @@ export function DocumentShelf({
   const styles = useMemo(() => makeStyles(tv), [tv]);
 
   const count = entries.length;
-  const visibleHeight = shelfVisibleHeight();
+  const visibleHeight = Math.min(shelfContentHeight(Math.max(1, count)), shelfVisibleHeight());
   const contentHeight = shelfContentHeight(count);
-  const scrollable = shelfNeedsScroll(count);
+
 
   // ── 位置：跟随停靠边 + 记住的偏移；拖拽期间用 Animated 驱动，零每帧 setState ──
   const baseRect = useMemo<ShelfRect>(() => {
@@ -126,8 +125,8 @@ export function DocumentShelf({
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const scrollY = useRef(0);
-  const shelfTopRef = useRef(0);
-  const shelfLeftRef = useRef(0);
+  const scrollStart = useRef(0);
+  const moving = useRef<'scroll' | 'drag' | null>(null);
   const baseRectRef = useRef(baseRect);
   baseRectRef.current = baseRect;
   const finalYRef = useRef(finalY);
@@ -138,8 +137,6 @@ export function DocumentShelf({
   sideRef.current = side;
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
-  const reduceMotionRef = useRef(reduceMotion);
-  reduceMotionRef.current = reduceMotion;
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
   const onPlacementRef = useRef(onPlacementChange);
@@ -154,142 +151,90 @@ export function DocumentShelf({
 
   useEffect(() => clearLongPressTimer, [clearLongPressTimer]);
 
-  // 拖拽 + 长按共用一个 PanResponder：纵向/横向大幅移动是拖架子，
-  // 按住不动超过阈值进入长按滑选。
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_e, g) => {
-          // 已经进入长按滑选时接管全部移动；否则只有明显位移才算拖架子。
-          if (gesture.current.phase === 'longpress') return true;
-          return Math.hypot(g.dx, g.dy) > 10;
-        },
-        onPanResponderGrant: (event) => {
+  useEffect(() => registerShelfLayout(index => {
+    const rect = { ...baseRectRef.current, y: finalYRef.current };
+    const height = Math.min(shelfVisibleHeight(), shelfContentHeight(Math.max(entriesRef.current.length, index + 1)));
+    const top = shelfBookTop(index);
+    const next = Math.max(0, Math.min(top - SHELF_PADDING,
+      Math.max(scrollY.current, top + SHELF_BOOK_HEIGHT + SHELF_PADDING - height)));
+    scrollY.current = next;
+    scrollRef.current?.scrollTo({ y: next, animated: false });
+    return bookRectInShelf(rect, index, next);
+  }), []);
+
+  const panResponder = useMemo(() => {
+    const point = (event: GestureResponderEvent) => {
+      const locationX = event.nativeEvent.pageX - baseRectRef.current.x;
+      const locationY = event.nativeEvent.pageY - finalYRef.current;
+      const index = shelfHitIndex(locationX, locationY, baseRectRef.current.height,
+        scrollY.current, entriesRef.current.length);
+      return { index, y: locationY, outside: index === null,
+        name: index === null ? null : entriesRef.current[index].name };
+    };
+    const open = (index: number) => onOpenRef.current(entriesRef.current[index],
+      bookRectInShelf({ ...baseRectRef.current, y: finalYRef.current }, index, scrollY.current));
+    const reset = () => {
+      clearLongPressTimer();
+      gesture.current = initialShelfGesture;
+      moving.current = null;
+      setHover(null);
+      setDragging(false);
+      dragX.setValue(0);
+      dragY.setValue(0);
+    };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: event => {
+        reset();
+        gesture.current = { ...initialShelfGesture, phase: 'pressing' };
+        scrollStart.current = scrollY.current;
+        const hit = point(event);
+        longPressTimer.current = setTimeout(() => {
+          gesture.current = { ...enterShelfLongPress(gesture.current, 0), hoverIndex: hit.index };
+          setHover(hit);
+          haptic('longPress');
+        }, SHELF_LONG_PRESS_MS);
+      },
+      onPanResponderMove: (event, g) => {
+        if (gesture.current.phase === 'longpress') {
+          const hit = point(event);
+          if (hit.index !== null && hit.index !== gesture.current.hoverIndex) haptic('tick');
+          gesture.current = { ...gesture.current, hoverIndex: hit.index, outside: hit.outside };
+          setHover(hit);
+          return;
+        }
+        if (!moving.current) {
+          if (Math.hypot(g.dx, g.dy) <= SHELF_LONG_PRESS_SLOP) return;
           clearLongPressTimer();
-          gesture.current = { ...initialShelfGesture, phase: 'pressing', pointerY: 0 };
-          const { locationX, locationY } = event.nativeEvent;
-          longPressTimer.current = setTimeout(() => {
-            longPressTimer.current = null;
-            if (gesture.current.phase !== 'pressing') return;
-            gesture.current = enterShelfLongPress(gesture.current, 0);
-            const index = shelfIndexAtY(locationY + scrollY.current, entriesRef.current.length);
-            const name = index !== null ? entriesRef.current[index]?.name ?? null : null;
-            setHover({ index, y: locationY, outside: false, name });
-            haptic('longPress');
-          }, SHELF_LONG_PRESS_MS);
-        },
-        onPanResponderMove: (event, g) => {
-          const phase = gesture.current.phase;
-          if (phase === 'longpress') {
-            const localY = event.nativeEvent.locationY;
-            const localX = event.nativeEvent.locationX;
-            const next = moveShelfGesture(gesture.current, {
-              localY,
-              localX,
-              dx: g.dx,
-              dy: g.dy,
-              scrollY: scrollY.current,
-            });
-            const prevIndex = gesture.current.hoverIndex;
-            gesture.current = next;
-            const index = next.hoverIndex;
-            if (index !== prevIndex && index !== null) haptic('tick');
-            const name = index !== null ? entriesRef.current[index]?.name ?? null : null;
-            setHover({ index, y: localY, outside: next.outside, name });
-            return;
-          }
-          if (phase === 'pressing') {
-            const next = moveShelfGesture(gesture.current, {
-              localY: event.nativeEvent.locationY,
-              localX: event.nativeEvent.locationX,
-              dx: g.dx,
-              dy: g.dy,
-              scrollY: scrollY.current,
-            });
-            gesture.current = next;
-            if (next.phase === 'cancel') clearLongPressTimer();
-            return;
-          }
-          // cancel：这是拖架子。
-          if (!dragging) setDragging(true);
+          const overflow = shelfContentHeight(entriesRef.current.length) > baseRectRef.current.height;
+          moving.current = overflow && Math.abs(g.dy) > Math.abs(g.dx) ? 'scroll' : 'drag';
+        }
+        if (moving.current === 'scroll') {
+          const max = shelfContentHeight(entriesRef.current.length) - baseRectRef.current.height;
+          scrollY.current = Math.min(max, Math.max(0, scrollStart.current - g.dy));
+          scrollRef.current?.scrollTo({ y: scrollY.current, animated: false });
+        } else {
+          setDragging(true);
           dragX.setValue(g.dx);
           dragY.setValue(g.dy);
-        },
-        onPanResponderRelease: (event, g) => {
-          clearLongPressTimer();
-          const state = gesture.current;
-          gesture.current = initialShelfGesture;
-
-          if (state.phase === 'longpress') {
-            const settled = settleShelfGesture(state);
-            setHover(null);
-            if (settled.openIndex !== null) {
-              const entry = entriesRef.current[settled.openIndex];
-              if (entry) {
-                onOpenRef.current(
-                  entry,
-                  bookRectInShelf(
-                    { ...baseRectRef.current, y: finalYRef.current },
-                    settled.openIndex,
-                    scrollY.current,
-                  ),
-                );
-              }
-            } else if (settled.cancelled) {
-              // 滑出架子再松手：彻底取消，当作无事发生。
-              haptic('reject');
-            }
-            return;
-          }
-
-          if (state.phase === 'pressing') {
-            // 短按：点原书脊打开。
-            const settled = settleShelfGesture(state);
-            if (settled.tap) {
-              const index = shelfIndexAtY(event.nativeEvent.locationY + scrollY.current, entriesRef.current.length);
-              const entry = index !== null ? entriesRef.current[index] : null;
-              if (entry && index !== null) {
-                onOpenRef.current(
-                  entry,
-                  bookRectInShelf({ ...baseRectRef.current, y: finalYRef.current }, index, scrollY.current),
-                );
-              }
-            }
-            return;
-          }
-
-          // 拖架子：吸边 + 记住位置。
-          const start = { ...baseRectRef.current, y: finalYRef.current };
-          const snapped = snapShelf({
-            x: start.x + g.dx,
-            y: start.y + g.dy,
-            startSide: sideRef.current,
-            viewport: viewportRef.current,
-          });
-          const rangeTop = Math.max(10, viewportRef.current.top + 10);
-          setDragging(false);
-          dragX.setValue(0);
-          dragY.setValue(0);
-          onPlacementRef.current(snapped.side, Math.max(0, snapped.rect.y - rangeTop));
+        }
+      },
+      onPanResponderRelease: (event, g) => {
+        if (moving.current === 'drag') {
+          const snapped = snapShelf({ x: baseRectRef.current.x + g.dx, y: finalYRef.current + g.dy,
+            startSide: sideRef.current, viewport: viewportRef.current });
+          onPlacementRef.current(snapped.side, Math.max(0, snapped.rect.y - Math.max(10, viewportRef.current.top + 10)));
           haptic('tick');
-        },
-        onPanResponderTerminate: () => {
-          clearLongPressTimer();
-          gesture.current = initialShelfGesture;
-          setHover(null);
-          setDragging(false);
-          dragX.setValue(0);
-          dragY.setValue(0);
-        },
-      }),
-    [clearLongPressTimer, dragX, dragY],
-  );
-
-  const onShelfLayout = useCallback((event: LayoutChangeEvent) => {
-    shelfTopRef.current = event.nativeEvent.layout.y;
-    shelfLeftRef.current = event.nativeEvent.layout.x;
-  }, []);
+        } else if (moving.current === null) {
+          const { index } = point(event);
+          if (index !== null) open(index);
+        }
+        reset();
+      },
+      onPanResponderTerminate: reset,
+    });
+  }, [clearLongPressTimer, dragX, dragY]);
 
   if (count === 0) return null;
 
@@ -306,20 +251,16 @@ export function DocumentShelf({
         },
         dragging ? styles.shelfDragging : null,
       ]}
-      onLayout={onShelfLayout}
       accessibilityLabel={`小书架，已收纳 ${count} 份文档`}
     >
-      <View {...panResponder.panHandlers} style={styles.touchArea} collapsable={false}>
+      <View style={styles.touchArea}>
         <ScrollView
           ref={scrollRef}
           style={styles.scroll}
           contentContainerStyle={{ height: contentHeight }}
           showsVerticalScrollIndicator={false}
-          scrollEnabled={scrollable && gesture.current.phase !== 'longpress'}
-          scrollEventThrottle={16}
-          onScroll={(event) => {
-            scrollY.current = event.nativeEvent.contentOffset.y;
-          }}
+          scrollEnabled={false}
+
         >
           {entries.map((entry, index) => {
             const isHover = hover?.index === index;
@@ -329,12 +270,14 @@ export function DocumentShelf({
                 key={entry.key}
                 style={[
                   styles.bookSlot,
+                  isHover && !reduceMotion ? { transform: [{ translateX: side === 'end' ? -4 : 4 }] } : null,
                   { top: shelfBookTop(index), height: SHELF_BOOK_HEIGHT },
                   index === count - 1 ? { marginBottom: 0 } : null,
                 ]}
                 accessible
                 accessibilityRole="button"
                 accessibilityLabel={`书架文档 ${entry.name}`}
+                onAccessibilityTap={() => onOpen(entry, bookRectInShelf({ ...baseRect, y: finalY }, index, scrollY.current))}
                 accessibilityHint="轻点打开，长按后上下滑动可在多本之间选择"
               >
                 <BookSpineGlyph
@@ -349,6 +292,7 @@ export function DocumentShelf({
             );
           })}
         </ScrollView>
+        <View {...panResponder.panHandlers} style={StyleSheet.absoluteFill} accessible={false} collapsable={false} />
       </View>
 
       {/* 长按文件名气泡：跟随手指，不挡手指（放在架子内侧） */}
@@ -358,7 +302,8 @@ export function DocumentShelf({
           style={[
             styles.bubble,
             side === 'end' ? styles.bubbleEnd : styles.bubbleStart,
-            { top: Math.max(0, Math.min(hover.y - 20, baseRect.height - 34)) },
+            { width: Math.min(210, viewport.width - SHELF_WIDTH - 30),
+              top: Math.max(0, Math.min(hover.y - 20, baseRect.height - 34)) },
           ]}
           accessibilityLiveRegion="polite"
         >

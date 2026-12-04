@@ -1,8 +1,8 @@
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { animateListEdit, useMotionPreference } from '../design/motion';
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { MotionModal, SheetPanel, SheetScrim } from './MotionModal';
+import { AppState, KeyboardAvoidingView, StyleSheet, Text, View } from 'react-native';
+import { MotionModal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import { rureaR21, type TeachState } from '../core/rureaR21';
@@ -81,7 +81,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
           <Text accessibilityRole="header" style={[styles.title, { color: tv.colors.text }]}>{state.phase === 'review' ? '复盘示范' : '教 Rurea'}</Text>
           {button('返回', onClose)}
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        <SheetContentScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           {state.phase === 'idle' && <>
             <Text style={[styles.body, { color: tv.colors.textSecondary }]}>示范只在此手机整理操作步骤。Rurea 会记下点按、滚动和界面控件，跳过密码、实际输入值、支付或已禁用的应用。你可以先修改步骤，再决定是否收进技能库。</Text>
             <TextInput accessibilityLabel="示范目标" style={inputStyle} value={goal} onChangeText={setGoal} maxLength={120}
@@ -121,7 +121,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
             {button('放弃草稿', discard)}
           </>}
           {!!error && <Text accessibilityRole="alert" style={{ color: tv.colors.warning }}>{error}</Text>}
-        </ScrollView>
+        </SheetContentScrollView>
       </SheetPanel>
     </KeyboardAvoidingView>
   </MotionModal>;

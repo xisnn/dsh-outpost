@@ -9,6 +9,7 @@ import org.junit.Test
 class BackgroundDirectInputPolicyTest {
 
     private fun baseSnapshot() = BackgroundDirectInputPolicy.Snapshot(
+        pageVerified = true,
         displayId = 7,
         displayWidth = 1080,
         displayHeight = 2340,
@@ -16,6 +17,22 @@ class BackgroundDirectInputPolicyTest {
         foregroundPackage = "com.android.settings",
         screenPackage = "com.android.settings",
     )
+
+    @Test
+    fun directGesturesRequireVerifiedMatchingOrdinaryPage() {
+        val page = baseSnapshot()
+        for (kind in listOf(BackgroundDirectInputPolicy.ActionKind.TAP, BackgroundDirectInputPolicy.ActionKind.SWIPE)) {
+            assertTrue(BackgroundDirectInputPolicy.evaluate(page, kind).allowed)
+            for (unknown in listOf(page.copy(pageVerified = false), page.copy(screenPackage = null),
+                page.copy(foregroundPackage = null), page.copy(screenPackage = "org.example.other"))) {
+                assertEquals("PAGE_UNVERIFIED", BackgroundDirectInputPolicy.evaluate(unknown, kind).code)
+            }
+            for (reason in listOf(null, "authentication input", "system settings")) {
+                val sensitive = page.copy(screenSensitive = true, screenSensitiveReason = reason)
+                assertEquals("SENSITIVE_SCREEN_BLOCKED", BackgroundDirectInputPolicy.evaluate(sensitive, kind).code)
+            }
+        }
+    }
 
     @Test
     fun deniesMainDisplayAndInvalidIds() {
