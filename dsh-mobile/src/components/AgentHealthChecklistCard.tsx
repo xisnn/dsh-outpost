@@ -128,16 +128,19 @@ const makeStyles = (tv: ReturnType<typeof useTheme>, compact: boolean) => {
       fontFamily: 'monospace',
     },
     refreshBtn: {
-      paddingHorizontal: tv.space.sm,
-      paddingVertical: 4,
+      minHeight: 40,
+      paddingHorizontal: tv.space.md,
+      paddingVertical: 6,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
-      borderWidth: 1,
+      borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
     refreshBtnText: {
       color: C.textSecondary,
-      fontSize: tv.type.micro + 0.5,
+      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     row: {
@@ -145,7 +148,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>, compact: boolean) => {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: tv.space.sm,
-      paddingVertical: compact ? 6 : 8,
+      paddingVertical: compact ? 7 : 9,
     },
     rowSep: {
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -168,21 +171,24 @@ const makeStyles = (tv: ReturnType<typeof useTheme>, compact: boolean) => {
     },
     rowLabel: {
       color: C.text,
-      fontSize: tv.type.xs + 0.5,
+      fontSize: tv.type.xs + 1,
       fontWeight: '600',
     },
     rowDetail: {
-      color: C.textTertiary,
-      fontSize: tv.type.micro + 0.5,
-      lineHeight: 16,
+      color: C.textSecondary,
+      fontSize: tv.type.xs,
+      lineHeight: 17,
     },
     actionBtn: {
-      paddingHorizontal: tv.space.sm,
-      paddingVertical: 5,
+      minHeight: 40,
+      paddingHorizontal: tv.space.md,
+      paddingVertical: 6,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
-      borderWidth: 1,
+      borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
     actionBtnAccent: {
       borderColor: C.brand,
@@ -190,7 +196,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>, compact: boolean) => {
     },
     actionText: {
       color: C.textSecondary,
-      fontSize: tv.type.micro + 0.5,
+      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     actionTextAccent: {

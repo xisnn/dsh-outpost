@@ -100,8 +100,8 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
 
   function action(label: string, onPress: () => void, options: { primary?: boolean; danger?: boolean; id?: string; disabled?: boolean } = {}) {
     const disabled = busy || !!options.disabled;
-    return <Pressable accessibilityRole="button" accessibilityLabel={options.id ?? label} disabled={disabled}
-      onPress={onPress} style={[styles.button, options.primary && styles.primary, disabled && styles.disabled]}>
+    return <Pressable accessibilityRole="button" accessibilityLabel={options.id ?? label} feedback="button" disabled={disabled}
+      onPress={onPress} style={[styles.button, options.primary && styles.primary, options.danger && styles.dangerFill, disabled && styles.disabled]}>
       <Text style={[styles.buttonText, options.primary && styles.primaryText, options.danger && styles.danger]}>{label}</Text>
     </Pressable>;
   }
@@ -302,29 +302,30 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bg },
     content: { padding: layout.screenPadding, paddingBottom: space.xxxl, gap: space.md },
-    card: { backgroundColor: colors.bgRaised, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
-      borderRadius: radius.xl, padding: space.lg, gap: space.md },
-    hero: { borderColor: colors.accent },
+    card: { backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radius.lg + 2, padding: space.lg, gap: space.md },
+    hero: { borderColor: colors.brand },
     row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
     flex: { flex: 1, gap: space.xs },
-    title: { color: colors.text, fontSize: type.lg, fontWeight: weight.semibold },
-    label: { color: colors.text, fontSize: type.base, fontWeight: weight.semibold },
+    title: { color: colors.text, fontSize: type.lg - 1, fontWeight: weight.semibold },
+    label: { color: colors.text, fontSize: type.base - 0.5, fontWeight: weight.semibold },
     body: { color: colors.textSecondary, fontSize: type.sm, lineHeight: type.sm * type.lineHeight },
-    count: { color: colors.accentBright, fontSize: type.base, fontWeight: weight.semibold },
-    danger: { color: colors.danger, fontSize: type.sm },
+    count: { color: colors.brand, fontSize: type.sm + 0.5, fontWeight: weight.semibold, fontVariant: ['tabular-nums'] },
+    danger: { color: colors.danger, fontSize: type.sm, fontWeight: weight.semibold },
     field: { gap: space.xs },
     item: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space.md, gap: space.sm },
-    input: { color: colors.text, backgroundColor: colors.fillControl, borderColor: colors.border,
-      borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, fontSize: type.base,
-      minHeight: 44, paddingHorizontal: space.md, paddingVertical: space.sm },
-    json: { color: colors.text, fontSize: type.sm, backgroundColor: colors.fillControl, padding: space.sm, borderRadius: radius.md },
-    jsonInput: { minHeight: 92, textAlignVertical: 'top' },
+    input: { color: colors.text, backgroundColor: colors.bg, borderColor: colors.borderStrong,
+      borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, fontSize: type.sm + 0.5,
+      minHeight: 46, paddingHorizontal: space.md, paddingVertical: space.sm },
+    json: { color: colors.text, fontSize: type.xs + 0.5, fontFamily: 'monospace', backgroundColor: colors.bg, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, padding: space.md, borderRadius: radius.md },
+    jsonInput: { minHeight: 96, textAlignVertical: 'top', fontFamily: 'monospace' },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-    button: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 36, paddingHorizontal: space.md,
+    button: { alignSelf: 'flex-start', justifyContent: 'center', alignItems: 'center', minHeight: 44, paddingHorizontal: 14,
       backgroundColor: colors.fillControl, borderRadius: radius.md },
-    buttonText: { color: colors.accentBright, fontSize: type.sm, fontWeight: weight.semibold },
+    buttonText: { color: colors.text, fontSize: type.sm, fontWeight: weight.semibold },
     primary: { backgroundColor: colors.brand },
     primaryText: { color: colors.onBrand },
-    disabled: { opacity: 0.5 },
+    dangerFill: { backgroundColor: colors.dangerWash },
+    disabled: { opacity: 0.45 },
   });
 }

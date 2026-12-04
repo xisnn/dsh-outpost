@@ -174,7 +174,7 @@ export function AgentMoreMenuSheet({
               <Text style={styles.menuLabel}>内置后台浏览器</Text>
               <Text style={styles.menuDesc}>持久化登录态、下载上传与人工接管</Text>
             </View>
-            <Text style={styles.menuArrow}>→</Text>
+            <Text style={styles.menuArrow}>›</Text>
           </Pressable>
 
           {onOpenSandbox ? (

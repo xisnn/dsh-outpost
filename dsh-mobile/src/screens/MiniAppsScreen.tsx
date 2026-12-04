@@ -11,21 +11,33 @@ import {useNav} from '../nav/NavHost';
 
 const Runner = requireNativeComponent<ViewProps & {page: {id: string; dark: boolean; reduced: boolean; bg: string; surface: string; text: string; accent: string}}>('RureaMiniAppView');
 
-function Action({label, onPress, danger = false}: {label: string; onPress: () => void; danger?: boolean}) {
+function Action({label, onPress, tone = 'secondary'}: {label: string; onPress: () => void; tone?: 'primary' | 'secondary' | 'danger'}) {
   const {colors} = useTheme();
-  return <MotionPressable accessibilityRole="button" onPress={onPress} style={styles.button}>
-    <Text style={{color: danger ? colors.danger : colors.accent, fontWeight: '600'}}>{label}</Text>
+  const bg = tone === 'primary' ? colors.brand : tone === 'danger' ? colors.dangerWash : colors.fillControl;
+  const ink = tone === 'primary' ? colors.onBrand : tone === 'danger' ? colors.danger : colors.text;
+  return <MotionPressable accessibilityRole="button" accessibilityLabel={label} feedback="button" onPress={onPress}
+    style={[styles.button, {backgroundColor: bg}]}>
+    <Text style={[styles.buttonText, {color: ink}]}>{label}</Text>
   </MotionPressable>;
 }
 
 export function MiniAppCard({app, children}: React.PropsWithChildren<{app: MiniAppSummary}>) {
   const {colors} = useTheme();
   const nav = useNav();
-  return <View style={[styles.card, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
-    <Text accessibilityRole="header" style={[styles.name, {color: colors.text}]}>{app.icon}  {app.name}</Text>
-    {app.description ? <Text style={{color: colors.textSecondary}}>{app.description}</Text> : null}
-    <Action label="打开小工具" onPress={() => nav.push('MiniAppRunner', {id: app.id, title: app.name})} />
-    {children}
+  return <View style={[styles.card, {backgroundColor: colors.surfaceElevated, borderColor: colors.border}]}>
+    <View style={styles.cardHeader}>
+      <View style={[styles.iconTile, {backgroundColor: colors.brandWash}]}>
+        <Text style={styles.iconText}>{app.icon}</Text>
+      </View>
+      <View style={styles.cardCopy}>
+        <Text accessibilityRole="header" style={[styles.name, {color: colors.text}]} numberOfLines={1}>{app.name}</Text>
+        {app.description ? <Text style={[styles.desc, {color: colors.textSecondary}]} numberOfLines={2}>{app.description}</Text> : null}
+      </View>
+    </View>
+    <View style={styles.actions}>
+      <Action label="打开小工具" tone="primary" onPress={() => nav.push('MiniAppRunner', {id: app.id, title: app.name})} />
+      {children}
+    </View>
   </View>;
 }
 
@@ -33,7 +45,7 @@ export function MiniAppRunner({id, title}: {id: string; title: string}) {
   const {colors, isDark} = useTheme();
   const reduced = useMotionPreference();
   const {bottom} = useSafeAreaInsets();
-  const page = useMemo(() => ({id, dark: isDark, reduced, bg: colors.bg, surface: colors.bgRaised, text: colors.text, accent: colors.accent}), [id, isDark, reduced, colors]);
+  const page = useMemo(() => ({id, dark: isDark, reduced, bg: colors.bg, surface: colors.surfaceElevated, text: colors.text, accent: colors.brand}), [id, isDark, reduced, colors]);
   return <View style={{flex: 1, backgroundColor: colors.bg, paddingBottom: bottom}}><Header title={title} subtitle="离线小工具" />
     <Runner page={page} style={{flex: 1}} />
   </View>;
@@ -57,30 +69,78 @@ export function MiniAppsScreen({active}: {active: boolean}) {
       })},
     ]);
   };
-  return <View style={{flex: 1, backgroundColor: colors.bg}}><Header title="小工具" />
-    <ScrollView contentContainerStyle={[styles.list, {paddingBottom: bottom + 20}]}>
-      <Action label="导入定义包" onPress={() => run(async () => { if (await miniApps.transfer(null)) { await refresh(); setNotice('已导入小工具'); } })} />
-      {notice ? <Text accessibilityLiveRegion="polite" style={{color: colors.textSecondary}}>{notice}</Text> : null}
-      {!apps.length && <Text style={{color: colors.textSecondary}}>在对话中说「做一个喝水记录小工具」，或导入已有定义包。</Text>}
-      {apps.map(app => <MiniAppCard key={app.id} app={app}>
-        <View style={styles.actions}>
+  const importPack = () => run(async () => { if (await miniApps.transfer(null)) { await refresh(); setNotice('已导入小工具'); } });
+  return <View style={{flex: 1, backgroundColor: colors.bg}}>
+    <Header title="小工具" subtitle={apps.length ? `${apps.length} 个离线小工具` : '本地独立运行'} right={
+      <MotionPressable accessibilityRole="button" accessibilityLabel="导入定义包" feedback="button" onPress={importPack}
+        style={[styles.headerPill, {backgroundColor: colors.brandWash}]}>
+        <Text style={[styles.headerPillText, {color: colors.brand}]}>＋ 导入</Text>
+      </MotionPressable>
+    } />
+    <ScrollView contentContainerStyle={[styles.list, {paddingBottom: bottom + 24}]}>
+      {notice ? <View style={[styles.noticePill, {backgroundColor: colors.brandWash, borderColor: colors.accentDim}]}>
+        <Text accessibilityLiveRegion="polite" style={[styles.noticeText, {color: colors.brand}]}>{notice}</Text>
+      </View> : null}
+      {!apps.length && <View style={[styles.emptyCard, {backgroundColor: colors.surfaceElevated, borderColor: colors.border}]}>
+        <View style={[styles.emptyIcon, {backgroundColor: colors.brandWash}]}>
+          <Text style={[styles.emptyGlyph, {color: colors.brand}]}>▧</Text>
+        </View>
+        <Text style={[styles.emptyTitle, {color: colors.text}]}>还没有离线小工具</Text>
+        <Text style={[styles.emptyBody, {color: colors.textSecondary}]}>在对话中说「做一个喝水记录小工具」，或导入已有定义包，即可离线独立运行。</Text>
+        <Action label="导入定义包" tone="primary" onPress={importPack} />
+      </View>}
+      {apps.map(app => <View key={app.id} style={styles.cardWrap}>
+        <MiniAppCard app={app}>
           <Action label={current?.id === app.id ? '收起数据' : '查看数据'} onPress={() => run(async () => {
             if (current?.id === app.id) setCurrent(null); else setCurrent({id: app.id, data: await miniApps.data(app.id)});
           })} />
           <Action label="导出定义包" onPress={() => run(async () => { if (await miniApps.transfer(app.id)) setNotice('已导出定义包'); })} />
-          <Action label="清空数据" danger onPress={() => change(app, 'clear')} /><Action label="删除小工具" danger onPress={() => change(app, 'delete')} />
-        </View>
-        {current?.id === app.id && <View style={{gap: 6}}>
-          <Text style={{color: colors.text}}>键值 {Object.keys(current.data.kv).length} 项 · 记录 {current.data.records.length} 条</Text>
-          {Object.entries(current.data.kv).map(([k,v]) => <Text selectable key={k} style={{color: colors.textSecondary}}>{k} · {JSON.stringify(v)}</Text>)}
-          {current.data.records.slice().reverse().map(r => <Text selectable key={r.id} style={{color: colors.textSecondary}}>{new Date(r.at).toLocaleString()} · {JSON.stringify(r.value)}</Text>)}
+          <Action label="清空数据" tone="danger" onPress={() => change(app, 'clear')} />
+          <Action label="删除小工具" tone="danger" onPress={() => change(app, 'delete')} />
+        </MiniAppCard>
+        {current?.id === app.id && <View style={[styles.dataBox, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
+          <View style={styles.dataHeader}>
+            <Text style={[styles.dataTitle, {color: colors.text}]}>本地存储概览</Text>
+            <View style={[styles.dataCountPill, {backgroundColor: colors.fillControl}]}>
+              <Text style={[styles.dataCountText, {color: colors.textSecondary}]}>
+                键值 {Object.keys(current.data.kv).length} · 记录 {current.data.records.length}
+              </Text>
+            </View>
+          </View>
+          {Object.entries(current.data.kv).map(([k,v]) => <Text selectable key={k} style={[styles.dataRow, {color: colors.textSecondary}]}>{k} · {JSON.stringify(v)}</Text>)}
+          {current.data.records.slice().reverse().map(r => <Text selectable key={r.id} style={[styles.dataRow, {color: colors.textSecondary}]}>{new Date(r.at).toLocaleString()} · {JSON.stringify(r.value)}</Text>)}
+          {!Object.keys(current.data.kv).length && !current.data.records.length ? <Text style={[styles.dataRow, {color: colors.textTertiary}]}>尚无已保存键值或记录</Text> : null}
         </View>}
-      </MiniAppCard>)}
+      </View>)}
     </ScrollView></View>;
 }
 
 const styles = StyleSheet.create({
-  list: {padding: 18, gap: 12}, card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: 16, padding: 16, gap: 6},
-  name: {fontSize: 18, fontWeight: '600'}, actions: {flexDirection: 'row', flexWrap: 'wrap', gap: 4},
-  button: {minWidth: 44, minHeight: 44, paddingHorizontal: 8, justifyContent: 'center', alignSelf: 'flex-start'},
+  list: {padding: 18, gap: 12},
+  headerPill: {minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 999, alignItems: 'center', justifyContent: 'center'},
+  headerPillText: {fontSize: 13, fontWeight: '600'},
+  noticePill: {paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth},
+  noticeText: {fontSize: 13, fontWeight: '600'},
+  emptyCard: {alignItems: 'center', paddingHorizontal: 22, paddingVertical: 28, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, gap: 10},
+  emptyIcon: {width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 4},
+  emptyGlyph: {fontSize: 24},
+  emptyTitle: {fontSize: 17, fontWeight: '700'},
+  emptyBody: {fontSize: 14, lineHeight: 22, textAlign: 'center', marginBottom: 6},
+  cardWrap: {gap: 8},
+  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 16, gap: 12},
+  cardHeader: {flexDirection: 'row', alignItems: 'center', gap: 12},
+  iconTile: {width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center'},
+  iconText: {fontSize: 21},
+  cardCopy: {flex: 1, minWidth: 0, gap: 3},
+  name: {fontSize: 16, fontWeight: '700'},
+  desc: {fontSize: 13, lineHeight: 19},
+  actions: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  button: {minWidth: 44, minHeight: 44, paddingHorizontal: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start'},
+  buttonText: {fontSize: 13, fontWeight: '600'},
+  dataBox: {borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 6},
+  dataHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 2},
+  dataTitle: {fontSize: 13, fontWeight: '600'},
+  dataCountPill: {paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999},
+  dataCountText: {fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums']},
+  dataRow: {fontSize: 12, lineHeight: 18, fontFamily: 'monospace'},
 });

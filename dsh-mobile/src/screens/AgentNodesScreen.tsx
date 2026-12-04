@@ -571,7 +571,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                     <Text style={styles.switchTitle}>启用该节点</Text>
                     <Text style={styles.switchHint}>开启后会在云端对话运行前自动挂载其发现的工具</Text>
                   </View>
-                  <Switch hitSlop={8} value={enabled} {...switchColors(tv.colors, enabled)} onValueChange={setEnabled} />
+                  <Switch accessibilityLabel="启用该节点" hitSlop={8} value={enabled} {...switchColors(tv.colors, enabled)} onValueChange={setEnabled} />
                 </View>
 
                 <View style={styles.switchRow}>
@@ -579,7 +579,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                     <Text style={styles.switchTitle}>允许局域网 / Tailscale 明文 HTTP</Text>
                     <Text style={styles.switchHint}>仅限内网私有 IP 与 *.local；公网域名仍强制 HTTPS</Text>
                   </View>
-                  <Switch hitSlop={8} value={allowLanHttp} {...switchColors(tv.colors, allowLanHttp)} onValueChange={setAllowLanHttp} />
+                  <Switch accessibilityLabel="允许局域网或 Tailscale 明文 HTTP" hitSlop={8} value={allowLanHttp} {...switchColors(tv.colors, allowLanHttp)} onValueChange={setAllowLanHttp} />
                 </View>
 
                 <View style={styles.switchRow}>
@@ -589,7 +589,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                       仅对服务端声明 readOnlyHint 且非高危的工具生效；默认关闭，更安全
                     </Text>
                   </View>
-                  <Switch hitSlop={8} value={allowAutonomousRead} {...switchColors(tv.colors, allowAutonomousRead)} onValueChange={setAllowAutonomousRead} />
+                  <Switch accessibilityLabel="只读工具免审批" hitSlop={8} value={allowAutonomousRead} {...switchColors(tv.colors, allowAutonomousRead)} onValueChange={setAllowAutonomousRead} />
                 </View>
               </View>
 
@@ -690,6 +690,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                     </Text>
                   </View>
                   <Switch
+                    accessibilityLabel={`启用节点 ${node.name}`}
                     value={node.enabled} {...switchColors(tv.colors, node.enabled)}
                     disabled={busy || downgradeBlocked}
                     onValueChange={(next) => void toggleEnabled(node, next)}

@@ -230,8 +230,9 @@ export function SlideSegmented<T extends string>({
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   const pillRadius = tv.radius?.pill ?? 999;
-  const isDarkSurface = tv.isDark ?? C.bg === '#111014';
-  const thumbBg = (isDarkSurface ? C.bgOverlay : C.surfaceElevated) ?? C.bgRaised;
+  const isDarkSurface = tv.isDark ?? C.bg === '#131118';
+  const trackBg = (isDarkSurface ? C.bgRaised : C.fillControl) ?? C.fillControl;
+  const thumbBg = (isDarkSurface ? C.bgHover : C.surfaceElevated) ?? C.bgRaised;
   return StyleSheet.create({
     track: {
       minHeight: 44,
@@ -239,11 +240,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       alignItems: 'center',
       padding: PADDING,
       borderRadius: pillRadius,
-      backgroundColor: C.fillControl,
+      backgroundColor: trackBg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
-    trackCompact: { minHeight: 36, borderRadius: pillRadius, padding: 2 },
+    trackCompact: { minHeight: 38, borderRadius: pillRadius, padding: 2 },
     thumb: {
       position: 'absolute',
       top: PADDING,
@@ -253,13 +254,18 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: thumbBg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
+      elevation: isDarkSurface ? 2 : 2,
+      shadowColor: isDarkSurface ? '#09070E' : '#2E243B',
+      shadowOpacity: isDarkSurface ? 0.28 : 0.08,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
     },
     tab: {
       paddingVertical: 7,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    label: { color: C.textSecondary, fontSize: tv.type.sm },
+    label: { color: C.textSecondary, fontSize: tv.type.sm, fontWeight: tv.weight.medium },
     labelCompact: { fontSize: tv.type.xs, paddingVertical: 1 },
     labelActive: { color: C.text, fontWeight: tv.weight.semibold },
   });

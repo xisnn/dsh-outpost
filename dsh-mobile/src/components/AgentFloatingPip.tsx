@@ -522,19 +522,19 @@ export function AgentFloatingPip({
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
-  const isDark = Boolean(tv.isDark || C.bg === '#111014');
+  const isDark = Boolean(tv.isDark || C.bg === '#131118');
   const isWarm = tv.resolvedMode === 'warm' || C.bg === '#FAF6F5';
   const glassBg = isDark
-    ? 'rgba(26, 24, 32, 0.82)'
+    ? 'rgba(31, 28, 42, 0.84)'
     : isWarm
-      ? 'rgba(252, 249, 248, 0.86)'
-      : 'rgba(255, 255, 255, 0.86)';
+      ? 'rgba(252, 249, 248, 0.88)'
+      : 'rgba(255, 255, 255, 0.88)';
   const glassActiveBg = isDark
-    ? 'rgba(26, 24, 32, 0.88)'
+    ? 'rgba(31, 28, 42, 0.90)'
     : isWarm
-      ? 'rgba(252, 249, 248, 0.92)'
-      : 'rgba(255, 255, 255, 0.92)';
-  const shadowColor = isDark ? '#000000' : '#2E243B';
+      ? 'rgba(252, 249, 248, 0.94)'
+      : 'rgba(255, 255, 255, 0.94)';
+  const shadowColor = isDark ? '#0B0912' : '#2E243B';
 
   return StyleSheet.create({
     floatingAnchor: {

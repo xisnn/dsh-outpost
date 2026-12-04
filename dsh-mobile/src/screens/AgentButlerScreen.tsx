@@ -1515,6 +1515,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
         <Pressable
           onPress={() => { void refreshSessions(); setSessionsOpen(true); }}
+          feedback="button"
           accessibilityRole="button"
           accessibilityLabel="切换对话"
           style={styles.sessionPill}
@@ -1542,6 +1543,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           <Pressable
             onPress={() => void createNewSession()}
             disabled={sessionControlsLocked}
+            feedback="icon"
             accessibilityRole="button"
             accessibilityLabel="新建对话"
             style={[styles.iconBtn, sessionControlsLocked ? styles.muted : null]}
@@ -1550,6 +1552,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           </Pressable>
           <Pressable
             onPress={() => setMenuOpen(true)}
+            feedback="icon"
             accessibilityRole="button"
             accessibilityLabel="打开功能菜单"
             style={styles.iconBtn}

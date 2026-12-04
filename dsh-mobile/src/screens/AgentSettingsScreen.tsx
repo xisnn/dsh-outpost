@@ -716,36 +716,60 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
     safety: APPROVAL_MODE_OPTIONS.find(option => option.value === approvalMode)?.label ?? '', access: '管理名单',
     appearance: THEME_OPTIONS.find(option => option.value === tv.mode)?.label ?? '', advanced: '版本与自检',
   };
-  const groupLink = (key: SettingsPage) => (
+  const groupLink = (key: SettingsPage, idx: number) => (
     <Pressable key={key} onPress={() => nav.push('AgentSettings', { page: key })} accessibilityRole="button"
-      accessibilityLabel={settingsGroups[key][1]} style={styles.groupRow}>
+      feedback="row" accessibilityLabel={settingsGroups[key][1]} style={[styles.groupRow, (idx > 0 || showDshEntry) && styles.groupRowSep]}>
       <Text style={styles.groupIcon}>{settingsGroups[key][0]}</Text>
       <Text style={[styles.capTitle, { flex: 1 }]}>{settingsGroups[key][1]}</Text>
-      <Text style={[styles.hint, { maxWidth: '32%' }]} numberOfLines={1}>{summaries[key]}  ›</Text>
+      <Text style={[styles.hint, { maxWidth: '38%', marginTop: 0 }]} numberOfLines={1}>{summaries[key]}  ›</Text>
     </Pressable>
   );
   if (!page) return <View style={styles.root}>
     <Header title="设置" subtitle="Rurea" />
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <LocalConfigurationPanel />
-      <View style={styles.card}>
-        <Text style={styles.label}>系统健康</Text>
-        <Text style={[styles.capTitle, { color: health.ready ? tv.colors.success : tv.colors.text }]}>{health.ready ? '一切就绪' : '查看手机准备情况'}</Text>
-        {health.items.map(item => <Pressable key={item.label} accessibilityRole="button" onPress={() => item.label === '后台保活（电池无限制）' && !item.ready ? void agentClient.openBatteryOptimizationSettings().catch(e => showDialog('电池设置', String(e))) : item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })} style={styles.healthRow}>
-          <Text style={styles.capTitle}>{item.label}</Text>
-          <Text style={{ color: item.ready ? tv.colors.success : tv.colors.warning }}>{item.ready === null ? '检查中' : item.ready ? '✓ 就绪' : '去设置  ›'}</Text>
-        </Pressable>)}
+      <View style={[styles.card, { marginTop: tv.space.md }]}>
+        <View style={styles.healthCardHead}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[styles.label, { marginTop: 0, marginBottom: 0 }]}>系统健康</Text>
+            <Text style={[styles.capTitle, { color: health.ready ? tv.colors.success : tv.colors.text }]}>
+              {health.ready ? '一切就绪' : '查看手机准备情况'}
+            </Text>
+          </View>
+          <View style={[styles.healthSummaryPill, { backgroundColor: health.ready ? tv.colors.successWash : tv.colors.warningWash }]}>
+            <Text style={[styles.healthSummaryText, { color: health.ready ? tv.colors.success : tv.colors.warning }]}>
+              {health.items.filter(i => i.ready).length} / {health.items.length}
+            </Text>
+          </View>
+        </View>
+        {health.items.map((item, idx) => (
+          <Pressable key={item.label} accessibilityRole="button" feedback="row"
+            onPress={() => item.label === '后台保活（电池无限制）' && !item.ready ? void agentClient.openBatteryOptimizationSettings().catch(e => showDialog('电池设置', String(e))) : item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })}
+            style={[styles.healthRow, idx > 0 && styles.groupRowSep]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <View style={[styles.statusDot, { backgroundColor: item.ready ? tv.colors.success : tv.colors.warning }]} />
+              <Text style={styles.capTitle}>{item.label}</Text>
+            </View>
+            <View style={[styles.healthTag, { backgroundColor: item.ready ? tv.colors.successWash : tv.colors.warningWash }]}>
+              <Text style={{ color: item.ready ? tv.colors.success : tv.colors.warning, fontSize: 12, fontWeight: '600' }}>
+                {item.ready === null ? '检查中' : item.ready ? '✓ 就绪' : '去设置 ›'}
+              </Text>
+            </View>
+          </Pressable>
+        ))}
       </View>
-      <View style={styles.card}>
-        {showDshEntry && <Pressable onPress={() => nav.push('SpeechSettings')} accessibilityRole="button" accessibilityLabel="语音与音色" style={[styles.groupRow, {minHeight: 44}]}>
-          <Text style={[styles.capTitle, {flex: 1}]}>语音与音色</Text><Text style={styles.hint}>›</Text>
+      <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
+        {showDshEntry && <Pressable onPress={() => nav.push('SpeechSettings')} accessibilityRole="button" feedback="row" accessibilityLabel="语音与音色" style={styles.groupRow}>
+          <Text style={styles.groupIcon}>♪</Text>
+          <Text style={[styles.capTitle, {flex: 1}]}>语音与音色</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>通话与离线包  ›</Text>
         </Pressable>}
-        {(Object.keys(settingsGroups) as SettingsPage[]).map(groupLink)}
+        {(Object.keys(settingsGroups) as SettingsPage[]).map((key, idx) => groupLink(key, idx))}
         <Pressable onPress={() => nav.push('AgentWorkspace', { initialTab: 'reminders' })}
-          accessibilityRole="button" accessibilityLabel="定时任务" style={styles.groupRow}>
+          accessibilityRole="button" feedback="row" accessibilityLabel="定时任务" style={[styles.groupRow, styles.groupRowSep]}>
           <Text style={styles.groupIcon}>◷</Text>
           <Text style={[styles.capTitle, { flex: 1 }]}>定时任务</Text>
-          <Text style={styles.hint}>›</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>›</Text>
         </Pressable>
       </View>
     </ScrollView>
@@ -1380,7 +1404,13 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
       </>}
       {page === 'access' && <>
-        <Pressable accessibilityRole="button" onPress={() => nav.push('QuickPass')} style={styles.groupRow}><Text style={styles.capTitle}>管理快捷通过  ›</Text></Pressable>
+        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
+          <Pressable accessibilityRole="button" feedback="row" onPress={() => nav.push('QuickPass')} style={styles.groupRow}>
+            <Text style={styles.groupIcon}>✓</Text>
+            <Text style={[styles.capTitle, { flex: 1 }]}>管理快捷通过</Text>
+            <Text style={[styles.hint, { marginTop: 0 }]}>›</Text>
+          </Pressable>
+        </View>
         <AppAccessPanel />
       </>}
       {page === 'phone' && <>
@@ -1501,7 +1531,13 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <Text style={styles.footnote}>
           当前状态：{configured ? `已配置（${model.trim()}），可运行云端任务` : '尚未完成模型与 Key 配置'}。
         </Text>
-        <Pressable accessibilityRole="button" onPress={() => nav.push('BackgroundDisplay', { diagnostics: true })} style={styles.groupRow}><Text style={styles.capTitle}>查看副屏连接参数与诊断  ›</Text></Pressable>
+        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
+          <Pressable accessibilityRole="button" feedback="row" onPress={() => nav.push('BackgroundDisplay', { diagnostics: true })} style={styles.groupRow}>
+            <Text style={styles.groupIcon}>▣</Text>
+            <Text style={[styles.capTitle, { flex: 1 }]}>查看副屏连接参数与诊断</Text>
+            <Text style={[styles.hint, { marginTop: 0 }]}>›</Text>
+          </Pressable>
+        </View>
         <Text style={styles.footnote}>界面版本 {require('../../package.json').version}</Text>
       </>}
       </ScrollView>
@@ -1511,9 +1547,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
-    groupRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 10 },
-    groupIcon: { color: C.brand, backgroundColor: C.brandWash, width: 32, lineHeight: 32, textAlign: 'center', borderRadius: 8, fontSize: 17 },
-    healthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 42 },
+    groupRow: { flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 12, paddingVertical: 6 },
+    groupRowSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
+    groupIcon: { color: C.brand, backgroundColor: C.brandWash, width: 32, height: 32, lineHeight: 32, textAlign: 'center', borderRadius: 10, fontSize: 16, overflow: 'hidden' },
+    healthCardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border },
+    healthSummaryPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: tv.radius.pill },
+    healthSummaryText: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+    healthTag: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: tv.radius.pill },
+    healthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 46, gap: 8 },
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
     noticeBox: {

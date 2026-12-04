@@ -75,6 +75,10 @@ internal class ArcQuickDial(
             paint.color = if (i == selected) ui.accent else ui.paper
             canvas.drawArc(ring, -89.5f + i * ArcSectors.SECTOR_DEGREES, ArcSectors.SECTOR_DEGREES - 1f, false, paint)
         }
+        paint.color = ui.line
+        paint.strokeWidth = ui.dp(1).toFloat()
+        canvas.drawCircle(cx, cy, outer.toFloat(), paint)
+        canvas.drawCircle(cx, cy, inner.toFloat(), paint)
         canvas.restore()
     }
 
@@ -86,7 +90,7 @@ internal class ArcQuickDial(
         val index = indexAt(rawX - location[0], rawY - location[1])
         if (index != selected) {
             selected = index
-            for (i in slots.indices) (getChildAt(i) as android.widget.TextView).setTextColor(if (i == index) ui.paper else ui.ink)
+            for (i in slots.indices) (getChildAt(i) as android.widget.TextView).setTextColor(if (i == index) ui.onAccent else ui.ink)
             invalidate()
         }
         return index?.let(slots::get)

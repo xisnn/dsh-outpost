@@ -101,6 +101,7 @@ export function AgentWelcomeCanvas({
           <View style={styles.statusStrip}>
             <Pressable
               onPress={onOpenSettings}
+              feedback="button"
               accessibilityRole="button"
               accessibilityLabel={`当前模型 ${modelBadge.text}，点击进入设置`}
               style={styles.statusPill}
@@ -113,6 +114,7 @@ export function AgentWelcomeCanvas({
 
             <Pressable
               onPress={onOpenAccessibility}
+              feedback="button"
               accessibilityRole="button"
               accessibilityLabel={`无障碍状态：${a11yText}，点击打开设置`}
               style={styles.statusPill}
@@ -134,7 +136,7 @@ export function AgentWelcomeCanvas({
 
             {phone?.overlayAllowed ? (
               <View style={styles.statusPill}>
-                <View style={[styles.dot, { backgroundColor: tv.colors.accent }]} />
+                <View style={[styles.dot, { backgroundColor: tv.colors.brand }]} />
                 <Text style={styles.statusPillText}>悬浮控制已就绪</Text>
               </View>
             ) : null}
@@ -146,11 +148,13 @@ export function AgentWelcomeCanvas({
               <Pressable
                 key={item.id}
                 onPress={() => onSelectPrompt(item.goal)}
+                feedback="scale"
+                haptic="tap"
                 accessibilityRole="button"
                 accessibilityLabel={`尝试任务：${item.title}`}
                 style={({ pressed }: { pressed: boolean }) => [
                   styles.promptCard,
-                  pressed ? { backgroundColor: tv.colors.bgCard } : null,
+                  pressed ? { backgroundColor: tv.colors.bgCard, borderColor: tv.colors.borderStrong } : null,
                 ]}
               >
                 <View style={styles.promptTitleRow}>
@@ -160,9 +164,10 @@ export function AgentWelcomeCanvas({
                       { backgroundColor: idx % 2 === 0 ? tv.colors.brand : tv.colors.gold },
                     ]}
                   />
-                  <Text style={styles.promptTitle}>
+                  <Text style={styles.promptTitle} numberOfLines={1}>
                     {item.title}
                   </Text>
+                  <Text style={styles.promptArrow} accessible={false}>↗</Text>
                 </View>
                 <Text style={styles.promptSub} numberOfLines={2}>
                   {item.subtitle}
@@ -176,23 +181,24 @@ export function AgentWelcomeCanvas({
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
+  const shadowColor = tv.isDark ? '#09070E' : '#2E243B';
   return StyleSheet.create({
-    wrap: { paddingHorizontal: tv.layout.screenPadding, paddingTop: tv.space.xl, paddingBottom: tv.space.md },
-    hero: { alignItems: 'center', marginBottom: tv.space.lg },
+    wrap: { paddingHorizontal: tv.layout.screenPadding, paddingTop: tv.space.xl + 4, paddingBottom: tv.space.md },
+    hero: { alignItems: 'center', marginBottom: tv.space.xl },
     avatarWrap: {
-      marginBottom: tv.space.xs,
+      marginBottom: tv.space.sm,
     },
     whisperPill: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      paddingHorizontal: 12,
-      paddingVertical: 5,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
       borderRadius: 999,
       backgroundColor: C.goldWash,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
-      marginBottom: tv.space.xs + 2,
+      marginBottom: tv.space.sm,
     },
     whisperDot: {
       width: 6,
@@ -204,65 +210,82 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       color: C.text,
       fontSize: 12,
       lineHeight: 16,
+      fontWeight: '500',
     },
     title: {
       color: C.text,
       fontFamily: SERIF_FONT,
       fontSize: 24,
       fontWeight: '600',
-      letterSpacing: 1.6,
+      letterSpacing: 1.4,
+      lineHeight: 32,
     },
     statusStrip: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'center',
       gap: 8,
-      marginBottom: tv.space.lg,
+      marginBottom: tv.space.xl,
     },
     statusPill: {
-      minHeight: 44, justifyContent: 'center',
+      minHeight: 44,
+      justifyContent: 'center',
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      gap: 7,
+      paddingHorizontal: 13,
+      paddingVertical: 8,
       borderRadius: tv.radius.pill,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       maxWidth: '48%',
+      elevation: tv.isDark ? 0 : 1,
+      shadowColor,
+      shadowOpacity: tv.isDark ? 0 : 0.05,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
     },
-    dot: { width: 6, height: 6, borderRadius: 3 },
+    dot: { width: 6.5, height: 6.5, borderRadius: 3.25 },
     statusPillText: { color: C.textSecondary, fontSize: tv.type.xs, fontWeight: '500', flexShrink: 1 },
     sectionHint: {
       color: C.textTertiary,
-      fontSize: tv.type.micro + 0.5,
+      fontSize: tv.type.xs,
       fontWeight: '600',
-      letterSpacing: 0.4,
-      marginBottom: tv.space.sm,
+      letterSpacing: 0.6,
+      marginBottom: tv.space.sm + 2,
+      marginLeft: 2,
     },
     promptGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'space-between',
-      gap: 10,
+      gap: 12,
     },
     promptCard: {
       width: '48%',
-      padding: tv.space.md,
-      borderRadius: tv.radius.md,
+      minHeight: 82,
+      padding: tv.space.md + 2,
+      borderRadius: tv.radius.lg,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
+      justifyContent: 'flex-start',
+      gap: 7,
+      elevation: tv.isDark ? 0 : 1,
+      shadowColor,
+      shadowOpacity: tv.isDark ? 0 : 0.05,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 3 },
     },
     promptTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    promptDot: { width: 5, height: 5, borderRadius: 2.5 },
+    promptDot: { width: 6, height: 6, borderRadius: 3 },
     promptTitle: { flex: 1, color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
+    promptArrow: { color: C.textTertiary, fontSize: 12 },
     promptSub: {
-      color: C.textTertiary,
+      color: C.textSecondary,
       fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.4,
-      marginTop: 4,
+      lineHeight: tv.type.xs * 1.48,
     },
   });
 }

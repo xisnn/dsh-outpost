@@ -148,13 +148,30 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header title="本地 Linux 沙箱" subtitle="免 Root · 按需扩展包" showBack />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.hero}>
-          <View style={[styles.statusDot, { backgroundColor: installed ? tv.colors.success : tv.colors.textTertiary }]} />
-          <View style={styles.heroCopy}>
-            <Text style={styles.title}>{installed ? '沙箱已就绪' : '尚未安装扩展包'}</Text>
-            <Text style={styles.subtitle}>
-              {installed ? '命令仅能看到受控的 /workspace，默认断网隔离' : '基础 APK 零内置 rootfs，按需下载或导入即可'}
-            </Text>
+        <View style={[styles.heroCard, installed && styles.heroCardReady]}>
+          <View style={styles.heroTop}>
+            <View style={[styles.statusBadge, { backgroundColor: installed ? tv.colors.successWash : tv.colors.fillControl }]}>
+              <View style={[styles.statusDot, { backgroundColor: installed ? tv.colors.success : tv.colors.textTertiary }]} />
+              <Text style={[styles.statusBadgeText, { color: installed ? tv.colors.success : tv.colors.textSecondary }]}>
+                {installed ? '沙箱已就绪' : '尚未安装扩展包'}
+              </Text>
+            </View>
+            {status?.version ? (
+              <View style={styles.metricPill}>
+                <Text style={styles.metricText}>v{status.version}</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.subtitle}>
+            {installed ? '命令仅能看到受控的 /workspace，默认断网隔离，超时自动回收进程树' : '基础 APK 零内置 rootfs，按需下载或导入即可在隔离沙箱中运行脚本'}
+          </Text>
+          <View style={styles.heroMetrics}>
+            <View style={styles.metricPill}>
+              <Text style={styles.metricText}>ABI · {status?.abi ?? '检测中'}</Text>
+            </View>
+            <View style={styles.metricPill}>
+              <Text style={styles.metricText}>占用 · {sizeLabel}</Text>
+            </View>
           </View>
         </View>
 
@@ -276,6 +293,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
               <Text style={styles.hint}>默认关闭；关闭时移除外联配置，无人模式始终禁止联网</Text>
             </View>
             <Switch
+              accessibilityLabel="允许沙箱联网"
               value={status?.networkAllowed === true}
               {...switchColors(tv.colors, status?.networkAllowed === true)}
               onValueChange={(value) =>
@@ -292,13 +310,21 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
                 <Pressable
                   key={item.value}
                   disabled={busy !== null}
+                  feedback="button"
                   accessibilityRole="radio"
                   accessibilityState={{ selected }}
                   onPress={() => void run('设置超时', () => sandboxClient.setTimeoutProfile(item.value))}
                   style={[styles.timeout, selected && styles.timeoutSelected]}
                 >
-                  <Text style={[styles.timeoutLabel, selected && styles.timeoutLabelSelected]}>{item.label}</Text>
-                  <Text style={styles.hint}>{item.detail}</Text>
+                  <View style={styles.timeoutHead}>
+                    <View style={[styles.radioRing, selected && styles.radioRingSelected]}>
+                      {selected ? <View style={styles.radioDot} /> : null}
+                    </View>
+                    <View style={styles.grow}>
+                      <Text style={[styles.timeoutLabel, selected && styles.timeoutLabelSelected]}>{item.label}</Text>
+                      <Text style={styles.hint}>{item.detail}</Text>
+                    </View>
+                  </View>
                 </Pressable>
               );
             })}
@@ -309,6 +335,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         <View style={styles.card}>
           <Pressable
             disabled={busy !== null}
+            feedback="button"
             accessibilityRole="button"
             accessibilityLabel="一键自检"
             onPress={handleSelfTest}
@@ -319,26 +346,37 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
           {logs.length === 0 ? (
             <Text style={styles.hint}>暂无执行记录</Text>
           ) : (
-            logs.map((item, index) => (
-              <View key={item.id ?? `${item.command}-${index}`} style={styles.log}>
-                <Text style={styles.logCommand} numberOfLines={2}>
-                  {item.command}
-                </Text>
-                <Text style={styles.hint}>
-                  {item.errorCode
-                    ? `${item.errorCode}`
-                    : item.exitCode == null
-                      ? '未完成'
-                      : `退出码 ${item.exitCode}`}{' '}
-                  · {item.durationMs ?? 0} ms
-                </Text>
-                {item.outputs?.length ? (
-                  <Text style={styles.output} numberOfLines={2}>
-                    产出：{item.outputs.join('、')}
+            logs.map((item, index) => {
+              const ok = !item.errorCode && item.exitCode === 0;
+              const isTimeout = item.errorCode === 'SANDBOX_TIMEOUT';
+              const toneBg = ok ? tv.colors.successWash : isTimeout ? tv.colors.warningWash : tv.colors.dangerWash;
+              const toneInk = ok ? tv.colors.success : isTimeout ? tv.colors.warning : tv.colors.danger;
+              const statusText = item.errorCode
+                ? item.errorCode
+                : item.exitCode == null
+                  ? '未完成'
+                  : `退出码 ${item.exitCode}`;
+              return (
+                <View key={item.id ?? `${item.command}-${index}`} style={styles.log}>
+                  <Text style={styles.logCommand} numberOfLines={2}>
+                    $ {item.command}
                   </Text>
-                ) : null}
-              </View>
-            ))
+                  <View style={styles.logMetaRow}>
+                    <View style={[styles.logPill, { backgroundColor: toneBg }]}>
+                      <Text style={[styles.logPillText, { color: toneInk }]}>{statusText}</Text>
+                    </View>
+                    <View style={styles.metricPill}>
+                      <Text style={styles.metricText}>{item.durationMs ?? 0} ms</Text>
+                    </View>
+                  </View>
+                  {item.outputs?.length ? (
+                    <Text style={styles.output} numberOfLines={2}>
+                      产出：{item.outputs.join('、')}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })
           )}
         </View>
       </ScrollView>
@@ -347,39 +385,65 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
 }
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
-  const { colors: C, space, radius, type, weight } = tv;
+  const { colors: C, space, radius, type, weight, layout } = tv;
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
-    content: { padding: space.md, paddingBottom: space.xxxl },
-    hero: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md },
-    statusDot: { width: 12, height: 12, borderRadius: 6 },
-    heroCopy: { flex: 1 },
-    title: { color: C.text, fontSize: type.xl, fontWeight: weight.semibold },
-    subtitle: { color: C.textSecondary, fontSize: type.sm, marginTop: 4 },
-    card: {
-      backgroundColor: C.bgRaised,
-      borderRadius: radius.lg,
+    content: { paddingTop: space.md, paddingBottom: space.xxxl },
+    heroCard: {
+      marginHorizontal: layout.screenPadding,
+      padding: space.lg,
+      borderRadius: radius.lg + 2,
+      backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
-      padding: space.md,
       gap: space.sm,
+    },
+    heroCardReady: { borderColor: C.success },
+    heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+    statusBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: radius.pill,
+    },
+    statusDot: { width: 8, height: 8, borderRadius: 4 },
+    statusBadgeText: { fontSize: type.sm, fontWeight: weight.semibold },
+    heroMetrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
+    metricPill: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: radius.pill,
+      backgroundColor: C.fillControl,
+    },
+    metricText: { color: C.textSecondary, fontSize: type.xs, fontWeight: weight.medium, fontVariant: ['tabular-nums'] },
+    subtitle: { color: C.textSecondary, fontSize: type.sm, lineHeight: 20 },
+    card: {
+      marginHorizontal: layout.screenPadding,
+      backgroundColor: C.surfaceElevated,
+      borderRadius: radius.lg + 2,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      padding: space.lg,
+      gap: space.sm + 2,
     },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: space.sm },
     grow: { flex: 1 },
-    label: { color: C.text, fontSize: type.base, fontWeight: weight.medium },
-    value: { color: C.textSecondary, fontSize: type.base },
-    hint: { color: C.textSecondary, fontSize: type.sm, lineHeight: 20, marginTop: 2 },
+    label: { color: C.text, fontSize: type.base - 0.5, fontWeight: weight.semibold },
+    value: { color: C.textSecondary, fontSize: type.sm, fontVariant: ['tabular-nums'] },
+    hint: { color: C.textSecondary, fontSize: type.xs + 0.5, lineHeight: 19, marginTop: 2 },
     manifestBlock: { gap: space.xs, marginTop: space.xs },
     manifestInput: {
       minHeight: 48,
       maxHeight: 112,
       borderRadius: radius.md,
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
+      borderColor: C.borderStrong,
       backgroundColor: C.bg,
       color: C.text,
-      paddingHorizontal: space.sm,
-      paddingVertical: space.xs,
+      paddingHorizontal: space.md,
+      paddingVertical: space.sm,
       fontSize: type.sm,
       fontFamily: 'monospace',
     },
@@ -396,7 +460,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'center',
       paddingHorizontal: space.sm,
     },
-    primaryText: { color: C.onBrand, fontSize: type.base, fontWeight: weight.semibold },
+    primaryText: { color: C.onBrand, fontSize: type.sm + 0.5, fontWeight: weight.semibold },
     secondaryButton: {
       minHeight: 46,
       borderRadius: radius.md,
@@ -414,7 +478,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'center',
       paddingHorizontal: space.sm,
     },
-    secondaryText: { color: C.text, fontSize: type.base, fontWeight: weight.medium },
+    secondaryText: { color: C.text, fontSize: type.sm + 0.5, fontWeight: weight.medium },
     dangerButton: {
       minHeight: 46,
       borderRadius: radius.md,
@@ -432,25 +496,60 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'center',
       paddingHorizontal: space.sm,
     },
-    dangerText: { color: C.danger, fontSize: type.base, fontWeight: weight.semibold },
+    dangerText: { color: C.danger, fontSize: type.sm + 0.5, fontWeight: weight.semibold },
     timeoutTitle: { marginTop: space.sm },
-    timeoutList: { gap: space.xs },
+    timeoutList: { gap: space.sm },
     timeout: {
-      minHeight: 52,
+      minHeight: 54,
       borderRadius: radius.md,
-      padding: space.sm,
+      padding: space.md,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
+      backgroundColor: C.bgRaised,
     },
     timeoutSelected: { borderColor: C.brand, backgroundColor: C.brandWash },
-    timeoutLabel: { color: C.text, fontSize: type.base },
+    timeoutHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    radioRing: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      borderWidth: 1.5,
+      borderColor: C.borderStrong,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    radioRingSelected: { borderColor: C.brand },
+    radioDot: { width: 9, height: 9, borderRadius: 4.5, backgroundColor: C.brand },
+    timeoutLabel: { color: C.text, fontSize: type.sm + 0.5, fontWeight: weight.medium },
     timeoutLabelSelected: { color: C.brand, fontWeight: weight.semibold },
-    error: { borderRadius: radius.md, padding: space.sm, backgroundColor: C.dangerWash, marginBottom: space.sm },
-    errorText: { color: C.danger, fontSize: type.sm },
-    notice: { borderRadius: radius.md, padding: space.sm, backgroundColor: C.brandWash, marginBottom: space.sm },
-    noticeText: { color: C.text, fontSize: type.sm },
-    log: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingTop: space.sm, marginTop: space.xs },
-    logCommand: { color: C.text, fontFamily: 'monospace', fontSize: type.sm },
-    output: { color: C.brand, fontSize: type.sm, marginTop: 2 },
+    error: {
+      marginHorizontal: layout.screenPadding,
+      marginTop: space.md,
+      borderRadius: radius.md,
+      padding: space.md,
+      backgroundColor: C.dangerWash,
+    },
+    errorText: { color: C.danger, fontSize: type.sm, lineHeight: 20, fontWeight: weight.medium },
+    notice: {
+      marginHorizontal: layout.screenPadding,
+      marginTop: space.md,
+      borderRadius: radius.md,
+      padding: space.md,
+      backgroundColor: C.brandWash,
+    },
+    noticeText: { color: C.brand, fontSize: type.sm, lineHeight: 20, fontWeight: weight.medium },
+    log: {
+      borderRadius: radius.md,
+      backgroundColor: C.bg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      padding: space.md,
+      gap: 6,
+    },
+    logCommand: { color: C.text, fontFamily: 'monospace', fontSize: type.xs + 0.5, lineHeight: 18 },
+    logMetaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+    logPill: { paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: radius.pill },
+    logPillText: { fontSize: type.micro, fontWeight: weight.semibold, fontFamily: 'monospace' },
+    output: { color: C.brand, fontSize: type.xs + 0.5, fontWeight: weight.medium },
   });
 }

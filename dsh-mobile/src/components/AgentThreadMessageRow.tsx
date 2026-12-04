@@ -34,7 +34,9 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
   return (
     <>
       {thread.map((message, index) => {
-        if (message.role === 'voice_marker') return <Text key={`voice-${message.at}-${index}`} style={[styles.bubbleSaveText, {textAlign: 'center', marginVertical: 8}]}>{message.text}</Text>;
+        if (message.role === 'voice_marker') return <View key={`voice-${message.at}-${index}`} style={styles.voiceMarkerWrap}>
+          <View style={styles.voiceMarkerPill}><Text style={styles.voiceMarkerText}>{message.text}</Text></View>
+        </View>;
         const Bubble = message.role === 'user' ? AgentUserBubble : AgentAssistantBubble;
         return (
           <Bubble
@@ -116,18 +118,18 @@ export function QueuedMessageRow({task, styles, onAction}: {
   return <View style={styles.userRow}>
     {task.attachments?.length ? <AgentMessageAttachments attachments={task.attachments} /> : null}
     {task.goal ? <View style={styles.userBubble}><Text selectable style={styles.userText}>{task.goal}</Text></View> : null}
-    {task.scheduled ? <Text style={styles.queueStatus}>定时任务 · 已排队</Text> : <>
+    {task.scheduled ? <View style={styles.queuePill}><Text style={styles.queueStatus}>定时任务 · 已排队</Text></View> : <>
       <Pressable accessibilityRole="button" accessibilityLabel="排队消息操作" accessibilityState={{expanded: open}}
-        onPress={() => setOpen(previous => !previous)} style={styles.queueTarget}>
+        feedback="button" haptic="tick" onPress={() => setOpen(previous => !previous)} style={styles.queuePill}>
         <Text style={styles.queueStatus}>已排队 · 下一轮 {open ? '▴' : '▾'}</Text>
       </Pressable>
       <View style={styles.queueMenu}>
         <MotionCollapse open={open}>
-          <View style={[styles.userActions, {justifyContent: 'flex-end'}]}>
-            <Pressable accessibilityRole="button" accessibilityLabel="修改排队消息" onPress={() => act('edit')} style={styles.queueTarget}>
-              <Text style={styles.smallActionText}>修改</Text>
+          <View style={[styles.userActions, {justifyContent: 'flex-end', gap: 8}]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="修改排队消息" feedback="button" onPress={() => act('edit')} style={styles.queueTarget}>
+              <Text style={styles.secondaryText}>修改</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="将排队消息插话到当前轮" onPress={() => act('steer')} style={styles.queueTarget}>
+            <Pressable accessibilityRole="button" accessibilityLabel="将排队消息插话到当前轮" feedback="button" onPress={() => act('steer')} style={[styles.queueTarget, styles.queueSteerTarget]}>
               <Text style={styles.smallActionText}>插话</Text>
             </Pressable>
           </View>
@@ -175,11 +177,18 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
           <Text style={styles.assistantLabel}>Rurea</Text>
         </View>
         {hasText ? <MarkdownView text={text} inset={false} /> : null}
-        {message.miniApps?.map(app => <View key={app.id} style={[styles.menuRow, {alignItems: 'flex-start', flexDirection: 'column'}]}>
-          <Text style={styles.menuLabel}>{app.icon}  {app.name}</Text>
-          <Text style={styles.menuDesc}>{app.description}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="打开小工具" onPress={() => onOpenMiniApp?.(app)}
-            style={{minWidth: 44, minHeight: 44, justifyContent: 'center'}}><Text style={styles.smallActionText}>打开小工具</Text></Pressable>
+        {message.miniApps?.map(app => <View key={app.id} style={styles.miniAppCard}>
+          <View style={styles.miniAppHead}>
+            <View style={styles.miniAppIconBox}>
+              <Text style={styles.miniAppIcon}>{app.icon}</Text>
+            </View>
+            <View style={styles.miniAppMeta}>
+              <Text style={styles.menuLabel} numberOfLines={1}>{app.name}</Text>
+              {app.description ? <Text style={styles.menuDesc} numberOfLines={2}>{app.description}</Text> : null}
+            </View>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="打开小工具" feedback="button" onPress={() => onOpenMiniApp?.(app)}
+            style={styles.miniAppOpenBtn}><Text style={styles.miniAppOpenText}>打开小工具</Text></Pressable>
         </View>)}
         {deliverables?.length ? (
           <AgentDeliverableList deliverables={deliverables} onPreview={onPreviewDeliverable} />

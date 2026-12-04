@@ -42,10 +42,8 @@ export function Header({
               onPress={nav.pop}
               accessibilityRole="button"
               accessibilityLabel="返回上一页"
-              style={({ pressed }: { pressed: boolean }) => [
-                styles.backBtn,
-                pressed ? { opacity: 0.55 } : null,
-              ]}
+              feedback="icon"
+              style={styles.backBtn}
               hitSlop={12}
             >
               <Text style={styles.backIcon}>‹</Text>
@@ -94,7 +92,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     backBtn: {
       width: 44,
       height: 44,
-      borderRadius: radius.sm,
+      borderRadius: radius.pill,
       alignItems: 'center',
       justifyContent: 'center',
     },

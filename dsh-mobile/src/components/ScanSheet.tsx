@@ -17,8 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
 
-const ACCENT = '#5AC8FA';
-
 export function ScanSheet({
   visible,
   onClose,
@@ -218,8 +216,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       position: 'absolute',
       height: 2.5,
       borderRadius: 2,
-      backgroundColor: ACCENT,
-      shadowColor: ACCENT,
+      backgroundColor: tv.colors.brand,
+      shadowColor: tv.colors.brand,
       shadowOpacity: 0.9,
       shadowRadius: 8,
       shadowOffset: { width: 0, height: 0 },

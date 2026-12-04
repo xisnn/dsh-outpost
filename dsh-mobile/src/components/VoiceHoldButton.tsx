@@ -21,6 +21,7 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
   const installPack = useRef(onInstallPack); installPack.current = onInstallPack;
   const reduceMotion = useMotionPreference();
   const alpha = useRef(new Animated.Value(1)).current;
+  const holdScale = useRef(new Animated.Value(1)).current;
   const [zone, setZone] = useState<VoiceHoldZone>('idle');
   const [transcript, setTranscript] = useState('');
   const [notice, setNotice] = useState('');
@@ -58,6 +59,14 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
     animation.start();
     return () => animation.stop();
   }, [alpha, feedbackVisible, reduceMotion]);
+
+  useEffect(() => {
+    const target = zone === 'idle' ? 1 : zone === 'release_to_cancel' ? 0.94 : 1.08;
+    if (reduceMotion) { holdScale.setValue(1); return; }
+    const animation = Animated.spring(holdScale, { toValue: target, stiffness: 460, damping: 28, mass: 0.65, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [holdScale, zone, reduceMotion]);
 
   if (Platform.OS !== 'android' || !voice) return null;
 
@@ -133,13 +142,20 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
   };
 
   const tint = zone === 'release_to_send' ? tv.colors.success : zone === 'release_to_cancel' ? tv.colors.danger : tv.colors.brand;
+  const wash = zone === 'release_to_send' ? tv.colors.successWash : zone === 'release_to_cancel' ? tv.colors.dangerWash : tv.colors.brandWash;
   const ink = zone === 'idle' ? tv.colors.brand : tv.colors.onBrand;
   return <View style={styles.anchor}>
-    {feedbackVisible ? <Animated.View pointerEvents="none" style={[styles.feedback, { opacity: alpha, backgroundColor: tv.colors.bgRaised, borderColor: tint }]}>
-      <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600' }}>{finishing ? '正在转写…' : zone === 'listening' && notice ? notice : prompts[zone] || notice}</Text>
-      {!!transcript && <Text numberOfLines={3} style={{ color: tv.colors.text, marginTop: 5 }}>{transcript}</Text>}
+    {feedbackVisible ? <Animated.View pointerEvents="none" style={[styles.feedback, { opacity: alpha, backgroundColor: tv.colors.surfaceElevated, borderColor: tint }]}>
+      <View style={[styles.feedbackPill, { backgroundColor: wash }]}>
+        <View style={[styles.feedbackDot, { backgroundColor: tint }]} />
+        <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600', fontSize: 13 }}>
+          {finishing ? '正在转写…' : zone === 'listening' && notice ? notice : prompts[zone] || notice}
+        </Text>
+      </View>
+      {zone !== 'idle' && !finishing && <Text style={{ color: tv.colors.textTertiary, fontSize: 11, marginTop: 6 }}>松手写入草稿 · 上滑直发 · 继续上滑取消</Text>}
+      {!!transcript && <Text numberOfLines={3} style={{ color: tv.colors.text, fontSize: 14, lineHeight: 20, marginTop: 6 }}>{transcript}</Text>}
     </Animated.View> : null}
-    <View accessible accessibilityRole="button" accessibilityLabel="按住说话" accessibilityHint="上滑发送，继续上滑取消"
+    <Animated.View accessible accessibilityRole="button" accessibilityLabel="按住说话" accessibilityHint="上滑发送，继续上滑取消"
       accessibilityState={{ disabled: !enabled, busy: finishing }}
       onStartShouldSetResponder={() => enabled && !finishing}
       onResponderGrant={event => { void begin(event.nativeEvent.pageY); }}
@@ -147,14 +163,14 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
       onResponderRelease={event => { move(event.nativeEvent.pageY); void end(false); }}
       onResponderTerminationRequest={() => false}
       onResponderTerminate={() => { void end(true); }}
-      style={[styles.control, { backgroundColor: zone === 'idle' ? tv.colors.brandWash : tint, opacity: enabled ? 1 : 0.5 }]}>
+      style={[styles.control, { backgroundColor: zone === 'idle' ? tv.colors.brandWash : tint, opacity: enabled ? 1 : 0.5, transform: [{ scale: holdScale }] }]}>
       <View pointerEvents="none" style={styles.mic}>
         <View style={[styles.capsule, { backgroundColor: ink }]} />
         <View style={[styles.arc, { borderColor: ink }]} />
         <View style={[styles.stem, { backgroundColor: ink }]} />
         <View style={[styles.foot, { backgroundColor: ink }]} />
       </View>
-    </View>
+    </Animated.View>
   </View>;
 }
 
@@ -166,5 +182,7 @@ const styles = StyleSheet.create({
   arc: { position: 'absolute', top: 8, width: 16, height: 10, borderWidth: 2, borderTopWidth: 0, borderBottomLeftRadius: 8, borderBottomRightRadius: 8 },
   stem: { position: 'absolute', top: 17, width: 2, height: 4 },
   foot: { position: 'absolute', bottom: 0, width: 10, height: 2, borderRadius: 1 },
-  feedback: { position: 'absolute', bottom: 52, right: 0, width: 218, padding: 12, borderRadius: 14, borderWidth: 1, elevation: 5 },
+  feedback: { position: 'absolute', bottom: 54, right: 0, width: 236, padding: 12, borderRadius: 16, borderWidth: 1, elevation: 8 },
+  feedbackPill: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  feedbackDot: { width: 6, height: 6, borderRadius: 3 },
 });

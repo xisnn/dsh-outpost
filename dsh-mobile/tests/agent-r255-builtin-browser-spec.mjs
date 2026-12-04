@@ -17,6 +17,7 @@ async function browserComponent(name, takeover) {
   };
   const screen = componentHarness('screens/BrowserScreen.tsx', name, {active: true, onOpen: () => calls.push('opened')}, {
     'react-native': native, '../nav/NavHost': {useNav: () => ({pop: () => calls.push('returned')})},
+    '../components/MotionPressable': {MotionPressable: 'Button'},
     'react-native-safe-area-context': {useSafeAreaInsets: () => ({top: 0, bottom: 0})},
     '../components/RureaDialog': {useDialog: () => (...args) => dialogs.push(args)},
   });

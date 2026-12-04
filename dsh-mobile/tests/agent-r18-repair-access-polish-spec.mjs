@@ -74,9 +74,11 @@ test('repair switch stays off when saving fails and updates on a successful retr
     Switch: 'Switch', Text: 'Text', View: 'View', Pressable: 'Pressable', TextInput: 'TextInput'};
   const h = hookHarness(react => loadSource('components/AppAccessPanel.tsx', {
     react, 'react-native': native, '../design/theme': {useTheme: () => ({colors: {}})},
+    './MotionPressable': {MotionPressable: 'Pressable'},
   }).AppAccessPanel, { section: 'phone' });
   const tick = () => new Promise(resolve => setImmediate(resolve));
-  const toggle = () => h.render().children.flatMap(node => node?.children ?? []).find(node => node?.props?.accessibilityLabel === '自动重连已授权的无障碍服务').props;
+  const walk = node => !node || typeof node !== 'object' ? [] : [node, ...(node.children ?? []).flatMap(walk)];
+  const toggle = () => walk(h.render()).find(node => node?.props?.accessibilityLabel === '自动重连已授权的无障碍服务').props;
   await tick();
   toggle().onValueChange(true);
   await tick();

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   NativeModules,
-  Pressable,
   requireNativeComponent,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   View,
   type DimensionValue,
 } from 'react-native';
+import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useTheme } from '../design/theme';
 import { useDialog } from '../components/RureaDialog';
 import { ThemedTextInput } from '../components/ThemedTextInput';
@@ -81,7 +81,8 @@ export function BrowserTakeoverCard({
   onOpen: () => void;
   threadId?: string | null;
 }) {
-  const { colors } = useTheme();
+  const tv = useTheme();
+  const { colors } = tv;
   const state = useBrowserState(active, threadId);
   const tab = state.tabs.find(
     item => item.takeover === 'required' || item.takeover === 'human',
@@ -102,41 +103,52 @@ export function BrowserTakeoverCard({
   return (
     <View
       style={{
-        padding: 12,
-        gap: 8,
-        borderRadius: 12,
-        backgroundColor: colors.warningWash,
+        marginHorizontal: tv.layout.screenPadding,
+        marginTop: tv.space.md,
+        padding: tv.space.lg,
+        gap: 10,
+        borderRadius: tv.radius.lg + 2,
+        backgroundColor: colors.surfaceElevated,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.warning,
       }}
     >
-      <Text
-        accessibilityRole="header"
-        style={{ color: colors.text, fontSize: 17, fontWeight: '600' }}
-      >
-        需要你接管浏览器
-      </Text>
-      <Text numberOfLines={2} style={{ color: colors.textSecondary }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.warningWash }}>
+          <Text style={{ color: colors.warning, fontSize: 11, fontWeight: '700' }}>待接管</Text>
+        </View>
+        <Text
+          accessibilityRole="header"
+          style={{ flex: 1, color: colors.text, fontSize: 16, fontWeight: '700' }}
+        >
+          需要你接管浏览器
+        </Text>
+      </View>
+      <Text numberOfLines={2} style={{ color: colors.textSecondary, fontSize: 13.5, lineHeight: 20 }}>
         {tab.title || '当前网页'}需要你亲自登录或验证身份。
       </Text>
       {error ? (
-        <Text accessibilityRole="alert" style={{ color: colors.danger }}>
+        <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 13 }}>
           {error}
         </Text>
       ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="我来处理"
+        feedback="button"
         onPress={() => void handover()}
         style={{
           alignSelf: 'flex-start',
           justifyContent: 'center',
+          alignItems: 'center',
           minWidth: 44,
           minHeight: 44,
-          paddingHorizontal: 12,
-          borderRadius: 10,
+          paddingHorizontal: 18,
+          borderRadius: 12,
           backgroundColor: colors.brand,
         }}
       >
-        <Text style={{ color: colors.onBrand, fontWeight: '600' }}>
+        <Text style={{ color: colors.onBrand, fontWeight: '600', fontSize: 14 }}>
           我来处理
         </Text>
       </Pressable>
@@ -199,72 +211,56 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
         { paddingTop: insets.top, paddingBottom: insets.bottom },
       ]}
     >
-      <View style={styles.toolbar}>
+      <View style={styles.topCapsuleBar}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="返回上一页"
+          feedback="icon"
           onPress={nav.pop}
-          style={styles.iconButton}
+          style={styles.backButton}
         >
-          <Text style={styles.openButtonText}>返回</Text>
+          <Text style={styles.backIcon}>‹</Text>
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="后退"
-          disabled={!activeTab?.canGoBack}
-          onPress={() => void command('back')}
-          style={styles.iconButton}
-        >
-          <Text style={[styles.icon, !activeTab?.canGoBack && styles.disabled]}>
-            ‹
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="前进"
-          disabled={!activeTab?.canGoForward}
-          onPress={() => void command('forward')}
-          style={styles.iconButton}
-        >
+        <View style={styles.addressCapsule}>
           <Text
-            style={[styles.icon, !activeTab?.canGoForward && styles.disabled]}
+            accessibilityLabel="当前页面标题"
+            numberOfLines={1}
+            style={styles.title}
           >
-            ›
+            {activeTab?.title ?? '内置浏览器'}
           </Text>
-        </Pressable>
+          <ThemedTextInput
+            accessibilityLabel="网址"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            onSubmitEditing={submitUrl}
+            returnKeyType="go"
+            value={url}
+            onChangeText={setUrl}
+            placeholder="输入网址或搜索"
+            placeholderTextColor={tv.colors.textTertiary}
+            style={styles.addressField}
+          />
+          <Text
+            accessibilityLabel="当前页面地址"
+            numberOfLines={1}
+            style={styles.srUrl}
+          >
+            {activeTab?.url ?? '尚未打开页面'}
+          </Text>
+        </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="刷新"
-          onPress={() => void command('reload')}
-          style={styles.iconButton}
+          accessibilityLabel="打开网址"
+          feedback="button"
+          onPress={submitUrl}
+          style={styles.openButton}
         >
-          <Text style={styles.icon}>↻</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="清除登录态与缓存"
-          onPress={clearSiteData}
-          style={styles.iconButton}
-        >
-          <Text style={styles.icon}>⌫</Text>
+          <Text style={styles.openButtonText}>前往</Text>
         </Pressable>
       </View>
-      <View style={styles.addressRow}>
-        <Text
-          accessibilityLabel="当前页面标题"
-          numberOfLines={1}
-          style={styles.title}
-        >
-          {activeTab?.title ?? '内置浏览器'}
-        </Text>
-        <Text
-          accessibilityLabel="当前页面地址"
-          numberOfLines={1}
-          style={styles.url}
-        >
-          {activeTab?.url ?? '尚未打开页面'}
-        </Text>
-      </View>
+
       <View style={styles.progressTrack} accessibilityLabel="页面加载进度">
         <View
           style={[
@@ -276,10 +272,14 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
           ]}
         />
       </View>
+
       {takeover ? (
         <View style={styles.takeoverBar} accessibilityRole="alert">
           <View style={styles.takeoverCopy}>
-            <Text style={styles.takeoverTitle}>需要你接管浏览器</Text>
+            <View style={styles.takeoverBadgeRow}>
+              <View style={styles.takeoverDot} />
+              <Text style={styles.takeoverTitle}>需要你接管浏览器</Text>
+            </View>
             <Text style={styles.takeoverHint}>
               请在前台完成登录、验证码或人机校验。
             </Text>
@@ -288,6 +288,7 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="我来处理"
+              feedback="button"
               onPress={() => void command('takeover')}
               style={styles.primaryButton}
             >
@@ -297,6 +298,7 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="处理好了，交还 Rurea"
+              feedback="button"
               onPress={() =>
                 void command('handback').then(done => {
                   if (done) nav.pop();
@@ -309,76 +311,61 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
           )}
         </View>
       ) : null}
+
       <View style={styles.tabRow}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.tabs}
         >
-          {state.tabs.map(tab => (
-            <View
-              key={tab.id}
-              style={[styles.tab, tab.id === activeTab?.id && styles.tabActive]}
-            >
-              <Pressable
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab.id === activeTab?.id }}
-                onPress={() => void command('select', tab.id)}
-                style={styles.tabButton}
+          {state.tabs.map(tab => {
+            const activeItem = tab.id === activeTab?.id;
+            return (
+              <View
+                key={tab.id}
+                style={[styles.tab, activeItem && styles.tabActive]}
               >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.tabText,
-                    tab.id === activeTab?.id && styles.tabTextActive,
-                  ]}
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeItem }}
+                  feedback="button"
+                  onPress={() => void command('select', tab.id)}
+                  style={styles.tabButton}
                 >
-                  {tab.title || '新标签页'}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                style={styles.iconButton}
-                onPress={() => void command('close', tab.id)}
-                accessibilityLabel={'关闭 ' + (tab.title || '标签页')}
-              >
-                <Text style={styles.tabClose}>×</Text>
-              </Pressable>
-            </View>
-          ))}
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.tabText,
+                      activeItem && styles.tabTextActive,
+                    ]}
+                  >
+                    {tab.title || '新标签页'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  feedback="icon"
+                  style={styles.tabCloseBtn}
+                  onPress={() => void command('close', tab.id)}
+                  accessibilityLabel={'关闭 ' + (tab.title || '标签页')}
+                >
+                  <Text style={styles.tabClose}>×</Text>
+                </Pressable>
+              </View>
+            );
+          })}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="新建标签页"
+            feedback="icon"
             onPress={() => void command('new_tab')}
             style={styles.newTab}
           >
-            <Text style={styles.icon}>＋</Text>
+            <Text style={styles.newTabIcon}>＋</Text>
           </Pressable>
         </ScrollView>
       </View>
-      <View style={styles.addressInputRow}>
-        <ThemedTextInput
-          accessibilityLabel="网址"
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          onSubmitEditing={submitUrl}
-          returnKeyType="go"
-          value={url}
-          onChangeText={setUrl}
-          placeholder="输入网址"
-          placeholderTextColor={tv.colors.textTertiary}
-          style={styles.addressField}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="打开网址"
-          onPress={submitUrl}
-          style={styles.openButton}
-        >
-          <Text style={styles.openButtonText}>打开</Text>
-        </Pressable>
-      </View>
+
       {activeTab ? (
         browserNative ? (
           <NativeBrowserView key={activeTab.id} tabId={activeTab.id} dark={tv.isDark} style={styles.webView} />
@@ -389,13 +376,17 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
         )
       ) : (
         <View style={styles.empty}>
+          <View style={styles.emptyBadge}>
+            <Text style={styles.emptyGlyph}>◎</Text>
+          </View>
           <Text style={styles.emptyTitle}>内置后台浏览器</Text>
           <Text style={styles.emptyHint}>
-            从工具抽屉打开网页，登录状态会安全保存在设备上。
+            从工具抽屉打开网页，登录状态会安全保存在设备上，需要验证时可随时一键接管。
           </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="新建标签页"
+            feedback="button"
             onPress={() => void command('new_tab')}
             style={styles.primaryButton}
           >
@@ -403,6 +394,53 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
           </Pressable>
         </View>
       )}
+
+      <View style={styles.bottomBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="后退"
+          feedback="icon"
+          disabled={!activeTab?.canGoBack}
+          onPress={() => void command('back')}
+          style={styles.navIconButton}
+        >
+          <Text style={[styles.icon, !activeTab?.canGoBack && styles.disabled]}>
+            ‹
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="前进"
+          feedback="icon"
+          disabled={!activeTab?.canGoForward}
+          onPress={() => void command('forward')}
+          style={styles.navIconButton}
+        >
+          <Text
+            style={[styles.icon, !activeTab?.canGoForward && styles.disabled]}
+          >
+            ›
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="刷新"
+          feedback="icon"
+          onPress={() => void command('reload')}
+          style={styles.navIconButton}
+        >
+          <Text style={styles.icon}>↻</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="清除登录态与缓存"
+          feedback="icon"
+          onPress={clearSiteData}
+          style={styles.clearButton}
+        >
+          <Text style={styles.clearIcon}>清理</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -411,116 +449,136 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   const { colors: C, space: S, radius: R, type: T } = tv;
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
-    toolbar: {
+    topCapsuleBar: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: S.xs,
+      gap: S.sm,
       paddingHorizontal: S.md,
-      minHeight: 48,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: C.border,
+      paddingVertical: S.sm,
+      backgroundColor: C.bg,
     },
-    iconButton: {
-      minWidth: 44,
-      minHeight: 44,
+    backButton: {
+      width: 44,
+      height: 44,
+      borderRadius: R.pill,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: R.sm,
     },
-    icon: { color: C.text, fontSize: 24, lineHeight: 28, textAlign: 'center' },
-    disabled: { color: C.textFaint, opacity: 0.55 },
-    addressRow: { paddingHorizontal: S.lg, paddingTop: S.sm, gap: 3 },
-    title: { color: C.text, fontSize: T.base, fontWeight: '600' },
-    url: { color: C.textTertiary, fontSize: T.xs },
-    progressTrack: { height: 2, backgroundColor: C.fillControl },
-    progress: { height: 2, backgroundColor: C.brand },
+    backIcon: { color: C.brand, fontSize: 28, marginTop: -3 },
+    addressCapsule: {
+      flex: 1,
+      minHeight: 46,
+      paddingHorizontal: 14,
+      paddingVertical: 5,
+      borderRadius: R.lg,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.borderStrong,
+      justifyContent: 'center',
+    },
+    title: { color: C.text, fontSize: T.xs, fontWeight: '600' },
+    addressField: {
+      padding: 0,
+      marginTop: 1,
+      color: C.textSecondary,
+      fontSize: T.xs,
+      minHeight: 20,
+    },
+    srUrl: { height: 0, width: 0, opacity: 0 },
+    openButton: {
+      minHeight: 44,
+      minWidth: 56,
+      paddingHorizontal: 14,
+      borderRadius: R.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.brandWash,
+    },
+    openButtonText: { color: C.brand, fontSize: T.sm, fontWeight: '600' },
+    progressTrack: { height: 2.5, backgroundColor: C.fillControl },
+    progress: { height: 2.5, borderRadius: 2, backgroundColor: C.brand },
     takeoverBar: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: S.md,
-      padding: S.md,
+      paddingHorizontal: S.lg,
+      paddingVertical: S.md,
       backgroundColor: C.warningWash,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: C.warning,
     },
-    takeoverCopy: { flex: 1, gap: 2 },
-    takeoverTitle: { color: C.warning, fontWeight: '700', fontSize: T.base },
-    takeoverHint: { color: C.textSecondary, fontSize: T.xs, lineHeight: 16 },
+    takeoverCopy: { flex: 1, gap: 3 },
+    takeoverBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    takeoverDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: C.warning },
+    takeoverTitle: { color: C.warning, fontWeight: '700', fontSize: T.sm + 0.5 },
+    takeoverHint: { color: C.textSecondary, fontSize: T.xs, lineHeight: 17 },
     primaryButton: {
       minHeight: 44,
-      paddingHorizontal: S.md,
+      paddingHorizontal: 16,
       borderRadius: R.md,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: C.brand,
     },
-    primaryButtonText: { color: C.onBrand, fontWeight: '700', fontSize: T.sm },
+    primaryButtonText: { color: C.onBrand, fontWeight: '600', fontSize: T.sm },
     tabRow: {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: C.border,
+      backgroundColor: C.bgRaised,
     },
     tabs: {
       paddingHorizontal: S.md,
-      paddingVertical: S.xs,
-      gap: S.xs,
+      paddingVertical: 6,
+      gap: 6,
       alignItems: 'center',
     },
     tab: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: S.sm,
-      maxWidth: 190,
+      maxWidth: 200,
       minHeight: 44,
-      paddingHorizontal: S.md,
-      borderRadius: R.md,
+      paddingLeft: 12,
+      paddingRight: 2,
+      borderRadius: R.pill,
       backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'transparent',
     },
-    tabActive: { backgroundColor: C.brandWash },
+    tabActive: {
+      backgroundColor: C.brandWash,
+      borderColor: C.accentDim,
+    },
     tabButton: {
       minHeight: 44,
       minWidth: 44,
       flexShrink: 1,
       justifyContent: 'center',
     },
-    tabText: { flexShrink: 1, color: C.textSecondary, fontSize: T.sm },
+    tabText: { flexShrink: 1, color: C.textSecondary, fontSize: T.xs + 0.5, fontWeight: '500' },
     tabTextActive: { color: C.brand, fontWeight: '600' },
+    tabCloseBtn: {
+      width: 36,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     tabClose: {
       color: C.textTertiary,
-      fontSize: T.lg,
-      paddingHorizontal: S.xs,
+      fontSize: 16,
+      fontWeight: '600',
     },
     newTab: {
-      minWidth: 44,
-      minHeight: 44,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    addressInputRow: {
-      flexDirection: 'row',
-      gap: S.sm,
-      padding: S.md,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: C.border,
-    },
-    addressField: {
-      flex: 1,
-      minHeight: 44,
-      paddingHorizontal: S.md,
-      borderRadius: R.md,
+      width: 44,
+      height: 44,
+      borderRadius: R.pill,
       backgroundColor: C.fillControl,
-      color: C.text,
-      fontSize: T.sm,
-    },
-    openButton: {
-      minHeight: 44,
-      minWidth: 64,
-      paddingHorizontal: S.md,
-      borderRadius: R.md,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: C.brandWash,
     },
-    openButtonText: { color: C.brand, fontSize: T.sm, fontWeight: '700' },
+    newTabIcon: { color: C.brand, fontSize: 18, fontWeight: '600' },
     webView: { flex: 1, backgroundColor: C.surfaceElevated },
     unavailable: {
       flex: 1,
@@ -534,16 +592,54 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       alignItems: 'center',
       justifyContent: 'center',
       gap: S.md,
-      padding: S.xl,
+      padding: S.xl + 4,
     },
-    emptyTitle: { color: C.text, fontSize: T.xl, fontWeight: '700' },
+    emptyBadge: {
+      width: 56,
+      height: 56,
+      borderRadius: R.lg + 2,
+      backgroundColor: C.brandWash,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    emptyGlyph: { color: C.brand, fontSize: 26 },
+    emptyTitle: { color: C.text, fontSize: T.lg + 1, fontWeight: '700' },
     emptyHint: {
       color: C.textSecondary,
-      fontSize: T.base,
-      lineHeight: 23,
+      fontSize: T.sm,
+      lineHeight: 22,
       textAlign: 'center',
-      maxWidth: 320,
+      maxWidth: 310,
     },
+    bottomBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-around',
+      paddingHorizontal: S.lg,
+      paddingVertical: 6,
+      backgroundColor: C.bgRaised,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.border,
+    },
+    navIconButton: {
+      minWidth: 48,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: R.pill,
+    },
+    icon: { color: C.text, fontSize: 24, lineHeight: 28, textAlign: 'center' },
+    clearButton: {
+      minWidth: 52,
+      minHeight: 44,
+      paddingHorizontal: 12,
+      borderRadius: R.pill,
+      backgroundColor: C.dangerWash,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    clearIcon: { color: C.danger, fontSize: T.xs, fontWeight: '600', textAlign: 'center' },
+    disabled: { color: C.textFaint, opacity: 0.42 },
   });
 }
 

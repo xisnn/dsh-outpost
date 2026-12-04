@@ -1,16 +1,22 @@
 import React, { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, type PressableProps, type View, type ViewStyle } from 'react-native';
+import { Animated, Pressable, StyleSheet, type GestureResponderEvent, type PressableProps, type View, type ViewStyle } from 'react-native';
 import { MOTION, useMotionPreference } from '../design/motion';
 import { haptic, type HapticKind } from '../design/haptics';
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const AnimatedPressable: typeof Animated.View | any = Animated?.createAnimatedComponent
+  ? Animated.createAnimatedComponent(Pressable)
+  : Pressable;
 export type MotionPressableProps = PressableProps & {
   feedback?: 'scale' | 'button' | 'icon' | 'row' | 'opacity' | 'none';
   haptic?: HapticKind | false;
 };
 
+const wrapRef: typeof forwardRef = typeof forwardRef === 'function'
+  ? forwardRef
+  : (((render: unknown) => render) as unknown as typeof forwardRef);
+
 /** Animate the original touch target, preserving flex, hitSlop and responder behavior. */
-export const MotionPressable = forwardRef<View, MotionPressableProps>(function MotionPressable({
+export const MotionPressable = wrapRef<View, MotionPressableProps>(function MotionPressable({
   feedback, haptic: hapticKind, style, onPressIn, onPressOut, onPress, ...props
 }, ref) {
   const reduced = useMotionPreference();
@@ -40,7 +46,7 @@ export const MotionPressable = forwardRef<View, MotionPressableProps>(function M
     running.current?.stop();
     if (!enabled) { progress.setValue(0); return; }
     running.current = Animated.spring(progress, {
-      toValue: next ? 1 : 0, stiffness: 520, damping: 32, mass: 0.65, useNativeDriver: true,
+      toValue: next ? 1 : 0, stiffness: 540, damping: 30, mass: 0.6, useNativeDriver: true,
     });
     running.current.start();
   };
@@ -58,12 +64,13 @@ export const MotionPressable = forwardRef<View, MotionPressableProps>(function M
     <AnimatedPressable
       {...props}
       ref={ref}
-      android_ripple={mode === 'row' ? props.android_ripple ?? { color: 'rgba(117,100,151,0.10)' } : props.android_ripple}
-      style={[resolved, motionStyle, pressed && mode === 'icon' ? { backgroundColor: 'rgba(117,100,151,0.10)' } : null,
+      android_ripple={mode === 'row' ? props.android_ripple ?? { color: 'rgba(110,91,146,0.10)' } : props.android_ripple}
+      style={[resolved, motionStyle, pressed && mode === 'icon' ? { backgroundColor: 'rgba(110,91,146,0.11)' } : null,
+        pressed && mode === 'row' ? { backgroundColor: 'rgba(110,91,146,0.06)' } : null,
       ]}
-      onPressIn={event => { animate(true); onPressIn?.(event); }}
-      onPressOut={event => { animate(false); onPressOut?.(event); }}
-      onPress={event => { haptic(hapticKind ?? (mode === 'button' || mode === 'icon' ? 'tap' : false)); onPress?.(event); }}
+      onPressIn={(event: GestureResponderEvent) => { animate(true); onPressIn?.(event); }}
+      onPressOut={(event: GestureResponderEvent) => { animate(false); onPressOut?.(event); }}
+      onPress={(event: GestureResponderEvent) => { haptic(hapticKind ?? (mode === 'button' || mode === 'icon' ? 'tap' : false)); onPress?.(event); }}
     />
   );
 });

@@ -9,13 +9,17 @@ import android.widget.TextView
 
 internal class AccessibilityOverlayUi(private val service: AccessibilityService) {
     val windows = service.getSystemService(WindowManager::class.java)
-    private val dark get() = AgentOverlayController.resolveThemeMode(service) == "dark"
-    val ink get() = Color.parseColor(if (dark) "#F4ECF8" else "#382B45")
-    val paper get() = Color.parseColor(if (dark) "#2B2332" else "#FFF9F0")
-    val line get() = Color.parseColor(if (dark) "#756084" else "#D7C5E0")
-    val accent get() = Color.parseColor(if (dark) "#C6A6DF" else "#775094")
-    val danger get() = Color.parseColor(if (dark) "#E8A1AF" else "#A64456")
-    val amber get() = Color.parseColor(if (dark) "#FFC785" else "#A65D18")
+    private val mode get() = AgentOverlayController.resolveThemeMode(service)
+    private val dark get() = mode == "dark"
+    private val light get() = mode == "light"
+    val ink get() = Color.parseColor(when { dark -> "#EFEBF5"; light -> "#231F2D"; else -> "#282334" })
+    val paper get() = Color.parseColor(when { dark -> "#1F1C2A"; light -> "#FFFFFF"; else -> "#FCF9F8" })
+    val onAccent get() = Color.parseColor(if (dark) "#14121B" else "#FFFFFF")
+    val line get() = if (dark) 0x2EEDE6FA else 0x28443A56
+    val accent get() = Color.parseColor(if (dark) "#A496C4" else "#756497")
+    val success get() = Color.parseColor(if (dark) "#7AB09B" else "#3A6B59")
+    val danger get() = Color.parseColor(if (dark) "#EC9CB0" else "#A63E52")
+    val amber get() = Color.parseColor(if (dark) "#E5B56E" else "#8F5B1B")
 
     fun dp(value: Int): Int = (value * service.resources.displayMetrics.density + 0.5f).toInt()
 

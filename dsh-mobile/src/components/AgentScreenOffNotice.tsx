@@ -15,6 +15,6 @@ export function AgentScreenOffNotice() {
 }
 
 const styles = StyleSheet.create({
-  row: { paddingHorizontal: 18, paddingTop: 2, paddingBottom: 6 },
+  row: { paddingHorizontal: 18, paddingTop: 6, paddingBottom: 8 },
   text: { fontSize: 11, lineHeight: 16, textAlign: 'center' },
 });

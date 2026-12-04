@@ -103,10 +103,24 @@ export function AgentApprovalCard({
         <Text style={styles.headline}>{summary.headline}</Text>
         {approval.reason ? <Text style={styles.reason}>{approval.reason}</Text> : null}
 
-        {approval.fileDiff ? <View style={styles.previewBox}>
-          <Text style={styles.previewValue}>{approval.fileDiff.path}  {approval.fileDiff.added != null ? '+' + approval.fileDiff.added + ' / −' + approval.fileDiff.removed : ''}</Text>
-          {approval.fileDiff.lines.map((line, i) => <DiffPreviewRow key={i} line={line} styles={styles} />)}
-          {!!approval.fileDiff.note && <Text style={styles.reason}>{approval.fileDiff.note}</Text>}
+        {approval.fileDiff ? <View style={styles.diffBox}>
+          <View style={styles.diffHeader}>
+            <Text style={styles.diffPath} numberOfLines={1}>{approval.fileDiff.path}</Text>
+            {approval.fileDiff.added != null ? (
+              <View style={styles.diffStats}>
+                <View style={[styles.diffStatPill, { backgroundColor: tv.colors.successWash }]}>
+                  <Text style={[styles.diffStatText, { color: tv.colors.success }]}>+{approval.fileDiff.added}</Text>
+                </View>
+                <View style={[styles.diffStatPill, { backgroundColor: tv.colors.dangerWash }]}>
+                  <Text style={[styles.diffStatText, { color: tv.colors.danger }]}>−{approval.fileDiff.removed}</Text>
+                </View>
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.diffBody}>
+            {approval.fileDiff.lines.map((line, i) => <DiffPreviewRow key={i} line={line} styles={styles} />)}
+          </View>
+          {!!approval.fileDiff.note && <Text style={styles.diffNote}>{approval.fileDiff.note}</Text>}
         </View> : summary.previewArgs.length > 0 ? (
           <View style={styles.previewBox}>
             {summary.previewArgs.map((item, idx) => (
@@ -172,6 +186,7 @@ export function AgentApprovalCard({
           <Pressable
             onPress={onAllow}
             disabled={busy || allowDisabled}
+            feedback="button"
             accessibilityRole="button"
             accessibilityLabel={
               approvalExpired
@@ -190,6 +205,7 @@ export function AgentApprovalCard({
             <Pressable
               onPress={onRetryBackground}
               disabled={backgroundBusy}
+              feedback="button"
               accessibilityRole="button"
               accessibilityLabel="重试后台屏"
               style={[styles.secondaryBtn, backgroundBusy ? styles.muted : null]}
@@ -203,6 +219,7 @@ export function AgentApprovalCard({
           <Pressable
             onPress={onReject}
             disabled={busy}
+            feedback="button"
             accessibilityRole="button"
             accessibilityLabel="拒绝"
             accessibilityState={{ disabled: busy }}
@@ -218,48 +235,54 @@ export function AgentApprovalCard({
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
+  const shadowColor = tv.isDark ? '#09070E' : '#2E243B';
   return StyleSheet.create({
     wrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
     card: {
       padding: tv.space.lg,
-      borderRadius: tv.radius.lg,
+      borderRadius: tv.radius.lg + 2,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.warning,
+      elevation: tv.isDark ? 0 : 2,
+      shadowColor,
+      shadowOpacity: tv.isDark ? 0 : 0.06,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
     },
     cardWarning: { borderColor: C.warning },
     cardDanger: { borderColor: C.danger },
     headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     iconBox: {
-      width: 34,
-      height: 34,
+      width: 36,
+      height: 36,
       borderRadius: tv.radius.sm + 2,
       alignItems: 'center',
       justifyContent: 'center',
     },
     iconChar: { fontSize: 15, fontWeight: '700' },
     titleCol: { flex: 1, minWidth: 0 },
-    title: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
+    title: { color: C.text, fontSize: tv.type.sm + 0.5, fontWeight: '600' },
     metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
-    badge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: tv.radius.xs },
+    badge: { paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: tv.radius.pill },
     badgeText: { fontSize: tv.type.micro, fontWeight: '600' },
     countdownBadge: {
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: tv.radius.xs,
+      paddingHorizontal: 8,
+      paddingVertical: 2.5,
+      borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
     },
     countdownText: {
       color: C.textSecondary,
       fontSize: tv.type.micro,
       fontVariant: ['tabular-nums'],
-      fontWeight: '500',
+      fontWeight: '600',
     },
     headline: {
       color: C.text,
-      fontSize: tv.type.base - 0.5,
+      fontSize: tv.type.base,
       fontWeight: '600',
-      lineHeight: (tv.type.base - 0.5) * 1.45,
+      lineHeight: tv.type.base * 1.48,
       marginTop: tv.space.md,
     },
     reason: {
@@ -268,36 +291,72 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       lineHeight: tv.type.xs * 1.5,
       marginTop: 4,
     },
-    diffRow: { flexDirection: 'row', paddingHorizontal: 6, paddingVertical: 1 },
+    diffBox: {
+      marginTop: tv.space.sm + 2,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.bg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      overflow: 'hidden',
+    },
+    diffHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      paddingHorizontal: tv.space.md,
+      paddingVertical: 8,
+      backgroundColor: C.bgRaised,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: C.border,
+    },
+    diffPath: { flex: 1, color: C.text, fontFamily: 'monospace', fontSize: tv.type.xs, fontWeight: '600' },
+    diffStats: { flexDirection: 'row', gap: 5 },
+    diffStatPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: tv.radius.pill },
+    diffStatText: { fontFamily: 'monospace', fontSize: tv.type.micro, fontWeight: '700', fontVariant: ['tabular-nums'] },
+    diffBody: { paddingVertical: 4 },
+    diffNote: {
+      color: C.textSecondary,
+      fontSize: tv.type.xs,
+      paddingHorizontal: tv.space.md,
+      paddingVertical: 6,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.border,
+    },
+    diffRow: { flexDirection: 'row', paddingHorizontal: 10, paddingVertical: 2 },
     diffRowAdd: { backgroundColor: C.successWash },
     diffRowDel: { backgroundColor: C.dangerWash },
-    diffPrefix: { width: 14, color: C.textSecondary, fontSize: tv.type.xs, lineHeight: 17 },
-    diffText: { flex: 1, color: C.text, fontFamily: 'monospace', fontSize: tv.type.xs, lineHeight: 17 },
+    diffPrefix: { width: 14, color: C.textSecondary, fontFamily: 'monospace', fontSize: tv.type.xs, fontWeight: '700', lineHeight: 18 },
+    diffText: { flex: 1, color: C.text, fontFamily: 'monospace', fontSize: tv.type.xs, lineHeight: 18 },
     previewBox: {
       marginTop: tv.space.sm + 2,
       paddingHorizontal: tv.space.md,
       paddingVertical: tv.space.xs + 2,
       borderRadius: tv.radius.md,
       backgroundColor: C.bg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
     previewRow: { paddingVertical: 5 },
     previewRowSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
     previewLabel: { color: C.textTertiary, fontSize: tv.type.micro, fontWeight: '600' },
-    previewValue: { color: C.text, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.45, marginTop: 2 },
+    previewValue: { color: C.text, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.48, marginTop: 2 },
     alertBox: {
       marginTop: tv.space.sm + 2,
       paddingHorizontal: tv.space.md,
       paddingVertical: tv.space.sm,
-      borderRadius: tv.radius.sm,
+      borderRadius: tv.radius.sm + 2,
       backgroundColor: C.dangerWash,
     },
-    alertText: { color: C.danger, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.45, fontWeight: '500' },
-    detailToggle: { alignSelf: 'flex-start', paddingVertical: 8, marginTop: 4 },
-    detailToggleText: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '500' },
+    alertText: { color: C.danger, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.48, fontWeight: '500' },
+    detailToggle: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingVertical: 8, marginTop: 2 },
+    detailToggleText: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '600' },
     detailBox: {
       padding: tv.space.sm + 2,
-      borderRadius: tv.radius.sm,
+      borderRadius: tv.radius.sm + 2,
       backgroundColor: C.bg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
       marginBottom: tv.space.xs,
     },
     digestLine: {
@@ -316,14 +375,14 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     argValue: {
       color: C.textSecondary,
       fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.45,
+      lineHeight: tv.type.xs * 1.48,
       marginTop: 2,
       fontFamily: 'monospace',
     },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: tv.space.sm + 2 },
     primaryBtn: {
-      minHeight: 42,
-      paddingHorizontal: 16,
+      minHeight: 44,
+      paddingHorizontal: 18,
       borderRadius: tv.radius.md,
       backgroundColor: C.brand,
       alignItems: 'center',
@@ -331,15 +390,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     primaryText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
     secondaryBtn: {
-      minHeight: 42,
-      paddingHorizontal: 14,
+      minHeight: 44,
+      paddingHorizontal: 16,
       borderRadius: tv.radius.md,
       backgroundColor: C.fillControl,
       alignItems: 'center',
       justifyContent: 'center',
     },
     secondaryText: { color: C.text, fontSize: tv.type.sm, fontWeight: '500' },
-    secondaryAccentText: { color: C.accentBright, fontSize: tv.type.sm, fontWeight: '600' },
+    secondaryAccentText: { color: C.brand, fontSize: tv.type.sm, fontWeight: '600' },
     muted: { opacity: 0.45 },
   });
 }

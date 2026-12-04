@@ -66,13 +66,26 @@ export function AgentDeliverableCard({
   const dialog = useDialog();
   const [content, setContent] = useState<{image?: string; text?: string} | null>(null);
   if (kind === 'file') return <View style={styles.card}>
-    <Pressable accessibilityRole="button" accessibilityLabel={'预览 ' + name} style={styles.previewIdentity}
+    <Pressable accessibilityRole="button" accessibilityLabel={'预览 ' + name} feedback="row" style={styles.previewIdentity}
       onPress={() => content ? setContent(null) : void localConfiguration.preview(relativePath).then(setContent).catch(e => dialog('预览文件', String(e)))}>
-      <View style={styles.header}><Text style={[styles.badge, styles.badgeText]}>{name.includes('.') ? name.split('.').pop()?.toUpperCase() : '文件'}</Text>
-        <Text style={[styles.name, styles.identity]} numberOfLines={2}>{name}</Text><Text style={styles.detail}>{formatFileSize(sizeBytes)}</Text></View></Pressable>
-    {content?.image && <Image accessibilityLabel={name} resizeMode="contain" source={{uri: content.image}} style={{height: 220, width: '100%'}} />}
-    {content?.text != null && <Text selectable style={styles.detail}>{content.text || '空文件'}</Text>}
-    {onDelete && <Pressable accessibilityRole="button" style={styles.button} onPress={onDelete}><Text style={styles.buttonLabel}>删除文件</Text></Pressable>}
+      <View style={styles.header}>
+        <View style={[styles.badge, styles.pptBadge]}>
+          <Text style={[styles.badgeText, styles.pptBadgeText]}>{name.includes('.') ? name.split('.').pop()?.toUpperCase() : '文件'}</Text>
+        </View>
+        <View style={styles.identity}>
+          <Text style={styles.name} numberOfLines={2}>{name}</Text>
+          <Text style={styles.detail}>{formatFileSize(sizeBytes)}{content ? ' · 点此收起' : ' · 点此预览'}</Text>
+        </View>
+        <Text style={styles.chevron}>{content ? '▴' : '▾'}</Text>
+      </View>
+    </Pressable>
+    {content?.image && <Image accessibilityLabel={name} resizeMode="contain" source={{uri: content.image}} style={styles.filePreviewImage} />}
+    {content?.text != null && <View style={styles.filePreviewBox}><Text selectable style={styles.filePreviewText}>{content.text || '空文件'}</Text></View>}
+    {onDelete && <View style={styles.actions}>
+      <Pressable accessibilityRole="button" accessibilityLabel={'删除 ' + name} feedback="button" style={[styles.button, styles.deleteButton]} onPress={onDelete}>
+        <Text style={[styles.buttonLabel, styles.error]}>删除文件</Text>
+      </Pressable>
+    </View>}
   </View>;
   const detail = kind === 'pdf'
     ? [summary || (pageCount ? `PDF 文档 · ${pageCount} 页` : ''), pageSize].filter(Boolean).join(' · ')
@@ -289,46 +302,56 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     card: {
       backgroundColor: C.bgRaised,
       borderColor: C.border,
-      borderRadius: tv.radius.md,
+      borderRadius: tv.radius.lg + 2,
       borderWidth: StyleSheet.hairlineWidth,
-      gap: tv.space.sm,
-      padding: tv.space.md,
+      gap: tv.space.sm + 2,
+      padding: tv.space.md + 2,
     },
-    header: { flexDirection: 'row', alignItems: 'center', gap: tv.space.sm },
+    header: { flexDirection: 'row', alignItems: 'center', gap: tv.space.sm + 2 },
     badge: {
-      backgroundColor: C.accentWash,
-      borderRadius: tv.radius.sm,
-      paddingHorizontal: tv.space.sm,
-      paddingVertical: tv.space.xs,
+      backgroundColor: C.brandWash,
+      borderRadius: tv.radius.sm + 2,
+      paddingHorizontal: tv.space.sm + 2,
+      paddingVertical: 5,
       maxWidth: '44%',
     },
-    badgeText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: tv.weight.semibold },
+    badgeText: { color: C.brand, fontSize: tv.type.xs, fontWeight: tv.weight.semibold },
     excelBadge: { backgroundColor: C.successWash },
-    excelBadgeText: { color: C.textSecondary },
+    excelBadgeText: { color: C.success },
     pptBadge: { backgroundColor: C.brandWash },
-    pptBadgeText: { color: C.text },
+    pptBadgeText: { color: C.brand },
     pdfBadge: { backgroundColor: C.dangerWash },
     pdfBadgeText: { color: C.danger },
     identity: { flex: 1, minWidth: 0, gap: 2 },
-    previewIdentity: { minHeight: 48, justifyContent: 'center' },
-    name: { color: C.text, fontSize: tv.type.sm, fontWeight: tv.weight.semibold },
-    detail: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.45 },
-    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.xs },
+    previewIdentity: { minHeight: 44, justifyContent: 'center' },
+    chevron: { color: C.textTertiary, fontSize: 13 },
+    name: { color: C.text, fontSize: tv.type.sm + 0.5, fontWeight: tv.weight.semibold },
+    detail: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.48 },
+    filePreviewImage: { height: 220, width: '100%', borderRadius: tv.radius.sm + 2, backgroundColor: C.bgCard },
+    filePreviewBox: {
+      padding: tv.space.sm + 2,
+      borderRadius: tv.radius.sm + 2,
+      backgroundColor: C.bg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    filePreviewText: { color: C.textSecondary, fontFamily: 'monospace', fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.55 },
+    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.sm },
     button: {
-      minHeight: 48,
+      minHeight: 44,
       minWidth: 48,
       justifyContent: 'center',
       alignItems: 'center',
-      paddingHorizontal: tv.space.sm,
+      paddingHorizontal: tv.space.md,
       paddingVertical: tv.space.xs,
-      borderRadius: tv.radius.sm,
+      borderRadius: tv.radius.sm + 2,
       backgroundColor: C.fillControl,
     },
-    previewButton: { backgroundColor: C.accentWash },
+    previewButton: { backgroundColor: C.brand },
     deleteButton: { backgroundColor: C.dangerWash },
-    buttonLabel: { color: C.text, fontSize: tv.type.xs, fontWeight: tv.weight.medium },
-    previewLabel: { color: C.accentBright, fontWeight: tv.weight.semibold },
-    disabled: { opacity: 0.5 },
-    error: { color: C.danger },
+    buttonLabel: { color: C.text, fontSize: tv.type.xs + 0.5, fontWeight: tv.weight.medium },
+    previewLabel: { color: C.onBrand, fontWeight: tv.weight.semibold },
+    disabled: { opacity: 0.48 },
+    error: { color: C.danger, fontWeight: tv.weight.semibold },
   });
 }

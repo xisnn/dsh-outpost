@@ -12,6 +12,7 @@ import { useDialog } from './RureaDialog';
 import { Collapse } from './ui';
 import { copyTextToClipboard } from './clipboard';
 import { useTheme } from '../design/theme';
+import { useMotionPreference } from '../design/motion';
 import type { AgentRunEvent } from '../core/agent';
 import { hasAccessibilityToolError } from '../core/agentRecovery';
 import { formatStepDuration } from '../core/agentSkills';
@@ -31,6 +32,7 @@ export function AgentExecutionTimeline({
   onOpenAccessibility?: () => void;
 }) {
   const tv = useTheme();
+  const reduced = useMotionPreference();
   const dialog = useDialog();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const summary = useMemo(() => summarizeTimelineSteps(events, running), [events, running]);
@@ -41,13 +43,13 @@ export function AgentExecutionTimeline({
   const [activeDot, setActiveDot] = useState(0);
 
   useEffect(() => {
-    if (!running) {
+    if (!running || reduced) {
       setActiveDot(0);
       return;
     }
     const timer = setInterval(() => setActiveDot((prev) => (prev + 1) % 3), 400);
     return () => clearInterval(timer);
-  }, [running]);
+  }, [running, reduced]);
 
   if (events.length === 0) return null;
 
@@ -193,10 +195,12 @@ export function AgentExecutionTimeline({
                                   onPress={() => handleCopyOutput(step.id, step.fullOutput ?? '')}
                                   accessibilityRole="button"
                                   accessibilityLabel={`复制步骤输出 ${meta.title}`}
+                                  hitSlop={8}
+                                  feedback="button"
                                   style={styles.copyStepBtn}
                                 >
                                   <Text style={styles.copyStepText}>
-                                    {copiedStepId === step.id ? '已复制' : '复制输出'}
+                                    {copiedStepId === step.id ? '✓ 已复制' : '复制输出'}
                                   </Text>
                                 </Pressable>
                               </View>
@@ -215,15 +219,26 @@ export function AgentExecutionTimeline({
           </View>
         </Collapse>
 
-        {permissionAction && <Pressable accessibilityRole="button" style={{minHeight: 44, justifyContent: 'center'}}
-          onPress={() => void Linking.sendIntent(permissionAction).catch(error => dialog('系统权限设置', String(error)))}>
-          <Text style={{color: tv.colors.brand}}>打开系统授权页</Text></Pressable>}
+        {permissionAction ? (
+          <View style={styles.footerBar}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="打开系统授权页"
+              feedback="button"
+              style={[styles.shortcutBtn, styles.shortcutBtnBrand]}
+              onPress={() => void Linking.sendIntent(permissionAction).catch(error => dialog('系统权限设置', String(error)))}
+            >
+              <Text style={styles.shortcutBrandText}>打开系统授权页</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {showA11yShortcut ? (
           <View style={styles.footerBar}>
             <Pressable
               onPress={onOpenAccessibility}
               accessibilityRole="button"
               accessibilityLabel="打开无障碍设置"
+              feedback="button"
               style={styles.shortcutBtn}
             >
               <Text style={styles.shortcutText}>打开无障碍设置</Text>
@@ -240,27 +255,28 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     wrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
     card: {
-      borderRadius: tv.radius.md,
+      borderRadius: tv.radius.lg,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       overflow: 'hidden',
     },
     head: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: tv.space.md,
+      paddingHorizontal: tv.space.md + 2,
       paddingVertical: 10,
       gap: 8,
     },
     dotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-    waveDot: { width: 4, height: 4, borderRadius: 2, opacity: 0.3 },
+    waveDot: { width: 4.5, height: 4.5, borderRadius: 2.25, opacity: 0.3 },
     waveDotActive: { opacity: 0.95 },
     statusDot: { width: 7, height: 7, borderRadius: 3.5 },
-    title: { flex: 1, color: C.text, fontSize: tv.type.xs, fontWeight: '600' },
+    title: { flex: 1, color: C.text, fontSize: tv.type.xs + 0.5, fontWeight: '600' },
     countPill: {
-      paddingHorizontal: 7,
-      paddingVertical: 2,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
     },
@@ -274,13 +290,13 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     body: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.border,
-      paddingHorizontal: tv.space.md,
+      paddingHorizontal: tv.space.md + 2,
       paddingTop: tv.space.sm + 2,
       paddingBottom: tv.space.xs,
     },
-    stepRow: { flexDirection: 'row', alignItems: 'stretch', minHeight: 34 },
-    railCol: { width: 14, alignItems: 'center', paddingTop: 5 },
-    stepDot: { width: 6, height: 6, borderRadius: 3 },
+    stepRow: { flexDirection: 'row', alignItems: 'stretch', minHeight: 38 },
+    railCol: { width: 14, alignItems: 'center', paddingTop: 6 },
+    stepDot: { width: 6.5, height: 6.5, borderRadius: 3.25 },
     railLine: {
       flex: 1,
       width: StyleSheet.hairlineWidth,
@@ -288,8 +304,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: 3,
       marginBottom: 1,
     },
-    stepMain: { flex: 1, paddingBottom: 8, paddingLeft: 6 },
-    stepRowTrigger: { minHeight: 28 },
+    stepMain: { flex: 1, paddingBottom: 10, paddingLeft: 6 },
+    stepRowTrigger: { minHeight: 36, justifyContent: 'center' },
     stepTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     stepIcon: { color: C.textTertiary, fontSize: tv.type.xs },
     stepTool: { flex: 1, color: C.text, fontSize: tv.type.xs, fontWeight: '600' },
@@ -302,19 +318,19 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     stepDetail: {
       color: C.textSecondary,
       fontSize: tv.type.micro + 0.5,
-      lineHeight: (tv.type.micro + 0.5) * 1.45,
+      lineHeight: (tv.type.micro + 0.5) * 1.48,
       marginTop: 2,
     },
     disclosureBox: {
       marginTop: 6,
-      padding: 8,
-      borderRadius: tv.radius.sm,
+      padding: 10,
+      borderRadius: tv.radius.sm + 2,
       backgroundColor: C.bg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       gap: 8,
     },
-    disclosureSection: { gap: 3 },
+    disclosureSection: { gap: 4 },
     disclosureHeader: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -326,37 +342,41 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontWeight: '600',
     },
     copyStepBtn: {
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: tv.radius.sm,
-      backgroundColor: C.fillControl,
+      minHeight: 28,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.brandWash,
+      justifyContent: 'center',
     },
     copyStepText: {
-      color: C.accentBright,
+      color: C.brand,
       fontSize: tv.type.micro,
       fontWeight: '600',
     },
     disclosureCode: {
       color: C.textSecondary,
       fontSize: tv.type.micro,
-      lineHeight: tv.type.micro * 1.5,
+      lineHeight: tv.type.micro * 1.55,
       fontFamily: 'monospace',
     },
     footerBar: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.border,
-      paddingHorizontal: tv.space.md,
+      paddingHorizontal: tv.space.md + 2,
       paddingVertical: tv.space.sm,
       flexDirection: 'row',
     },
     shortcutBtn: {
-      minHeight: 34,
-      paddingHorizontal: 12,
-      borderRadius: tv.radius.sm,
+      minHeight: 44,
+      paddingHorizontal: 14,
+      borderRadius: tv.radius.md,
       backgroundColor: C.fillControl,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    shortcutText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '600' },
+    shortcutBtnBrand: { backgroundColor: C.brandWash },
+    shortcutText: { color: C.brand, fontSize: tv.type.xs + 0.5, fontWeight: '600' },
+    shortcutBrandText: { color: C.brand, fontSize: tv.type.xs + 0.5, fontWeight: '600' },
   });
 }

@@ -38,7 +38,7 @@ export function RureaDialog({ request, visible, queue }: {
     <View style={styles.center} accessibilityViewIsModal onAccessibilityEscape={cancel}>
       <SheetScrim color={colors.scrim} />
       <Pressable accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={cancel} />
-      <DialogPanel style={[styles.card, { backgroundColor: colors.bgRaised, borderColor: colors.borderStrong }]}>
+      <DialogPanel style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.borderStrong }]}>
         <ScrollView bounces={false} style={styles.copy}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{request.title}</Text>
           <Text style={[styles.message, { color: colors.textSecondary }]}>{request.message}</Text>
@@ -48,7 +48,7 @@ export function RureaDialog({ request, visible, queue }: {
             const danger = button.style === 'destructive';
             const secondary = button.style === 'cancel';
             const fill = danger ? colors.dangerWash : secondary ? colors.fillControl : colors.brand;
-            const ink = danger ? colors.danger : secondary ? colors.textSecondary : colors.onBrand;
+            const ink = danger ? colors.danger : secondary ? colors.text : colors.onBrand;
             return <Pressable key={index} accessibilityRole="button" accessibilityLabel={button.text}
               feedback="button" onPress={() => queue.choose(request, button)} style={[styles.button, { backgroundColor: fill }]}>
               <Text style={[styles.label, { color: ink }]}>{button.text}</Text>
@@ -62,11 +62,23 @@ export function RureaDialog({ request, visible, queue }: {
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  card: { width: '100%', maxWidth: 416, maxHeight: '95%', padding: 22, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth },
+  card: {
+    width: '100%',
+    maxWidth: 400,
+    maxHeight: '92%',
+    padding: 22,
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
+    elevation: 14,
+    shadowColor: '#1E172B',
+    shadowOpacity: 0.18,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 10 },
+  },
   copy: { flexGrow: 0, flexShrink: 1 },
-  title: { fontSize: 20, fontWeight: '700' },
+  title: { fontSize: 19, fontWeight: '700', letterSpacing: 0.2 },
   message: { fontSize: 15, lineHeight: 23, marginTop: 10 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 22 },
-  button: { flex: 1, minHeight: 46, padding: 10, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  button: { flex: 1, minHeight: 46, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   label: { fontSize: 15, fontWeight: '600', textAlign: 'center' },
 });

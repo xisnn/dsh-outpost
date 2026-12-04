@@ -3,6 +3,7 @@ import {NativeModules, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Header} from '../components/Header';
 import {MotionPressable} from '../components/MotionPressable';
 import {useDialog} from '../components/RureaDialog';
+import {SlideSegmented} from '../components/SlideSegmented';
 import {ThemedTextInput} from '../components/ThemedTextInput';
 import {useTheme} from '../design/theme';
 
@@ -15,8 +16,16 @@ const api = NativeModules.RureaSpeechSettings as {
   policy(value: string): Promise<boolean>; audition(): Promise<string>; endPreview(): void;
   installPack(manifest: string, local: boolean): Promise<boolean>; cancelPack(): void; uninstall(): Promise<boolean>;
 };
-const routes = [['auto', '自动选择'], ['system', '系统优先'], ['offline_pack', '仅离线包']];
-const modes = [['compatible', '兼容接口'], ['custom', '自定义端点'], ['realtime', '实时语音']];
+const routeOptions = [
+  {value: 'auto', label: '自动选择'},
+  {value: 'system', label: '系统优先'},
+  {value: 'offline_pack', label: '仅离线包'},
+];
+const modeOptions = [
+  {value: 'compatible', label: '兼容接口'},
+  {value: 'custom', label: '自定义端点'},
+  {value: 'realtime', label: '实时语音'},
+];
 const defaults = {name: '', base: 'https://api.openai.com/v1', speech: '', transcription: '', realtime: '', voice: 'alloy',
   speed: '1', speechModel: 'tts-1', asrModel: 'whisper-1', key: '', headers: ''};
 const size = (bytes: number) => bytes ? (bytes / 1048576).toFixed(1) + ' MiB' : '0 B';
@@ -44,13 +53,23 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
     dialog('语音数据说明', '使用「' + name + '」时，朗读的文字会发往你填写的语音端点。自动识别使用云端转写时，录音也会发往该端点。切回系统音色可停止此档案的外发。',
       [{text: '取消', style: 'cancel'}, {text: '同意并启用', onPress: () => { void perform(() => api.select(id, true), '已启用「' + name + '」'); }}]);
   }
-  const button = (label: string, onPress: () => void, selected = false, disabled = false) => <MotionPressable key={label} accessibilityRole="button" accessibilityLabel={label}
-    accessibilityState={{selected, disabled}} disabled={disabled} onPress={onPress}
-    style={[s.button, {borderColor: selected ? colors.brand : colors.border, backgroundColor: selected ? colors.brandWash : colors.bgRaised}]}>
-    <Text style={{color: disabled ? colors.textFaint : colors.text}}>{selected ? '✓ ' : ''}{label}</Text></MotionPressable>;
-  const field = (key: keyof typeof defaults, label: string, secret = false) => <View key={key}><Text style={{color: colors.textSecondary}}>{label}</Text>
+  const button = (label: string, onPress: () => void, opts: {selected?: boolean; disabled?: boolean; tone?: 'primary' | 'secondary' | 'danger'} = {}) => {
+    const {selected = false, disabled = false, tone = 'secondary'} = opts;
+    const bg = tone === 'primary' ? colors.brand : tone === 'danger' ? colors.dangerWash : selected ? colors.brandWash : colors.fillControl;
+    const border = selected ? colors.brand : tone === 'primary' ? colors.brand : 'transparent';
+    const ink = disabled ? colors.textFaint : tone === 'primary' ? colors.onBrand : tone === 'danger' ? colors.danger : selected ? colors.brand : colors.text;
+    return <MotionPressable key={label} accessibilityRole="button" accessibilityLabel={label} feedback="button"
+      accessibilityState={{selected, disabled}} disabled={disabled} onPress={onPress}
+      style={[s.button, {borderColor: border, backgroundColor: bg, opacity: disabled ? 0.48 : 1}]}>
+      <Text style={[s.buttonText, {color: ink}]}>{selected ? '✓ ' : ''}{label}</Text>
+    </MotionPressable>;
+  };
+  const field = (key: keyof typeof defaults, label: string, secret = false) => <View key={key} style={s.fieldWrap}>
+    <Text style={[s.fieldLabel, {color: colors.textSecondary}]}>{label}</Text>
     <ThemedTextInput accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no" secureTextEntry={secret}
-      value={form[key]} onChangeText={value => setForm(old => ({...old, [key]: value}))} style={[s.input, {color: colors.text, borderColor: colors.border}]} /></View>;
+      value={form[key]} onChangeText={value => setForm(old => ({...old, [key]: value}))}
+      style={[s.input, {color: colors.text, borderColor: colors.borderStrong, backgroundColor: colors.bg}]} />
+  </View>;
   const title = (value: string) => <Text style={[s.title, {color: colors.text}]}>{value}</Text>;
   function edit(p: Profile) {
     setEditId(p.id); setMode(p.mode); setEditing(true);
@@ -69,38 +88,95 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
     setInstalling(true); setStatus(local ? '请选择与清单匹配的 ZIP 文件' : '正在安装语音包');
     void perform(async () => (await api.installPack(custom ? manifest : state.preset, local)) ? '离线语音包已安装' : '已取消导入').finally(() => setInstalling(false));
   }
-  const pack = state?.pack; const section = [s.section, {backgroundColor: colors.bgRaised}];
-  return <View style={{flex: 1, backgroundColor: colors.bg}}><Header title="语音与音色" />
+  const pack = state?.pack;
+  const packRatio = pack && pack.total > 0 ? Math.min(100, Math.max(4, Math.round(pack.progress * 100 / pack.total))) : 18;
+  const section = [s.section, {backgroundColor: colors.surfaceElevated, borderColor: colors.border}];
+  return <View style={{flex: 1, backgroundColor: colors.bg}}>
+    <Header title="语音与音色" subtitle="通话音色 · 离线识别包" />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
-      {!!status && <Text accessibilityLiveRegion="polite" style={{color: colors.text}}>{status}</Text>}
-      <View style={section}>{title('音色档案')}
-        {button('免费系统音色', () => choose('system', ''), state?.selected === 'system')}
-        {state?.profiles.map(p => <View key={p.id} style={s.row}>{button(p.name, () => choose(p.id, p.name), state.selected === p.id)}
-          {button('编辑「' + p.name + '」', () => edit(p))}
-          {button('删除「' + p.name + '」', () => dialog('删除音色档案？', p.name, [{text: '取消', style: 'cancel'}, {text: '删除', style: 'destructive', onPress: () => { void perform(() => api.remove(p.id)); }}]))}</View>)}
-        <View style={s.row}>{button('试听当前音色', () => { setStatus('正在试听…'); void perform(() => api.audition()); })}
-          {button(editing ? '收起档案表单' : '新建音色档案', () => { setEditing(!editing); setEditId(undefined); setMode('compatible'); setForm(defaults); })}</View>
-        {editing && <View style={s.form}>{field('name', '档案名称')}<View style={s.row}>{modes.map(([k,v]) => button(v, () => setMode(k), mode === k))}</View>
+      {!!status && <View style={[s.statusBanner, {backgroundColor: colors.brandWash, borderColor: colors.accentDim}]}>
+        <Text accessibilityLiveRegion="polite" style={[s.statusText, {color: colors.brand}]}>{status}</Text>
+      </View>}
+      <View style={section}>
+        {title('音色档案')}
+        {button('免费系统音色', () => choose('system', ''), {selected: state?.selected === 'system'})}
+        {state?.profiles.map(p => <View key={p.id} style={[s.profileRow, {borderTopColor: colors.border}]}>
+          <View style={s.row}>
+            {button(p.name, () => choose(p.id, p.name), {selected: state.selected === p.id})}
+            {button('编辑「' + p.name + '」', () => edit(p))}
+            {button('删除「' + p.name + '」', () => dialog('删除音色档案？', p.name, [{text: '取消', style: 'cancel'}, {text: '删除', style: 'destructive', onPress: () => { void perform(() => api.remove(p.id)); }}]), {tone: 'danger'})}
+          </View>
+        </View>)}
+        <View style={s.row}>
+          {button('试听当前音色', () => { setStatus('正在试听…'); void perform(() => api.audition()); })}
+          {button(editing ? '收起档案表单' : '新建音色档案', () => { setEditing(!editing); setEditId(undefined); setMode('compatible'); setForm(defaults); }, {tone: editing ? 'secondary' : 'primary'})}
+        </View>
+        {editing && <View style={[s.form, {borderTopColor: colors.border}]}>
+          {field('name', '档案名称')}
+          <SlideSegmented options={modeOptions} value={mode} onChange={setMode} compact accessibilityLabel="语音接口模式" />
           {mode === 'compatible' ? field('base', '服务地址（含 /v1）') : mode === 'realtime' ? field('realtime', '实时 WebSocket 端点') : <>{field('speech', '朗读端点')}{field('transcription', '转写端点（可选）')}</>}
           {field('voice', '音色 ID')}{field('speed', '语速（0.25–4）')}{field('speechModel', '朗读模型')}{field('asrModel', '转写模型')}
-          {editId && <Text style={{color: colors.textSecondary}}>同一端点留空可保留凭据；更换端点时请重新输入。</Text>}
-          {field('key', 'API Key', true)}{field('headers', '自定义请求头（JSON，可选）', true)}{button('保存音色档案', save)}</View>}
+          {editId && <Text style={[s.hint, {color: colors.textSecondary}]}>同一端点留空可保留凭据；更换端点时请重新输入。</Text>}
+          {field('key', 'API Key', true)}{field('headers', '自定义请求头（JSON，可选）', true)}
+          {button('保存音色档案', save, {tone: 'primary'})}
+        </View>}
       </View>
-      <View style={section}>{title('语音识别')}<View style={s.row}>{routes.map(([k,v]) => button(v, () => { void perform(() => api.policy(k)); }, state?.policy === k))}</View>
-        <Text style={{color: colors.textSecondary}}>自动选择可使用已授权的云端转写。系统服务不可用时，优先使用已安装的离线包。</Text></View>
-      <View style={section}>{title('离线语音包')}<Text style={{color: colors.text}}>{pack?.installed || '尚未安装'} · 占用 {size(pack?.bytes || 0)}</Text>
-        <Text style={{color: colors.textSecondary}}>普通话模型约 42 MiB，解码组件按需安装。支持导入附带解码组件的本地完整包。</Text>
+
+      <View style={section}>
+        {title('语音识别')}
+        <SlideSegmented options={routeOptions} value={state?.policy ?? 'auto'} onChange={k => { void perform(() => api.policy(k)); }} accessibilityLabel="语音识别策略" />
+        <Text style={[s.hint, {color: colors.textSecondary}]}>自动选择可使用已授权的云端转写。系统服务不可用时，优先使用已安装的离线包。</Text>
+      </View>
+
+      <View style={section}>
+        <View style={s.packHeader}>
+          {title('离线语音包')}
+          <View style={[s.packBadge, {backgroundColor: pack?.installed ? colors.successWash : colors.fillControl}]}>
+            <Text style={[s.packBadgeText, {color: pack?.installed ? colors.success : colors.textSecondary}]}>
+              {pack?.installed || '尚未安装'} · {size(pack?.bytes || 0)}
+            </Text>
+          </View>
+        </View>
+        <Text style={[s.hint, {color: colors.textSecondary}]}>普通话模型约 42 MiB，解码组件按需安装。支持导入附带解码组件的本地完整包。</Text>
         {button(custom ? '使用预设清单' : '使用自定义清单', () => setCustom(!custom))}
         {custom && <ThemedTextInput accessibilityLabel="语音包清单" placeholder="清单网址或 JSON" placeholderTextColor={colors.textFaint} multiline autoCapitalize="none" autoCorrect={false} value={manifest} onChangeText={setManifest}
-          style={[s.input, {color: colors.text, borderColor: colors.border}]} />}
-        {pack?.busy || installing ? <><Text style={{color: colors.text}}>{size(pack?.progress || 0)} / {size(pack?.total || 0)}</Text>{button('取消安装', () => api.cancelPack())}</>
-          : <View style={s.row}>{button('下载并安装', () => install(false))}{button('从文件导入', () => install(true))}</View>}
+          style={[s.input, {color: colors.text, borderColor: colors.borderStrong, backgroundColor: colors.bg}]} />}
+        {pack?.busy || installing ? <View style={s.progressWrap}>
+          <Text style={[s.hint, {color: colors.text, fontVariant: ['tabular-nums']}]}>正在下载：{size(pack?.progress || 0)} / {size(pack?.total || 0)}</Text>
+          <View style={[s.track, {backgroundColor: colors.fillControl}]}>
+            <View style={[s.fill, {width: `${packRatio}%`, backgroundColor: colors.brand}]} />
+          </View>
+          {button('取消安装', () => api.cancelPack(), {tone: 'danger'})}
+        </View> : <View style={s.row}>
+          {button('下载并安装', () => install(false), {tone: 'primary'})}
+          {button('从文件导入', () => install(true))}
+        </View>}
         {!!pack?.installed && button('卸载语音包', () => dialog('卸载离线语音包？', '将释放 ' + size(pack.bytes) + ' 空间。',
-          [{text: '保留', style: 'cancel'}, {text: '卸载', style: 'destructive', onPress: () => { void perform(() => api.uninstall(), '已卸载离线语音包'); }}]))}
+          [{text: '保留', style: 'cancel'}, {text: '卸载', style: 'destructive', onPress: () => { void perform(() => api.uninstall(), '已卸载离线语音包'); }}]), {tone: 'danger'})}
       </View>
-    </ScrollView></View>;
+    </ScrollView>
+  </View>;
 }
-const s = StyleSheet.create({content: {padding: 16, gap: 12, paddingBottom: 56}, section: {borderRadius: 16, padding: 15, gap: 10},
-  title: {fontSize: 18, fontWeight: '600'}, form: {gap: 12}, row: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
-  button: {minHeight: 44, minWidth: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, justifyContent: 'center'},
-  input: {minHeight: 46, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, marginTop: 4}});
+
+const s = StyleSheet.create({
+  content: {padding: 18, gap: 14, paddingBottom: 56},
+  statusBanner: {paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth},
+  statusText: {fontSize: 13.5, fontWeight: '600', lineHeight: 20},
+  section: {borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 12},
+  title: {fontSize: 16, fontWeight: '700'},
+  hint: {fontSize: 13, lineHeight: 20},
+  profileRow: {borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10},
+  form: {gap: 12, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12},
+  fieldWrap: {gap: 4},
+  fieldLabel: {fontSize: 12, fontWeight: '600'},
+  row: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  button: {minHeight: 44, minWidth: 44, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start'},
+  buttonText: {fontSize: 13.5, fontWeight: '600'},
+  input: {minHeight: 46, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14},
+  packHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8},
+  packBadge: {paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999},
+  packBadgeText: {fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums']},
+  progressWrap: {gap: 8},
+  track: {height: 6, borderRadius: 3, overflow: 'hidden'},
+  fill: {height: 6, borderRadius: 3},
+});
