@@ -49,6 +49,8 @@ function fixture() {
       if(name==='react')return {...react,default:react};
       if(name==='react-native')return native;
       if(name==='../design/haptics')return {haptic() {}};
+      if(name==='../design/theme')return {useThemeOptional:()=>({colors:{brand:'#756497'}})};
+      if(name==='../core/gesturePhysics')return load('core/gesturePhysics.ts');
       if(name==='../design/motion')return {MOTION:{press:100,enter:160,exit:120,sheetEnter:300,sheetExit:220,reducedFade:120},useMotionPreference:()=>env.reduced};
       throw new Error('Unexpected import '+name);
     }});

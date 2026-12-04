@@ -224,7 +224,7 @@ test('the more menu displays live status and opens the screen in both applicatio
   dispose();
   const source = (file) => readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
   for (const file of ['App.tsx', 'rurea/RureaApp.tsx']) assert.match(source(file), /case 'QuickPass':[\s\S]*?<QuickPassScreen active=\{active\}/);
-  assert.match(source('screens/AgentButlerScreen.tsx'), /onOpenQuickPass=\{\(\) => nav.push\('QuickPass'\)\}/);
+  assert.match(source('screens/AgentSettingsScreen.tsx'), /nav\.push\('QuickPass'\)/);
 });
 
 

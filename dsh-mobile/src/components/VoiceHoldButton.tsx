@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, AppState, DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, View } from 'react-native';
+import { voiceHoldDragOffset } from '../core/gesturePhysics';
 import { haptic } from '../design/haptics';
 import { MOTION, useMotionPreference } from '../design/motion';
 import { useTheme } from '../design/theme';
@@ -20,8 +21,14 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
   const tv = useTheme();
   const installPack = useRef(onInstallPack); installPack.current = onInstallPack;
   const reduceMotion = useMotionPreference();
+  const reduceRef = useRef(reduceMotion);
+  reduceRef.current = reduceMotion;
   const alpha = useRef(new Animated.Value(1)).current;
   const holdScale = useRef(new Animated.Value(1)).current;
+  const buttonTranslateY = useRef(new Animated.Value(0)).current;
+  const feedbackTranslateY = useRef(new Animated.Value(0)).current;
+  const feedbackScale = useRef(new Animated.Value(1)).current;
+  const dragProgress = useRef(new Animated.Value(0)).current;
   const [zone, setZone] = useState<VoiceHoldZone>('idle');
   const [transcript, setTranscript] = useState('');
   const [notice, setNotice] = useState('');
@@ -29,6 +36,22 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
   const gesture = useRef<{ id: string; y: number; zone: VoiceHoldZone; started: boolean } | undefined>(undefined);
   const result = useRef(onResult);
   result.current = onResult;
+
+  const resetDragPosition = (immediate = false) => {
+    if (immediate || reduceRef.current) {
+      buttonTranslateY.setValue(0);
+      feedbackTranslateY.setValue(0);
+      feedbackScale.setValue(1);
+      dragProgress.setValue(0);
+      return;
+    }
+    Animated.parallel([
+      Animated.spring(buttonTranslateY, { toValue: 0, stiffness: 420, damping: 30, mass: 0.75, overshootClamping: true, useNativeDriver: true }),
+      Animated.spring(feedbackTranslateY, { toValue: 0, stiffness: 420, damping: 30, mass: 0.75, overshootClamping: true, useNativeDriver: true }),
+      Animated.spring(feedbackScale, { toValue: 1, stiffness: 420, damping: 28, mass: 0.7, useNativeDriver: true }),
+      Animated.timing(dragProgress, { toValue: 0, duration: 150, useNativeDriver: true }),
+    ]).start();
+  };
 
   useEffect(() => {
     const subscription = DeviceEventEmitter.addListener('rureaVoiceInput', (event: { id: string; type: string; value: string }) => {
@@ -61,12 +84,19 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
   }, [alpha, feedbackVisible, reduceMotion]);
 
   useEffect(() => {
-    const target = zone === 'idle' ? 1 : zone === 'release_to_cancel' ? 0.94 : 1.08;
-    if (reduceMotion) { holdScale.setValue(1); return; }
-    const animation = Animated.spring(holdScale, { toValue: target, stiffness: 460, damping: 28, mass: 0.65, useNativeDriver: true });
+    const target = zone === 'idle' ? 1 : zone === 'release_to_cancel' ? 0.94 : zone === 'release_to_send' ? 1.12 : 1.07;
+    if (reduceMotion) { holdScale.setValue(1); feedbackScale.setValue(1); return; }
+    const animation = Animated.spring(holdScale, { toValue: target, stiffness: 460, damping: 26, mass: 0.65, useNativeDriver: true });
     animation.start();
+    if (zone === 'release_to_send' || zone === 'release_to_cancel') {
+      const pulseTarget = zone === 'release_to_send' ? 1.04 : 0.96;
+      Animated.sequence([
+        Animated.spring(feedbackScale, { toValue: pulseTarget, stiffness: 520, damping: 22, mass: 0.55, useNativeDriver: true }),
+        Animated.spring(feedbackScale, { toValue: 1, stiffness: 420, damping: 28, mass: 0.65, useNativeDriver: true }),
+      ]).start();
+    }
     return () => animation.stop();
-  }, [holdScale, zone, reduceMotion]);
+  }, [holdScale, feedbackScale, zone, reduceMotion]);
 
   if (Platform.OS !== 'android' || !voice) return null;
 
@@ -74,6 +104,7 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
     if (!enabled || finishing || gesture.current) return;
     const current = { id: String(++nextId), y, zone: 'listening' as VoiceHoldZone, started: false };
     gesture.current = current;
+    resetDragPosition(true);
     setZone('listening');
     setNotice('');
     setTranscript('');
@@ -101,16 +132,24 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
   const move = (y: number) => {
     const current = gesture.current;
     if (!current) return;
+    const rise = current.y - y;
+    const drag = voiceHoldDragOffset(rise);
+    if (!reduceRef.current) {
+      buttonTranslateY.setValue(drag.buttonY);
+      feedbackTranslateY.setValue(drag.feedbackY);
+      dragProgress.setValue(drag.progress);
+    }
     const next = voiceHoldZone(current.y, y);
     if (next === current.zone) return;
     current.zone = next;
     setZone(next);
-    haptic(next === 'release_to_cancel' ? 'reject' : next === 'release_to_send' ? 'tap' : 'tick');
+    haptic(next === 'release_to_cancel' ? 'reject' : next === 'release_to_send' ? 'confirm' : 'tick');
   };
 
   const end = async (cancelled: boolean) => {
     const current = gesture.current;
     if (!current) return;
+    resetDragPosition(false);
     const action = cancelled ? 'cancel' : releaseVoiceHold(current.zone);
     if (action === 'cancel' || !current.started) {
       gesture.current = undefined;
@@ -145,16 +184,42 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
   const wash = zone === 'release_to_send' ? tv.colors.successWash : zone === 'release_to_cancel' ? tv.colors.dangerWash : tv.colors.brandWash;
   const ink = zone === 'idle' ? tv.colors.brand : tv.colors.onBrand;
   return <View style={styles.anchor}>
-    {feedbackVisible ? <Animated.View pointerEvents="none" style={[styles.feedback, { opacity: alpha, backgroundColor: tv.colors.surfaceElevated, borderColor: tint }]}>
-      <View style={[styles.feedbackPill, { backgroundColor: wash }]}>
-        <View style={[styles.feedbackDot, { backgroundColor: tint }]} />
-        <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600', fontSize: 13 }}>
-          {finishing ? '正在转写…' : zone === 'listening' && notice ? notice : prompts[zone] || notice}
-        </Text>
-      </View>
-      {zone !== 'idle' && !finishing && <Text style={{ color: tv.colors.textTertiary, fontSize: 11, marginTop: 6 }}>松手写入草稿 · 上滑直发 · 继续上滑取消</Text>}
-      {!!transcript && <Text numberOfLines={3} style={{ color: tv.colors.text, fontSize: 14, lineHeight: 20, marginTop: 6 }}>{transcript}</Text>}
-    </Animated.View> : null}
+    {feedbackVisible ? (
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.feedback,
+          {
+            opacity: alpha,
+            backgroundColor: tv.colors.surfaceElevated,
+            borderColor: tint,
+            transform: reduceMotion ? [] : [{ translateY: feedbackTranslateY }, { scale: feedbackScale }],
+          },
+        ]}
+      >
+        <View style={[styles.feedbackPill, { backgroundColor: wash }]}>
+          <View style={[styles.feedbackDot, { backgroundColor: tint }]} />
+          <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600', fontSize: 13 }}>
+            {finishing ? '正在转写…' : zone === 'listening' && notice ? notice : prompts[zone] || notice}
+          </Text>
+        </View>
+        {zone !== 'idle' && !finishing && !reduceMotion ? (
+          <View style={[styles.progressTrack, { backgroundColor: tv.colors.fillControl }]}>
+            <Animated.View
+              style={[
+                styles.progressFill,
+                {
+                  backgroundColor: tint,
+                  transform: [{ scaleX: dragProgress }],
+                },
+              ]}
+            />
+          </View>
+        ) : null}
+        {zone !== 'idle' && !finishing && <Text style={{ color: tv.colors.textTertiary, fontSize: 11, marginTop: 6 }}>松手写入草稿 · 上滑直发 · 继续上滑取消</Text>}
+        {!!transcript && <Text numberOfLines={3} style={{ color: tv.colors.text, fontSize: 14, lineHeight: 20, marginTop: 6 }}>{transcript}</Text>}
+      </Animated.View>
+    ) : null}
     <Animated.View accessible accessibilityRole="button" accessibilityLabel="按住说话" accessibilityHint="上滑发送，继续上滑取消"
       accessibilityState={{ disabled: !enabled, busy: finishing }}
       onStartShouldSetResponder={() => enabled && !finishing}
@@ -163,7 +228,14 @@ export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
       onResponderRelease={event => { move(event.nativeEvent.pageY); void end(false); }}
       onResponderTerminationRequest={() => false}
       onResponderTerminate={() => { void end(true); }}
-      style={[styles.control, { backgroundColor: zone === 'idle' ? tv.colors.brandWash : tint, opacity: enabled ? 1 : 0.5, transform: [{ scale: holdScale }] }]}>
+      style={[
+        styles.control,
+        {
+          backgroundColor: zone === 'idle' ? tv.colors.brandWash : tint,
+          opacity: enabled ? 1 : 0.5,
+          transform: reduceMotion ? [] : [{ translateY: buttonTranslateY }, { scale: holdScale }],
+        },
+      ]}>
       <View pointerEvents="none" style={styles.mic}>
         <View style={[styles.capsule, { backgroundColor: ink }]} />
         <View style={[styles.arc, { borderColor: ink }]} />
@@ -185,4 +257,6 @@ const styles = StyleSheet.create({
   feedback: { position: 'absolute', bottom: 54, right: 0, width: 236, padding: 12, borderRadius: 16, borderWidth: 1, elevation: 8 },
   feedbackPill: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   feedbackDot: { width: 6, height: 6, borderRadius: 3 },
+  progressTrack: { height: 3, borderRadius: 1.5, marginTop: 8, overflow: 'hidden' },
+  progressFill: { width: '100%', height: '100%', borderRadius: 1.5 },
 });

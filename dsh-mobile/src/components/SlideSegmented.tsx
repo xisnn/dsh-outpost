@@ -20,6 +20,7 @@ import {
   View,
 } from 'react-native';
 
+import { clamp, segmentedDragPosition } from '../core/gesturePhysics';
 import { continuity, MOTION, useMotionPreference } from '../design/motion';
 import { haptic } from '../design/haptics';
 import { useTheme } from '../design/theme';
@@ -63,10 +64,12 @@ export function SlideSegmented<T extends string>({
   const startPageX = useRef(0);
   const boxPageX = useRef(0);
   const moved = useRef(false);
+  const lastCrossedIndex = useRef(index);
+  const lastMoveRef = useRef<{ x: number; t: number; vx: number }>({ x: 0, t: 0, vx: 0 });
 
   const tabW = itemWidth ?? (boxWidth > 0 && count > 0 ? (boxWidth - PADDING * 2) / count : 0);
 
-  const settle = useCallback((target: number) => {
+  const settle = useCallback((target: number, vx = 0) => {
     slide.stopAnimation();
     stretch.stopAnimation();
     targetIndex.current = target;
@@ -78,13 +81,26 @@ export function SlideSegmented<T extends string>({
     Animated.timing(stretch, { toValue: 1.08, duration: 80, easing: continuity, useNativeDriver: true }).start(({ finished }) => {
       if (finished) Animated.timing(stretch, { toValue: 1, duration: MOTION.segment - 80, easing: continuity, useNativeDriver: true }).start();
     });
+    const velocity = tabW > 0 ? clamp((vx * 1000) / tabW, -12, 12) : 0;
+    if (typeof Animated.spring === 'function') {
+      Animated.spring(slide, {
+        toValue: target,
+        velocity,
+        stiffness: 360,
+        damping: 32,
+        mass: 0.85,
+        overshootClamping: true,
+        useNativeDriver: true,
+      }).start();
+      return;
+    }
     Animated.timing(slide, {
       toValue: target,
       duration: MOTION.segment,
       easing: continuity,
       useNativeDriver: true,
     }).start();
-  }, [reduceMotion, slide, stretch]);
+  }, [reduceMotion, slide, stretch, tabW]);
 
   // 只在选中项或系统动态偏好改变时过渡，流式内容重渲染不会重启动画。
   const previousIndex = useRef(index);
@@ -126,14 +142,26 @@ export function SlideSegmented<T extends string>({
     boxPageX.current = e.nativeEvent.pageX - e.nativeEvent.locationX;
     moved.current = false;
     dragging.current = true;
+    lastCrossedIndex.current = index;
+    lastMoveRef.current = { x: e.nativeEvent.pageX, t: Date.now(), vx: 0 };
   };
 
   const handleMove = (e: GestureResponderEvent) => {
     if (!dragging.current || !tabW) return;
+    const now = Date.now();
+    const dt = Math.max(1, now - lastMoveRef.current.t);
+    const vx = (e.nativeEvent.pageX - lastMoveRef.current.x) / dt;
+    lastMoveRef.current = { x: e.nativeEvent.pageX, t: now, vx };
     if (Math.abs(e.nativeEvent.pageX - startPageX.current) > DRAG_THRESHOLD) moved.current = true;
     if (!moved.current || reduceMotion) return;
     const innerX = e.nativeEvent.pageX - boxPageX.current;
-    const pos = Math.max(0, Math.min(count - 1, (innerX - tabW / 2) / tabW));
+    const rawPos = (innerX - tabW / 2) / tabW;
+    const pos = segmentedDragPosition(rawPos, count - 1);
+    const crossed = Math.max(0, Math.min(count - 1, Math.round(rawPos)));
+    if (crossed !== lastCrossedIndex.current) {
+      lastCrossedIndex.current = crossed;
+      haptic('tick');
+    }
     stretch.setValue(1.05);
     slide.setValue(pos);
   };
@@ -142,22 +170,27 @@ export function SlideSegmented<T extends string>({
     if (!dragging.current) return;
     dragging.current = false;
     moved.current = false;
-    settle(index);
+    settle(index, 0);
   };
 
   const handleRelease = (e: GestureResponderEvent) => {
+    const wasMoved = moved.current;
+    const releaseVx = wasMoved ? lastMoveRef.current.vx : 0;
     dragging.current = false;
     moved.current = false;
     if (!tabW) {
-      settle(index);
+      settle(index, 0);
       return;
     }
     const innerX = e.nativeEvent.pageX - boxPageX.current;
     const target = indexAt(innerX);
-    settle(target);
+    settle(target, releaseVx);
 
     const next = options[target];
-    if (next && next.value !== value) { haptic('tick'); onChange(next.value); }
+    if (next && next.value !== value) {
+      if (!wasMoved || lastCrossedIndex.current !== target) haptic('tick');
+      onChange(next.value);
+    }
   };
 
   const translateX = slide.interpolate({

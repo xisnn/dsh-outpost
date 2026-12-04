@@ -101,5 +101,9 @@ export function useTheme(): ThemeContextValue {
   return ctx;
 }
 
+export function useThemeOptional(): ThemeContextValue | null {
+  return useContext(ThemeContext);
+}
+
 /** 在 ThemeProvider 之外（例如桥接层）提前读取已持久化的品牌身份。 */
 export { hydrateBrand };

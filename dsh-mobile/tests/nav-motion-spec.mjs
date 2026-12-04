@@ -122,7 +122,13 @@ function fixture() {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
     });
     const exports = {};
-    vm.runInNewContext(outputText, { exports, require: (id) => modules[id] ?? require(id) });
+    vm.runInNewContext(outputText, {
+      exports,
+      require: (id) => {
+        if (id === '../core/gesturePhysics') return load('../src/core/gesturePhysics.ts');
+        return modules[id] ?? require(id);
+      },
+    });
     return exports;
   }
   function mount(component, initialProps) {

@@ -32,7 +32,7 @@ export function TaskDetailSheet({ visible, onClose, onAfterClose, children }: {
   requested.current = visible;
 
   const animationConfigs = useBottomSheetSpringConfigs({
-    damping: 32, stiffness: 300, overshootClamping: true,
+    damping: 34, stiffness: 320, mass: 0.9, overshootClamping: true,
   });
   const backdrop = useCallback((props: BottomSheetBackdropProps) => (
     <BottomSheetBackdrop {...props} appearsOnIndex={0} disappearsOnIndex={-1} opacity={0.24} pressBehavior="close" />
@@ -93,7 +93,9 @@ export function TaskDetailSheet({ visible, onClose, onAfterClose, children }: {
       topInset={insets.top + 8}
       enableDynamicSizing={false}
       enablePanDownToClose
-      enableOverDrag={false}
+      enableOverDrag
+      overDragResistanceFactor={3.2}
+      activeOffsetY={[-10, 10]}
       backdropComponent={backdrop}
       animationConfigs={animationConfigs}
       overrideReduceMotion={ReduceMotion.System}

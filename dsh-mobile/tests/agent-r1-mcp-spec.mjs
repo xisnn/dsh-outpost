@@ -197,9 +197,13 @@ test('R1 native Keystore store, runtime injection, bridge, overlay, and CDS scre
     new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url),
     'utf8',
   );
+  const settingsScreen = fs.readFileSync(
+    new URL('../src/screens/AgentSettingsScreen.tsx', import.meta.url),
+    'utf8',
+  );
   assert.doesNotMatch(butlerScreen, /useApp\(/);
   assert.match(butlerScreen, /insets\.bottom/);
-  assert.match(butlerScreen, /nav\.push\('AgentNodes'\)/);
+  assert.match(settingsScreen, /nav\.push\('AgentNodes'\)/);
 
   const rureaApp = fs.readFileSync(new URL('../src/rurea/RureaApp.tsx', import.meta.url), 'utf8');
   assert.match(rureaApp, /case 'AgentNodes':/);

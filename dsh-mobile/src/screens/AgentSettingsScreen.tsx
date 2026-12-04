@@ -775,13 +775,61 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <Text style={[styles.hint, { marginTop: 0 }]}>提醒与计划  ›</Text>
         </Pressable>
       </View>
+      <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
+        <Pressable onPress={() => nav.push('AgentMemory')} accessibilityRole="button" feedback="row"
+          accessibilityLabel={`打开 ${displayName} 记忆`} style={styles.groupRow}>
+          <Text style={styles.groupIcon}>❖</Text>
+          <Text style={[styles.capTitle, { flex: 1 }]}>{displayName} 记忆</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>偏好与事实  ›</Text>
+        </Pressable>
+        <Pressable onPress={() => nav.push('AgentPlaybooks')} accessibilityRole="button" feedback="row"
+          accessibilityLabel="打开应用手册" style={[styles.groupRow, styles.groupRowSep]}>
+          <Text style={styles.groupIcon}>▤</Text>
+          <Text style={[styles.capTitle, { flex: 1 }]}>应用手册</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>已学能力  ›</Text>
+        </Pressable>
+        <Pressable onPress={() => nav.push('AgentHistory')} accessibilityRole="button" feedback="row"
+          accessibilityLabel="打开任务历史" style={[styles.groupRow, styles.groupRowSep]}>
+          <Text style={styles.groupIcon}>◴</Text>
+          <Text style={[styles.capTitle, { flex: 1 }]}>任务历史与核对</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>时间线与恢复  ›</Text>
+        </Pressable>
+        <Pressable onPress={() => nav.push('AgentNodes')} accessibilityRole="button" feedback="row"
+          accessibilityLabel="打开电脑节点与 MCP 管理" style={[styles.groupRow, styles.groupRowSep]}>
+          <Text style={styles.groupIcon}>⌘</Text>
+          <Text style={[styles.capTitle, { flex: 1 }]}>连接电脑（远程 MCP）</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>节点与工具  ›</Text>
+        </Pressable>
+        <Pressable onPress={() => nav.push('AgentSandbox')} accessibilityRole="button" feedback="row"
+          accessibilityLabel="打开本地 Linux 沙箱" style={[styles.groupRow, styles.groupRowSep]}>
+          <Text style={styles.groupIcon}>▢</Text>
+          <Text style={[styles.capTitle, { flex: 1 }]}>本地 Linux 沙箱</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>脚本与隔离  ›</Text>
+        </Pressable>
+        <Pressable onPress={() => nav.push('AgentWorkspace')} accessibilityRole="button" feedback="row"
+          accessibilityLabel="打开手机工作台" style={[styles.groupRow, styles.groupRowSep]}>
+          <Text style={styles.groupIcon}>▦</Text>
+          <Text style={[styles.capTitle, { flex: 1 }]}>手机工作台</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>文件 · 技能 · 自测  ›</Text>
+        </Pressable>
+      </View>
     </ScrollView>
   </View>;
   const guided = Boolean(onModelSaved);
   return <View style={styles.root}>
     {!guided && <Header title={settingsGroups[page][1]} />}
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      {page === 'persona' && <SoulPersonaEditor />}
+      {page === 'persona' && <>
+        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
+          <Pressable accessibilityRole="button" feedback="row" accessibilityLabel={`打开 ${displayName} 记忆`}
+            onPress={() => nav.push('AgentMemory')} style={styles.groupRow}>
+            <Text style={styles.groupIcon}>❖</Text>
+            <Text style={[styles.capTitle, { flex: 1 }]}>{displayName} 记忆</Text>
+            <Text style={[styles.hint, { marginTop: 0 }]}>偏好与事实  ›</Text>
+          </Pressable>
+        </View>
+        <SoulPersonaEditor />
+      </>}
       {page === 'model' && <>
       {!guided && <>
         <View style={styles.noticeBox}>
@@ -1354,6 +1402,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
       </>}
       {page === 'safety' && <>
+        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
+          <Pressable accessibilityRole="button" feedback="row" accessibilityLabel="打开任务历史"
+            onPress={() => nav.push('AgentHistory')} style={styles.groupRow}>
+            <Text style={styles.groupIcon}>◴</Text>
+            <Text style={[styles.capTitle, { flex: 1 }]}>任务历史与核对</Text>
+            <Text style={[styles.hint, { marginTop: 0 }]}>运行记录  ›</Text>
+          </Pressable>
+        </View>
         <SectionLabel text="自主决策与审批策略" />
         <View style={styles.card}>
           <View style={styles.approvalList}>
@@ -1414,6 +1470,12 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             <Text style={styles.groupIcon}>✓</Text>
             <Text style={[styles.capTitle, { flex: 1 }]}>管理快捷通过</Text>
             <Text style={[styles.hint, { marginTop: 0 }]}>›</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" feedback="row" accessibilityLabel="打开应用手册"
+            onPress={() => nav.push('AgentPlaybooks')} style={[styles.groupRow, styles.groupRowSep]}>
+            <Text style={styles.groupIcon}>▤</Text>
+            <Text style={[styles.capTitle, { flex: 1 }]}>应用手册</Text>
+            <Text style={[styles.hint, { marginTop: 0 }]}>已学能力  ›</Text>
           </Pressable>
         </View>
         <AppAccessPanel />

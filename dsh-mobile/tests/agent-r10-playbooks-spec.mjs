@@ -297,7 +297,7 @@ test('the workbench menu opens the playbook route in the standalone and legacy s
   assert.equal(route.type, 'AgentPlaybooksScreen');
   assert.equal(route.props.active, false);
   assert.equal(loads, 1);
-  assert.match(readMobile('src/screens/AgentButlerScreen.tsx'), /onOpenPlaybooks=\{\(\) => nav\.push\('AgentPlaybooks'\)\}/);
+  assert.match(readMobile('src/screens/AgentSettingsScreen.tsx'), /nav\.push\('AgentPlaybooks'\)/);
   assert.match(readMobile('src/App.tsx'), /case 'AgentPlaybooks':[\s\S]*?return <AgentPlaybooksScreen active=\{active\} \/>/);
 });
 

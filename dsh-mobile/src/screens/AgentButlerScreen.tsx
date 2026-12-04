@@ -25,9 +25,10 @@ import { AgentApprovalPrompt } from '../components/AgentApprovalPrompt';
 import { AgentBackgroundRecoveryNotice } from '../components/AgentBackgroundRecoveryNotice';
 import { AgentDeliverableList, AgentDeliverablePreview } from '../components/AgentDeliverableCard';
 import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
-import { AgentMoreMenuSheet } from '../components/AgentMoreMenuSheet';
+import { AgentSessionInfoSheet } from '../components/AgentSessionInfoSheet';
+import { AgentSidebarDrawer, useSidebarGesture } from '../components/AgentSidebarDrawer';
 import { BrowserTakeoverCard } from './BrowserScreen';
-import { AgentSessionsSheet, PhoneSeatNotice } from '../components/AgentSessionsSheet';
+import { PhoneSeatNotice } from '../components/AgentSessionsSheet';
 import { AgentStreamingReply } from '../components/AgentStreamingReply';
 import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
 import { AgentThreadHistory, QueuedMessageRow } from '../components/AgentThreadMessageRow';
@@ -53,7 +54,6 @@ import { JumpToBottomFab } from '../components/JumpToBottomFab';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useNav } from '../nav/NavHost';
 import { useTheme } from '../design/theme';
-import { type ThemeMode } from '../design/tokens';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { haptic } from '../design/haptics';
 import {
@@ -141,12 +141,6 @@ const HANDOFF_PROBLEM_HINTS: Record<string, string> = {
 };
 const isAppForeground = () => AppState.currentState === 'active';
 
-const QUICK_THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
-  { value: 'warm', label: '暖白' },
-  { value: 'light', label: '纯白' },
-  { value: 'dark', label: '深色' },
-];
-
 interface ButlerActionError {
   code: string | null;
   message: string;
@@ -185,8 +179,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [thread, setThread] = useState<AgentThreadMessage[]>([]);
   const [previewDeliverable, setPreviewDeliverable] = useState<AgentDeliverable | null>(null);
   const [sessionsState, setSessionsState] = useState<AgentSessionsState | null>(null);
-  const [sessionsOpen, setSessionsOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [sessionBusy, setSessionBusy] = useState(false);
@@ -398,9 +392,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   }, [showSession, refreshThread, refresh]);
 
   useEffect(() => {
-    if (!visible || !sessionsOpen) return;
+    if (!visible || !sidebarOpen) return;
     return startAgentScreenPoll(refreshSessions, 650, isAppForeground);
-  }, [visible, sessionsOpen, refreshSessions]);
+  }, [visible, sidebarOpen, refreshSessions]);
 
   const refreshStorage = useCallback(async () => {
     try {
@@ -958,7 +952,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   );
 
   const clearThread = useCallback(() => {
-    setMenuOpen(false);
+    setSessionInfoOpen(false);
+    setSidebarOpen(false);
     showDialog('清空当前对话？', '当前会话消息与后续模型上下文会清空，任务历史与其它会话会保留。', [
       { text: '取消', style: 'cancel' },
       {
@@ -987,7 +982,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     clearError();
     try {
       showSession(await agentClient.createSession());
-      setSessionsOpen(false);
+      setSidebarOpen(false);
+      setSessionInfoOpen(false);
       setRenamingSessionId(null);
       await refresh();
       await Promise.all([refreshThread(), refreshPhone()]);
@@ -1004,7 +1000,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     clearError();
     try {
       showSession(await agentClient.switchSession(sessionId));
-      setSessionsOpen(false);
+      setSidebarOpen(false);
+      setSessionInfoOpen(false);
       setRenamingSessionId(null);
       await refresh();
       await Promise.all([refreshThread(), refreshSettings()]);
@@ -1014,6 +1011,21 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       setSessionBusy(false);
     }
   }, [clearError, refresh, refreshSettings, refreshThread, reportError, sessionBusy, showSession]);
+
+  const renameActiveSession = useCallback(async (nextTitle: string) => {
+    const targetId = sessionsState?.activeSessionId;
+    const clean = nextTitle.trim();
+    if (!targetId || !clean || sessionBusy) return;
+    setSessionBusy(true);
+    clearError();
+    try {
+      setSessionsState(await agentClient.renameSession(targetId, clean));
+    } catch (failure) {
+      reportError('action', failure);
+    } finally {
+      setSessionBusy(false);
+    }
+  }, [clearError, reportError, sessionBusy, sessionsState?.activeSessionId]);
 
   const commitRenameSession = useCallback(async () => {
     if (!renamingSessionId || sessionBusy) return;
@@ -1497,6 +1509,30 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     !handoff &&
     events.length === 0;
 
+  const sidebarGesture = useSidebarGesture({
+    open: sidebarOpen,
+    enabled:
+      visible &&
+      progress === 'done' &&
+      !modelSheetOpen &&
+      !attachSheetOpen &&
+      !teachOpen &&
+      !sessionInfoOpen &&
+      !previewDeliverable,
+    screenWidth: windowDims.width,
+    onOpen: () => {
+      void refreshSessions();
+      setSidebarOpen(true);
+    },
+    onClose: () => {
+      setSidebarOpen(false);
+      setRenamingSessionId(null);
+    },
+    onDragBegin: () => {
+      void refreshSessions();
+    },
+  });
+
   if (!progress) return <View style={styles.root} />;
   if (progress !== 'done' && !running && !pending && !handoff) {
     const advance = (defer = false) => {
@@ -1513,64 +1549,65 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      {/* 1. Rurea 精简顶栏：左侧头像会话胶囊，右侧新建 + 更多 */}
+      {/* 1. 极致留白顶栏：左 ☰ 侧边栏 · 正中人物头像与标题胶囊 · 右上角完全留白（等宽透明占位保证严格居中） */}
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
         <Pressable
-          onPress={() => { void refreshSessions(); setSessionsOpen(true); }}
-          feedback="button"
+          onPress={() => {
+            void refreshSessions();
+            setSidebarOpen(true);
+          }}
+          feedback="icon"
           accessibilityRole="button"
-          accessibilityLabel="切换对话"
-          style={styles.sessionPill}
+          accessibilityLabel="打开侧边栏"
+          style={styles.iconBtn}
         >
-          <RureaLiveAvatar
-            variant="compact"
-            size={26}
-            active={running}
-            unconfigured={!configured}
-            statusDotColor={
-              running
-                ? tv.colors.gold
-                : configured
-                  ? tv.colors.success
-                  : tv.colors.warning
-            }
-          />
-          <Text style={styles.sessionPillTitle} numberOfLines={1}>
-            {truncateSessionTitle(activeSession?.title ?? '默认对话', 14)}
-          </Text>
-          <Text style={styles.sessionPillMeta}>▾</Text>
+          <Text style={styles.iconBtnMenu}>☰</Text>
+          {background?.connected ? <View style={styles.bgHeaderDot} /> : null}
         </Pressable>
 
-        <View style={styles.topBarRight}>
+        <View style={styles.topBarCenter}>
           <Pressable
-            onPress={() => void createNewSession()}
-            disabled={sessionControlsLocked}
-            feedback="icon"
+            onPress={() => {
+              void refreshSessions();
+              setSessionInfoOpen(true);
+            }}
+            feedback="button"
             accessibilityRole="button"
-            accessibilityLabel="新建对话"
-            style={[styles.iconBtn, sessionControlsLocked ? styles.muted : null]}
+            accessibilityLabel="查看当前对话信息"
+            style={styles.sessionPill}
           >
-            <Text style={styles.iconBtnPlus}>＋</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setMenuOpen(true)}
-            feedback="icon"
-            accessibilityRole="button"
-            accessibilityLabel="打开功能菜单"
-            style={styles.iconBtn}
-          >
-            <Text style={styles.iconBtnMore}>⋯</Text>
-            {background?.connected ? <View style={styles.bgHeaderDot} /> : null}
+            <RureaLiveAvatar
+              variant="compact"
+              size={28}
+              active={running}
+              unconfigured={!configured}
+              statusDotColor={
+                running
+                  ? tv.colors.gold
+                  : configured
+                    ? tv.colors.success
+                    : tv.colors.warning
+              }
+            />
+            <Text style={styles.sessionPillTitle} numberOfLines={1}>
+              {truncateSessionTitle(activeSession?.title ?? '默认对话', 12)}
+            </Text>
           </Pressable>
         </View>
+
+        <View style={styles.topBarSpacer} pointerEvents="none" accessible={false} />
       </View>
 
       <PhoneSeatNotice snapshot={snapshot} styles={styles} onView={selectSession} onCancel={stop} />
 
-      {/* 2. 主滚动容器 */}
-      <View style={styles.bodyWrap} onLayout={({ nativeEvent: { layout: { width, height } } }) => {
-        setChatBounds(previous => previous?.width === width && previous.height === height ? previous : { width, height });
-      }}>
+      {/* 2. 主滚动容器（左内侧右滑 1:1 跟手拉出侧边抽屉） */}
+      <View
+        style={styles.bodyWrap}
+        {...sidebarGesture.openPanHandlers}
+        onLayout={({ nativeEvent: { layout: { width, height } } }) => {
+          setChatBounds(previous => previous?.width === width && previous.height === height ? previous : { width, height });
+        }}
+      >
         <ScrollView
           ref={scroll}
           style={styles.scroll}
@@ -2101,16 +2138,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               </Pressable>
           }
           tools={[
-            { title: '技能', icon: '✦', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
-            { title: '小工具', icon: '▧', label: '管理小工具', run: () => nav.push('MiniApps') },
-            { title: '工作台', icon: '▦', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
-            { title: '浏览器', icon: '◎', label: '打开内置浏览器', run: () => nav.push('Browser') },
-            { title: '定时任务', icon: '◷', label: '定时任务', run: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }) },
             { title: '附件', icon: '⊕', label: '添加附件', run: () => setAttachSheetOpen(true) },
-            ...(supportsTeachRurea ? [{ title: '教 Rurea', icon: '✎', label: '教 Rurea', run: () => setTeachOpen(true) }] : []),
-            { title: '快捷通过', icon: '✓', label: '管理快捷通过', run: () => nav.push('QuickPass') },
-            { title: '后台副屏', icon: '▣', label: '后台副屏', run: () => nav.push('BackgroundDisplay') },
-            { title: '电脑节点', icon: '⌘', label: '管理电脑节点与 MCP', run: () => nav.push('AgentNodes') },
+            { title: '技能', icon: '✦', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
+            ...(supportsTeachRurea ? [{ title: `教 ${displayName}`, icon: '✎', label: `教 ${displayName}`, run: () => setTeachOpen(true) }] : []),
           ]}
           onChangeText={handleDraftChange}
           onAddAttachment={() => setAttachSheetOpen(true)}
@@ -2133,18 +2163,46 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           nav.push('AgentWorkspace', { initialTab: 'skills' });
         }} />}
 
-      <AgentSessionsSheet
-        visible={sessionsOpen}
-        styles={styles}
+      <AgentSessionInfoSheet
+        visible={sessionInfoOpen}
+        session={activeSession}
+        running={running}
+        configured={configured}
+        modelLabel={modelBadge.text}
+        threadLength={thread.length}
+        estimatedTokens={activeSession?.estimatedTokens ?? snapshot?.estimatedContextTokens ?? null}
+        busy={sessionBusy}
+        downgradeBlocked={downgradeBlocked}
+        onClose={() => setSessionInfoOpen(false)}
+        onRename={(nextTitle) => renameActiveSession(nextTitle)}
+        onOpenModelSheet={() => {
+          setModelSheetError(null);
+          setModelSheetOpen(true);
+        }}
+        onOpenSidebar={() => {
+          void refreshSessions();
+          setSidebarOpen(true);
+        }}
+        onClearThread={clearThread}
+      />
+
+      <AgentSidebarDrawer
+        open={sidebarOpen}
+        controller={sidebarGesture}
         sessions={sessions}
-        textFaint={tv.colors.textFaint}
         activeSessionId={sessionsState?.activeSessionId ?? 'default'}
         sessionControlsLocked={sessionControlsLocked}
         sessionBusy={sessionBusy}
         downgradeBlocked={downgradeBlocked}
         renamingSessionId={renamingSessionId}
         renameTitle={renameTitle}
-        onClose={() => setSessionsOpen(false)}
+        running={running}
+        configured={configured}
+        modelLabel={modelBadge.text}
+        onClose={() => {
+          setSidebarOpen(false);
+          setRenamingSessionId(null);
+        }}
         onCreate={() => void createNewSession()}
         onSelect={(sessionId) => void selectSession(sessionId)}
         onBeginRename={(session) => {
@@ -2155,33 +2213,11 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onCommitRename={() => void commitRenameSession()}
         onCancelRename={() => setRenamingSessionId(null)}
         onDelete={confirmDeleteSession}
-      />
-
-      <AgentMoreMenuSheet
-        visible={menuOpen}
-        styles={styles}
-        tv={tv}
-        running={running}
-        configured={configured}
-        modelLabel={modelBadge.text}
-        remoteMcp={snapshot?.remoteMcp}
-        background={background}
-        threadLength={thread.length}
-        themeOptions={QUICK_THEME_OPTIONS}
-        themeValue={tv.mode === 'system' ? 'warm' : tv.mode}
-        onThemeChange={(next) => tv.setMode(next)}
-        onClose={() => setMenuOpen(false)}
-        onOpenSettings={() => nav.push('AgentSettings')}
-        onOpenNodes={() => nav.push('AgentNodes')}
-        onOpenWorkspace={() => nav.push('AgentWorkspace')}
+        onOpenMiniApps={() => nav.push('MiniApps')}
         onOpenBrowser={() => nav.push('Browser')}
-        onOpenSandbox={() => nav.push('AgentSandbox')}
-        onOpenMemory={() => nav.push('AgentMemory')}
-        onOpenPlaybooks={() => nav.push('AgentPlaybooks')}
-        onOpenQuickPass={() => nav.push('QuickPass')}
-        onOpenHistory={() => nav.push('AgentHistory')}
-        onOpenBackground={() => nav.push('BackgroundDisplay')}
-        onClearThread={clearThread}
+        onOpenFiles={() => nav.push('AgentWorkspace', { initialTab: 'files' })}
+        onOpenReminders={() => nav.push('AgentWorkspace', { initialTab: 'reminders' })}
+        onOpenSettings={() => nav.push('AgentSettings')}
       />
 
       <AgentModelEffortSheet

@@ -1,12 +1,14 @@
 import React, {memo, useEffect, useRef, useState} from 'react';
-import {Animated, AppState, Easing, Image, Linking, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Animated, AppState, Easing, Image, Linking, PanResponder, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {MotionPressable as Pressable} from '../components/MotionPressable';
 import {useDialog} from '../components/RureaDialog';
+import {isVoiceCallPullGesture, shouldCollapseVoiceCall, voiceCallPullTransform} from '../core/gesturePhysics';
 import {callActive, callLabels, callTime, type CallState} from '../core/voiceCall';
 import {agentClient} from '../core/agent';
+import {haptic} from '../design/haptics';
 import {useTheme} from '../design/theme';
-import {useMotionPreference} from '../design/motion';
+import {continuity, MOTION, useMotionPreference} from '../design/motion';
 import {useNav} from '../nav/NavHost';
 import {useCall, callCommand, startCall} from './voiceCallStore';
 import {CallPortrait} from './CallPortrait';
@@ -82,6 +84,115 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
     const ramp = Animated.timing(energy, {toValue: call.level, duration: 140, useNativeDriver: true, isInteraction: false});
     ramp.start(); return () => ramp.stop();
   }, [energy, call.level, call.muted, animate]);
+
+  // 立绘区 1:1 向下轻拉微缩并收起回顶部通话横条（严格区分单点打断与顶/底按钮点击）
+  const pullY = useRef(new Animated.Value(0)).current;
+  const pullScale = useRef(new Animated.Value(1)).current;
+  const pullOpacity = useRef(new Animated.Value(1)).current;
+  const pullStateRef = useRef({
+    topGuard: insets.top + 68,
+    bottomGuard: Math.max(200, size.height - 176),
+    height: size.height,
+    reduced,
+    pop: nav.pop,
+    dragging: false,
+    lastDy: 0,
+    running: null as Animated.CompositeAnimation | null,
+  });
+  pullStateRef.current.topGuard = insets.top + 68;
+  pullStateRef.current.bottomGuard = Math.max(200, size.height - 176);
+  pullStateRef.current.height = size.height;
+  pullStateRef.current.reduced = reduced;
+  pullStateRef.current.pop = nav.pop;
+
+  useEffect(() => () => { pullStateRef.current.running?.stop(); }, []);
+
+  const pullPanRef = useRef<ReturnType<typeof PanResponder.create> | null>(null);
+  if (!pullPanRef.current && PanResponder?.create) {
+    const resetPull = (immediate = false) => {
+      pullStateRef.current.running?.stop();
+      if (immediate || pullStateRef.current.reduced || typeof Animated.spring !== 'function') {
+        pullY.setValue(0);
+        pullScale.setValue(1);
+        pullOpacity.setValue(1);
+        return;
+      }
+      const anim = Animated.parallel([
+        Animated.spring(pullY, {toValue: 0, stiffness: 360, damping: 32, mass: 0.85, overshootClamping: true, useNativeDriver: true}),
+        Animated.spring(pullScale, {toValue: 1, stiffness: 360, damping: 32, mass: 0.85, overshootClamping: true, useNativeDriver: true}),
+        Animated.timing(pullOpacity, {toValue: 1, duration: 150, easing: continuity, useNativeDriver: true}),
+      ]);
+      pullStateRef.current.running = anim;
+      anim.start();
+    };
+    pullPanRef.current = PanResponder.create({
+      onStartShouldSetPanResponder: (evt) => {
+        const y = evt.nativeEvent.pageY;
+        return y >= pullStateRef.current.topGuard && y <= pullStateRef.current.bottomGuard;
+      },
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponderCapture: (evt, g) => {
+        const startY = evt.nativeEvent.pageY - g.dy;
+        return isVoiceCallPullGesture(startY, g.dx, g.dy, pullStateRef.current.topGuard, pullStateRef.current.bottomGuard);
+      },
+      onMoveShouldSetPanResponder: (evt, g) => {
+        const startY = evt.nativeEvent.pageY - g.dy;
+        return isVoiceCallPullGesture(startY, g.dx, g.dy, pullStateRef.current.topGuard, pullStateRef.current.bottomGuard);
+      },
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        pullStateRef.current.running?.stop();
+        pullStateRef.current.dragging = true;
+        pullStateRef.current.lastDy = 0;
+      },
+      onPanResponderMove: (_evt, g) => {
+        if (!pullStateRef.current.dragging) return;
+        pullStateRef.current.lastDy = g.dy;
+        const t = voiceCallPullTransform(g.dy, pullStateRef.current.height);
+        if (!pullStateRef.current.reduced) {
+          pullY.setValue(t.translateY);
+          pullScale.setValue(t.scale);
+        }
+        pullOpacity.setValue(t.opacity);
+      },
+      onPanResponderRelease: (_evt, g) => {
+        if (!pullStateRef.current.dragging) return;
+        pullStateRef.current.dragging = false;
+        if (Math.abs(pullStateRef.current.lastDy) < 1) {
+          resetPull(true);
+          return;
+        }
+        if (shouldCollapseVoiceCall(pullStateRef.current.lastDy, g.vy, pullStateRef.current.height)) {
+          haptic('tick');
+          if (pullStateRef.current.reduced || typeof Animated.timing !== 'function') {
+            resetPull(true);
+            pullStateRef.current.pop?.();
+            return;
+          }
+          const anim = Animated.parallel([
+            Animated.timing(pullY, {toValue: Math.min(220, pullStateRef.current.height * 0.28), duration: MOTION.exit, easing: continuity, useNativeDriver: true}),
+            Animated.timing(pullScale, {toValue: 0.88, duration: MOTION.exit, easing: continuity, useNativeDriver: true}),
+            Animated.timing(pullOpacity, {toValue: 0, duration: MOTION.exit, easing: continuity, useNativeDriver: true}),
+          ]);
+          pullStateRef.current.running = anim;
+          anim.start(({finished}) => {
+            if (finished) {
+              pullStateRef.current.pop?.();
+              resetPull(true);
+            }
+          });
+          return;
+        }
+        resetPull(false);
+      },
+      onPanResponderTerminate: () => {
+        if (!pullStateRef.current.dragging) return;
+        pullStateRef.current.dragging = false;
+        resetPull(false);
+      },
+    });
+  }
+
   const hotaru = brand === 'hotaru';
   // Ink, accent ink and glass plate are brand-tuned so the caption, labels and dock
   // keep >=4.5:1 over each wallpaper's own light/dark treatment.
@@ -109,8 +220,18 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
   }
   const fog = isDark ? (hotaru ? 'linear-gradient(to bottom, transparent, rgba(26,14,24,0.93))' : 'linear-gradient(to bottom, transparent, rgba(22,16,32,0.92))')
     : (hotaru ? 'linear-gradient(to bottom, transparent, rgba(253,244,246,0.97))' : 'linear-gradient(to bottom, transparent, rgba(250,243,242,0.96))');
-  return <View onLayout={({nativeEvent: {layout}}) => setSize(prev => prev.width === layout.width && prev.height === layout.height ? prev : {width: layout.width, height: layout.height})}
-    style={[styles.page, {backgroundColor: colors.bg}]}>
+  const maybeAnimatedView = Animated.View as typeof Animated.View | undefined;
+  const AnimatedView = maybeAnimatedView ?? View;
+  const pullMotionStyle = maybeAnimatedView
+    ? {
+        opacity: pullOpacity,
+        transform: reduced ? [] : [{translateY: pullY}, {scale: pullScale}],
+      }
+    : undefined;
+  return <AnimatedView
+    {...(pullPanRef.current ? pullPanRef.current.panHandlers : undefined)}
+    onLayout={({nativeEvent: {layout}}) => setSize(prev => prev.width === layout.width && prev.height === layout.height ? prev : {width: layout.width, height: layout.height})}
+    style={[styles.page, {backgroundColor: colors.bg}, pullMotionStyle]}>
     <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} brand={identity.brand} />
     <View style={[styles.header, {paddingTop: insets.top + 4}]}>
       <Pressable accessibilityRole="button" accessibilityLabel="收起通话" feedback="icon" onPress={nav.pop} style={styles.topButton}>
@@ -149,7 +270,7 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
       </View>}
       <View style={styles.buttons}>{control('静音', 'mute', call.muted)}{control('挂断', 'end')}{control('扬声器', 'speaker', call.speaker)}</View>
     </View>
-  </View>;
+  </AnimatedView>;
 }
 const styles = StyleSheet.create({
   page: {flex: 1, overflow: 'hidden'}, header: {flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12},

@@ -302,8 +302,9 @@ test('C3 wiring spans StorageMigrator, RunStore/RunRecovery, native stores/runti
   assert.match(histScreen, /agentClient\.acknowledgeRun\(/);
 
   const butler = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const settings = fs.readFileSync(new URL('../src/screens/AgentSettingsScreen.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(butler, /useApp\(/);
-  assert.match(butler, /nav\.push\('AgentHistory'\)/);
+  assert.match(settings, /nav\.push\('AgentHistory'\)/);
   assert.match(butler, /agentClient\.sessions\(/);
   assert.match(butler, /buildMemoryDraftFromMessage\(/);
   assert.match(butler, /存为记忆/);

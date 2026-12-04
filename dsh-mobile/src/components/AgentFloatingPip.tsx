@@ -209,7 +209,10 @@ export function AgentFloatingPip({
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [frameAspect, setFrameAspect] = useState<number | null>(null);
   const touchEvents = useAgentTouchFeedback(model.displayId);
-  const [moving, setMoving] = useState(false);
+  const dragX = useRef(new Animated.Value(0)).current;
+  const dragY = useRef(new Animated.Value(0)).current;
+  const dragOpacity = useRef(new Animated.Value(1)).current;
+  const dragAnim = useRef<Animated.CompositeAnimation | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gesture = useRef({ active: false, moved: false, startX: 0, startY: 0, corner: 'topRight' as 'bottomLeft' | 'topRight', rect: savedRect ?? { x: 0, y: 0, width: 0, height: 0 } });
   const bounds = viewport ?? { width: 390, height: 844, top: 0, bottom: 100 };
@@ -220,6 +223,8 @@ export function AgentFloatingPip({
   const target = savedRect && savedRect.width > 0 ? clampPipRect({ ...savedRect, height: frameAspect ? savedRect.width * frameAspect : savedRect.height }, bounds) : defaultPipRect(liveDimensions, bounds);
   const [transient, setTransient] = useState<PipRect | null>(null);
   const rect = transient ?? target;
+  const baseRect = useRef(rect);
+  baseRect.current = rect;
   const displayed = useRef(rect);
   displayed.current = rect;
   const present = (value: PipRect) => { displayed.current = value; setTransient(value); };
@@ -228,13 +233,21 @@ export function AgentFloatingPip({
   const interrupt = () => {
     if (raf.current !== null) cancelAnimationFrame(raf.current);
     raf.current = null;
+    dragAnim.current?.stop();
+    dragAnim.current = null;
   };
   const latest = useRef({ bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode, reduce });
   latest.current = { bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode, reduce };
   const settle = (destination: PipRect) => {
     interrupt();
     latest.current.onChangeRect?.(destination);
-    if (latest.current.reduce) { setTransient(null); return; }
+    if (latest.current.reduce) {
+      dragX.setValue(0);
+      dragY.setValue(0);
+      dragOpacity.setValue(1);
+      setTransient(null);
+      return;
+    }
     const from = displayed.current;
     present(from);
     const start = performance.now();
@@ -245,6 +258,31 @@ export function AgentFloatingPip({
       raf.current = requestAnimationFrame(tick);
     };
     raf.current = requestAnimationFrame(tick);
+  };
+  const settleDrag = (destination: PipRect) => {
+    interrupt();
+    displayed.current = destination;
+    if (latest.current.reduce || typeof Animated.spring !== 'function') {
+      dragX.setValue(0);
+      dragY.setValue(0);
+      dragOpacity.setValue(1);
+      latest.current.onChangeRect?.(destination);
+      return;
+    }
+    const origin = baseRect.current;
+    const anim = Animated.parallel([
+      Animated.spring(dragX, { toValue: destination.x - origin.x, stiffness: 360, damping: 32, mass: 0.85, overshootClamping: true, useNativeDriver: true }),
+      Animated.spring(dragY, { toValue: destination.y - origin.y, stiffness: 360, damping: 32, mass: 0.85, overshootClamping: true, useNativeDriver: true }),
+      Animated.timing(dragOpacity, { toValue: 1, duration: 130, useNativeDriver: true }),
+    ]);
+    dragAnim.current = anim;
+    anim.start(({ finished }) => {
+      if (!finished) return;
+      dragAnim.current = null;
+      dragX.setValue(0);
+      dragY.setValue(0);
+      latest.current.onChangeRect?.(destination);
+    });
   };
   const zoom = () => {
     const next = nextPipModeOnToggleZoom(latest.current.mode);
@@ -257,9 +295,12 @@ export function AgentFloatingPip({
   };
   useEffect(() => {
     interrupt();
+    dragX.setValue(0);
+    dragY.setValue(0);
+    dragOpacity.setValue(1);
     setTransient(null);
     return () => { interrupt(); if (longPressTimer.current) clearTimeout(longPressTimer.current); };
-  }, [reduce, model.visible, bounds.width, bounds.height, frameAspect]);
+  }, [reduce, model.visible, bounds.width, bounds.height, frameAspect, dragX, dragY, dragOpacity]);
   const light = pipLight(model.isAgentOperating, attention === 'approval', attention === 'handoff');
   const pulse = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -279,7 +320,7 @@ export function AgentFloatingPip({
       const startY = event.nativeEvent.pageY;
       longPressTimer.current = setTimeout(() => {
         gesture.current = { active: true, moved: false, startX, startY, corner: 'topRight', rect: displayed.current };
-        setMoving(true);
+        dragOpacity.setValue(0.92);
         haptic('longPress');
       }, 220);
     },
@@ -290,18 +331,29 @@ export function AgentFloatingPip({
       const dx = event.nativeEvent.pageX - current.startX;
       const dy = event.nativeEvent.pageY - current.startY;
       const edge = dragPip(current.rect, dx, dy, latest.current.bounds);
-      present(latest.current.reduce ? edge : { ...edge, x: softenEdge(current.rect.x + dx, edge.x), y: softenEdge(current.rect.y + dy, edge.y) });
+      const nextRect = latest.current.reduce
+        ? edge
+        : { ...edge, x: softenEdge(current.rect.x + dx, edge.x), y: softenEdge(current.rect.y + dy, edge.y) };
+      displayed.current = nextRect;
+      dragX.setValue(nextRect.x - baseRect.current.x);
+      dragY.setValue(nextRect.y - baseRect.current.y);
     },
     onPanResponderRelease: () => {
       const wasMoving = gesture.current.active;
       if (longPressTimer.current) clearTimeout(longPressTimer.current);
       longPressTimer.current = null;
       gesture.current.active = false;
-      setMoving(false);
-      if (wasMoving) settle(clampPipRect(displayed.current, latest.current.bounds));
+      if (wasMoving) settleDrag(clampPipRect(displayed.current, latest.current.bounds));
       else if (!gesture.current.moved) zoom();
     },
-    onPanResponderTerminate: () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); gesture.current.active = false; setMoving(false); settle(clampPipRect(displayed.current, latest.current.bounds)); },
+    onPanResponderTerminate: () => {
+      if (longPressTimer.current) clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+      const wasMoving = gesture.current.active;
+      gesture.current.active = false;
+      if (wasMoving) settleDrag(clampPipRect(displayed.current, latest.current.bounds));
+      else dragOpacity.setValue(1);
+    },
   })).current;
   const createResizePan = (corner: 'bottomLeft' | 'topRight') => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -377,7 +429,19 @@ export function AgentFloatingPip({
   return (
     <>
     {isExpanded && <Pressable accessibilityRole="button" accessibilityLabel="收起放大预览" onPress={zoom} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.12)', zIndex: 9 }]} />}
-    <View style={[styles.floatingAnchor, { top: rect.y, left: rect.x, right: undefined }, moving ? { opacity: 0.9 } : null]} pointerEvents="box-none">
+    <Animated.View
+      style={[
+        styles.floatingAnchor,
+        {
+          top: rect.y,
+          left: rect.x,
+          right: undefined,
+          opacity: dragOpacity,
+          transform: [{ translateX: dragX }, { translateY: dragY }],
+        },
+      ]}
+      pointerEvents="box-none"
+    >
       {/* 外层纯粹负责圆角柔和浮影（零padding、零外框线） */}
       <View
         style={[
@@ -515,7 +579,7 @@ export function AgentFloatingPip({
           ) : null}
         </View>
       </View>
-    </View>
+    </Animated.View>
     </>
   );
 }
