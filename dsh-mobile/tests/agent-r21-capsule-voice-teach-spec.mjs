@@ -43,7 +43,7 @@ test('capsule attachment stays private while staged and is rechecked before mode
 });
 
 test('voice uses partial Android recognition and the foreground queue', () => {
-  assert.match(native('VoiceInputModule'), /EXTRA_PARTIAL_RESULTS, true/);
+  assert.match(native('CallRecognizer'), /EXTRA_PARTIAL_RESULTS, true/);
   assert.match(native('VoiceInputModule'), /onHostPause\(\) = reset\(\)/);
   const ui = source('src/components/VoiceHoldButton.tsx');
   assert.match(ui, /PermissionsAndroid\.request/);

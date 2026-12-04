@@ -737,6 +737,9 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </Pressable>)}
       </View>
       <View style={styles.card}>
+        {showDshEntry && <Pressable onPress={() => nav.push('SpeechSettings')} accessibilityRole="button" accessibilityLabel="语音与音色" style={[styles.groupRow, {minHeight: 44}]}>
+          <Text style={[styles.capTitle, {flex: 1}]}>语音与音色</Text><Text style={styles.hint}>›</Text>
+        </Pressable>}
         {(Object.keys(settingsGroups) as SettingsPage[]).map(groupLink)}
         <Pressable onPress={() => nav.push('AgentWorkspace', { initialTab: 'reminders' })}
           accessibilityRole="button" accessibilityLabel="定时任务" style={styles.groupRow}>

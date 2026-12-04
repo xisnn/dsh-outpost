@@ -214,6 +214,7 @@ def buildRuntimeRunner = tasks.register('buildRuntimeRunner', Exec) {
     def runtimeOutput = layout.buildDirectory.dir('generated/runtimeJniLibs')
     def runtimeAbis = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
     inputs.file(file('src/main/cpp/runtime-runner.c'))
+    inputs.file(file('src/main/cpp/speech-decoder.c'))
     inputs.file(file('../../scripts/build-runtime-native.mjs'))
     inputs.property('abis', runtimeAbis)
     outputs.dir(runtimeOutput)

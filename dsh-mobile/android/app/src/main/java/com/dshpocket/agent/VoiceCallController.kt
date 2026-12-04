@@ -27,7 +27,7 @@ internal class VoiceCallController private constructor(private val app: Context)
     private val runtime get() = AgentRuntime.get(app, origin.takeIf { it.isNotEmpty() })
     private val machine = VoiceCallMachine()
     private val gate = VoiceExecutionGate()
-    private val mic = CallRecognizer(app)
+    private val mic = VoiceRecognitionRouter(app).also { it.notice = { message -> status = message } }
     private var echo = VoiceCallEchoGuard()
     private var idle = VoiceCallIdlePolicy(0)
     private var route: CallAudioRoute? = null
@@ -79,7 +79,7 @@ internal class VoiceCallController private constructor(private val app: Context)
             if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 finish("需要麦克风权限，请在设置中允许后重试。"); return
             }
-            if (fixture == null && !mic.available()) { finish("设备未提供语音识别服务。请启用系统语音识别后重试。"); return }
+            if (fixture == null && !mic.available()) { finish(VoiceRecognitionRouter.INSTALL_MESSAGE); return }
             val intent = Intent(app, VoiceCallService::class.java).putExtra("owner", owner)
             if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
             route = CallAudioRoute(app) {
@@ -94,7 +94,7 @@ internal class VoiceCallController private constructor(private val app: Context)
                 }
             }
             voice = if (fixture?.fakeVoice == true) fixture!!.voice().also { main.postDelayed({ ready(null) }, 2200) }
-                else SystemCallVoice(app, ready)
+                else ProfileCallVoice(app, ready) { message -> status = message }
             main.post(tick)
         } catch (failure: Exception) { finish("无法启动通话：" + (failure.localizedMessage ?: "音频服务暂不可用")) }
     }
@@ -102,15 +102,17 @@ internal class VoiceCallController private constructor(private val app: Context)
     private fun listen() {
         if (muted || recognitionTurn != null || now < nextListen || machine.state !in setOf(Listening, Thinking, Speaking)) return
         val turn = gate.listen(); recognitionTurn = turn
-        if (fixture != null) return
+        val recorded = fixture?.takePcm()
+        if (fixture != null && recorded == null) return
         try {
             mic.listen({ level = it }, { text, final -> recognized(turn, text, final) }, { code ->
                 if (recognitionTurn == turn) {
                     stopListening()
                     if (code in setOf(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) nextListen = now + 400
-                    else finish("系统语音识别中断（$code），请检查麦克风和识别服务后重试。")
+                    else if (code == VoiceRecognitionRouter.NEEDS_PACK) finish(VoiceRecognitionRouter.INSTALL_MESSAGE)
+                    else finish("语音识别中断（$code），请检查麦克风和识别服务后重试。")
                 }
-            })
+            }, recorded)
         } catch (failure: Exception) { finish("无法连接语音识别服务，请检查系统服务后重试。") }
     }
     private fun stopListening() {
@@ -175,7 +177,7 @@ internal class VoiceCallController private constructor(private val app: Context)
         spokenLine = line
         echo.remember(line, now)
         voice?.speak(line) { ok -> if (batch == token) {
-            if (ok) playNext(token) else finish("系统朗读失败，请检查语音包后重试。")
+            if (ok) playNext(token) else { endPlayback(); status = "本句已保留在字幕中，可以继续说话。" }
         } }
     }
     private fun endPlayback() {

@@ -147,6 +147,7 @@ const EXPECTED = {
   'CapsuleTransitionTest.kt': 3,
   'CaptureTrayTest.kt': 10,
   'VoiceCallTest.kt': 8,
+  'SpeechExtensionTest.kt': 12,
   'HotaruTransferTest.kt': 8,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);

@@ -530,8 +530,9 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         voice.start({}, { reason ->
             usingVoice = false
             setExpanded(false)
+            if (reason == VoiceRecognitionRouter.INSTALL_MESSAGE) open("voice_settings")
             explain(reason)
-        })
+        }, { message -> explain(message, 1800, ui.accent) })
     }
 
     private fun voiceHint() {

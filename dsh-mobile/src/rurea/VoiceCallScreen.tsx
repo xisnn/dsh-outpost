@@ -116,7 +116,7 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel="更多通话选项" style={styles.topButton} onPress={() => dialog('通话字幕',
         [...call.captions, call.partial, call.status].filter(Boolean).join('\n\n') || '说话后，可以在这里回看本次通话的字幕。',
-        [{text: '关闭', style: 'cancel'}, {text: '回到聊天', onPress: nav.pop}])}>
+        [{text: '关闭', style: 'cancel'}, {text: '语音与音色', onPress: () => nav.push('SpeechSettings')}, {text: '回到聊天', onPress: nav.pop}])}>
         <View style={[styles.topDisc, styles.dots, {backgroundColor: paper}]}>{[0, 1, 2].map(i => <View key={i} style={[styles.dot, {backgroundColor: ink}]} />)}</View>
       </Pressable>
     </View>
@@ -126,7 +126,7 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
       {call.state === 'Error' ? <View style={[styles.caption, {backgroundColor: paper}]}>
         <Text style={{color: ink}}>{call.status}</Text>
         <View style={styles.recovery}>
-          <Pressable accessibilityRole="button" onPress={() => void Linking.openSettings()} style={styles.topButton}><Text style={{color: violet}}>去设置</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => call.status.includes('离线语音包') ? nav.push('SpeechSettings') : void Linking.openSettings()} style={styles.topButton}><Text style={{color: violet}}>{call.status.includes('离线语音包') ? '安装语音包' : '去设置'}</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={() => void startCall()} style={styles.topButton}><Text style={{color: violet}}>就地重试</Text></Pressable>
         </View>
       </View> : (!!line || !!call.status) && <View style={[styles.caption, {backgroundColor: paper}]}>

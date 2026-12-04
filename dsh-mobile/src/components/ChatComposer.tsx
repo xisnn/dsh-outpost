@@ -37,7 +37,7 @@ export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
   attachmentsEnabled = true, placeholder = '发消息…',
-  brandSend = false, footerLeft, tools, onVoiceResult, onVoiceCall,
+  brandSend = false, footerLeft, tools, onVoiceResult, onVoiceCall, onInstallPack,
 }: {
   value: string;
   attachments: readonly ComposerAttachment[];
@@ -65,6 +65,7 @@ export function ChatComposer({
   onSend: (mode: 'queue' | 'steer') => void;
   onVoiceResult?: (text: string, send: boolean) => void;
   onVoiceCall?: () => void;
+  onInstallPack?: () => void;
   onStop: () => void;
 }) {
   const tv = useTheme();
@@ -303,7 +304,7 @@ export function ChatComposer({
           ) : null}
         </View>
         <View style={styles.sendActions}>
-        {onVoiceResult && <VoiceHoldButton enabled={enabled && !sending && !uploading} onResult={onVoiceResult} />}
+        {onVoiceResult && <VoiceHoldButton enabled={enabled && !sending && !uploading} onResult={onVoiceResult} onInstallPack={onInstallPack} />}
         <Pressable
           onPress={callAction ? onVoiceCall : submit}
           disabled={actionDisabled}

@@ -11,13 +11,18 @@ import java.io.File
 internal class VoiceCallFixture private constructor(private val dir: File) {
     companion object {
         fun open(context: Context): VoiceCallFixture? {
-            if (!BuildConfig.DEBUG || !BuildConfig.BUNDLED_TEST_ENTRY || context.packageName != "com.dshoutpost.p1.r2310" ||
+            if (!BuildConfig.DEBUG || !BuildConfig.BUNDLED_TEST_ENTRY || context.packageName !in setOf("com.dshoutpost.p1.r2310", "com.dshoutpost.p1.r254") ||
                 Build.HARDWARE !in setOf("ranchu", "goldfish")) return null
             val dir = File(context.filesDir, "voice-call-test")
             return if (dir.isDirectory) VoiceCallFixture(dir) else null
         }
     }
     val fakeVoice get() = File(dir, "timed-voice").isFile
+    fun takePcm(): ByteArray? {
+        val file = File(dir, "next.pcm")
+        if (!file.isFile || file.length() !in 640..960000) return null
+        return file.readBytes().takeIf { file.delete() }
+    }
     fun takeInput(): Pair<String,String>? {
         val input = File(dir, "input")
         if (!input.isFile || input.length() !in 1..8192) return null

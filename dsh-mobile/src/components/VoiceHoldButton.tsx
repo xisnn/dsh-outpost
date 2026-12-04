@@ -13,11 +13,12 @@ const voice = NativeModules.RureaVoiceInput as {
 let nextId = 0;
 const prompts = { idle: '', listening: '正在聆听 · 上滑发送', release_to_send: '松开 发送', release_to_cancel: '松开 取消' };
 
-export function VoiceHoldButton({ enabled, onResult }: {
-  enabled: boolean;
+export function VoiceHoldButton({ enabled, onResult, onInstallPack }: {
+  enabled: boolean; onInstallPack?: () => void;
   onResult: (text: string, send: boolean) => void;
 }) {
   const tv = useTheme();
+  const installPack = useRef(onInstallPack); installPack.current = onInstallPack;
   const reduceMotion = useMotionPreference();
   const alpha = useRef(new Animated.Value(1)).current;
   const [zone, setZone] = useState<VoiceHoldZone>('idle');
@@ -34,9 +35,12 @@ export function VoiceHoldButton({ enabled, onResult }: {
       if (!active || active.id !== event.id) return;
       if (event.type === 'partial') {
         setTranscript(event.value);
+      } else if (event.type === 'notice') {
+        setNotice(event.value);
       } else {
         active.started = false;
         setNotice(event.value);
+        if (event.value.includes('安装离线语音包')) installPack.current?.();
       }
     });
     return () => {
@@ -69,7 +73,7 @@ export function VoiceHoldButton({ enabled, onResult }: {
       const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
       if (!(await PermissionsAndroid.check(permission))) {
         const granted = await PermissionsAndroid.request(permission, {
-          title: '按住说话需要麦克风', message: '语音由 Android 语音服务转写。', buttonPositive: '继续', buttonNegative: '取消',
+          title: '按住说话需要麦克风', message: '语音将由你选择的识别服务转写。', buttonPositive: '继续', buttonNegative: '取消',
         });
         if (gesture.current === current || !gesture.current) {
           setNotice(granted === PermissionsAndroid.RESULTS.GRANTED
@@ -132,7 +136,7 @@ export function VoiceHoldButton({ enabled, onResult }: {
   const ink = zone === 'idle' ? tv.colors.brand : tv.colors.onBrand;
   return <View style={styles.anchor}>
     {feedbackVisible ? <Animated.View pointerEvents="none" style={[styles.feedback, { opacity: alpha, backgroundColor: tv.colors.bgRaised, borderColor: tint }]}>
-      <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600' }}>{finishing ? '正在转写…' : prompts[zone] || notice}</Text>
+      <Text accessibilityLiveRegion="polite" style={{ color: tint, fontWeight: '600' }}>{finishing ? '正在转写…' : zone === 'listening' && notice ? notice : prompts[zone] || notice}</Text>
       {!!transcript && <Text numberOfLines={3} style={{ color: tv.colors.text, marginTop: 5 }}>{transcript}</Text>}
     </Animated.View> : null}
     <View accessible accessibilityRole="button" accessibilityLabel="按住说话" accessibilityHint="上滑发送，继续上滑取消"

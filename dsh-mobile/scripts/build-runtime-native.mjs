@@ -12,5 +12,7 @@ const source = fileURLToPath(new URL('../android/app/src/main/cpp/runtime-runner
 for (const abi of architectures.split(',')) {
   if (!targets[abi]) throw Error('Unsupported ABI');
   const directory = path.join(destination, abi);fs.mkdirSync(directory, {recursive: true});
+  const decoder = path.join(path.dirname(source), 'speech-decoder.c');
+  execFileSync(clang, [`--target=${targets[abi]}`, '-std=c11', '-Os', '-fPIC', '-shared', '-Wall', '-Wextra', '-Werror', '-Wl,-z,max-page-size=16384', decoder, '-ldl', '-o', path.join(directory, 'librurea-speech.so')], {stdio: 'inherit'});
   execFileSync(clang, [`--target=${targets[abi]}`, '-std=c11', '-O2', '-fPIE', '-pie', '-Wall', '-Wextra', '-Werror', '-Wl,-z,max-page-size=16384', source, '-o', path.join(directory, 'libdsh-runtime-runner.so')], {stdio: 'inherit'});
 }

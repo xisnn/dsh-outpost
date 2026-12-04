@@ -2,14 +2,10 @@ package com.dshpocket.agent
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.dshpocket.BuildConfig
 import com.facebook.react.bridge.Arguments
@@ -19,23 +15,24 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.modules.core.DeviceEventManagerModule
-import java.util.Locale
 
 /** One explicit microphone gesture, owned by the main looper. */
 internal class VoiceRecognition(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
-    private var recognition: SpeechRecognizer? = null
+    private val router = VoiceRecognitionRouter(context)
+    private var listening = false
     private var token: Any? = null
     private var result = ""
     private var finish: ((String) -> Unit)? = null
     private var deadline: Runnable? = null
 
-    fun start(partial: (String) -> Unit, failed: (String) -> Unit) {
+    fun start(partial: (String) -> Unit, failed: (String) -> Unit, notice: (String) -> Unit = {}) {
         cancel()
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             failed("需要麦克风权限。请在 Rurea 内授权后再按住说话。")
             return
         }
+        router.notice = notice
         val session = Any()
         token = session
         // The fixture is only readable by this isolated, debuggable emulator build.
@@ -50,54 +47,26 @@ internal class VoiceRecognition(private val context: Context) {
             }
         }
         try {
-            val recognizer = when {
-                Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                SpeechRecognizer.isRecognitionAvailable(context) -> SpeechRecognizer.createSpeechRecognizer(context)
-                else -> {
-                    cancel()
-                    failed("设备未提供语音识别服务，可以继续键入消息。")
-                    return
+            listening = true
+            router.listen({}, { text, final ->
+                if (token === session) {
+                    if (text.isNotBlank()) { result = text.trim().take(4000); partial(result) }
+                    if (final) { if (finish != null) complete() else releaseRecognizer() }
                 }
-            }
-            recognition = recognizer
-            recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                override fun onPartialResults(results: Bundle?) {
-                    if (token !== session) return
-                    transcript(results)?.let { result = it; partial(it) }
-                }
-                override fun onResults(results: Bundle?) {
-                    if (token !== session) return
-                    transcript(results)?.let { result = it; partial(it) }
-                    if (finish != null) complete() else releaseRecognizer()
-                }
-                override fun onError(error: Int) {
-                    if (token !== session) return
-                    if (result.isNotBlank()) {
-                        if (finish != null) complete() else releaseRecognizer()
-                        return
+            }, { code ->
+                if (token === session) {
+                    if (result.isNotBlank()) { if (finish != null) complete() else releaseRecognizer() }
+                    else {
+                        val message = when (code) {
+                            VoiceRecognitionRouter.NEEDS_PACK -> VoiceRecognitionRouter.INSTALL_MESSAGE
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH -> "没有听清，请再按住说一次。"
+                            else -> "语音识别暂不可用，请检查麦克风与语音设置。"
+                        }
+                        cancel(); failed(message)
                     }
-                    cancel()
-                    failed(when (error) {
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "麦克风当前不可用，请回到 Rurea 后重试。"
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "没有听清，请再按住说一次。"
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "语音服务未安装当前语言，可以继续键入。"
-                        else -> "语音识别暂不可用，可以继续键入。"
-                    })
                 }
             })
-            recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            })
+            if (token !== session) return
             deadline = Runnable {
                 if (token === session) {
                     cancel()
@@ -111,7 +80,7 @@ internal class VoiceRecognition(private val context: Context) {
     }
 
     fun stop(done: (String) -> Unit) {
-        if (token == null || recognition == null) {
+        if (token == null || !listening) {
             val value = result
             cancel()
             done(value)
@@ -119,18 +88,11 @@ internal class VoiceRecognition(private val context: Context) {
         }
         finish = done
         deadline?.let(main::removeCallbacks)
-        deadline = Runnable { complete() }.also { main.postDelayed(it, 1100) }
-        runCatching { recognition?.stopListening() }.onFailure { complete() }
+        deadline = Runnable { complete() }.also { main.postDelayed(it, 12000) }
+        runCatching { router.stop() }.onFailure { complete() }
     }
 
-    private fun transcript(bundle: Bundle?): String? = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-        ?.firstOrNull()?.trim()?.take(4000)?.takeIf { it.isNotEmpty() }
-
-    private fun releaseRecognizer() {
-        val active = recognition
-        recognition = null
-        runCatching { active?.destroy() }
-    }
+    private fun releaseRecognizer() { listening = false; router.close() }
 
     private fun complete() {
         val callback = finish
@@ -144,7 +106,6 @@ internal class VoiceRecognition(private val context: Context) {
         token = null
         deadline?.let(main::removeCallbacks)
         deadline = null
-        runCatching { recognition?.cancel() }
         releaseRecognizer()
         result = ""
         val callback = finish
@@ -174,7 +135,7 @@ class VoiceInputModule(private val react: ReactApplicationContext) :
     @ReactMethod fun start(id: String) {
         main.post {
             currentId = id
-            voice.start({ emit(id, "partial", it) }, { emit(id, "error", it) })
+            voice.start({ emit(id, "partial", it) }, { emit(id, "error", it) }, { emit(id, "notice", it) })
         }
     }
 

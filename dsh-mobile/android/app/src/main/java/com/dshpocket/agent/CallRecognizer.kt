@@ -10,12 +10,21 @@ import android.speech.SpeechRecognizer
 
 internal class CallRecognizer(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
-    fun available() = onDevice() || SpeechRecognizer.isRecognitionAvailable(context)
+    private fun provider(): android.content.ComponentName? {
+        val configured = android.provider.Settings.Secure.getString(context.contentResolver, "voice_recognition_service")
+        val preferred = configured?.let(android.content.ComponentName::unflattenFromString)
+        val services = context.packageManager.queryIntentServices(Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0)
+            .mapNotNull { it.serviceInfo }.filter { it.exported && it.packageName != context.packageName }
+        return services.firstOrNull { it.packageName == preferred?.packageName && it.name == preferred.className }
+            ?.let { android.content.ComponentName(it.packageName, it.name) } ?: services.firstOrNull { it.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0 }
+            ?.let { android.content.ComponentName(it.packageName, it.name) }
+    }
+    fun available() = onDevice() || provider() != null
     private fun onDevice() = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
     fun listen(level: (Float) -> Unit, transcript: (String, Boolean) -> Unit, error: (Int) -> Unit) {
         close()
         val current = if (Build.VERSION.SDK_INT >= 31 && onDevice()) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            else SpeechRecognizer.createSpeechRecognizer(context)
+            else SpeechRecognizer.createSpeechRecognizer(context, requireNotNull(provider()))
         recognizer = current
         current.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = Unit
@@ -34,8 +43,10 @@ internal class CallRecognizer(private val context: Context) {
         current.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         })
     }
+    fun stop() { recognizer?.stopListening() }
     fun close() {
         val old = recognizer ?: return
         recognizer = null

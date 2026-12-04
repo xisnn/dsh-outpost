@@ -67,6 +67,10 @@ function ThemeHydrator({ onReady }: { onReady: () => void }) {
 
 function renderScreen(screen: Screen, active: boolean) {
   switch (screen.name) {
+    case 'SpeechSettings': {
+      const {SpeechSettingsScreen} = require('./SpeechSettingsScreen') as typeof import('./SpeechSettingsScreen');
+      return <SpeechSettingsScreen active={active} />;
+    }
     case 'VoiceCall': return <VoiceCallScreen focused={active} />;
     case 'AgentSettings':
       // showDshEntry: the single legacy-dsh entry, only in the Rurea context.

@@ -784,6 +784,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       else if (next.route === 'attention') setOverlayAttention(true);
       else if (next.route === 'mini_apps') nav.push('MiniApps');
       else if (next.route === 'arc_voice') openVoiceCall();
+      else if (next.route === 'voice_settings') nav.push('SpeechSettings');
       else if (next.route === 'voice_draft' || next.route === 'voice_send') voiceResult(next.text, next.route === 'voice_send');
       else if (next.route === 'compose') setComposerFocus(value => (value ?? 0) + 1);
       else if (next.route === 'assistant') {
@@ -2100,6 +2101,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           onRemoveAttachment={handleRemoveAttachment}
           onSend={send}
           onVoiceResult={voiceResult}
+          onInstallPack={voiceCalls ? () => showDialog('离线语音识别', '可以安装离线语音包继续使用麦克风。', [{text: '稍后', style: 'cancel'}, {text: '安装语音包', onPress: () => nav.push('SpeechSettings')}]) : undefined}
           onVoiceCall={voiceCalls && supportsCall ? openVoiceCall : undefined}
           focusRequest={composerFocus}
           onStop={() => void stop()}
