@@ -223,6 +223,8 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   doc_edit_ppt: { title: '编辑 PowerPoint 演示文稿', icon: '▣', category: 'workspace' },
   memory_search: { title: '检索本机记忆', icon: '⌕', category: 'workspace' },
   memory_save: { title: '写入本机记忆', icon: '✦', category: 'workspace' },
+  sandbox_status: { title: '检查本地 Linux 沙箱状态', icon: '▣', category: 'workspace' },
+  sandbox_exec: { title: '在本地 Linux 沙箱执行命令', icon: '⌘', category: 'workspace' },
   web_search: { title: '联网搜索', icon: '🌐', category: 'other' },
   web_fetch: { title: '读取网页正文', icon: '◪', category: 'other' },
 };
@@ -269,6 +271,8 @@ const ARG_LABEL_MAP: Record<string, string> = {
   reason: '说明',
   query: '筛选关键词',
   command: '执行命令',
+  timeoutMs: '超时上限(ms)',
+  networkAllowed: '允许联网',
   cwd: '工作目录',
   repo: '代码仓库',
   branch: '分支',
@@ -318,6 +322,7 @@ export function summarizeApprovalAction(
       : '';
   const target =
     xyTarget ||
+    formatArgValue(args.command, 44) ||
     formatArgValue(args.package ?? args.packageName ?? args.app, 36) ||
     formatArgValue(args.path ?? args.file, 36) ||
     formatArgValue(args.url, 36) ||

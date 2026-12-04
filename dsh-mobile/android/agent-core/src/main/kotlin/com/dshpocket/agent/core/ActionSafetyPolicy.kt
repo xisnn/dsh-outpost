@@ -345,6 +345,20 @@ object ActionSafetyPolicy {
                     (ctx.arguments[key] as? String)?.let(SoulPersonaPolicy::reserved) == true
                 }) return Verdict(Tier.HARD_DENY, SoulPersonaPolicy.RESERVED, "人格文件仅可在设置中管理")
         }
+        if (ctx.toolName == "sandbox_exec") {
+            val command = (ctx.arguments["command"] as? String).orEmpty()
+            val network = ctx.arguments["networkAllowed"] == true
+            val denial = SandboxPackPolicy.validateCommand(command, network, ctx.unattended)
+            if (denial != null) {
+                val reason = when (denial) {
+                    SandboxPackPolicy.SOUL_PATH_DENIED -> "人格文件受保护，沙箱禁止访问 SOUL.md"
+                    SandboxPackPolicy.UNATTENDED_NETWORK_DENIED -> "无人模式严禁开启沙箱外联"
+                    SandboxPackPolicy.SANDBOX_NETWORK_DENIED -> "沙箱默认断网隔离，已拦截外联命令"
+                    else -> "沙箱命令触及受保护目录或越权操作"
+                }
+                return Verdict(Tier.HARD_DENY, denial, reason)
+            }
+        }
         if (ctx.unattended) {
             val base = evaluate(ctx.copy(unattended = false, approvalMode = ApprovalMode.BALANCED,
                 allowWeChatFileTransfer = false, weChatFileTransfer = null))
@@ -571,6 +585,11 @@ object ActionSafetyPolicy {
                 Verdict(Tier.REQUIRE_APPROVAL, "TYPE_APPROVAL", "text input requires user approval")
             }
             "workspace_write", "workspace_append" -> Verdict(Tier.REQUIRE_APPROVAL, "WRITE_APPROVAL", "workspace write requires user approval")
+            "sandbox_exec" -> if (ctx.approvalMode == ApprovalMode.FULL_ACCESS && ctx.arguments["networkAllowed"] != true && ctx.arguments["requireApproval"] != true) {
+                Verdict(Tier.AUTONOMOUS, "FULL_ACCESS_SANDBOX_OFFLINE", "offline sandbox command allowed in full-access mode")
+            } else {
+                Verdict(Tier.REQUIRE_APPROVAL, "SANDBOX_EXEC_APPROVAL", "将在本地隔离 Linux 沙箱 /workspace 中执行命令")
+            }
             "phone_clipboard_write" -> Verdict(Tier.REQUIRE_APPROVAL, "CLIPBOARD_WRITE_APPROVAL", "writing clipboard requires user approval")
             "phone_open_url" -> Verdict(Tier.REQUIRE_APPROVAL, "OPEN_URL_APPROVAL", "opening external link requires user approval")
             "phone_remind" -> Verdict(Tier.REQUIRE_APPROVAL, "REMINDER_APPROVAL", "scheduling a phone reminder requires user approval")

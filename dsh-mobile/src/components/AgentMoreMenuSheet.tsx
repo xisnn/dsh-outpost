@@ -28,6 +28,7 @@ export function AgentMoreMenuSheet({
   onOpenNodes,
   onOpenWorkspace,
   onOpenBrowser,
+  onOpenSandbox,
   onOpenMemory,
   onOpenPlaybooks,
   onOpenQuickPass,
@@ -57,6 +58,7 @@ export function AgentMoreMenuSheet({
   onOpenNodes: () => void;
   onOpenWorkspace: () => void;
   onOpenBrowser: () => void;
+  onOpenSandbox?: () => void;
   onOpenMemory: () => void;
   onOpenPlaybooks: () => void;
   onOpenQuickPass: () => void;
@@ -174,6 +176,21 @@ export function AgentMoreMenuSheet({
             </View>
             <Text style={styles.menuArrow}>→</Text>
           </Pressable>
+
+          {onOpenSandbox ? (
+            <Pressable
+              onPress={() => closeAnd(onOpenSandbox)}
+              accessibilityRole="button"
+              accessibilityLabel="打开本地 Linux 沙箱"
+              style={styles.menuRow}
+            >
+              <View style={styles.menuMain}>
+                <Text style={styles.menuLabel}>本地 Linux 沙箱</Text>
+                <Text style={styles.menuDesc}>免 Root 按需扩展包、离线隔离与 /workspace 脚本执行</Text>
+              </View>
+              <Text style={styles.menuArrow}>›</Text>
+            </Pressable>
+          ) : null}
 
           <Pressable
             onPress={() => closeAnd(onOpenMemory)}

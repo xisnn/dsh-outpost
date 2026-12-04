@@ -1439,6 +1439,24 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             </Pressable>
           </View>
         </View>
+        <View style={[styles.card, { marginTop: tv.space.sm }]}>
+          <View style={styles.capRow}>
+            <View style={styles.capMain}>
+              <Text style={styles.capTitle}>本地 Linux 沙箱</Text>
+              <Text style={styles.capSub}>
+                按需下载或导入隔离扩展包，在受控的 /workspace 中执行脚本并登记产出文件。
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => nav.push('AgentSandbox')}
+              accessibilityRole="button"
+              accessibilityLabel="打开本地 Linux 沙箱"
+              style={styles.softCardBtn}
+            >
+              <Text style={styles.softCardBtnText}>打开管理页</Text>
+            </Pressable>
+          </View>
+        </View>
 
         <>
           <SectionLabel text="浏览器工具" />

@@ -85,6 +85,7 @@ import type { ShowDialog } from './core/dialogQueue';
 import { AgentWorkspaceScreen } from './screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from './screens/BackgroundDisplayScreen';
 import { BrowserScreen } from './screens/BrowserScreen';
+import { AgentSandboxScreen } from './screens/AgentSandboxScreen';
 
 // 旧版本明文凭据键（@dsh/cookie / @dsh/lastCookie / @dsh/gatewayToken /
 // @dsh/gatewayDeviceId）统一由 core/credentialMigration.ts 管理 ——
@@ -1662,6 +1663,8 @@ function renderScreen(screen: Screen, active: boolean) {
     }
     case 'AgentNodes':
       return <AgentNodesScreen active={active} />;
+    case 'AgentSandbox':
+      return <AgentSandboxScreen active={active} />;
     case 'MiniApps': return <MiniAppsScreen active={active} />;
     case 'MiniAppRunner': return <MiniAppRunner id={String(screen.params?.id)} title={String(screen.params?.title ?? '小工具')} />;
     case 'AgentWorkspace':

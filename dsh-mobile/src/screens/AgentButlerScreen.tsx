@@ -2168,6 +2168,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onOpenNodes={() => nav.push('AgentNodes')}
         onOpenWorkspace={() => nav.push('AgentWorkspace')}
         onOpenBrowser={() => nav.push('Browser')}
+        onOpenSandbox={() => nav.push('AgentSandbox')}
         onOpenMemory={() => nav.push('AgentMemory')}
         onOpenPlaybooks={() => nav.push('AgentPlaybooks')}
         onOpenQuickPass={() => nav.push('QuickPass')}

@@ -24,6 +24,7 @@ class MainApplication : Application(), ReactApplication {
               add(LocalDshPackage())
               add(AgentPackage())
               add(com.dshpocket.agent.RureaBrowserPackage())
+              add(com.dshpocket.agent.LinuxSandboxPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

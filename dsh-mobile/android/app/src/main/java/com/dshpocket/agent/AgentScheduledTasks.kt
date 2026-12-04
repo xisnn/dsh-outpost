@@ -45,6 +45,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         if (value == settings.paused()) return
         if (!value) store.advancePastPause(System.currentTimeMillis())
         settings.setPaused(value)
+        if (value) runCatching { AndroidLinuxSandbox.get(app).abortRunningProcesses() }
         rearm()
         OutpostAccessibilityService.instance?.refreshCapsule()
         if (!value) dispatch()

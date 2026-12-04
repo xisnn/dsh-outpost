@@ -94,6 +94,10 @@ function renderScreen(screen: Screen, active: boolean) {
     }
     case 'AgentNodes':
       return <AgentNodesScreen active={active} />;
+    case 'AgentSandbox': {
+      const { AgentSandboxScreen } = require('../screens/AgentSandboxScreen') as typeof import('../screens/AgentSandboxScreen');
+      return <AgentSandboxScreen active={active} />;
+    }
     case 'MiniApps':
     case 'MiniAppRunner': {
       const {MiniAppsScreen, MiniAppRunner} = require('../screens/MiniAppsScreen') as typeof import('../screens/MiniAppsScreen');
