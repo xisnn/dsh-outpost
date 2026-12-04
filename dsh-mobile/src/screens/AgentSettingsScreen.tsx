@@ -769,7 +769,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           accessibilityRole="button" feedback="row" accessibilityLabel="定时任务" style={[styles.groupRow, styles.groupRowSep]}>
           <Text style={styles.groupIcon}>◷</Text>
           <Text style={[styles.capTitle, { flex: 1 }]}>定时任务</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>›</Text>
+          <Text style={[styles.hint, { marginTop: 0 }]}>提醒与计划  ›</Text>
         </Pressable>
       </View>
     </ScrollView>

@@ -281,7 +281,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     promptTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     promptDot: { width: 6, height: 6, borderRadius: 3 },
     promptTitle: { flex: 1, color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
-    promptArrow: { color: C.textTertiary, fontSize: 12 },
+    // 「↗」字形重心偏上，按标题行高做光学下沉，与标题首字视觉基线对齐。
+    promptArrow: { color: C.textTertiary, fontSize: 12, lineHeight: tv.type.sm * 1.4, marginTop: 2 },
     promptSub: {
       color: C.textSecondary,
       fontSize: tv.type.xs,

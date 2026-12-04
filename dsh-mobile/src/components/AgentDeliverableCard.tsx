@@ -76,7 +76,7 @@ export function AgentDeliverableCard({
           <Text style={styles.name} numberOfLines={2}>{name}</Text>
           <Text style={styles.detail}>{formatFileSize(sizeBytes)}{content ? ' · 点此收起' : ' · 点此预览'}</Text>
         </View>
-        <Text style={styles.chevron}>{content ? '▴' : '▾'}</Text>
+        <Text style={styles.chevron}>{content ? '⌃' : '⌄'}</Text>
       </View>
     </Pressable>
     {content?.image && <Image accessibilityLabel={name} resizeMode="contain" source={{uri: content.image}} style={styles.filePreviewImage} />}
@@ -324,7 +324,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     pdfBadgeText: { color: C.danger },
     identity: { flex: 1, minWidth: 0, gap: 2 },
     previewIdentity: { minHeight: 44, justifyContent: 'center' },
-    chevron: { color: C.textTertiary, fontSize: 13 },
+    // 与全站折叠箭头统一用 ⌃/⌄（实心三角在卡片右侧会被读成孤立墨点）。
+    chevron: { color: C.textTertiary, fontSize: 15, lineHeight: 18, textAlign: 'center' },
     name: { color: C.text, fontSize: tv.type.sm + 0.5, fontWeight: tv.weight.semibold },
     detail: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.48 },
     filePreviewImage: { height: 220, width: '100%', borderRadius: tv.radius.sm + 2, backgroundColor: C.bgCard },

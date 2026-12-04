@@ -404,7 +404,7 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
           onPress={() => void command('back')}
           style={styles.navIconButton}
         >
-          <Text style={[styles.icon, !activeTab?.canGoBack && styles.disabled]}>
+          <Text style={[styles.icon, styles.navArrow, !activeTab?.canGoBack && styles.disabled]}>
             ‹
           </Text>
         </Pressable>
@@ -417,7 +417,7 @@ export function BrowserScreen({ active = true, threadId = null }: { active?: boo
           style={styles.navIconButton}
         >
           <Text
-            style={[styles.icon, !activeTab?.canGoForward && styles.disabled]}
+            style={[styles.icon, styles.navArrow, !activeTab?.canGoForward && styles.disabled]}
           >
             ›
           </Text>
@@ -628,7 +628,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'center',
       borderRadius: R.pill,
     },
+    // 后退/前进在空态下同为禁用态：用字重与明度一起降级，避免「‹ ›」被读成一对括号。
     icon: { color: C.text, fontSize: 24, lineHeight: 28, textAlign: 'center' },
+    navArrow: { fontSize: 26, marginTop: -2 },
     clearButton: {
       minWidth: 52,
       minHeight: 44,

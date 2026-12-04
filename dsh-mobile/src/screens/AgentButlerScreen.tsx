@@ -2065,11 +2065,13 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           brandSend
           enabled={consent !== null}
           placeholder={
+            // 紧凑态下输入框右侧为语音双键预留 106dp，实测正文可用宽度约 173dp；
+            // 提示语按 15dp 字宽控制在 160dp 以内，避免在窄屏上被裁成半句。
             background?.connected
-              ? '后台屏已就绪，告诉 Rurea 做什么…'
+              ? '后台屏就绪，说任务…'
               : configured
-                ? '给 Rurea 安排任务（输入 / 呼出技能）…'
-                : '告诉 Rurea 你想做什么…'
+                ? '输入任务，/ 呼出技能…'
+                : '告诉 Rurea 想做什么…'
           }
           footerLeft={
               <Pressable

@@ -227,6 +227,12 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   sandbox_exec: { title: '在本地 Linux 沙箱执行命令', icon: '⌘', category: 'workspace' },
   web_search: { title: '联网搜索', icon: '🌐', category: 'other' },
   web_fetch: { title: '读取网页正文', icon: '◪', category: 'other' },
+  miniapp_create: { title: '创建离线小工具', icon: '◫', category: 'other' },
+  miniapp_update: { title: '更新离线小工具', icon: '◫', category: 'other' },
+  miniapp_list: { title: '查看离线小工具', icon: '◫', category: 'other' },
+  miniapp_read_data: { title: '读取小工具数据', icon: '◫', category: 'other' },
+  miniapp_write_data: { title: '写入小工具数据', icon: '◫', category: 'other' },
+  miniapp_delete: { title: '删除离线小工具', icon: '◫', category: 'other' },
 };
 
 export function describeAgentTool(toolName: string | null | undefined): AgentToolVisualMeta {
