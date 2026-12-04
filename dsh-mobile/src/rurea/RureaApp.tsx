@@ -36,6 +36,7 @@ import { AgentHistoryScreen } from '../screens/AgentHistoryScreen';
 import { AgentNodesScreen } from '../screens/AgentNodesScreen';
 import { AgentWorkspaceScreen, type WorkspaceTab } from '../screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from '../screens/BackgroundDisplayScreen';
+import { BrowserScreen } from '../screens/BrowserScreen';
 
 const THEME_KEY = 'rurea_theme_v1';
 
@@ -108,6 +109,8 @@ function renderScreen(screen: Screen, active: boolean) {
       );
     case 'BackgroundDisplay':
       return <BackgroundDisplayScreen diagnostics={screen.params?.diagnostics === true} />;
+    case 'Browser':
+      return <BrowserScreen active={active} threadId={screen.params?.threadId as string | undefined} />;
     case 'AgentDemo':
       return <AgentDemoScreen active={active} />;
     case 'DshClient': {

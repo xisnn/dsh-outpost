@@ -1440,6 +1440,24 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           </View>
         </View>
 
+        <>
+          <SectionLabel text="浏览器工具" />
+          <View style={styles.card}>
+            <Text style={styles.capTitle}>内置后台浏览器</Text>
+            <Text style={styles.hint}>在受控标签页中浏览网页，支持安全的登录接管与工作区文件联动。</Text>
+            <View style={styles.refreshRow}>
+              <Pressable
+                onPress={() => nav.push('Browser')}
+                accessibilityRole="button"
+                accessibilityLabel="打开内置后台浏览器"
+                style={styles.softCardBtn}
+              >
+                <Text style={styles.softCardBtnText}>打开浏览器</Text>
+              </Pressable>
+            </View>
+          </View>
+        </>
+
         {showDshEntry ? (
           <>
             <SectionLabel text="其它入口" />

@@ -27,6 +27,7 @@ export function AgentMoreMenuSheet({
   onOpenSettings,
   onOpenNodes,
   onOpenWorkspace,
+  onOpenBrowser,
   onOpenMemory,
   onOpenPlaybooks,
   onOpenQuickPass,
@@ -55,6 +56,7 @@ export function AgentMoreMenuSheet({
   onOpenSettings: () => void;
   onOpenNodes: () => void;
   onOpenWorkspace: () => void;
+  onOpenBrowser: () => void;
   onOpenMemory: () => void;
   onOpenPlaybooks: () => void;
   onOpenQuickPass: () => void;
@@ -158,6 +160,19 @@ export function AgentMoreMenuSheet({
               <Text style={styles.menuDesc}>脱离电脑与 API Key 也能浏览笔记、管技能与直测本机工具</Text>
             </View>
             <Text style={styles.menuArrow}>›</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => closeAnd(onOpenBrowser)}
+            accessibilityRole="button"
+            accessibilityLabel="打开内置后台浏览器"
+            style={styles.menuRow}
+          >
+            <View style={styles.menuMain}>
+              <Text style={styles.menuLabel}>内置后台浏览器</Text>
+              <Text style={styles.menuDesc}>持久化登录态、下载上传与人工接管</Text>
+            </View>
+            <Text style={styles.menuArrow}>→</Text>
           </Pressable>
 
           <Pressable

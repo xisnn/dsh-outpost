@@ -274,6 +274,7 @@ repositories {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.14.0")
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     // Native engine only. Bundled tessdata_fast 4.1.0 (65727574), license in assets/ocr.
     implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'

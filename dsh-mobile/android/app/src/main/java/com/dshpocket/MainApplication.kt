@@ -23,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
               add(ShareInboxPackage())
               add(LocalDshPackage())
               add(AgentPackage())
+              add(com.dshpocket.agent.RureaBrowserPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

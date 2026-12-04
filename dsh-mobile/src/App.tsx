@@ -84,6 +84,7 @@ import { DialogHost, useDialogController } from './components/RureaDialog';
 import type { ShowDialog } from './core/dialogQueue';
 import { AgentWorkspaceScreen } from './screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from './screens/BackgroundDisplayScreen';
+import { BrowserScreen } from './screens/BrowserScreen';
 
 // 旧版本明文凭据键（@dsh/cookie / @dsh/lastCookie / @dsh/gatewayToken /
 // @dsh/gatewayDeviceId）统一由 core/credentialMigration.ts 管理 ——
@@ -1675,6 +1676,8 @@ function renderScreen(screen: Screen, active: boolean) {
       );
     case 'BackgroundDisplay':
       return <BackgroundDisplayScreen diagnostics={screen.params?.diagnostics === true} />;
+    case 'Browser':
+      return <BrowserScreen active={active} threadId={screen.params?.threadId as string | undefined} />;
     case 'Subagent':
       // 队员事件流：只读，用 subagent 地址才读得到
       return (

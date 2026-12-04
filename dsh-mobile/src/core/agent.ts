@@ -141,6 +141,7 @@ export function isApprovalAllowBlocked(approval: AgentApproval | null | undefine
 }
 
 export interface AgentHandoff {
+  browserTabId?: string | null;
   reason: string;
   /** R17: true when the run uses the built-in secondary display. */
   background?: boolean;

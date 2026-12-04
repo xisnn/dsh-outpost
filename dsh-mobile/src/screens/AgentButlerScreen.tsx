@@ -26,6 +26,7 @@ import { AgentBackgroundRecoveryNotice } from '../components/AgentBackgroundReco
 import { AgentDeliverableList, AgentDeliverablePreview } from '../components/AgentDeliverableCard';
 import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
 import { AgentMoreMenuSheet } from '../components/AgentMoreMenuSheet';
+import { BrowserTakeoverCard } from './BrowserScreen';
 import { AgentSessionsSheet, PhoneSeatNotice } from '../components/AgentSessionsSheet';
 import { AgentStreamingReply } from '../components/AgentStreamingReply';
 import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
@@ -1834,7 +1835,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </View>
           ) : null}
 
-          {handoff ? (
+          {handoff?.browserTabId ? (
+            <View onLayout={e => { attentionCardY.current.handoff = e.nativeEvent.layout.y; }}>
+              <BrowserTakeoverCard active={visible} threadId={snapshot?.threadId}
+                onOpen={() => nav.push('Browser', { threadId: snapshot?.threadId })} />
+            </View>
+          ) : null}
+
+          {handoff && !handoff.browserTabId ? (
             <View onLayout={e => { attentionCardY.current.handoff = e.nativeEvent.layout.y; }} style={[styles.systemCard, styles.attentionCard]}>
               <Text style={styles.systemTitle}>
                 {handoffHandedOver ? '目标 App 已搬到主屏' : '需要你接管手机'}
@@ -2089,6 +2097,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             { title: '技能', icon: '✦', label: showSlashTray ? '收起快捷技能' : '打开快捷技能', run: () => setSlashTrayOpen(value => !value) },
             { title: '小工具', icon: '▧', label: '管理小工具', run: () => nav.push('MiniApps') },
             { title: '工作台', icon: '▦', label: '打开手机工作台', run: () => nav.push('AgentWorkspace') },
+            { title: '浏览器', icon: '◎', label: '打开内置浏览器', run: () => nav.push('Browser') },
             { title: '定时任务', icon: '◷', label: '定时任务', run: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }) },
             { title: '附件', icon: '⊕', label: '添加附件', run: () => setAttachSheetOpen(true) },
             ...(supportsTeachRurea ? [{ title: '教 Rurea', icon: '✎', label: '教 Rurea', run: () => setTeachOpen(true) }] : []),
@@ -2158,6 +2167,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onOpenSettings={() => nav.push('AgentSettings')}
         onOpenNodes={() => nav.push('AgentNodes')}
         onOpenWorkspace={() => nav.push('AgentWorkspace')}
+        onOpenBrowser={() => nav.push('Browser')}
         onOpenMemory={() => nav.push('AgentMemory')}
         onOpenPlaybooks={() => nav.push('AgentPlaybooks')}
         onOpenQuickPass={() => nav.push('QuickPass')}
