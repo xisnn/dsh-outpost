@@ -22,6 +22,7 @@ import { DialogProvider } from '../components/RureaDialog';
 import { MotionProvider } from '../design/motion';
 import { themeLabels, type ThemeMode } from '../design/tokens';
 import { localConfiguration } from '../core/localConfiguration';
+import { hydrateBrand } from '../core/brand';
 import { agentClient } from '../core/agent';
 import { RUREA_SPLASH_PALETTE } from '../core/rureaSplash';
 import { NavHost, type Screen } from '../nav/NavHost';
@@ -48,13 +49,18 @@ function ThemeHydrator({ onReady }: { onReady: () => void }) {
   const { setMode } = useTheme();
   useEffect(() => {
     let cancelled = false;
-    AsyncStorage.getItem(THEME_KEY)
-      .then((v) => {
-        if (!cancelled && v && v in themeLabels) {
-          return setMode(readThemeMode(v));
-        }
-      })
-      .then(() => { if (!cancelled) return localConfiguration.applyAppearance(setMode); })
+    // Brand identity and the appearance mode are independent; both must land
+    // before the splash dismisses so the first frame is already on-brand.
+    Promise.all([
+      hydrateBrand().catch(() => {}),
+      AsyncStorage.getItem(THEME_KEY)
+        .then((v) => {
+          if (!cancelled && v && v in themeLabels) {
+            return setMode(readThemeMode(v));
+          }
+        })
+        .then(() => { if (!cancelled) return localConfiguration.applyAppearance(setMode); }),
+    ])
       .catch(() => {})
       .finally(() => {
         if (!cancelled) onReady();
@@ -131,7 +137,7 @@ function ThemedStatusBar({ splashActive }: { splashActive: boolean }) {
   const tv = useTheme();
   useEffect(() => {
     void agentClient.setOverlayTheme(tv.resolvedMode).catch(() => {});
-  }, [tv.resolvedMode]);
+  }, [tv.resolvedMode, tv.brand]);
   return (
     <StatusBar
       barStyle={splashActive || !tv.isDark ? 'dark-content' : 'light-content'}

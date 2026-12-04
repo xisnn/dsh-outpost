@@ -17,6 +17,18 @@ export function loadSource(file, modules = {}) {
     if (name in modules) return modules[name];
     if (name.endsWith('/ThemedTextInput')) return { ThemedTextInput: modules['react-native'].TextInput };
     if (name.endsWith('/RureaDialog')) return { useDialog: () => modules['react-native'].Alert?.alert ?? assert.fail };
+    // Brand identity persists through AsyncStorage; tests get an in-memory store by default.
+    if (name === '@react-native-async-storage/async-storage') {
+      const store = (globalThis.__dshTestAsyncStorage__ ??= new Map());
+      return { __esModule: true, default: {
+        multiGet: async keys => keys.map(key => [key, store.has(key) ? store.get(key) : null]),
+        multiSet: async pairs => { pairs.forEach(([key, value]) => store.set(key, value)); },
+        multiRemove: async keys => { keys.forEach(key => store.delete(key)); },
+        getItem: async key => (store.has(key) ? store.get(key) : null),
+        setItem: async (key, value) => { store.set(key, value); },
+        removeItem: async key => { store.delete(key); },
+      } };
+    }
     if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
       if (!assetIds.has(name)) assetIds.set(name, assetIds.size + 1);
       return assetIds.get(name);
@@ -48,6 +60,8 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
       slots[index] ??= { value: initial };
       return [slots[index].value, value => { slots[index].value = typeof value === 'function' ? value(slots[index].value) : value; }];
     },
+    // External stores (brand identity) are read synchronously in this harness.
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
   };
   react.default = react;
   const theme = { ...tokens, colors: tokens.lightPalette };

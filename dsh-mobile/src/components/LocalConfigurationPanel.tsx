@@ -8,9 +8,11 @@ import {MotionPressable} from './MotionPressable';
 import {ThemedTextInput} from './ThemedTextInput';
 import {useDialog} from './RureaDialog';
 import {AgentDeliverableCard} from './AgentDeliverableCard';
+import {useDisplayName} from '../core/useBrand';
 
 export function LocalConfigurationPanel() {
   const tv = useTheme(); const {colors} = tv; const dialog = useDialog();
+  const displayName = useDisplayName();
   const [paused, setPaused] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [section, setSection] = useState<'files' | 'backup' | null>(null);
@@ -80,7 +82,7 @@ export function LocalConfigurationPanel() {
     <View style={[box, {flexDirection: 'row', alignItems: 'center', gap: 12, borderColor: paused ? colors.warning : colors.border}]}>
       <View style={{flex: 1, gap: 4}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-          <Text style={{color: colors.text, fontSize: 15.5, fontWeight: '700'}}>一键暂停 Rurea</Text>
+          <Text style={{color: colors.text, fontSize: 15.5, fontWeight: '700'}}>{`一键暂停 ${displayName}`}</Text>
           <View style={{paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, backgroundColor: paused ? colors.warningWash : colors.successWash}}>
             <Text style={{color: paused ? colors.warning : colors.success, fontSize: 11, fontWeight: '600'}}>
               {paused === null ? '读取中' : paused ? '已暂停' : '运行中'}
@@ -91,11 +93,11 @@ export function LocalConfigurationPanel() {
           {paused ? '已暂停定时任务、条件检查与悬浮胶囊' : '暂停后台计划和悬浮胶囊，保留全部规则'}
         </Text>
       </View>
-      <Switch accessibilityLabel="一键暂停 Rurea" style={{minHeight: 44, minWidth: 48}} disabled={busy || paused === null} value={paused === true} {...switchColors(colors, !!paused)}
+      <Switch accessibilityLabel={`一键暂停 ${displayName}`} style={{minHeight: 44, minWidth: 48}} disabled={busy || paused === null} value={paused === true} {...switchColors(colors, !!paused)}
         onValueChange={async value => { setBusy(true); try { setPaused(await config.setPaused(value)); } catch (e) { dialog('暂停设置', String(e)); } finally { setBusy(false); } }} />
     </View>
     <View style={box}>
-      {accordionRow('产出文件库', '集中检索、预览与清理 Rurea 生成的文件', section === 'files', () => { setSection(section === 'files' ? null : 'files'); setPassword(''); void refresh(); }, busy)}
+      {accordionRow('产出文件库', `集中检索、预览与清理 ${displayName} 生成的文件`, section === 'files', () => { setSection(section === 'files' ? null : 'files'); setPassword(''); void refresh(); }, busy)}
       {section === 'files' && <View style={{gap: 10, paddingTop: 4}}>
         <ThemedTextInput placeholderTextColor={colors.textTertiary} placeholder="按文件名或路径搜索" accessibilityLabel="搜索产出文件" value={query} onChangeText={setQuery} style={field} />
         {matches.map(f => <AgentDeliverableCard key={f.relativePath} deliverable={f}

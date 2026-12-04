@@ -1,8 +1,8 @@
 export const settingsGroups = {
   model: ['✧', '模型与联网搜索'], phone: ['▣', '手机操作与后台副屏'],
-  persona: ['✎', 'Rurea 人格（SOUL.md）'],
+  persona: ['✎', '人格（SOUL.md）'],
   safety: ['◇', '安全与审批策略'], access: ['☷', '应用访问与快捷通过'],
-  appearance: ['✿', '外观与交互手感'], advanced: ['⚙', '高级与诊断'],
+  appearance: ['✿', '外观与品牌'], advanced: ['⚙', '高级与诊断'],
 } as const;
 export type SettingsPage = keyof typeof settingsGroups;
 export function settingsPage(value: unknown): SettingsPage | undefined {

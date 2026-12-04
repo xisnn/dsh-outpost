@@ -160,7 +160,9 @@ test('chat refresh follows native thread commits and live state is scoped outsid
   for (const component of ['AgentThreadHistory', 'AgentUserBubble', 'AgentAssistantBubble']) {
     assert.match(history, new RegExp(`export const ${component} = React\\.memo\\(function ${component}\\(`));
   }
-  assert.match(history, /<Image source=\{RUREA_AVATAR_STATIC\}/);
+  // The history row renders a plain static <Image> (brand-aware source), never the animated avatar.
+  assert.match(history, /<Image source=\{avatar\.source\}/);
+  assert.match(history, /const avatar = useBrandAvatar\(\)/);
   assert.doesNotMatch(history, /<RureaLiveAvatar/);
   assert.match(streaming, /setRevealedLen[\s\S]*onAdvance\(\)/);
   assert.match(approval, /setApprovalNow[\s\S]*approvalRemainingMs\(pending, now\)/);

@@ -1,7 +1,8 @@
 /**
- * 设计令牌 —— 支持宣纸暖白、素白与暮紫暗夜三套色板，可运行时切换。
+ * 设计令牌 —— 支持两套官方品牌主题（Rurea / Hotaru），每套各有浅色与暗夜色板，可运行时切换。
  *
- * 配色遵循 Rurea 统一视觉体系（宣纸暖白 × 暮紫暗夜 × 紫藤雅韵），
+ * 配色遵循 Rurea 统一视觉体系（宣纸暖白 × 暮紫暗夜 × 紫藤雅韵）
+ * 与 Hotaru 樱花白猫柔月体系（浅樱宣纸 × 樱夜深紫 × 樱玫雅韵），
  * 正文对比度 ≥ 7:1，辅助文字与四色语义标签 ≥ 4.5:1。
  *
  * 用法：
@@ -325,11 +326,149 @@ export const darkPalette: Palette = {
 export type ThemeMode = 'light' | 'warm' | 'dark' | 'system';
 export type ResolvedThemeMode = 'light' | 'warm' | 'dark';
 
-export const palettes: Record<ResolvedThemeMode, Palette> = {
+/** 官方内置品牌：Rurea（宣纸暖白 × 紫藤雅韵）与 Hotaru（浅樱宣纸 × 樱玫柔月）。 */
+export type BrandId = 'rurea' | 'hotaru';
+
+/** Hotaru 浅色（浅樱宣纸 × 樱玫雅韵） */
+export const hotaruLightPalette: Palette = {
+  bg: '#FDF7F8',
+  bgRaised: '#FFFDFD',
+  bgCard: '#F7ECEE',
+  bgOverlay: '#F0E0E4',
+  bgHover: '#E9D5DB',
+
+  text: '#33222E',
+  textSecondary: '#6B5261',
+  textTertiary: '#77596A',
+  textFaint: '#7E6272',
+
+  accent: '#8A4A6E',
+  accentBright: '#743A5B',
+  accentDim: 'rgba(160,84,120,0.46)',
+  accentWash: 'rgba(138,74,110,0.09)',
+  onAccent: '#FFFFFF',
+
+  brand: '#A1446E',
+  brandHover: '#B35580',
+  brandWash: 'rgba(161,68,110,0.07)',
+  onBrand: '#FFFFFF',
+
+  blue: '#4A689E',
+  blueWash: 'rgba(74,104,158,0.09)',
+
+  surfaceElevated: '#FFFFFF',
+  fillControl: 'rgba(88,52,72,0.055)',
+
+  bubbleUser: '#F8ECEF',
+  bubbleUserBorder: 'rgba(160,84,120,0.15)',
+
+  border: 'rgba(88,52,72,0.095)',
+  borderStrong: 'rgba(88,52,72,0.165)',
+
+  success: '#3A6B59',
+  successWash: 'rgba(58,107,89,0.10)',
+  warning: '#8F5B1B',
+  warningWash: 'rgba(143,91,27,0.10)',
+  danger: '#A63E52',
+  dangerWash: 'rgba(166,62,82,0.095)',
+
+  gold: '#8E5F24',
+  goldWash: 'rgba(142,95,36,0.11)',
+  sakura: '#B04870',
+  sakuraWash: 'rgba(176,72,112,0.10)',
+
+  toolBg: 'rgba(88,52,72,0.03)',
+  toolBorder: 'rgba(88,52,72,0.09)',
+
+  scrim: 'rgba(40,22,32,0.34)',
+
+  iconFrom: 'rgba(160,84,120,0.17)',
+  iconTo: 'rgba(244,182,204,0.09)',
+  iconText: '#7A3F5C',
+  fadeBase: '#F8ECEF',
+};
+
+/** Hotaru 暗夜（樱夜深紫 × 柔粉樱花高光） */
+export const hotaruDarkPalette: Palette = {
+  bg: '#171219',
+  bgRaised: '#1E1820',
+  bgCard: '#2A2029',
+  bgOverlay: '#342833',
+  bgHover: '#3E303D',
+
+  text: '#F6EDF1',
+  textSecondary: '#D5C3CC',
+  textTertiary: '#B49FAA',
+  textFaint: '#A38D99',
+
+  accent: '#F0A8C4',
+  accentBright: '#F7C0D6',
+  accentDim: 'rgba(240,168,196,0.52)',
+  accentWash: 'rgba(240,168,196,0.15)',
+  onAccent: '#1F1219',
+
+  brand: '#E89AB8',
+  brandHover: '#F2B0CA',
+  brandWash: 'rgba(232,154,184,0.16)',
+  onBrand: '#1F1219',
+
+  blue: '#94B3E6',
+  blueWash: 'rgba(148,179,230,0.15)',
+
+  surfaceElevated: '#231B23',
+  fillControl: 'rgba(250,232,240,0.085)',
+
+  bubbleUser: '#2C222C',
+  bubbleUserBorder: 'rgba(240,168,196,0.16)',
+
+  border: 'rgba(250,232,240,0.095)',
+  borderStrong: 'rgba(250,232,240,0.17)',
+
+  success: '#7AB09B',
+  successWash: 'rgba(122,176,155,0.16)',
+  warning: '#E5B56E',
+  warningWash: 'rgba(229,181,110,0.16)',
+  danger: '#EC9CB0',
+  dangerWash: 'rgba(236,156,176,0.16)',
+
+  gold: '#F7D291',
+  goldWash: 'rgba(247,210,145,0.16)',
+  sakura: '#FFB4CC',
+  sakuraWash: 'rgba(255,180,204,0.16)',
+
+  toolBg: 'rgba(250,232,240,0.035)',
+  toolBorder: 'rgba(250,232,240,0.085)',
+
+  scrim: 'rgba(12,7,11,0.66)',
+
+  iconFrom: 'rgba(240,168,196,0.26)',
+  iconTo: 'rgba(240,168,196,0.08)',
+  iconText: '#F0C4D6',
+  fadeBase: '#2C222C',
+};
+
+/** Rurea 品牌下的三套色板（保持既有宣纸暖白 / 素白瓷感 / 暮紫暗夜零破坏） */
+export const rureaPalettes: Record<ResolvedThemeMode, Palette> = {
   light: lightPalette,
   warm: warmPalette,
   dark: darkPalette,
 };
+
+/** Hotaru 品牌下的浅色与暗夜色板；warm 与 light 共用浅樱宣纸 */
+export const hotaruPalettes: Record<ResolvedThemeMode, Palette> = {
+  light: hotaruLightPalette,
+  warm: hotaruLightPalette,
+  dark: hotaruDarkPalette,
+};
+
+/** 按品牌取色板表 */
+export const brandPalettes: Record<BrandId, Record<ResolvedThemeMode, Palette>> = {
+  rurea: rureaPalettes,
+  hotaru: hotaruPalettes,
+};
+
+/** 兼容旧调用点：默认 Rurea 品牌的三套色板 */
+export const palettes: Record<ResolvedThemeMode, Palette> = rureaPalettes;
 
 export const themeLabels: Record<ThemeMode, string> = {
   light: '纯白',
@@ -337,6 +476,18 @@ export const themeLabels: Record<ThemeMode, string> = {
   dark: '深色',
   system: '跟随系统',
 };
+
+/** 品牌展示名（同时是各自桌面启动别名的默认软件名） */
+export const brandNames: Record<BrandId, string> = {
+  rurea: 'Rurea',
+  hotaru: 'Hotaru',
+};
+
+export const brandIds = Object.keys(brandNames) as BrandId[];
+
+export function isBrandId(value: unknown): value is BrandId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(brandNames, value);
+}
 
 /** 「跟随系统」在系统深色下用深色，否则用纯白 */
 export function resolveThemeMode(
@@ -347,12 +498,13 @@ export function resolveThemeMode(
   return mode;
 }
 
-/** 按模式取色板（非 React 环境用） */
+/** 按品牌与模式取色板（非 React 环境用） */
 export function paletteOf(
   mode: ThemeMode,
   systemScheme: 'light' | 'dark' | null | undefined = 'light',
+  brand: BrandId = 'rurea',
 ): Palette {
-  return palettes[resolveThemeMode(mode, systemScheme)] ?? lightPalette;
+  return brandPalettes[brand][resolveThemeMode(mode, systemScheme)] ?? lightPalette;
 }
 
 // ── 工具标签 ────────────────────────────────────────────────────────

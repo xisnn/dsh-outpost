@@ -37,6 +37,21 @@ class AgentService : Service() {
         private const val ATTENTION = "rurea-run-attention"
         private const val NOTIFICATION_ID = 4201
         private const val ATTENTION_ID = 4202
+        private const val DISPLAY_NAME_PREFS = "brand-identity"
+        private const val DISPLAY_NAME_KEY = "display-name"
+
+        /**
+         * 记录前台常驻通知标题所用的软件显示名（用户自定义名或品牌默认名）。
+         * 落盘后重启仍生效；通知标题在每次刷新时读取它。
+         */
+        internal fun setDisplayName(context: Context, name: String) {
+            check(context.getSharedPreferences(DISPLAY_NAME_PREFS, 0).edit().putString(DISPLAY_NAME_KEY, name).commit()) {
+                "无法保存显示名"
+            }
+        }
+
+        private fun displayName(context: Context): String =
+            context.getSharedPreferences(DISPLAY_NAME_PREFS, 0).getString(DISPLAY_NAME_KEY, null)?.takeIf { it.isNotBlank() } ?: "Rurea"
     }
     private val runtime by lazy { AgentRuntime.get(this) }
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
@@ -170,7 +185,7 @@ class AgentService : Service() {
                 .setData(Uri.fromParts("rurea-stop", run, null))
             builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", PendingIntent.getService(this, 0, stop, flags))
         }
-        return builder.setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Rurea").setContentText(text)
+        return builder.setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle(displayName(this)).setContentText(text)
             .setContentIntent(content).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(!attention).setOngoing(!attention).build()
     }

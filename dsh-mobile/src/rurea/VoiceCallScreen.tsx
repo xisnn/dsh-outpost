@@ -10,6 +10,7 @@ import {useMotionPreference} from '../design/motion';
 import {useNav} from '../nav/NavHost';
 import {useCall, callCommand, startCall} from './voiceCallStore';
 import {CallPortrait} from './CallPortrait';
+import {useBrandIdentity, useDisplayName} from '../core/useBrand';
 
 export function CallBanner() {
   const nav = useNav();
@@ -29,7 +30,7 @@ export function CallBanner() {
   }, [call.state, call.sessionId, nav.popToRoot]);
   if (!callActive(call.state) || nav.stack.at(-1)?.name === 'VoiceCall') return null;
   return <View style={{backgroundColor: tv.colors.bg}}>
-    <Pressable accessibilityRole="button" feedback="button" onPress={() => nav.push('VoiceCall')} style={[styles.banner, {borderColor: tv.colors.accentDim, backgroundColor: tv.colors.brandWash, marginTop: insets.top + 3}]}>
+    <Pressable accessibilityRole="button" accessibilityLabel="回到语音通话" feedback="button" onPress={() => nav.push('VoiceCall')} style={[styles.banner, {borderColor: tv.colors.accentDim, backgroundColor: tv.colors.brandWash, marginTop: insets.top + 3}]}>
       <Text style={{color: tv.isDark ? tv.colors.brand : tv.colors.textSecondary, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums']}}>●  通话中 · {callTime(call.elapsed)} · 点击回到通话  ›</Text>
     </Pressable>
   </View>;
@@ -58,7 +59,9 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
   const call = useCall();
   const nav = useNav();
   const dialog = useDialog();
-  const {colors, isDark} = useTheme();
+  const {colors, isDark, brand} = useTheme();
+  const identity = useBrandIdentity();
+  const displayName = useDisplayName();
   const reduced = useMotionPreference();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
@@ -79,10 +82,13 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
     const ramp = Animated.timing(energy, {toValue: call.level, duration: 140, useNativeDriver: true, isInteraction: false});
     ramp.start(); return () => ramp.stop();
   }, [energy, call.level, call.muted, animate]);
-  const ink = isDark ? '#FFF5FF' : '#43354F';
-  const violet = isDark ? '#E8D8F6' : '#5F4975';
-  const paper = isDark ? 'rgba(35,27,48,0.88)' : 'rgba(255,250,248,0.86)';
-  const paperBorder = isDark ? 'rgba(232,216,246,0.22)' : 'rgba(110,91,146,0.18)';
+  const hotaru = brand === 'hotaru';
+  // Ink, accent ink and glass plate are brand-tuned so the caption, labels and dock
+  // keep >=4.5:1 over each wallpaper's own light/dark treatment.
+  const ink = isDark ? (hotaru ? '#FFF2F7' : '#FFF5FF') : (hotaru ? '#4A2B3B' : '#43354F');
+  const violet = isDark ? (hotaru ? '#F7C9D8' : '#E8D8F6') : (hotaru ? '#8A3F63' : '#5F4975');
+  const paper = isDark ? (hotaru ? 'rgba(42,24,36,0.88)' : 'rgba(35,27,48,0.88)') : (hotaru ? 'rgba(255,248,250,0.88)' : 'rgba(255,250,248,0.86)');
+  const paperBorder = isDark ? (hotaru ? 'rgba(247,201,216,0.24)' : 'rgba(232,216,246,0.22)') : (hotaru ? 'rgba(160,84,120,0.20)' : 'rgba(110,91,146,0.18)');
   const line = call.partial || call.spokenLine || (call.state === 'Thinking' ? call.captions.at(-1) : '');
   const label = call.muted && call.state === 'Listening' ? '已静音' : callLabels[call.state];
   function control(title: string, action: keyof typeof icons, selected = false) {
@@ -93,7 +99,7 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
         if (end && (!active || !call.id)) { void callCommand('end'); nav.popToRoot(); }
         else void callCommand(action);
       }}>
-      <View style={[styles.circle, end && styles.endCircle, {backgroundColor: end ? '#C96F7C' : selected ? colors.brand : paper,
+      <View style={[styles.circle, end && styles.endCircle, {backgroundColor: end ? (hotaru ? '#C25A7C' : '#C96F7C') : selected ? colors.brand : paper,
         borderColor: end ? 'rgba(255,255,255,0.45)' : selected ? colors.brand : paperBorder}]}>
         <Image accessible={false} source={icons[action]} style={{width: end ? 30 : 24, height: end ? 30 : 24, tintColor: color}} />
         {action === 'mute' && selected && <View style={[styles.slash, {backgroundColor: color}]} />}
@@ -101,16 +107,17 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
       <Text style={[styles.buttonLabel, {color: ink}]}>{title}</Text>
     </Pressable>;
   }
-  const fog = isDark ? 'linear-gradient(to bottom, transparent, rgba(22,16,32,0.92))' : 'linear-gradient(to bottom, transparent, rgba(250,243,242,0.96))';
+  const fog = isDark ? (hotaru ? 'linear-gradient(to bottom, transparent, rgba(26,14,24,0.93))' : 'linear-gradient(to bottom, transparent, rgba(22,16,32,0.92))')
+    : (hotaru ? 'linear-gradient(to bottom, transparent, rgba(253,244,246,0.97))' : 'linear-gradient(to bottom, transparent, rgba(250,243,242,0.96))');
   return <View onLayout={({nativeEvent: {layout}}) => setSize(prev => prev.width === layout.width && prev.height === layout.height ? prev : {width: layout.width, height: layout.height})}
     style={[styles.page, {backgroundColor: colors.bg}]}>
-    <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} />
+    <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} brand={identity.brand} />
     <View style={[styles.header, {paddingTop: insets.top + 4}]}>
       <Pressable accessibilityRole="button" accessibilityLabel="收起通话" feedback="icon" onPress={nav.pop} style={styles.topButton}>
         <View style={[styles.topDisc, {backgroundColor: paper, borderColor: paperBorder}]}><View style={[styles.chevron, {borderColor: ink}]} /></View>
       </Pressable>
       <View style={styles.titleBlock}>
-        <View style={styles.wordmark}><Text style={[styles.title, {color: ink}]}>Rurea</Text><Text accessible={false} style={[styles.star, {color: violet}]}>✧</Text></View>
+        <View style={styles.wordmark}><Text style={[styles.title, {color: ink}]} numberOfLines={1}>{displayName}</Text><Text accessible={false} style={[styles.star, {color: violet}]}>✧</Text></View>
         <Wave state={call.state} muted={call.muted} animate={animate} energy={energy} ink={violet} />
         <View style={styles.stateRow}><Text accessibilityLiveRegion="polite" style={[styles.state, {color: ink}]}>{label}</Text>
           <Text style={[styles.time, {color: ink}]}>{callTime(call.elapsed)}</Text></View>

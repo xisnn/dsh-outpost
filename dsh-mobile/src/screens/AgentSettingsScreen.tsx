@@ -21,6 +21,7 @@ import {
 
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { LocalConfigurationPanel } from '../components/LocalConfigurationPanel';
+import { BrandSettingsPanel } from '../components/BrandSettingsPanel';
 import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
@@ -40,6 +41,7 @@ import {
 } from '../design/haptics';
 import { SlideSegmented } from '../components/SlideSegmented';
 import { SectionLabel } from '../components/ui';
+import { useDisplayName } from '../core/useBrand';
 import { useTheme } from '../design/theme';
 import { type ThemeMode } from '../design/tokens';
 import { useNav } from '../nav/NavHost';
@@ -122,6 +124,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
+  const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [profilesState, setProfilesState] = useState<AgentModelProfilesState | null>(null);
   const [editingProfileId, setEditingProfileId] = useState<string | null>('default');
@@ -725,7 +728,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
     </Pressable>
   );
   if (!page) return <View style={styles.root}>
-    <Header title="设置" subtitle="Rurea" />
+    <Header title="设置" subtitle={displayName} />
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <LocalConfigurationPanel />
       <View style={[styles.card, { marginTop: tv.space.md }]}>
@@ -1303,6 +1306,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       </>}
       </>}
       {page === 'appearance' && <>
+        <BrandSettingsPanel />
+
         <SectionLabel text="外观主题" />
         <View style={styles.card}>
           <SlideSegmented<ThemeMode>
@@ -1311,7 +1316,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             onChange={(next) => tv.setMode(next)}
             accessibilityLabel="选择应用外观主题"
           />
-          <Text style={styles.hint}>暖白采用宣纸微粉底色与紫藤墨调，与 Rurea 开屏视觉同源，长时间阅读更柔和。</Text>
+          <Text style={styles.hint}>暖白采用宣纸微粉底色与紫藤墨调，与 Rurea 开屏视觉同源，长时间阅读更柔和；切换到 Hotaru 后，暖白与纯白共用浅樱宣纸，深色为樱夜深紫。</Text>
         </View>
 
         <SectionLabel text="交互手感" />

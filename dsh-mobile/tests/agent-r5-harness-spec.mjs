@@ -383,6 +383,13 @@ test('rureaSplash timing helpers and RureaSplashOverlay tap-to-dismiss work with
     {
       'react-native': fakeRn,
       './assets/rurea-splash.jpg': splashArt,
+      // 开屏层现在按品牌取主视觉与显示名
+      '../core/brandArt': {brandArt: {rurea: {splash: splashArt}, hotaru: {splash: Symbol('hotaru splash art')}}},
+      '../core/useBrand': {
+        useBrandIdentity: () => ({brand: 'rurea', customName: null, customIcon: null}),
+        useDisplayName: () => 'Rurea',
+      },
+      '../design/theme': {useTheme: () => ({isDark: false})},
     },
   );
 

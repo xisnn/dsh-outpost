@@ -18,9 +18,9 @@ import {
   shouldDismissRureaSplash,
 } from '../core/rureaSplash';
 import { useReduceMotion } from '../design/useReduceMotion';
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const SPLASH_ART = require('./assets/rurea-splash.jpg');
+import { brandArt } from '../core/brandArt';
+import { useBrandIdentity, useDisplayName } from '../core/useBrand';
+import { useTheme } from '../design/theme';
 
 interface RureaSplashOverlayProps {
   ready?: boolean;
@@ -33,6 +33,12 @@ export function RureaSplashOverlay({
 }: RureaSplashOverlayProps) {
   const { width: windowWidth } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
+  const { brand } = useBrandIdentity();
+  const displayName = useDisplayName();
+  const { isDark } = useTheme();
+  // The splash sits above the themed tree, so it paints its own paper tone per brand/scheme.
+  const splashBg = isDark ? (brand === 'hotaru' ? '#171219' : '#131118') : (brand === 'hotaru' ? '#FDF7F8' : RUREA_SPLASH_PALETTE.bg);
+  const splashArt = brandArt[brand].splash;
   const [displayReady, setDisplayReady] = useState(false);
 
   const reveal = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
@@ -198,6 +204,7 @@ export function RureaSplashOverlay({
       style={[
         styles.root,
         {
+          backgroundColor: splashBg,
           opacity: exitOpacity,
           transform: [{ scale: exitScale }],
         },
@@ -207,7 +214,7 @@ export function RureaSplashOverlay({
         style={styles.pressArea}
         onPress={startExit}
         accessibilityRole="button"
-        accessibilityLabel="Rurea 开屏动画，轻触跳过"
+        accessibilityLabel={`${displayName} 开屏动画，轻触跳过`}
       >
         <View style={styles.topSpacer} />
 
@@ -223,7 +230,7 @@ export function RureaSplashOverlay({
           ]}
         >
           <Image
-            source={SPLASH_ART}
+            source={splashArt}
             style={{ width: artSize, height: artSize }}
             resizeMode="contain"
           />
@@ -325,7 +332,6 @@ const styles = StyleSheet.create({
   root: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 999,
-    backgroundColor: RUREA_SPLASH_PALETTE.bg,
   },
   pressArea: {
     flex: 1,

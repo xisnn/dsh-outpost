@@ -104,6 +104,7 @@ import {
   type PipRect,
 } from '../core/agentPip';
 import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
+import { useDisplayName } from '../core/useBrand';
 
 import {
   applySkillToDraft,
@@ -156,6 +157,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
+  const displayName = useDisplayName();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const windowDims = useWindowDimensions();
@@ -1094,7 +1096,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         true,
       );
       setMemoryDraft(null);
-      setMemoryToast(`Rurea 已记住：${cleanKey}`);
+      setMemoryToast(`${displayName} 已记住：${cleanKey}`);
     } catch (failure) {
       reportError('action', failure);
     } finally {
@@ -2071,7 +2073,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               ? '后台屏就绪，说任务…'
               : configured
                 ? '输入任务，/ 呼出技能…'
-                : '告诉 Rurea 想做什么…'
+                : `告诉 ${displayName} 想做什么…`
           }
           footerLeft={
               <Pressable

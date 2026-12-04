@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Rurea</string>
+    <string name="app_name_hotaru">Hotaru</string>
     <string name="accessibility_service_description">允许 Rurea 查看屏幕内容，按你的审批设置代为点击、输入文字、滑动和按键。你可以随时在这里关闭。</string>
 </resources>

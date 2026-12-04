@@ -51,6 +51,7 @@ test('the call footer exposes exactly three equally allocated actions, in order,
     '../components/MotionPressable': {MotionPressable: 'Button'}, '../components/RureaDialog': {useDialog: () => () => {}},
     '../design/theme': {useTheme: () => ({colors: {}})}, '../design/motion': {useMotionPreference: () => reduced},
     '../nav/NavHost': {useNav: () => ({})}, './CallPortrait': {CallPortrait: 'Portrait'},
+    '../core/useBrand': {useBrandIdentity: () => ({brand: 'rurea', customName: null, customIcon: null}), useDisplayName: () => 'Rurea'},
     './voiceCallStore': {useCall: () => ({id: 1, state: 'Speaking', elapsed: 1500, muted: false, speaker: true, captions: []}),
       callCommand: action => commands.push(action)},
   });
@@ -81,7 +82,7 @@ test('the eyelid fades through a single chat-paced blink and cancels on deactiva
       };
     },
   };
-  const portrait = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: true}, {
+  const portrait = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: true, brand: 'rurea'}, {
     'react-native': {Animated, Easing: {linear: x => x}, Image: 'Image', View: 'View', StyleSheet: {create: x => x}},
   });
   const eyelid = () => portrait.render().children.find(node => node?.props?.onLoad);
@@ -107,7 +108,7 @@ test('the eyelid fades through a single chat-paced blink and cancels on deactiva
 });
 
 test('reduced motion holds the open frame with fixed moonlight and no falling petals', () => {
-  const portrait = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: false, dark: false});
+  const portrait = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: false, dark: false, brand: 'rurea'});
   for (const effect of portrait.effects) effect();
   const open = portrait.find(n => n.type === 'Image');
   const eyelid = portrait.find(n => n.type === 'Animated.Image' && n.props.onLoad);
@@ -121,4 +122,32 @@ test('reduced motion holds the open frame with fixed moonlight and no falling pe
   assert.equal(portrait.find(n => n.props.onLoad).props.style[1].opacity, 0);
   assert.equal(portrait.find(n => n.type === 'Animated.Image' && !n.props.onLoad).props.style[1].transform[0].scale, 1);
   assert.equal(portrait.nodes().filter(n => n.type === 'Animated.View').length, 0);
+});
+
+test('the Hotaru portrait drops Rurea-only blink and moon layers and paints its own wallpaper', () => {
+  // extraModules replaces the default react-native mock wholesale, so supply a complete one.
+  const interp = () => ({interpolate: range => range});
+  const animated = {add: interp, multiply: interp, modulo: interp,
+    Value: class { setValue() {} interpolate(range) { return range; } },
+    Image: 'Animated.Image', View: 'Animated.View',
+    timing: () => ({start() {}, stop() {}}), loop: () => ({start() {}, stop() {}}), sequence: () => ({start() {}, stop() {}})};
+  const rn = {Animated: animated, Easing: {linear: x => x, inOut: fn => fn, sin: x => x}, Image: 'Image', View: 'View',
+    StyleSheet: {create: x => x, absoluteFill: {}, hairlineWidth: 1}};
+  const hotaru = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: true, dark: false, brand: 'hotaru'},
+    {'react-native': rn});
+  for (const effect of hotaru.effects) effect();
+  // Hotaru 的壁纸自带柔月与樱花，因此不再叠加 Rurea 的眨眼帧与月亮光晕
+  assert.equal(hotaru.nodes().filter(n => n.type === 'Animated.Image').length, 0);
+  assert.equal(hotaru.nodes().filter(n => n.props?.onLoad).length, 0);
+  const open = hotaru.find(n => n.type === 'Image');
+  assert.ok(open, 'Hotaru must still paint its wallpaper');
+  const rurea = componentHarness('rurea/CallPortrait.tsx', 'CallPortrait', {width: 390, height: 800, animate: true, dark: false, brand: 'rurea'},
+    {'react-native': rn});
+  for (const effect of rurea.effects) effect();
+  assert.ok(rurea.nodes().some(n => n.type === 'Animated.Image'), 'Rurea must keep its blink and moon layers');
+  // 两个品牌的壁纸文件都必须存在
+  for (const name of ['rurea-voice-call-bg.jpg', 'hotaru-voice-call-bg.jpg']) {
+    const bytes = fs.readFileSync(new URL('../src/rurea/assets/' + name, import.meta.url));
+    assert.equal(bytes.readUInt16BE(), 0xffd8, name + ' must be a JPEG');
+  }
 });

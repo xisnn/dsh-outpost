@@ -108,6 +108,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     private val personaDocuments = PersonaDocuments(react, packageExecutor)
+    private val brandLauncher = BrandLauncher(react, packageExecutor)
 
     @ReactMethod
     fun getSoulPersona(promise: Promise) = packageExecutor.execute {
@@ -1636,6 +1637,63 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         }
     }
 
+    // ── 双品牌桌面身份 ──────────────────────────────────────────────────
+
+    @ReactMethod
+    fun activeLauncherBrand(promise: Promise) {
+        try {
+            promise.resolve(brandLauncher.activeBrand())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun switchLauncherBrand(brand: String, promise: Promise) {
+        try {
+            require(brand in setOf("rurea", "hotaru")) { "未知的桌面品牌：$brand" }
+            promise.resolve(brandLauncher.switchBrand(brand))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun syncDisplayName(name: String, promise: Promise) {
+        try {
+            val trimmed = name.trim()
+            require(trimmed.length in 1..24 && trimmed.none { it.isISOControl() }) { "显示名无效" }
+            AgentService.setDisplayName(react, trimmed)
+            promise.resolve(true)
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun pickBrandIcon(promise: Promise) {
+        brandLauncher.pickIcon(promise)
+    }
+
+    @ReactMethod
+    fun clearBrandIcon(promise: Promise) = packageExecutor.execute {
+        try {
+            brandLauncher.clearCustomIcon()
+            promise.resolve(true)
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun requestPinnedShortcut(name: String, iconUri: String?, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(brandLauncher.requestPinnedShortcut(name, iconUri))
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
     @ReactMethod
     fun openNotificationSettings(promise: Promise) {
         try {
@@ -2256,6 +2314,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         miniDocuments.close()
         backups.close()
         personaDocuments.close()
+        brandLauncher.close()
         packageExecutor.shutdownNow()
         acceptanceExecutor.shutdownNow()
         workspaceDocuments.close()

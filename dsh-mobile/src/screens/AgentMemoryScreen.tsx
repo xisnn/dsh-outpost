@@ -10,6 +10,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { useDisplayName } from '../core/useBrand';
 import { useTheme } from '../design/theme';
 import {
   agentClient,
@@ -33,6 +34,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   useEffect(() => () => { mayAnimate.current = false; }, []);
   const showDialog = useDialog();
   const tv = useTheme();
+  const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [entries, setEntries] = useState<AgentMemoryEntry[]>([]);
   const [budget, setBudget] = useState<AgentMemoryBudget | null>(null);
@@ -176,7 +178,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
 
   return (
     <View style={styles.root}>
-      <Header title="Rurea 记忆" subtitle="显式偏好与事实笔记" />
+      <Header title={`${displayName} 记忆`} subtitle="显式偏好与事实笔记" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.card}>
           <Text style={styles.cardTitle}>当前对话的项目{budget?.project ? ' · ' + budget.project : ''}</Text>

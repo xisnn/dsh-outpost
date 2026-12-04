@@ -1,8 +1,9 @@
 import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, Easing, Image, StyleSheet, View} from 'react-native';
 import {RUREA_AVATAR_TIMING} from '../core/rureaAvatarMotion';
+import {brandArt} from '../core/brandArt';
+import type {BrandId} from '../design/tokens';
 
-const openFrame = require('./assets/rurea-voice-call-bg.jpg');
 // Lossless crop of rurea-voice-call-bg-blink.jpg at (445,434), sized in source pixels.
 const closedEye = require('./assets/call-eyelid.png');
 const petals = [0.02, 0.17, 0.31, 0.52, 0.68];
@@ -36,7 +37,7 @@ function useBlink(enabled: boolean) {
   return enabled ? opacity : 0;
 }
 
-const Petal = memo(function Petal({index, width, height}: {index: number; width: number; height: number}) {
+const Petal = memo(function Petal({index, width, height, tint}: {index: number; width: number; height: number; tint: string}) {
   const time = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const drift = Animated.loop(Animated.timing(time, {toValue: 1, duration: 9700 + index * 770,
@@ -45,17 +46,19 @@ const Petal = memo(function Petal({index, width, height}: {index: number; width:
   }, [time, index]);
   const phase = Animated.modulo(Animated.add(time, index * 0.213), 1);
   return <Animated.View style={[styles.petal, {left: width * petals[index], width: 5 + index % 3, opacity: 0.38 + index % 3 * 0.1,
+    backgroundColor: tint,
     transform: [{translateY: phase.interpolate({inputRange: [0, 1], outputRange: [-12, height + 12]})},
       {translateX: phase.interpolate({inputRange: [0, 0.24, 0.55, 0.78, 1], outputRange: [0, 41, 12, 65, 50]})},
       {rotate: phase.interpolate({inputRange: [0, 1], outputRange: ['-38deg', '206deg']})}]}]} />;
 });
 
 // This layer owns the portrait frames. A future loop can share its cover rectangle and static poster.
-export const CallPortrait = memo(function CallPortrait({width, height, animate, dark, energy}: {
-  width: number; height: number; animate: boolean; dark: boolean; energy: Animated.Value;
+export const CallPortrait = memo(function CallPortrait({width, height, animate, dark, energy, brand}: {
+  width: number; height: number; animate: boolean; dark: boolean; energy: Animated.Value; brand: BrandId;
 }) {
   const [loaded, setLoaded] = useState(false);
-  const eyelidOpacity = useBlink(animate && loaded);
+  const art = brandArt[brand];
+  const eyelidOpacity = useBlink(animate && loaded && art.hasBlink);
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     pulse.setValue(0);
@@ -67,19 +70,22 @@ export const CallPortrait = memo(function CallPortrait({width, height, animate, 
   const scale = Math.max(width / 768, height / 1376);
   const frame = {width: 768 * scale, height: 1376 * scale};
   const left = (width - frame.width) / 2, top = (height - frame.height) / 2;
+  // Rurea's moon sits behind the sword-wielding portrait; Hotaru's wallpaper already paints its own soft moon,
+  // so the additive halo is only drawn for the brand whose frame needs it.
   const moon = 840 * scale;
+  const petalTint = brand === 'hotaru' ? '#F7C9D8' : '#F4CDDA';
   return <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
-    <Image accessible={false} source={openFrame} resizeMode="stretch" fadeDuration={0} style={[styles.absolute, frame, {left, top}]} />
-    <Animated.Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
-      style={[styles.absolute, {left: left + 445 * scale, top: top + 434 * scale, width: 98 * scale, height: 67 * scale, opacity: eyelidOpacity}]} />
-    {dark && <View style={[StyleSheet.absoluteFill, {backgroundColor: 'rgba(32,21,49,0.56)'}]} />}
-    <Animated.Image source={require('./assets/call-moon.png')} style={[styles.absolute,
+    <Image accessible={false} source={art.callBackground} resizeMode="stretch" fadeDuration={0} style={[styles.absolute, frame, {left, top}]} />
+    {art.hasBlink ? <Animated.Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
+      style={[styles.absolute, {left: left + 445 * scale, top: top + 434 * scale, width: 98 * scale, height: 67 * scale, opacity: eyelidOpacity}]} /> : null}
+    {dark && <View style={[StyleSheet.absoluteFill, {backgroundColor: brand === 'hotaru' ? 'rgba(38,20,34,0.58)' : 'rgba(32,21,49,0.56)'}]} />}
+    {brand === 'rurea' ? <Animated.Image source={require('./assets/call-moon.png')} style={[styles.absolute,
       {width: moon, height: moon, left: left + 377 * scale - moon / 2, top: top + 498 * scale - moon / 2,
         opacity: animate ? pulse.interpolate({inputRange: [0, 1], outputRange: [0.12, 0.29]}) : 0.17,
-        transform: [{scale: animate ? Animated.add(1, Animated.add(Animated.multiply(pulse, 0.016), Animated.multiply(energy, 0.024))) : 1}] }]} />
-    {animate && petals.map((_, index) => <Petal key={index} index={index} width={width} height={height} />)}
+        transform: [{scale: animate ? Animated.add(1, Animated.add(Animated.multiply(pulse, 0.016), Animated.multiply(energy, 0.024))) : 1}] }]} /> : null}
+    {animate && petals.map((_, index) => <Petal key={index} index={index} width={width} height={height} tint={petalTint} />)}
   </View>;
 });
 
 const styles = StyleSheet.create({absolute: {position: 'absolute'},
-  petal: {position: 'absolute', height: 10, borderTopLeftRadius: 7, borderBottomRightRadius: 7, borderTopRightRadius: 2, backgroundColor: '#F4CDDA'}});
+  petal: {position: 'absolute', height: 10, borderTopLeftRadius: 7, borderBottomRightRadius: 7, borderTopRightRadius: 2}});

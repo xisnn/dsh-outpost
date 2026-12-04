@@ -224,14 +224,14 @@
       <!-- 启动页：真正的入口 -->
       <activity
         android:name=".SplashActivity"
-        android:label="@string/app_name"
         android:theme="@style/SplashTheme"
         android:launchMode="singleTop"
         android:exported="true">
-        <intent-filter>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent-filter>
+        <!--
+          桌面入口与分享入口由下方两套 <activity-alias> 承担。
+          本 Activity 保留 SEND 过滤器（系统「分享到」列表与文件选择器仍按类名解析），
+          桌面启动入口随别名启用状态在 Rurea / Hotaru 之间切换。
+        -->
         <intent-filter>
             <action android:name="android.intent.action.SEND" />
             <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -239,6 +239,40 @@
             <data android:mimeType="*/*" />
         </intent-filter>
       </activity>
+      <!--
+        官方内置品牌 A · Rurea（默认启用）：桌面主图标与软件名。
+        别名只承担桌面图标/名字与启动，真实 Activity 仍是 SplashActivity，
+        内部 Intent（通知回跳、无障碍、悬浮窗、助理会话）全部直接指向 MainActivity，不受别名影响。
+      -->
+      <activity-alias
+        android:name=".LauncherRurea"
+        android:targetActivity=".SplashActivity"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:enabled="true"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+      </activity-alias>
+      <!--
+        官方内置品牌 B · Hotaru（默认停用，切换后启用）：樱花白猫图标与软件名。
+      -->
+      <activity-alias
+        android:name=".LauncherHotaru"
+        android:targetActivity=".SplashActivity"
+        android:label="@string/app_name_hotaru"
+        android:icon="@mipmap/ic_launcher_hotaru"
+        android:roundIcon="@mipmap/ic_launcher_hotaru_round"
+        android:enabled="false"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+      </activity-alias>
       <activity
         android:name=".MainActivity"
         android:label="@string/app_name"

@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MotionModal as Modal, SheetScrollPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { RureaLiveAvatar } from './RureaLiveAvatar';
+import { useDisplayName } from '../core/useBrand';
 import { SlideSegmented } from './SlideSegmented';
 import { type AgentButlerStyles } from './AgentButlerStyles';
 import { type BackgroundDisplayStatus, type AgentSnapshot } from '../core/agent';
@@ -67,6 +68,7 @@ export function AgentMoreMenuSheet({
   onClearThread: () => void;
 }) {
   const [quickPass, setQuickPass] = useState<QuickPassState | null>(null);
+  const displayName = useDisplayName();
   useEffect(() => {
     if (!visible) return;
     let current = true;
@@ -105,7 +107,7 @@ export function AgentMoreMenuSheet({
           <View style={styles.menuBrandHeader}>
             <RureaLiveAvatar variant="compact" size={28} active={running} />
             <View style={styles.menuBrandTextWrap}>
-              <Text style={styles.sheetTitle}>Rurea 工作台</Text>
+              <Text style={styles.sheetTitle}>{displayName} 工作台</Text>
               <Text style={styles.sheetSub}>萤火微明 · 并肩随行</Text>
             </View>
           </View>
@@ -195,11 +197,11 @@ export function AgentMoreMenuSheet({
           <Pressable
             onPress={() => closeAnd(onOpenMemory)}
             accessibilityRole="button"
-            accessibilityLabel="打开 Rurea 记忆"
+            accessibilityLabel={`打开 ${displayName} 记忆`}
             style={styles.menuRow}
           >
             <View style={styles.menuMain}>
-              <Text style={styles.menuLabel}>Rurea 记忆</Text>
+              <Text style={styles.menuLabel}>{displayName} 记忆</Text>
               <Text style={styles.menuDesc}>查看与管理显式偏好、项目背景与事实笔记</Text>
             </View>
             <Text style={styles.menuArrow}>›</Text>

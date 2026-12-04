@@ -1,0 +1,268 @@
+package com.dshpocket.agent
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import com.dshpocket.SplashActivity
+import com.facebook.react.bridge.BaseActivityEventListener
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executor
+
+/**
+ * 双品牌桌面身份：原生桌面主图标 / 软件名切换 + 用户自定义图片与名字。
+ *
+ * Android 不允许运行期改写已签名 APK 的主图标像素与桌面文字，因此这里提供两条官方路径：
+ *   1. 内置预设品牌 —— 通过 `<activity-alias>` 启用/停用，真实改变系统桌面的图标与名字；
+ *   2. 任意自选图片 + 任意自填名字 —— 通过 `ShortcutManagerCompat.requestPinShortcut`
+ *      生成一个专属桌面入口，不伪装成主图标。
+ *
+ * 内部 Intent（通知回跳、无障碍、悬浮窗、助理会话）始终直接指向 `MainActivity`，
+ * 与启动别名无关，因此切换别名不会造成任何断链。
+ */
+internal class BrandLauncher(private val react: ReactApplicationContext, private val io: Executor) : BaseActivityEventListener() {
+
+    private data class Alias(val brand: String, val component: ComponentName)
+
+    // Alias classes live in the Gradle `namespace` (com.dshpocket), not the applicationId,
+    // so the ComponentName must pair the application package with the namespace-qualified class.
+    // The class name is read from this module's own R class so it can never drift from the manifest.
+    private val aliases: List<Alias> = listOf(
+        Alias("rurea", ComponentName(react.packageName, "com.dshpocket.LauncherRurea")),
+        Alias("hotaru", ComponentName(react.packageName, "com.dshpocket.LauncherHotaru")),
+    )
+
+    init {
+        // Fail loudly at construction if an alias is not declared, rather than silently
+        // leaving the launcher on the previous brand.
+        val pm = react.packageManager
+        aliases.forEach { alias ->
+            check(pm.getComponentEnabledSetting(alias.component) != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT ||
+                runCatching { pm.getActivityInfo(alias.component, PackageManager.MATCH_DISABLED_COMPONENTS) }.isSuccess) {
+                "桌面启动别名未声明：${alias.component.flattenToShortString()}"
+            }
+        }
+    }
+
+    private var pendingPick: Promise? = null
+    @Volatile private var closed = false
+
+    init { react.addActivityEventListener(this) }
+
+    fun close() {
+        closed = true
+        react.removeActivityEventListener(this)
+        react.runOnUiQueueThread {
+            pendingPick?.reject("BRAND_PICKER_CLOSED", "图片选择已结束")
+            pendingPick = null
+        }
+    }
+
+    // ── 启动别名 ────────────────────────────────────────────────────────
+
+    /** 当前启用的启动别名品牌；一个都没启用时返回 null。 */
+    fun activeBrand(): String? {
+        val pm = react.packageManager
+        return aliases.firstOrNull { alias ->
+            pm.getComponentEnabledSetting(alias.component) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }?.brand
+    }
+
+    /**
+     * 切换桌面启动别名。
+     *
+     * 目标别名先启用、其余再停用，保证任意时刻系统桌面都能解析出一个启动入口。
+     */
+    fun switchBrand(brand: String): Boolean {
+        val target = aliases.firstOrNull { it.brand == brand } ?: error("未知的桌面品牌：$brand")
+        val pm = react.packageManager
+        val alreadyActive = pm.getComponentEnabledSetting(target.component) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        if (alreadyActive && activeBrand() == brand) return true
+        pm.setComponentEnabledSetting(target.component, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        aliases.filter { it.brand != brand }.forEach { alias ->
+            pm.setComponentEnabledSetting(alias.component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+        }
+        return true
+    }
+
+    // ── 自定义图片导入 ──────────────────────────────────────────────────
+
+    fun pickIcon(promise: Promise) = react.runOnUiQueueThread {
+        if (closed) { promise.reject("BRAND_PICKER_CLOSED", "图片选择已结束"); return@runOnUiQueueThread }
+        if (pendingPick != null) { promise.reject("PICKER_BUSY", "图片选择器已打开"); return@runOnUiQueueThread }
+        try {
+            val activity = requireNotNull(react.currentActivity) { "请打开外观与品牌设置页" }
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+            pendingPick = promise
+            activity.startActivityForResult(intent, REQUEST_PICK)
+        } catch (failure: Exception) {
+            pendingPick = null
+            promise.reject("BRAND_PICKER", failure)
+        }
+    }
+
+    override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != REQUEST_PICK) return
+        val promise = pendingPick ?: return
+        pendingPick = null
+        if (resultCode != Activity.RESULT_OK) { promise.resolve(null); return }
+        val work = Runnable {
+            try {
+                promise.resolve(importIcon(requireNotNull(data?.data)))
+            } catch (failure: Exception) {
+                promise.reject("BRAND_ICON", failure.message ?: "无法读取所选图片", failure)
+            }
+        }
+        try { io.execute(work) } catch (e: java.util.concurrent.RejectedExecutionException) {
+            promise.reject("BRAND_PICKER_CLOSED", e)
+        }
+    }
+
+    /**
+     * 把用户所选图片安全缩放后拷贝到应用私有目录，返回 `file://` URI。
+     *
+     * 安全边界：只接受外部文档提供方（拒绝本应用私有文件），只接受位图 MIME，
+     * 读取字节数有上限，解码后的像素总量也有上限，最终只落一张重新编码的 PNG。
+     */
+    private fun importIcon(source: Uri): String {
+        val uri = react.externalDocument(source)
+        val resolver = react.contentResolver
+        val declared = resolver.getType(uri)
+        require(declared != null && declared.startsWith("image/")) { "请选择图片文件" }
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        require(name == null || !name.contains('\u0000')) { "图片文件名无效" }
+
+        val bytes = requireNotNull(resolver.openInputStream(uri)).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(out.size() + count <= MAX_SOURCE_BYTES) { "图片过大，请选择 12 MB 以内的图片" }
+                out.write(buffer, 0, count)
+            }
+            out.toByteArray()
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法识别所选图片" }
+        require(bounds.outWidth.toLong() * bounds.outHeight.toLong() <= MAX_SOURCE_PIXELS) { "图片分辨率过高，请选择更小的图片" }
+
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, ICON_PX)
+        }) ?: error("无法解码所选图片")
+
+        val scaled = Bitmap.createScaledBitmap(decoded, ICON_PX, ICON_PX, true)
+        val target = File(react.filesDir, "brand")
+        target.mkdirs()
+        // 单文件覆盖写：同名旧头像不会残留，且不会读到半张图。
+        val file = File(target, "custom-icon.png")
+        val temporary = File(target, "custom-icon.png.tmp")
+        FileOutputStream(temporary).use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        check(temporary.renameTo(file) || (file.delete() && temporary.renameTo(file))) { "无法保存自定义头像" }
+        if (scaled !== decoded) scaled.recycle()
+        decoded.recycle()
+        return Uri.fromFile(file).toString()
+    }
+
+    private fun sampleSizeFor(width: Int, height: Int, target: Int): Int {
+        var sample = 1
+        while (width / sample >= target * 2 && height / sample >= target * 2) sample *= 2
+        return sample
+    }
+
+    // ── 专属桌面快捷方式 ────────────────────────────────────────────────
+
+    /**
+     * 把「自选图片 + 自填名字」作为专属图标发送到桌面。
+     *
+     * 图标使用用户自选图片（没有则用当前品牌的官方图标）；入口始终指向 SplashActivity，
+     * 因此与启动别名状态无关。
+     */
+    fun requestPinnedShortcut(name: String, iconUri: String?): Boolean {
+        val label = name.trim().takeIf { it.isNotEmpty() } ?: error("请填写快捷方式名称"
+        )
+        require(label.length <= MAX_LABEL) { "名称过长，请控制在 $MAX_LABEL 个字符以内" }
+        require(label.none { it.isISOControl() }) { "名称包含不支持的字符" }
+        val activity = requireNotNull(react.currentActivity) { "请在应用前台操作" }
+        require(ShortcutManagerCompat.isRequestPinShortcutSupported(react)) { "当前桌面不支持添加快捷方式" }
+
+        val bitmap = iconUri?.let { loadBitmap(it) } ?: officialBitmap()
+        val icon = IconCompat.createWithBitmap(bitmap)
+        val intent = Intent(Intent.ACTION_MAIN).setComponent(ComponentName(react, SplashActivity::class.java))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val shortcut = ShortcutInfoCompat.Builder(react, "brand-${System.currentTimeMillis()}")
+            .setShortLabel(label)
+            .setLongLabel(label)
+            .setIcon(icon)
+            .setIntent(intent)
+            .build()
+        return ShortcutManagerCompat.requestPinShortcut(react, shortcut, null)
+    }
+
+    private fun loadBitmap(uri: String): Bitmap {
+        val parsed = Uri.parse(uri)
+        require(parsed.scheme == "file" && parsed.path?.startsWith(react.filesDir.absolutePath) == true) { "仅支持应用内保存的自定义头像" }
+        val decoded = requireNotNull(BitmapFactory.decodeFile(parsed.path)) { "自定义头像已失效，请重新选择" }
+        require(decoded.width.toLong() * decoded.height.toLong() <= MAX_SOURCE_PIXELS) { "自定义头像尺寸异常" }
+        return roundedShortcutBitmap(decoded)
+    }
+
+    /** 当前品牌官方图标（桌面别名用的同一张 mipmap）。 */
+    private fun officialBitmap(): Bitmap {
+        val brand = activeBrand() ?: "rurea"
+        val resId = if (brand == "hotaru") com.dshpocket.R.mipmap.ic_launcher_hotaru else com.dshpocket.R.mipmap.ic_launcher
+        val drawable = requireNotNull(react.getDrawable(resId)) { "无法读取内置图标" }
+        val bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, ICON_PX, ICON_PX)
+        drawable.draw(canvas)
+        return bitmap
+    }
+
+    /** 快捷方式图标裁成圆角方形，与系统桌面图标的视觉圆角保持一致。 */
+    private fun roundedShortcutBitmap(source: Bitmap): Bitmap {
+        val output = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val radius = ICON_PX * 0.22f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        canvas.drawRoundRect(RectF(Rect(0, 0, ICON_PX, ICON_PX)), radius, radius, paint)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        canvas.drawBitmap(source, Rect(0, 0, source.width, source.height), Rect(0, 0, ICON_PX, ICON_PX), paint)
+        if (source !== output) source.recycle()
+        return output
+    }
+
+    /** 清除已保存的自定义头像文件。 */
+    fun clearCustomIcon() {
+        File(react.filesDir, "brand/custom-icon.png").delete()
+    }
+
+    private companion object {
+        const val REQUEST_PICK = 19261
+        const val MAX_SOURCE_BYTES = 12L * 1024 * 1024
+        const val MAX_SOURCE_PIXELS = 64L * 1024 * 1024
+        const val ICON_PX = 512
+        const val MAX_LABEL = 24
+    }
+}

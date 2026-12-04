@@ -11,7 +11,7 @@ import { type AgentButlerStyles } from './AgentButlerStyles';
 import { copyTextToClipboard } from './clipboard';
 import { type AgentDeliverable, type AgentQueuedTask, type AgentThreadMessage } from '../core/agent';
 
-const RUREA_AVATAR_STATIC = require('../rurea/assets/rurea-avatar.jpg');
+import { useBrandAvatar, useDisplayName } from '../core/useBrand';
 
 type HistoryRowProps = {
   index: number;
@@ -149,6 +149,8 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
   onOpenMiniApp,
 }: HistoryRowProps) {
   const { text, deliverables } = message;
+  const avatar = useBrandAvatar();
+  const displayName = useDisplayName();
   const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
   const handleDelete = useCallback(() => onDeleteMessage?.(index, message), [index, message, onDeleteMessage]);
   const [copied, setCopied] = useState(false);
@@ -173,8 +175,8 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
     <View style={styles.assistantRow}>
       <View style={styles.assistantEditorial}>
         <View style={styles.assistantHeader}>
-          <Image source={RUREA_AVATAR_STATIC} style={styles.historyAvatar} resizeMode="cover" />
-          <Text style={styles.assistantLabel}>Rurea</Text>
+          <Image source={avatar.source} style={styles.historyAvatar} resizeMode="cover" />
+          <Text style={styles.assistantLabel}>{displayName}</Text>
         </View>
         {hasText ? <MarkdownView text={text} inset={false} /> : null}
         {message.miniApps?.map(app => <View key={app.id} style={styles.miniAppCard}>

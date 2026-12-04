@@ -25,6 +25,7 @@ import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { ScanSheet } from '../components/ScanSheet';
 import { SectionLabel } from '../components/ui';
+import { useDisplayName } from '../core/useBrand';
 import { useTheme } from '../design/theme';
 import { useNav } from '../nav/NavHost';
 import {
@@ -59,6 +60,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
   const showDialog = useDialog();
   const nav = useNav();
   const tv = useTheme();
+  const displayName = useDisplayName();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(tv), [tv]);
 
@@ -348,7 +350,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header
         title="远程 MCP 服务"
-        subtitle="Rurea"
+        subtitle={displayName}
         right={
           <View style={styles.headerActions}>
             <Pressable

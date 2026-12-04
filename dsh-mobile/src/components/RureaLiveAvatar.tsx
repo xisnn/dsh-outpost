@@ -5,13 +5,7 @@ import { MotionPressable } from './MotionPressable';
 import { RUREA_AVATAR_TIMING, resolveAvatarAuraTone } from '../core/rureaAvatarMotion';
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const RUREA_AVATAR_STATIC = require('../rurea/assets/rurea-avatar.jpg');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const RUREA_AVATAR_LIVE = require('../rurea/assets/rurea-avatar-live.webp');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const RUREA_AVATAR_BLINK = require('../rurea/assets/rurea-avatar-blink.png');
+import { useBrandAvatar, useDisplayName } from '../core/useBrand';
 
 export interface RureaLiveAvatarProps {
   variant?: 'hero' | 'compact';
@@ -39,6 +33,8 @@ export function RureaLiveAvatar({
   reduceMotionOverride,
 }: RureaLiveAvatarProps) {
   const { colors: C } = useTheme();
+  const avatar = useBrandAvatar();
+  const displayName = useDisplayName();
   const systemReduceMotion = useReduceMotion();
   const reduceMotion = reduceMotionOverride ?? systemReduceMotion;
   const shouldAnimate = !reduceMotion;
@@ -248,7 +244,7 @@ export function RureaLiveAvatar({
           ]}
         >
           <Image
-            source={RUREA_AVATAR_STATIC}
+            source={avatar.source}
             style={{ width: stageSize, height: stageSize, borderRadius: stageSize / 2 }}
             resizeMode="cover"
             accessibilityLabel={imageAccessibilityLabel}
@@ -367,18 +363,18 @@ export function RureaLiveAvatar({
             ]}
           >
             <Image
-              source={shouldAnimate ? RUREA_AVATAR_LIVE : RUREA_AVATAR_STATIC}
+              source={shouldAnimate ? avatar.live : avatar.source}
               style={discStyle}
               resizeMode="cover"
               accessibilityLabel={imageAccessibilityLabel}
             />
-            {shouldAnimate ? (
+            {shouldAnimate && avatar.blink ? (
               <Animated.View
                 pointerEvents="none"
                 style={[StyleSheet.absoluteFillObject, { opacity: tapBlink }]}
               >
                 <Image
-                  source={RUREA_AVATAR_BLINK}
+                  source={avatar.blink}
                   style={discStyle}
                   resizeMode="cover"
                 />
@@ -435,8 +431,8 @@ export function RureaLiveAvatar({
     <MotionPressable
       onPress={handleHeroTap}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? '与 Rurea 互动'}
-      accessibilityHint={accessibilityHint ?? '轻触可让 Rurea 眨眼并显示问候'}
+      accessibilityLabel={accessibilityLabel ?? `与 ${displayName} 互动`}
+      accessibilityHint={accessibilityHint ?? `轻触可让 ${displayName} 眨眼并显示问候`}
       style={styles.heroPressable}
     >
       {stageContent}

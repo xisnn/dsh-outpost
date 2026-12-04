@@ -20,7 +20,10 @@ test('editor has the same Unicode budget as the native store and an explicit sav
 });
 test('foreground service binds the stop button and power lease to a specific run', () => {
   const service = read(native + 'AgentService.kt');
-  assert.match(service, /setContentTitle\("Rurea"\)/);
+  // 前台通知标题取当前显示名（自定义名或品牌默认名），默认回落 Rurea
+  assert.match(service, /setContentTitle\(displayName\(this\)\)/);
+  assert.match(service, /private fun displayName\(context: Context\): String/);
+  assert.match(service, /\?: "Rurea"/);
   assert.match(service, /stopById\(intended\)/);
   assert.match(service, /acquire\(BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS\)/);
   assert.match(service, /IMPORTANCE_HIGH/);

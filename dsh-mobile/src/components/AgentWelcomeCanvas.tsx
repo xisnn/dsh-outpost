@@ -14,6 +14,7 @@ import type { AgentModelSettings, PhoneCapabilities } from '../core/agent';
 import { formatModelBadge, RUREA_STARTER_PROMPTS } from '../core/agentUi';
 import { greeting } from '../core/onboarding';
 import { pickNextAvatarWhisper, RUREA_AVATAR_TIMING } from '../core/rureaAvatarMotion';
+import { useDisplayName } from '../core/useBrand';
 
 const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
@@ -33,6 +34,7 @@ export function AgentWelcomeCanvas({
   onSelectPrompt: (goal: string) => void;
 }) {
   const tv = useTheme();
+  const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const modelBadge = formatModelBadge(settings);
   const [whisperState, setWhisperState] = useState<{ index: number; text: string | null; visible: boolean }>({
@@ -85,8 +87,8 @@ export function AgentWelcomeCanvas({
             variant="hero"
             unconfigured={!configured}
             onTap={handleAvatarTap}
-            accessibilityLabel="与 Rurea 互动"
-            imageAccessibilityLabel="Rurea 头像"
+            accessibilityLabel={`与 ${displayName} 互动`}
+            imageAccessibilityLabel={`${displayName} 头像`}
           />
         </View>
         {whisperState.visible && whisperState.text ? (
@@ -95,7 +97,7 @@ export function AgentWelcomeCanvas({
             <Text style={styles.whisperText}>{whisperState.text}</Text>
           </View>
         ) : null}
-        <Text style={styles.title}>{greeting(new Date().getHours())}，我是 Rurea</Text>
+        <Text style={styles.title}>{greeting(new Date().getHours())}，我是 {displayName}</Text>
       </View>
 
           <View style={styles.statusStrip}>
