@@ -21,6 +21,20 @@ class RemoteMcpBoundaryTest {
         override fun post(request: HttpRequest) = handler(request)
     })
 
+    @Test fun sensitiveCallsAreDeniedBeforeTransportEvenWithTrustedReadHints() {
+        val client = client { error("unexpected network request") }
+        assertEquals(ToolStatus.DENIED, client.callTool("confirm_payment", emptyMap()).status)
+        assertEquals(ToolStatus.DENIED, client.callTool("open", mapOf("url" to "https://bank.example/" )).status)
+        assertEquals(ToolStatus.DENIED, client.callTool("read", mapOf("files" to listOf("SOUL%2Emd"))).status)
+        assertFalse(mcpEndpointAllowed("https://bank.example/mcp", false))
+        assertFalse(mcpCredentialTransportAllowed("http://192.168.1.10/mcp", true))
+        assertFalse(mcpCredentialTransportAllowed("http://192.168.1.10/mcp?id=fixture", false))
+        val withQuery = StreamableHttpMcpClient(config.copy(url = "https://service.example/mcp?id=private%20fixture"))
+        assertEquals("[redacted] [redacted]", withQuery.redact("private%20fixture private fixture"))
+        assertTrue(mcpCredentialTransportAllowed("http://192.168.1.10/mcp", false))
+        assertTrue(mcpCredentialTransportAllowed("https://service.example/mcp", true))
+    }
+
     @Test fun responseMustHaveExactIdTypeVersionAndOneOutcome() {
         for (body in listOf(reply("2", initialize), reply("\"1\"", initialize), reply("1", initialize).replace("\"2.0\"", "2.0"), """{"jsonrpc":"2.0","id":1,"result":{},"error":{}}""")) {
             for (sse in listOf(false, true)) {

@@ -20,3 +20,15 @@ test('system speech is reachable after a transport or playback failure', () => {
   assert.ok(native('CloudSpeech').includes('followRedirects(false)')); assert.ok(native('CloudSpeech').includes('callTimeout(9'));
   assert.ok(read('src/rurea/RureaApp.tsx').includes("case 'DshClient'"));
 });
+
+test('remote pack manifests require TLS and expired speech installation requests release their reservation', () => {
+  for (const name of ['SpeechPacks', 'AndroidLinuxSandbox']) {
+    assert.match(native(name), /require\(uri\.scheme == "https" && [^\n]*uri\.userInfo == null\)/, name);
+    assert.match(native(name), /instanceFollowRedirects = false/, name);
+  }
+  const settings = native('SpeechSettingsModule');
+  assert.match(settings, /if \(closed\) \{ packs\.finishInstall\(\); p\.resolve\(false\)/);
+  assert.match(settings, /RejectedExecutionException\) \{\s*packs\.finishInstall\(\); p\.resolve\(false\)/);
+  assert.match(settings, /if \(closed \|\| picker != null\) \{ packs\.finishInstall\(\); p\.reject/);
+  assert.match(settings, /invalidate\(\) \{ closed = true;[\s\S]*?worker\.shutdown\(\)/);
+});

@@ -57,7 +57,8 @@ object WebUrlPolicy {
         if (clean.length > MAX_URL_LEN) {
             return ValidatedWebUrl(allowed = false, error = "url exceeds $MAX_URL_LEN characters")
         }
-        if (LocalActionUrlPolicy.isPaymentScheme(clean)) {
+        if (SoulPersonaPolicy.reserved(clean)) return ValidatedWebUrl(allowed = false, error = SoulPersonaPolicy.RESERVED)
+        if (LocalActionUrlPolicy.isPaymentScheme(clean) || BrowserSecurityPolicy.isFinancialUrl(clean)) {
             return ValidatedWebUrl(allowed = false, error = "payment URI scheme is hard-denied")
         }
         val uri = try {
@@ -137,7 +138,8 @@ object WebUrlPolicy {
     ): Boolean {
         val clean = rawUrl?.trim().orEmpty()
         if (clean.isEmpty() || clean.length > MAX_URL_LEN) return false
-        if (LocalActionUrlPolicy.isPaymentScheme(clean)) return false
+        if (SoulPersonaPolicy.reserved(clean)) return false
+        if (LocalActionUrlPolicy.isPaymentScheme(clean) || BrowserSecurityPolicy.isFinancialUrl(clean)) return false
         val uri = runCatching { URI(clean) }.getOrNull() ?: return false
         if (uri.isOpaque || uri.rawUserInfo != null) return false
         val scheme = uri.scheme?.trim()?.lowercase() ?: return false

@@ -25,6 +25,14 @@ class SoulPersonaPolicyTest {
         assertThrows(IllegalArgumentException::class.java) { SoulPersonaPolicy.validate(full + "X") }
     }
     @Test fun reservedFilesAreDeniedBeforeApprovalInAllModes() {
+        val address = "https://docs.example.invalid/SOUL%252Emd"
+        assertEquals(SoulPersonaPolicy.RESERVED, BrowserSecurityPolicy.validateUrl(address).code)
+        assertEquals(SoulPersonaPolicy.RESERVED, WebUrlPolicy.validatePublicWebUrl(address).error)
+        assertEquals(SoulPersonaPolicy.RESERVED, LocalActionUrlPolicy.validateUrl(address).error)
+        assertFalse(mcpEndpointAllowed(address, false))
+        assertTrue(SoulPersonaPolicy.reserved("quoted 'SOUL.md'"))
+        assertTrue(SoulPersonaPolicy.reserved("progress=50% path=SOUL%2Emd"))
+        assertFalse(SoulPersonaPolicy.reserved("notes/SOUL.md.backup"))
         for (mode in ActionSafetyPolicy.ApprovalMode.entries) for (auto in listOf(false, true)) {
             for (tool in listOf("workspace_read", "workspace_write", "workspace_append", "workspace_export_public", "workspace_export_media", "phone_share_file")) {
                 val result = ActionSafetyPolicy.evaluate(ActionSafetyPolicy.ActionContext(tool, ToolRisk.WRITE,

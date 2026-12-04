@@ -193,6 +193,7 @@ export interface McpCallLogEntry {
 }
 
 export interface AgentMcpNode {
+  hasUrlQuery?: boolean;
   id: string;
   name: string;
   url: string;

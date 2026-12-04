@@ -12,6 +12,15 @@ class MiniAppTest {
     private fun def(id: String) = buildJsonObject {
         put("id", id); put("name", "饮水"); put("icon", "杯"); put("description", "本地记录"); put("html", "<button>喝水</button>")
     }
+    @Test fun damagedLibraryIsQuarantinedAndIndependentAppsCanStart() {
+        val dir = tmp.newFolder()
+        dir.resolve("mini-apps.json").writeText("{")
+        val store = MiniAppStore(dir.toPath())
+        assertTrue(store.list().isEmpty())
+        assertEquals("{", dir.listFiles()!!.single().readText())
+        store.define(def("water"), false)
+        assertEquals(1, MiniAppStore(dir.toPath()).list().size)
+    }
     @Test fun durableIsolationAndStalePageRevocation() {
         val dir = tmp.newFolder().toPath(); val s = MiniAppStore(dir)
         for (id in listOf("water", "sleep")) s.define(def(id), false)

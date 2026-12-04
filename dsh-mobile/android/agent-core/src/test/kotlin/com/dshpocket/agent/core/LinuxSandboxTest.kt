@@ -62,6 +62,22 @@ class LinuxSandboxTest {
         downloadUrl = downloadUrl,
     )
 
+    @Test fun installedPackNeedsAnIsolatedBackendAndSurvivesInterruptedReplacement() {
+        val base = Files.createTempDirectory("sandbox-recovery-")
+        val packs = base.resolve("packs")
+        val bytes = validPackZip()
+        val manifest = manifestFor(bytes)
+        LinuxSandboxPackManager(packs, "x86_64").importSaf(ByteArrayInputStream(bytes), manifest)
+        Files.move(packs.resolve(manifest.id), packs.resolve("." + manifest.id + ".previous-abc123"))
+        val recovered = LinuxSandboxPackManager(packs, "x86_64")
+        assertEquals(manifest.id, recovered.status().id)
+        val workspace = base.resolve("untouched")
+        val result = LinuxSandboxExecutor(recovered, workspace).execute(SandboxExecRequest("pwd"))
+        assertEquals(ToolStatus.DENIED, result.status)
+        assertEquals(SandboxPackPolicy.ISOLATION_UNAVAILABLE, result.code)
+        assertFalse(Files.exists(workspace))
+    }
+
     @Test
     fun resolvesAbiCatalogAndRejectsUnsupportedAbi() {
         val arm = SandboxPackManifest("alpine-arm", "3.21", "arm64-v8a", "a".repeat(64), 1024)

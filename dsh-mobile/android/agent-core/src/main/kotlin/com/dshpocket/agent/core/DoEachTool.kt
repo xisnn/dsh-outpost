@@ -45,7 +45,7 @@ class DoEachTool(
         }
         val states = MutableList(items.size) { "pending" }
         fun progress(index: Int) = Progress(states.toList(), index + 1,
-            if (name in setOf("phone_type", "phone_clipboard_write")) "第 "+(index+1)+" 项" else items[index].toString().take(48))
+            "第 "+(index+1)+" 项")
         publish(progress(0))
         for ((index, raw) in items.withIndex()) {
             if (stopped()) {

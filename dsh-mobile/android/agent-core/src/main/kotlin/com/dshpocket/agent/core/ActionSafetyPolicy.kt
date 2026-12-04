@@ -330,7 +330,7 @@ object ActionSafetyPolicy {
 
     private fun referencesPersonaFile(value: Any?): Boolean = when (value) {
         is String -> SoulPersonaPolicy.reserved(value)
-        is Map<*, *> -> value.values.any(::referencesPersonaFile)
+        is Map<*, *> -> value.any { (key, item) -> referencesPersonaFile(key) || referencesPersonaFile(item) }
         is Iterable<*> -> value.any(::referencesPersonaFile)
         else -> false
     }
@@ -417,7 +417,7 @@ object ActionSafetyPolicy {
             }
             if (ctx.toolName == "phone_open_url") {
                 val url = ctx.arguments["url"] as? String
-                if (LocalActionUrlPolicy.isPaymentScheme(url) || isPaymentText(url)) {
+                if (LocalActionUrlPolicy.isPaymentScheme(url) || BrowserSecurityPolicy.isFinancialUrl(url) || isPaymentText(url)) {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment link is hard-denied")
                 }
             }

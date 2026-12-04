@@ -4,6 +4,7 @@ export type SandboxTimeoutProfile = 'short' | 'standard' | 'long';
 
 export interface SandboxPackStatus {
   installed: boolean;
+  executionAvailable?: boolean;
   abi: string;
   id?: string | null;
   version?: string | null;

@@ -33,11 +33,10 @@ internal class BackupDocuments(private val react: ReactApplicationContext, priva
         if (resultCode != Activity.RESULT_OK) { task.password.fill('\u0000'); task.promise.resolve(null); return }
         val work = Runnable {
             try {
-                val uri = requireNotNull(data?.data); require(uri.scheme == "content")
+                val uri = react.externalDocument(requireNotNull(data?.data))
                 val runtime = AgentRuntime.get(react)
                 if (task.export) {
-                    val bytes = runtime.exportConfiguration(JSONObject(task.style))
-                    val sealed = try { EncryptedConfiguration.encrypt(bytes, task.password) } finally { bytes.fill(0) }
+                    val sealed = runtime.exportEncryptedConfiguration(JSONObject(task.style), task.password)
                     requireNotNull(react.contentResolver.openOutputStream(uri, "wt")).use { it.write(sealed) }
                     task.promise.resolve("{}")
                 } else {
@@ -47,8 +46,7 @@ internal class BackupDocuments(private val react: ReactApplicationContext, priva
                             require(out.size() + count <= EncryptedConfiguration.MAX_BYTES) { "备份文件过大" }; out.write(buffer, 0, count) }
                         out.toByteArray()
                     }
-                    val bytes = EncryptedConfiguration.decrypt(sealed, task.password)
-                    try { task.promise.resolve(runtime.restoreConfiguration(bytes).toString()) } finally { bytes.fill(0) }
+                    task.promise.resolve(runtime.restoreEncryptedConfiguration(sealed, task.password).toString())
                 }
             } catch (e: Exception) { task.promise.reject("BACKUP_TRANSFER", e.message ?: "无法读取备份", e) }
             finally { task.password.fill('\u0000') }

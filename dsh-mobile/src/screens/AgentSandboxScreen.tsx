@@ -133,12 +133,14 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         const testResult = res as SandboxSelfTestResult;
         if (testResult?.ok) return `自检通过（${testResult.abi ?? '沙箱'} · ${testResult.durationMs ?? 0} ms）`;
         if (testResult?.code === 'SANDBOX_NOT_INSTALLED') return '扩展包尚未安装（SANDBOX_NOT_INSTALLED）';
+        if (testResult?.code === 'SANDBOX_ISOLATION_UNAVAILABLE') return '当前版本缺少系统级隔离后端，无法执行命令。';
         return `自检未通过（${testResult?.code ?? 'ERROR'}）`;
       },
     );
   }, [run]);
 
   const installed = status?.installed === true;
+  const blocked = status?.executionAvailable === false;
   const size = status?.usedBytes ?? status?.sizeBytes ?? 0;
   const sizeLabel = formatSandboxBytes(size);
   const timeout = status?.timeoutProfile ?? 'standard';
@@ -153,7 +155,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             <View style={[styles.statusBadge, { backgroundColor: installed ? tv.colors.successWash : tv.colors.fillControl }]}>
               <View style={[styles.statusDot, { backgroundColor: installed ? tv.colors.success : tv.colors.textTertiary }]} />
               <Text style={[styles.statusBadgeText, { color: installed ? tv.colors.success : tv.colors.textSecondary }]}>
-                {installed ? '沙箱已就绪' : '尚未安装扩展包'}
+                {installed ? (blocked ? '扩展包已安装，执行已停用' : '沙箱已就绪') : '尚未安装扩展包'}
               </Text>
             </View>
             {status?.version ? (
@@ -163,7 +165,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             ) : null}
           </View>
           <Text style={styles.subtitle}>
-            {installed ? '命令仅能看到受控的 /workspace，默认断网隔离，超时自动回收进程树' : '基础 APK 零内置 rootfs，按需下载或导入即可在隔离沙箱中运行脚本'}
+            {blocked ? '当前版本缺少系统级隔离后端，无法执行命令。' : installed ? '命令仅能看到受控的 /workspace，默认断网隔离，超时自动回收进程树' : '基础 APK 零内置 rootfs，按需下载或导入即可在隔离沙箱中运行脚本'}
           </Text>
           <View style={styles.heroMetrics}>
             <View style={styles.metricPill}>

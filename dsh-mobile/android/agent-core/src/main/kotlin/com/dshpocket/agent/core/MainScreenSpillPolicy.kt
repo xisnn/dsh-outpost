@@ -2,7 +2,7 @@ package com.dshpocket.agent.core
 
 /**
  * R17.2: lightweight main-screen spill verdicts after a secondary-display
- * action (design adapted from Mika MainScreenSpill, scoped to Rurea).
+ * action.
  *
  * PULL_BACK: an ordinary target/child app task unexpectedly appeared on the
  * main display inside the short action window, not user-driven, not home, not

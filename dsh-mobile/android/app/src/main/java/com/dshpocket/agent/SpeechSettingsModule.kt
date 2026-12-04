@@ -14,6 +14,7 @@ class SpeechSettingsModule(private val react: ReactApplicationContext) : ReactCo
     private val profiles = VoiceProfileStore(react)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    @Volatile private var closed = false
     private var picker: Pair<SpeechPackManifest, Promise>? = null
     private var preview: ProfileCallVoice? = null
     private var previewPromise: Promise? = null
@@ -27,8 +28,8 @@ class SpeechSettingsModule(private val react: ReactApplicationContext) : ReactCo
     @ReactMethod fun cancelPack() { Thread { packs.cancel() }.start() }
     @ReactMethod fun uninstall(p: Promise) { worker.execute { action(p) { packs.uninstall(); true } } }
     private fun install(manifest: SpeechPackManifest, uri: android.net.Uri?, p: Promise) {
-        worker.execute {
-            try { packs.install(manifest, uri?.let { { requireNotNull(react.contentResolver.openInputStream(it)) } }); p.resolve(true) }
+        submitInstall(p) {
+            try { packs.install(manifest, uri?.let { { requireNotNull(react.contentResolver.openInputStream(react.externalDocument(it))) } }); p.resolve(true) }
             catch (e: Exception) {
                 val message = e.message?.takeIf { it in setOf("SHA-256 或文件大小校验失败", "安装已取消", "解码组件签名校验失败", "语音包模型不可用", "语音包超过大小上限") }
                 p.reject("VOICE_PACK", message ?: "安装失败，请检查清单、文件和网络后重试")
@@ -44,22 +45,32 @@ class SpeechSettingsModule(private val react: ReactApplicationContext) : ReactCo
         }
     }
     init { react.addActivityEventListener(listener) }
+    private fun submitInstall(p: Promise, block: () -> Unit) {
+        try {
+            worker.execute {
+                if (closed) { packs.finishInstall(); p.resolve(false) } else block()
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            packs.finishInstall(); p.resolve(false)
+        }
+    }
     @ReactMethod fun installPack(raw: String, local: Boolean, p: Promise) {
         if (!packs.reserve()) { p.reject("VOICE_PACK", "已有安装任务"); return }
-        worker.execute {
-            val manifest = runCatching { packs.manifest(raw) }.getOrElse { packs.finishInstall(); p.reject("VOICE_PACK", "无法读取清单，请检查地址、大小和 SHA-256"); return@execute }
+        submitInstall(p) {
+            val manifest = runCatching { packs.manifest(raw) }.getOrElse { packs.finishInstall(); p.reject("VOICE_PACK", "无法读取清单，请检查地址、大小和 SHA-256"); return@submitInstall }
             if (local) pick(manifest, p) else install(manifest, null, p)
         }
     }
     private fun pick(manifest: SpeechPackManifest, p: Promise) {
         main.post {
-            if (picker != null) { p.reject("VOICE_PICKER", "请先完成文件选择"); return@post }
+            if (closed || picker != null) { packs.finishInstall(); p.reject("VOICE_PICKER", "请先完成文件选择"); return@post }
             try { picker = manifest to p; requireNotNull(react.currentActivity).startActivityForResult(
                 Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 25408) }
             catch (_: Exception) { picker = null; packs.finishInstall(); p.reject("VOICE_PICKER", "文件选择器不可用") }
         }
     }
     @ReactMethod fun audition(p: Promise) { main.post {
+        if (closed) { p.resolve("试听已结束"); return@post }
         stopPreview()
         if (VoiceCallController.get(react).active) { p.resolve("通话中会在下一句使用当前音色"); return@post }
         previewPromise = p
@@ -71,5 +82,5 @@ class SpeechSettingsModule(private val react: ReactApplicationContext) : ReactCo
         }, { status = it })
     } }
     @ReactMethod fun endPreview() { main.post { stopPreview() } }
-    override fun invalidate() { react.removeActivityEventListener(listener); main.post { stopPreview(); picker?.let { packs.finishInstall(); it.second.resolve(false) }; picker = null }; worker.shutdown(); super.invalidate() }
+    override fun invalidate() { closed = true; react.removeActivityEventListener(listener); main.post { stopPreview(); picker?.let { packs.finishInstall(); it.second.resolve(false) }; picker = null }; worker.shutdown(); super.invalidate() }
 }

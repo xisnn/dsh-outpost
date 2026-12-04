@@ -41,6 +41,10 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     ShareInbox.initialize(this)
+    if (android.os.Build.VERSION.SDK_INT < 28 || getProcessName() == packageName) {
+      runCatching { com.dshpocket.agent.RureaBrowserManager.finishPendingDeletions(this) }
+        .onFailure { android.util.Log.w("RureaBrowser", "Profile cleanup pending") }
+    }
     SoLoader.init(this, OpenSourceMergedSoMapping)
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       // If you opted-in for the New Architecture, we load the native entry point for this app.

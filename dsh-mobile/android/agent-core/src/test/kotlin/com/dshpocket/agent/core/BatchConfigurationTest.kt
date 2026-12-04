@@ -15,6 +15,7 @@ class BatchConfigurationTest {
         DoEachTool({false}, events::add) { calls += it; if (calls.size == 2) ToolStatus.DENIED else ToolStatus.OK }.execute(batch())
         assertEquals(listOf("a.txt", "b.txt", "c.txt"), calls.map { it.arguments["path"] }); assertEquals(3, calls.map { it.id }.distinct().size)
         assertEquals(listOf("pending", "pending", "pending"), events.first().statuses)
+        assertTrue(events.all { it.item == "第 " + it.current + " 项" })
         assertEquals(listOf("running", "pending", "pending"), events[1].statuses)
         assertEquals(listOf("completed", "failed", "completed"), events.last().statuses)
     }

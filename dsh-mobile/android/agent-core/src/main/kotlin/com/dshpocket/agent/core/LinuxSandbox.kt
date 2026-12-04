@@ -36,12 +36,12 @@ data class SandboxPackManifest(
     val rootfs: String = "rootfs",
 ) {
     init {
-        require(id.matches(Regex("[A-Za-z0-9._-]{1,100}"))) { "invalid pack id" }
-        require(version.isNotBlank() && version.length <= 64) { "invalid pack version" }
+        require(id.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}"))) { "invalid pack id" }
+        require(version.isNotBlank() && version.length <= 64 && version.none(Char::isISOControl)) { "invalid pack version" }
         require(abi in SandboxPackPolicy.SUPPORTED_ABIS) { "unsupported ABI" }
         require(sha256.matches(Regex("(?i)[0-9a-f]{64}"))) { "invalid SHA-256" }
         require(sizeBytes in 1..SandboxPackPolicy.MAX_PACK_BYTES) { "invalid pack size" }
-        require(entrypoint.startsWith("/") && !entrypoint.contains("..") && !entrypoint.contains('\u0000')) { "invalid entrypoint" }
+        require(entrypoint.startsWith("/") && !entrypoint.contains("..") && entrypoint.none(Char::isISOControl)) { "invalid entrypoint" }
         require(rootfs.matches(Regex("[A-Za-z0-9._/-]{1,160}")) && !rootfs.startsWith("/") && !rootfs.contains("..")) { "invalid rootfs" }
         if (downloadUrl != null) {
             val uri = URI(downloadUrl)
@@ -126,6 +126,7 @@ data class SandboxLaunchSpec(
 
 /** Pure validation and launch policy shared by the JVM and Android adapters. */
 object SandboxPackPolicy {
+    const val ISOLATION_UNAVAILABLE = "SANDBOX_ISOLATION_UNAVAILABLE"
     val SUPPORTED_ABIS: Set<String> = setOf("arm64-v8a", "x86_64")
     val TIMEOUT_PROFILES_MS: Map<String, Long> = mapOf(
         "short" to 30_000L,
@@ -320,19 +321,17 @@ class LinuxSandboxPackManager(
             require(rootfsDir.startsWith(staged) && Files.isDirectory(rootfsDir)) { "PACK_ROOTFS_MISSING" }
             val target = installRoot.resolve(expected.id).normalize()
             require(target.parent == installRoot) { SandboxPackPolicy.SANDBOX_POLICY_DENIED }
-            val old = manifest
-            if (old != null && old.id != expected.id) uninstallInternal()
             Files.write(staged.resolve(".manifest"), manifestText(expected).toByteArray(Charsets.UTF_8))
-            val backup = installRoot.resolve(".${expected.id}.previous-${UUID.randomUUID().toString().take(8)}")
-            deleteRecursively(backup)
-            if (Files.exists(target)) moveDirectory(target, backup)
+            val old = manifest?.let { installRoot.resolve(it.id) }
+            val backup = old?.let { installRoot.resolve("." + it.fileName + ".previous-" + UUID.randomUUID()) }
+            if (old != null && backup != null) moveDirectory(old, backup)
             try {
                 moveDirectory(staged, target)
-            } catch (error: Throwable) {
-                if (Files.exists(backup) && Files.notExists(target)) runCatching { moveDirectory(backup, target) }
-                throw error
+            } catch (failure: Exception) {
+                if (old != null && backup != null) moveDirectory(backup, old)
+                throw failure
             }
-            deleteRecursively(backup)
+            if (backup != null) deleteRecursively(backup)
             manifest = expected
             return status().copy(root = target.toString())
         } catch (error: Throwable) {
@@ -447,7 +446,13 @@ class LinuxSandboxPackManager(
     private fun loadInstalledManifest() {
         if (!Files.isDirectory(installRoot)) return
         val dirs = Files.list(installRoot).use { it.toList() }
-        val dir = dirs.firstOrNull { Files.isDirectory(it) && !it.fileName.toString().startsWith(".") } ?: return
+        val active = dirs.firstOrNull { Files.isDirectory(it) && !it.fileName.toString().startsWith(".") }
+        val previous = dirs.filter { Files.isDirectory(it) && it.fileName.toString().matches(Regex("[.][A-Za-z0-9_-][A-Za-z0-9._-]*[.]previous-[a-f0-9-]+")) }
+        val dir = active ?: previous.singleOrNull()?.let { backup ->
+            val target = installRoot.resolve(backup.fileName.toString().removePrefix(".").substringBeforeLast(".previous-"))
+            moveDirectory(backup, target)
+            target
+        } ?: return
         val file = dir.resolve(".manifest")
         if (!Files.isRegularFile(file)) return
         val values = String(Files.readAllBytes(file), Charsets.UTF_8).split('\n').associate { it.substringBefore('=') to it.substringAfter('=', "") }
@@ -462,13 +467,15 @@ class LinuxSandboxPackManager(
                 entrypoint = values["entrypoint"] ?: "/usr/bin/proot",
                 rootfs = values["rootfs"] ?: "rootfs",
             )
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it.id == dir.fileName.toString() && it.abi == deviceAbi }
+        if (manifest != null && active != null) previous.forEach(::deleteRecursively)
     }
 
     private fun extractZip(zip: Path, destination: Path, declaredSize: Long, onProgress: (Long, Long) -> Unit) {
         var written = 0L
         val unpackedLimit = minOf(maxBytes, maxOf(declaredSize * 16L, 8L * 1024L * 1024L))
         ZipFile(zip.toFile()).use { archive ->
+            require(archive.size() in 1..65_536) { "PACK_ENTRY_LIMIT" }
             archive.entries().asSequence().forEach { entry ->
                 val safeName = SandboxPackPolicy.checkArchivePath(entry.name, entry.isDirectory)
                 val output = destination.resolve(safeName).normalize()
@@ -585,6 +592,7 @@ class LinuxSandboxExecutor(
         if (!status.installed) {
             return SandboxExecResult(ToolStatus.ERROR, SandboxPackPolicy.SANDBOX_NOT_INSTALLED, durationMs = elapsed(started))
         }
+        val launch = processFactory ?: return SandboxExecResult(ToolStatus.DENIED, SandboxPackPolicy.ISOLATION_UNAVAILABLE)
         val manifest = manager.installedManifest()
             ?: return SandboxExecResult(ToolStatus.ERROR, SandboxPackPolicy.SANDBOX_NOT_INSTALLED, durationMs = elapsed(started))
         val root = Paths.get(status.root!!)
@@ -599,12 +607,7 @@ class LinuxSandboxExecutor(
             tempDir = tmpDir,
         )
         val beforeSnapshot = snapshotWorkspace(workspace)
-        val process = processFactory?.invoke(spec, request, workspace) ?: ProcessBuilder(spec.argv)
-            .directory(workspace.toFile())
-            .apply {
-                environment().clear()
-                environment().putAll(spec.env)
-            }.start()
+        val process = launch(spec, request, workspace)
         onProcessLifecycle(process)
         val maxTimeout = request.timeoutMs.coerceIn(1L, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS)
         val stdout = BoundedReader(process.inputStream, SandboxPackPolicy.MAX_OUTPUT_BYTES)
@@ -659,8 +662,11 @@ class LinuxSandboxExecutor(
                 producedFiles = produced,
             )
         } finally {
-            onProcessLifecycle(null)
+            if (runCatching { process.isAlive }.getOrDefault(false)) destroyTree(process)
             runCatching { process.outputStream.close() }
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
+            onProcessLifecycle(null)
         }
     }
 
@@ -729,11 +735,12 @@ class SandboxStatusTool(
     private val manager: LinuxSandboxPackManager,
     private val networkAllowed: () -> Boolean = { false },
     private val timeoutProfile: () -> String = { "standard" },
+    private val executionAvailable: Boolean = false,
 ) : AgentTool {
     override val risk = ToolRisk.READ
     override val spec = ToolSpec("sandbox_status", "Show optional local Linux sandbox installation state, ABI, disk usage and guardrails.")
     override fun execute(call: ToolCall): ToolOutput =
-        ToolOutput(ToolStatus.OK, sandboxStatusJson(manager.status(), networkAllowed(), timeoutProfile()))
+        ToolOutput(ToolStatus.OK, sandboxStatusJson(manager.status(), networkAllowed(), timeoutProfile(), executionAvailable))
 }
 
 class SandboxExecTool(
@@ -774,9 +781,11 @@ fun sandboxStatusJson(
     status: SandboxPackStatus,
     networkAllowed: Boolean = false,
     timeoutProfile: String = "standard",
+    executionAvailable: Boolean = false,
 ): String = buildString {
     append('{')
-    append("\"code\":").append(jsonQuote(status.code))
+    append("\"code\":").append(jsonQuote(if (status.installed && !executionAvailable) SandboxPackPolicy.ISOLATION_UNAVAILABLE else status.code))
+    append(",\"executionAvailable\":").append(executionAvailable)
     append(",\"installed\":").append(status.installed)
     append(",\"abi\":").append(jsonQuote(status.abi))
     append(",\"usedBytes\":").append(status.usedBytes)

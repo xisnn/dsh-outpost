@@ -30,15 +30,22 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
             .put("capsuleArc", JSONObject(settings.arcQuickConfig().encode()))
             .put("blocked", JSONArray(settings.blockedPackages().sorted())).toString().toByteArray()
     }
-    fun recover() { if (journal.exists()) restore(journal.readBytes(), true) }
+    fun recover() {
+        if (!journal.exists()) return
+        val saved = journal.readText()
+        val legacy = saved.trimStart().startsWith("{")
+        val data = if (legacy) saved else settings.decrypt(saved)
+        restore(data.toByteArray(), recovering = !legacy)
+    }
     fun restore(payload: ByteArray, recovering: Boolean = false): JSONObject = locked {
         val data = JSONObject(payload.toString(Charsets.UTF_8))
         require(data.getInt("version") == 1) { "暂不支持此备份版本" }
         val style = appearance(data.getJSONObject("appearance"))
         val apps = if (data.has("miniApps")) data.getJSONObject("miniApps").toString().also { MiniAppStore.validateSnapshot(it) } else null
         val arc = if (data.has("capsuleArc")) ArcQuickConfig.decode(data.getJSONObject("capsuleArc").toString()) else null
-        val persona = data.getJSONObject("soul")
-        val body = SoulPersonaPolicy.validate(persona.getString("text")); val enabled = persona.getBoolean("enabled")
+        val persona = if (data.has("soul")) data.getJSONObject("soul").let {
+            SoulPersonaStore.Persona(it.get("enabled") as Boolean, SoulPersonaPolicy.validate(it.get("text") as String))
+        } else null
         val notes = data.getJSONArray("memory").rows()
         require(notes.size <= AgentMemoryStore.MAX_ENTRIES && notes.map { it.getString("id") }.all { it.isNotBlank() } && notes.distinctBy { it.getString("id") }.size == notes.size)
         notes.forEach { require(it.getString("key").trim().length in 1..80 && it.getString("value").trim().length in 1..2000 &&
@@ -55,8 +62,9 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
             plan.copy(pending = null, threadId = plan.threadId?.let { id -> if (thread.hasSession(id)) id else thread.activeSessionId() })
         }
         require(plans.size <= 100 && plans.distinctBy { it.id }.size == plans.size)
-        if (!recovering) StorageMigrator.atomicWriteBytes(journal.toPath(), payload, ".restore-", requireAtomicMove = true)
-        memory.restoreNotes(notes); skills.restoreCustom(all); soul.save(enabled, body)
+        if (!recovering) StorageMigrator.atomicWriteBytes(journal.toPath(), settings.encrypt(data.toString()).toByteArray(), ".restore-", requireAtomicMove = true)
+        memory.restoreNotes(notes); skills.restoreCustom(all)
+        persona?.let { soul.save(it.enabled, it.text) }
         apps?.let(miniApps::restore)
         arc?.let { check(settings.saveArcQuickConfig(it)) { "快捷盘设置保存失败" } }
         settings.replaceBlocked(blocked); schedules.store.replacePlans(plans)

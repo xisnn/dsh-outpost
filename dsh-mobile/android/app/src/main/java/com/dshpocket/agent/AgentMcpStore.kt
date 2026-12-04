@@ -92,12 +92,8 @@ class AgentMcpStore(context: Context) {
         allowAutonomousRead: Boolean,
     ): JSONObject {
         val cleanName = name.trim()
-        val cleanUrl = url.trim()
         require(cleanName.isNotEmpty() && cleanName.length <= MAX_NAME_CHARS) {
             "节点名称需为 1-$MAX_NAME_CHARS 个字符"
-        }
-        require(mcpEndpointAllowed(cleanUrl, allowLanHttp)) {
-            "MCP 地址仅支持 HTTPS，或开启局域网开关后的内网/本机 HTTP"
         }
         val nodes = loadNodes().toMutableList()
         val editId = id?.trim()?.takeIf { it.isNotEmpty() }
@@ -112,11 +108,16 @@ class AgentMcpStore(context: Context) {
         val now = System.currentTimeMillis()
         val nodeId = if (existingIndex >= 0) nodes[existingIndex].id else "mcp-" + UUID.randomUUID().toString().take(8)
         val prev = if (existingIndex >= 0) nodes[existingIndex] else null
+        val cleanUrl = url.trim().ifEmpty { prev?.url.orEmpty() }
+        require(mcpEndpointAllowed(cleanUrl, allowLanHttp)) {
+            "MCP 地址仅支持 HTTPS，或开启局域网开关后的内网/本机 HTTP"
+        }
         val sameEndpoint = prev != null && prev.url == cleanUrl
         val previous = if (sameEndpoint) credentials(prev!!) else Credentials()
         val token = authToken?.trim()?.takeIf { it.isNotEmpty() } ?: previous.token?.takeUnless { clearToken }
         require(token == null || (token.length <= 4096 && token.all { it.code in 33..126 })) { "Bearer 凭据格式不正确" }
         val next = Credentials(token, headersJson?.let(::parseHeaders) ?: previous.headers)
+        require(com.dshpocket.agent.core.mcpCredentialTransportAllowed(cleanUrl, token != null || next.headers.isNotEmpty())) { "使用服务凭据需要 HTTPS 或本机回环地址" }
         val credentialsChanged = !sameEndpoint || previous != next
         // Publish the endpoint and its new credential reference together in the atomic file rename.
         val secretRef = if (credentialsChanged) storeCredentials(next) else prev?.secretRef
@@ -324,7 +325,8 @@ class AgentMcpStore(context: Context) {
         return JSONObject()
             .put("id", node.id)
             .put("name", node.name)
-            .put("url", node.url)
+            .put("url", node.url.substringBefore('?'))
+            .put("hasUrlQuery", '?' in node.url)
             .put("enabled", node.enabled)
             .put("allowLanHttp", node.allowLanHttp)
             .put("allowAutonomousRead", node.allowAutonomousRead)

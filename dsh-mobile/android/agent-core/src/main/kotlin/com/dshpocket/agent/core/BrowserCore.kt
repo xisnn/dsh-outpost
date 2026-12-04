@@ -121,9 +121,16 @@ object BrowserSecurityPolicy {
                 uri.port == 0
         )
             return BrowserDecision(false, code = "BROWSER_URL_DENIED")
-        if (isPaymentHost(uri.host.orEmpty()))
+        if (SoulPersonaPolicy.reserved(value)) return BrowserDecision(false, code = SoulPersonaPolicy.RESERVED)
+        if (isFinancialUrl(value))
             return BrowserDecision(false, code = "PAYMENT_BANK_HARD_DENIED")
         return BrowserDecision(true)
+    }
+
+    fun isFinancialUrl(value: String?): Boolean {
+        val uri = runCatching { URI(value ?: return false) }.getOrNull() ?: return false
+        return uri.host?.let(::isPaymentHost) == true || AppShortcutPolicy.isPaymentArgument(uri.path) ||
+            AppShortcutPolicy.isPaymentArgument(uri.query)
     }
 
     fun isPaymentHost(host: String): Boolean {
@@ -148,10 +155,9 @@ object BrowserSecurityPolicy {
         tab: BrowserTab? = null,
         control: BrowserControl? = null,
     ): BrowserDecision {
-        if (
-            tab != null &&
-                isPaymentHost(runCatching { URI(tab.url).host.orEmpty() }.getOrDefault(""))
-        )
+        if (tab?.url?.let(SoulPersonaPolicy::reserved) == true || control?.href?.let(SoulPersonaPolicy::reserved) == true)
+            return BrowserDecision(false, code = SoulPersonaPolicy.RESERVED)
+        if (isFinancialUrl(tab?.url) || isFinancialUrl(control?.href))
             return BrowserDecision(false, code = "PAYMENT_BANK_HARD_DENIED")
         if (control != null && isPasswordField(control))
             return BrowserDecision(false, code = "PASSWORD_FIELD_DENIED")

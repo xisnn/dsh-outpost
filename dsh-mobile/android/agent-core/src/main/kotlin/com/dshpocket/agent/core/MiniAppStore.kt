@@ -91,8 +91,14 @@ class MiniAppStore(private val directory: Path, private val clock: () -> Long = 
 
     private val file = directory.resolve("mini-apps.json")
     private var apps = if (Files.exists(file)) {
-        require(Files.size(file) <= TOTAL_BYTES)
-        validateSnapshot(Files.readAllBytes(file).decodeToString(throwOnInvalidSequence = true))
+        val bytes = if (Files.size(file) <= TOTAL_BYTES) Files.readAllBytes(file) else null
+        try {
+            validateSnapshot(requireNotNull(bytes).decodeToString(throwOnInvalidSequence = true))
+        } catch (badSnapshot: Exception) {
+            // Keep the damaged source for recovery. Never overwrite on an I/O failure.
+            if (StorageMigrator.quarantineCorruptFile(file) == null) throw badSnapshot
+            JsonObject(emptyMap())
+        }
     } else JsonObject(emptyMap())
     private val leases = mutableMapOf<String, Any>()
     private fun persist(next: JsonObject) {

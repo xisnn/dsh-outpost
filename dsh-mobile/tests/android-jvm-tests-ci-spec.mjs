@@ -57,7 +57,7 @@ const EXPECTED = {
   // R25.5 内置后台浏览器安全策略、页面提取、路径边界与接管状态机。
   'BrowserCoreTest.kt': 11,
   // R25.6 免 Root 本地 Linux 沙箱：扩展包清单/SHA-256/Zip-Slip/HTTP/SAF/卸载/PRoot/隔离护栏/超时/产出追踪。
-  'LinuxSandboxTest.kt': 14,
+  'LinuxSandboxTest.kt': 15,
   // C2 安全门与 R11 微信单收件人审批、文档出站审批。
   // AgentLoopTest +2（在途取消写 INTERRUPTED / hard-deny 不问批）；
   // SensitiveWordMatch/ApprovalTtl/RunDeadline 各 +2。
@@ -85,7 +85,7 @@ const EXPECTED = {
   'KeyOutcomeDecisionTest.kt': 5,
   // R1 电脑节点 / Streamable HTTP MCP 客户端与安全门适配（14）。
   'McpClientTest.kt': 14,
-  'RemoteMcpBoundaryTest.kt': 7,
+  'RemoteMcpBoundaryTest.kt': 8,
   'ArcQuickLauncherTest.kt': 4,
   'AssistantPageTest.kt': 3,
   // R3 手机独立助理策略校验（URL/提醒/技能Slug/安全门扩展）（10）。
@@ -129,7 +129,7 @@ const EXPECTED = {
   'DisplayDialogGuardTest.kt': 8,
   'BatchStepRunnerTest.kt': 5,
   'BatchConfigurationTest.kt': 10,
-  'MiniAppTest.kt': 6,
+  'MiniAppTest.kt': 7,
   'StepWaitPolicyTest.kt': 5,
   'RunSteerInboxTest.kt': 9,
   'AgentRuntimeQueueTest.kt': 1,
@@ -152,7 +152,7 @@ const EXPECTED = {
   'CaptureTrayTest.kt': 10,
   'VoiceCallTest.kt': 8,
   'SpeechExtensionTest.kt': 12,
-  'HotaruTransferTest.kt': 8,
+  'FileTransferRegressionTest.kt': 8,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

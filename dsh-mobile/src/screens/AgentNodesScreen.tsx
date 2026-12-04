@@ -88,6 +88,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
 
   const downgradeBlocked = Boolean(storage?.downgradeBlocked);
   const summary = useMemo(() => summarizeMcpNodes(nodes), [nodes]);
+  const keepSavedUrl = !url.trim() && nodes.some(node => node.id === editingId && node.hasUrlQuery);
   const urlCheck = useMemo(() => mcpEndpointAllowed(url, allowLanHttp), [url, allowLanHttp]);
 
   const applyImportedPairing = useCallback((rawText: string, sourceLabel: string) => {
@@ -172,7 +173,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
     setHasHeaders(Boolean(node.hasCustomHeaders));
     setHadSavedToken(node.hasAuthToken);
     setName(node.name);
-    setUrl(node.url);
+    setUrl(node.hasUrlQuery ? '' : node.url);
     setAuthToken('');
     setShowDraftToken(false);
     setClearToken(false);
@@ -204,7 +205,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
         setError('请填写节点名称');
         return;
       }
-      if (!urlCheck.ok) {
+      if (!keepSavedUrl && !urlCheck.ok) {
         setError(urlCheck.reason ?? 'MCP 地址不合法');
         return;
       }
@@ -261,6 +262,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
       load,
       name,
       url,
+      keepSavedUrl,
       urlCheck.ok,
       urlCheck.reason,
     ],
@@ -498,7 +500,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                 style={[styles.input, styles.monoInput]}
                 value={url}
                 onChangeText={setUrl}
-                placeholder="http://192.168.1.20:3095/mcp 或 https://mcp.example.com/mcp"
+                placeholder={keepSavedUrl ? "留空保留原端点，输入完整地址可替换" : "http://192.168.1.20:3095/mcp 或 https://mcp.example.com/mcp"}
                 placeholderTextColor={tv.colors.textFaint}
                 autoCapitalize="none"
                 autoCorrect={false}

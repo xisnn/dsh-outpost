@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 /** One atomic Markdown file keeps the switch and the body at the same revision. */
@@ -11,15 +12,17 @@ class SoulPersonaStore(directory: Path) {
     data class Persona(val enabled: Boolean, val text: String)
     private val file = directory.resolve("SOUL.md")
 
-    fun read(): Persona {
-        if (Files.notExists(file)) return default()
-        val raw = Files.newInputStream(file).use { boundedUtf8(it, 10100) }
+    @Synchronized fun read(): Persona {
+        require(!Files.isSymbolicLink(file.parent)) { SoulPersonaPolicy.RESERVED }
+        if (Files.notExists(file, NOFOLLOW_LINKS)) return default()
+        val raw = Files.newInputStream(file, NOFOLLOW_LINKS).use { boundedUtf8(it, 10100) }
         val header = raw.substringBefore('\n')
         require(header == ON || header == OFF) { "人格文件格式异常，请在设置中恢复默认。" }
         return Persona(header == ON, SoulPersonaPolicy.validate(raw.substringAfter('\n')))
     }
 
-    fun save(enabled: Boolean, text: String): Persona {
+    @Synchronized fun save(enabled: Boolean, text: String): Persona {
+        require(!Files.isSymbolicLink(file.parent) && !Files.isSymbolicLink(file)) { SoulPersonaPolicy.RESERVED }
         val body = SoulPersonaPolicy.validate(text)
         Files.createDirectories(file.parent)
         val raw = (if (enabled) ON else OFF) + "\n" + body

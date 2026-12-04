@@ -35,3 +35,22 @@ test('assistant handoff populates only the composer and exposes a protected-page
   assert.match(service, /startAssistantActivity\(Intent\(context, RureaAssistActivity::class\.java\)/);
   assert.match(service, /conversationIntent[\s\S]*?MainActivity::class\.java[\s\S]*?FLAG_ACTIVITY_NEW_TASK/);
 });
+
+test('assistant checks visible ancestry and browser origin before collecting page text', () => {
+  const source = read('android/app/src/main/java/com/dshpocket/agent/AssistantContext.kt');
+  assert.match(read('android/app/src/main/java/com/dshpocket/agent/RureaAssistantService.kt'), /content[?][.]webUri/);
+  const steps = [
+    '!BrowserSecurityPolicy.validateUrl(webAddress).allowed) return null',
+    'if (node.visibility != View.VISIBLE) continue',
+    'BrowserSecurityPolicy.isPaymentHost(domain)) return null',
+    'pending.addLast(node.getChildAt(it))',
+    'if (isBrowser && !hasWebDomain) return null',
+    'listOf(view.text, view.contentDescription, view.hint)',
+  ];
+  let previous = -1;
+  for (const step of steps) {
+    const offset = source.indexOf(step);
+    assert.ok(offset > previous, step);
+    previous = offset;
+  }
+});

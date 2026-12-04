@@ -176,7 +176,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod fun getRureaPaused(promise: Promise) { promise.resolve(AgentSettingsStore(react).paused()) }
     @ReactMethod fun setRureaPaused(value: Boolean, promise: Promise) = packageExecutor.execute {
-        try { AgentScheduledTasks.get(react).setPaused(value); promise.resolve(value) } catch (e: Exception) { fail(promise, e) }
+        try { AgentRuntime.get(react).setSchedulesPaused(value); promise.resolve(value) } catch (e: Exception) { fail(promise, e) }
     }
 
     @ReactMethod

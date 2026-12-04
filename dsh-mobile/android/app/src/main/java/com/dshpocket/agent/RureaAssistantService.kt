@@ -51,7 +51,7 @@ class RureaAssistantSession(context: Context) : VoiceInteractionSession(context)
         if (!waiting) return
         val ticket = generation
         worker.execute {
-            val summary = runCatching { AssistantContext.read(context, structure) }.getOrNull()
+            val summary = runCatching { AssistantContext.read(context, structure, content?.webUri?.toString()) }.getOrNull()
             main.post { if (ticket == generation) deliver(summary) }
         }
     }

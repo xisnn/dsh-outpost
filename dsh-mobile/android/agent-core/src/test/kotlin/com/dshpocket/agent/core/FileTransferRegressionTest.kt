@@ -7,7 +7,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-class HotaruTransferTest {
+class FileTransferRegressionTest {
     @get:Rule val temp = TemporaryFolder()
     private val workspace get() = Workspace(temp.root.toPath())
     private fun call(tool: AgentTool, text: String) = ToolCall("call", tool.spec.name, mapOf("path" to "周报.md", "content" to text))

@@ -34,3 +34,17 @@ test('settings and batch actions use the live bridge and themed controls', () =>
   for (const part of ['config.setPaused', 'config.transfer', 'useDialog', 'ThemedTextInput', 'switchColors', 'secureTextEntry']) assert.ok(panel.includes(part));
   const card = read('src/components/BatchProgressCard.tsx'); assert.match(card, /batch_progress/); assert.match(card, /onPress={stop}/);
 });
+
+test('migration uses encrypted transfers and recovery, and rejects app-owned document providers', () => {
+  const base = 'android/app/src/main/java/com/dshpocket/agent/';
+  const restore = read(base + 'LocalConfiguration.kt');
+  const picker = read(base + 'BackupDocuments.kt');
+  assert.match(picker, /runtime[.]exportEncryptedConfiguration/);
+  assert.match(picker, /runtime[.]restoreEncryptedConfiguration/);
+  assert.match(restore, /atomicWriteBytes\(journal.toPath\(\), settings.encrypt/);
+  assert.match(restore, /settings.decrypt\(saved\)/);
+  for (const file of ['BackupDocuments.kt', 'MiniAppDocuments.kt', 'LinuxSandboxModule.kt', 'SpeechSettingsModule.kt', 'PersonaDocuments.kt']) {
+    assert.ok(read(base + file).includes('externalDocument('), file);
+  }
+  assert.match(read(base + 'ExternalDocument.kt'), /provider.applicationInfo.uid != applicationInfo.uid/);
+});

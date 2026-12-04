@@ -1,5 +1,5 @@
 /**
- * Pure state & timing helpers for the Rurea splash screen (aligned with HotaruSplashOverlay).
+ * Pure state & timing helpers for the Rurea splash screen.
  */
 export const RUREA_SPLASH_TIMING = {
   minShowcaseMs: 1150,

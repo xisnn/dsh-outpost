@@ -40,6 +40,7 @@ class RureaBrowserManager(
     private val main = Handler(Looper.getMainLooper())
     private val tabs = linkedMapOf<String, Tab>()
     private var active: String? = null
+    private var disposed = false
     private val script by lazy {
         app.assets.open("rurea-browser.js").bufferedReader().use { it.readText() }
     }
@@ -47,6 +48,19 @@ class RureaBrowserManager(
 
     companion object {
         private val attachedViews = ConcurrentHashMap<String, WebView>()
+
+        private const val PENDING_DELETIONS = "rurea-browser-profile-deletions"
+
+        internal fun finishPendingDeletions(context: Context) {
+            val pending = context.getSharedPreferences(PENDING_DELETIONS, Context.MODE_PRIVATE)
+            if (pending.all.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+            val store = ProfileStore.getInstance()
+            for (name in pending.all.keys) {
+                if (runCatching { name !in store.allProfileNames || store.deleteProfile(name) }.getOrDefault(false)) {
+                    pending.edit().remove(name).apply()
+                }
+            }
+        }
 
         fun view(id: String?): WebView? = id?.let(attachedViews::get)
 
@@ -74,6 +88,13 @@ class RureaBrowserManager(
         main.post(task)
         return try {
             task.get(10, TimeUnit.SECONDS)
+        } catch (e: InterruptedException) {
+            task.cancel(false)
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: TimeoutException) {
+            task.cancel(false)
+            throw e
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         }
@@ -117,8 +138,10 @@ class RureaBrowserManager(
     }
 
     private fun create(): Tab = ui {
+        if (disposed) fail("BROWSER_SESSION_CLOSED")
         if (tabs.size >= 16) fail("BROWSER_TAB_LIMIT")
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
             fail("BROWSER_PROFILE_UNAVAILABLE")
         val web = WebView(app)
         WebViewCompat.setProfile(web, profileName)
@@ -135,13 +158,7 @@ class RureaBrowserManager(
             javaScriptCanOpenWindowsAutomatically = false
         }
         profile().cookieManager.setAcceptThirdPartyCookies(web, false)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(
-                web,
-                expression(JSONObject().put("op", "guard")),
-                setOf("*"),
-            )
-        }
+        WebViewCompat.addDocumentStartJavaScript(web, expression(JSONObject().put("op", "guard")), setOf("*"))
         web.webViewClient =
             object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
@@ -230,8 +247,8 @@ class RureaBrowserManager(
     private fun challenged(page: JSONObject) =
         page.optBoolean("loginWall") || page.optBoolean("captcha")
 
-    private fun close(t: Tab) = ui {
-        if (t.handoff.state != BrowserTakeoverMachine.State.IDLE) fail("BROWSER_HANDOFF_PENDING")
+    private fun close(t: Tab, force: Boolean = false) = ui {
+        if (!force && t.handoff.state != BrowserTakeoverMachine.State.IDLE) fail("BROWSER_HANDOFF_PENDING")
         tabs.remove(t.id)
         attachedViews.remove(t.id)
         t.ready.complete(Unit)
@@ -239,6 +256,35 @@ class RureaBrowserManager(
         t.view.stopLoading()
         t.view.destroy()
         if (active == t.id) active = tabs.keys.lastOrNull()
+    }
+
+    private fun clearProfile(finished: CompletableFuture<Unit>) {
+        val current = profile()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+            WebStorageCompat.deleteBrowsingData(current.webStorage) { finished.complete(Unit) }
+        } else {
+            current.webStorage.deleteAllData()
+            current.cookieManager.removeAllCookies {
+                current.cookieManager.flush()
+                finished.complete(Unit)
+            }
+        }
+    }
+
+    fun dispose() {
+        val finished = CompletableFuture<Unit>()
+        ui {
+            tabs.values.toList().forEach { close(it, force = true) }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) && profileName in ProfileStore.getInstance().allProfileNames) {
+                val pending = app.getSharedPreferences(PENDING_DELETIONS, Context.MODE_PRIVATE)
+                check(pending.edit().putBoolean(profileName, true).commit())
+                // Chromium can hold a profile until process exit, even after its last WebView is destroyed.
+                finishPendingDeletions(app)
+                if (pending.contains(profileName)) clearProfile(finished) else finished.complete(Unit)
+            } else finished.complete(Unit)
+            disposed = true
+        }
+        finished.get(10, TimeUnit.SECONDS)
     }
 
     fun command(
@@ -285,14 +331,7 @@ class RureaBrowserManager(
                         item.view.clearFormData()
                         close(item)
                     }
-                    if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
-                        WebStorageCompat.deleteBrowsingData(profile().webStorage) {
-                            finished.complete(Unit)
-                        }
-                    } else {
-                        ProfileStore.getInstance().deleteProfile(profileName)
-                        finished.complete(Unit)
-                    }
+                    clearProfile(finished)
                 }
                 finished.get(10, TimeUnit.SECONDS)
             }

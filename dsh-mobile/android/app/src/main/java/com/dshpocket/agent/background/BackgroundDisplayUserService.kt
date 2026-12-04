@@ -132,7 +132,7 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
     /**
      * Some systems create a new virtual display in freeform mode; the app then
      * shrinks into a small window and accessibility coordinates are scaled.
-     * Set fullscreen before launching anything, like Mika does.
+     * Set fullscreen before launching the activity.
      */
     private fun setFullscreenWindowingMode(displayId: Int) {
         runCatching {

@@ -149,10 +149,12 @@ test('R25.6 registers native package, shared AndroidLinuxSandbox, model tools, p
   assert.match(runtime, /"sandbox_exec"/);
   assert.match(runtime, /outputs\.record\(relPath/);
   assert.match(host, /agent-workspace/);
-  assert.match(host, /libdsh-runtime-runner\.so/);
+  assert.doesNotMatch(host, /ProcessBuilder|startAndroidProcess/);
+  assert.match(host, /put\("executionAvailable", false\)/);
   assert.match(module, /class LinuxSandboxPackage/);
   assert.match(module, /ACTION_OPEN_DOCUMENT/);
-  assert.match(schedules, /AndroidLinuxSandbox\.get\(app\)\.abortRunningProcesses\(\)/);
+  assert.match(runtime, /setSchedulesPaused[\s\S]*?stopInternalLocked\("rurea-paused"\)/);
+  assert.match(schedules, /@Synchronized fun finish/);
 
   for (const token of [
     'SANDBOX_NOT_INSTALLED',

@@ -62,7 +62,7 @@ internal class SpeechPacks private constructor(context: Context) {
     fun manifest(raw: String): SpeechPackManifest {
         val source = raw.trim()
         if (source.startsWith("{")) { require(source.length <= 8192); return SpeechPackManifest.parse(source) }
-        val uri = java.net.URI(source); require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
+        val uri = java.net.URI(source); require(uri.scheme == "https" && uri.host != null && uri.userInfo == null)
         return download(source, 8192) { stream -> java.io.ByteArrayOutputStream().use { out ->
             SpeechPackIO.copy(stream, out, 8192); SpeechPackManifest.parse(out.toString("UTF-8"))
         } }

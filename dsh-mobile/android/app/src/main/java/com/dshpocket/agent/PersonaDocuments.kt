@@ -55,8 +55,7 @@ internal class PersonaDocuments(private val react: ReactApplicationContext, priv
         if (resultCode != Activity.RESULT_OK) { promise.resolve(null); return }
         val transfer = Runnable {
             try {
-                val uri = requireNotNull(data?.data)
-                require(uri.scheme == "content" && uri.authority != null) { "请选择文档" }
+                val uri = react.externalDocument(requireNotNull(data?.data))
                 val resolver = react.contentResolver
                 if (text == null) {
                     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {

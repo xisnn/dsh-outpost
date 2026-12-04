@@ -36,7 +36,8 @@ object LocalActionUrlPolicy {
         if (trimmed.length > MAX_URL_LENGTH) {
             return UrlValidation(allowed = false, error = "url exceeds $MAX_URL_LENGTH characters")
         }
-        if (isPaymentScheme(trimmed)) {
+        if (SoulPersonaPolicy.reserved(trimmed)) return UrlValidation(allowed = false, error = SoulPersonaPolicy.RESERVED)
+        if (isPaymentScheme(trimmed) || BrowserSecurityPolicy.isFinancialUrl(trimmed)) {
             return UrlValidation(
                 allowed = false,
                 isPaymentScheme = true,

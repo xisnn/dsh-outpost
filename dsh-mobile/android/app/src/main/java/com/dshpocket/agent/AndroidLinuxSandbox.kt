@@ -6,22 +6,15 @@ import com.dshpocket.agent.core.LinuxSandboxExecutor
 import com.dshpocket.agent.core.LinuxSandboxPackManager
 import com.dshpocket.agent.core.SandboxExecRequest
 import com.dshpocket.agent.core.SandboxExecResult
-import com.dshpocket.agent.core.SandboxLaunchSpec
 import com.dshpocket.agent.core.SandboxPackManifest
 import com.dshpocket.agent.core.SandboxPackPolicy
 import com.dshpocket.agent.core.ToolStatus
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
-import java.io.PushbackInputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,7 +26,6 @@ import org.json.JSONObject
 internal class AndroidLinuxSandbox private constructor(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val activeProcesses = Collections.newSetFromMap(ConcurrentHashMap<Process, Boolean>())
 
     val deviceAbi: String =
         Build.SUPPORTED_ABIS.firstOrNull { it in SandboxPackPolicy.SUPPORTED_ABIS } ?: "x86_64"
@@ -43,6 +35,8 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     val tempRoot: Path = File(app.cacheDir, "rurea-sandbox-tmp").toPath()
 
     val manager: LinuxSandboxPackManager = LinuxSandboxPackManager(installRoot, deviceAbi)
+
+    init { logsJson() }
 
     fun isPaused(): Boolean = AgentSettingsStore(app).paused()
 
@@ -72,7 +66,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
             resolveManifestText(trimmed)
         } else {
             val uri = URI(trimmed)
-            require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+            require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null) {
                 "invalid sandbox manifest URL"
             }
         }
@@ -99,7 +93,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
 
     private fun fetchManifestJson(url: String): String {
         val uri = URI(url)
-        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+        require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null) {
             "HTTP_MANIFEST_REQUIRED"
         }
         val conn = (uri.toURL().openConnection() as? HttpURLConnection) ?: error("HTTP_MANIFEST_REQUIRED")
@@ -132,7 +126,8 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         val status = manager.status()
         return JSONObject().apply {
             put("installed", status.installed)
-            put("code", status.code)
+            put("code", if (status.installed) SandboxPackPolicy.ISOLATION_UNAVAILABLE else status.code)
+            put("executionAvailable", false)
             put("abi", status.abi)
             put("usedBytes", status.usedBytes)
             put("sizeBytes", status.usedBytes)
@@ -147,15 +142,22 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         }
     }
 
-    fun logsJson(): String = prefs.getString(KEY_LOGS, "[]") ?: "[]"
+    @Synchronized fun logsJson(): String {
+        val raw = prefs.getString(KEY_LOGS, "[]") ?: "[]"
+        val rows = JSONArray(raw)
+        for (index in 0 until rows.length()) rows.getJSONObject(index).put("command", "沙箱任务")
+        val clean = rows.toString()
+        if (raw != clean) check(prefs.edit().putString(KEY_LOGS, clean).commit())
+        return clean
+    }
 
     @Synchronized
-    fun recordExecution(command: String, result: SandboxExecResult) {
-        val rows = runCatching { JSONArray(prefs.getString(KEY_LOGS, "[]")) }.getOrElse { JSONArray() }
+    fun recordExecution(result: SandboxExecResult) {
+        val rows = runCatching { JSONArray(logsJson()) }.getOrElse { JSONArray() }
         val outputsArray = JSONArray().apply { result.producedFiles.forEach { put(it) } }
         val row = JSONObject()
             .put("id", "${System.currentTimeMillis()}-${result.durationMs}")
-            .put("command", command.take(4096))
+            .put("command", "沙箱任务")
             .put("exitCode", result.exitCode ?: JSONObject.NULL)
             .put("durationMs", result.durationMs)
             .put("createdAt", System.currentTimeMillis())
@@ -175,10 +177,6 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         tempRoot = tempRoot,
         paused = { isPaused() || additionalPaused() },
         onOutputs = onOutputs,
-        onProcessLifecycle = { proc ->
-            if (proc != null) activeProcesses.add(proc) else activeProcesses.removeIf { !it.isAlive }
-        },
-        processFactory = { spec, request, ws -> startAndroidProcess(spec, request, ws) },
     )
 
     fun selfTest(): JSONObject {
@@ -193,7 +191,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         val result = executor().execute(
             SandboxExecRequest(command = cmd, timeoutMs = 10_000L, networkAllowed = false, unattended = false),
         )
-        recordExecution(cmd, result)
+        recordExecution(result)
         return JSONObject()
             .put("ok", result.status == ToolStatus.OK && result.stdout.contains("SANDBOX_SELF_TEST_OK"))
             .put("code", result.code)
@@ -205,100 +203,11 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     }
 
     fun uninstall(): JSONObject {
-        abortRunningProcesses()
         manager.uninstall()
         deleteRecursively(tempRoot)
         prefs.edit().remove(KEY_LOGS).apply()
         return statusJson()
     }
-
-    fun abortRunningProcesses() {
-        val snapshot = activeProcesses.toList()
-        for (proc in snapshot) {
-            runCatching { proc.outputStream.close() }
-            runCatching { proc.destroy() }
-            runCatching { proc.destroyForcibly() }
-            activeProcesses.remove(proc)
-        }
-    }
-
-    private fun startAndroidProcess(
-        spec: SandboxLaunchSpec,
-        request: SandboxExecRequest,
-        workspace: Path,
-    ): Process {
-        Files.createDirectories(workspace)
-        Files.createDirectories(spec.tmpDir)
-        val nativeDir = app.applicationInfo.nativeLibraryDir
-        val runner = File(nativeDir, "libdsh-runtime-runner.so")
-        val proot = File(nativeDir, "libproot.so")
-        val prootLoader = File(nativeDir, "libproot-loader.so")
-        val rootfsShell = spec.rootfsDir.resolve("bin/sh").toFile()
-
-        // Prefer full PRoot + Alpine minirootfs when libproot.so and an ELF /bin/sh are present.
-        if (runner.isFile && proot.isFile && prootLoader.isFile && rootfsShell.isFile && isElfBinary(rootfsShell)) {
-            val argv = mutableListOf(
-                runner.absolutePath,
-                proot.absolutePath,
-                "--kill-on-exit",
-                "--link2symlink",
-                "-L",
-                "-0",
-                "-r", spec.rootfsDir.toString(),
-                "-b", "$workspace:/workspace",
-                "-b", "${spec.tmpDir}:/tmp",
-            )
-            if (!request.networkAllowed) {
-                val emptyResolv = spec.tmpDir.resolve("resolv.conf.offline")
-                if (Files.notExists(emptyResolv)) Files.write(emptyResolv, "# offline sandbox\n".toByteArray(Charsets.UTF_8))
-                argv += listOf("-b", "$emptyResolv:/etc/resolv.conf")
-            }
-            argv += listOf("-w", "/workspace", "--", "/bin/sh", "-c", request.command)
-            val builder = ProcessBuilder(argv).directory(workspace.toFile())
-            builder.environment().clear()
-            builder.environment().putAll(spec.env)
-            builder.environment()["LD_LIBRARY_PATH"] = nativeDir
-            builder.environment()["PROOT_LOADER"] = prootLoader.absolutePath
-            builder.environment()["PROOT_TMP_DIR"] = spec.tmpDir.toString()
-            return RunnerOwnerStrippingProcess(builder.start())
-        }
-
-        // Android 10+ W^X safe path: isolate in /workspace via libdsh-runtime-runner.so (subreaper + setsid) + /system/bin/sh.
-        val adaptedCommand = WORKSPACE_TOKEN_REGEX.replace(request.command) { "\$RUREA_WORKSPACE" }
-        val wrapped = "cd \"\$RUREA_WORKSPACE\" && $adaptedCommand"
-        val useRunner = runner.isFile
-        val argv = if (useRunner) {
-            listOf(runner.absolutePath, "/system/bin/sh", "-c", wrapped)
-        } else {
-            listOf("/system/bin/sh", "-c", wrapped)
-        }
-        val builder = ProcessBuilder(argv).directory(workspace.toFile())
-        builder.environment().clear()
-        builder.environment()["PATH"] = "${spec.rootfsDir}/bin:/system/bin"
-        builder.environment()["HOME"] = workspace.toString()
-        builder.environment()["PWD"] = workspace.toString()
-        builder.environment()["TMPDIR"] = spec.tmpDir.toString()
-        builder.environment()["LANG"] = "C.UTF-8"
-        builder.environment()["RUREA_WORKSPACE"] = workspace.toString()
-        builder.environment()["RUREA_ROOTFS"] = spec.rootfsDir.toString()
-        builder.environment()["RUREA_SANDBOX_NET"] = if (request.networkAllowed) "online" else "offline"
-        if (!request.networkAllowed) {
-            builder.environment()["RES_OPTIONS"] = "attempts:0 timeout:0"
-        }
-        val started = builder.start()
-        return if (useRunner) RunnerOwnerStrippingProcess(started) else started
-    }
-
-    private fun isElfBinary(file: File): Boolean = runCatching {
-        file.inputStream().use { input ->
-            val magic = ByteArray(4)
-            input.read(magic) == 4 &&
-                magic[0] == 0x7f.toByte() &&
-                magic[1] == 'E'.code.toByte() &&
-                magic[2] == 'L'.code.toByte() &&
-                magic[3] == 'F'.code.toByte()
-        }
-    }.getOrDefault(false)
 
     private fun deleteRecursively(path: Path) {
         if (Files.notExists(path)) return
@@ -309,74 +218,12 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         }
     }
 
-    /** Strips the single leading `OUTPOST_OWNER <pid>\n` header emitted by libdsh-runtime-runner.so. */
-    private class RunnerOwnerStrippingProcess(private val delegate: Process) : Process() {
-        private val cleanedStdout: InputStream = HeaderStrippingStream(delegate.inputStream)
-
-        override fun getOutputStream(): OutputStream = delegate.outputStream
-        override fun getInputStream(): InputStream = cleanedStdout
-        override fun getErrorStream(): InputStream = delegate.errorStream
-        override fun waitFor(): Int = delegate.waitFor()
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = delegate.waitFor(timeout, unit)
-        override fun exitValue(): Int = delegate.exitValue()
-        override fun isAlive(): Boolean = delegate.isAlive
-        override fun destroy() {
-            runCatching { delegate.outputStream.close() }
-            delegate.destroy()
-        }
-        override fun destroyForcibly(): Process {
-            runCatching { delegate.outputStream.close() }
-            delegate.destroyForcibly()
-            return this
-        }
-    }
-
-    private class HeaderStrippingStream(source: InputStream) : InputStream() {
-        private val stream = PushbackInputStream(source, 96)
-        private var headerChecked = false
-
-        private fun checkHeader() {
-            if (headerChecked) return
-            headerChecked = true
-            val buf = ByteArray(64)
-            var count = 0
-            while (count < buf.size) {
-                val b = stream.read()
-                if (b < 0) break
-                buf[count++] = b.toByte()
-                if (b == '\n'.code) break
-            }
-            if (count == 0) return
-            val line = String(buf, 0, count, Charsets.UTF_8)
-            if (!OWNER_HEADER_REGEX.matches(line)) {
-                stream.unread(buf, 0, count)
-            }
-        }
-
-        override fun read(): Int {
-            checkHeader()
-            return stream.read()
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            checkHeader()
-            return stream.read(b, off, len)
-        }
-
-        override fun close() {
-            stream.close()
-        }
-    }
-
     companion object {
         private const val PREFS = "rurea-sandbox"
         private const val KEY_NETWORK_ALLOWED = "networkAllowed"
         private const val KEY_TIMEOUT_PROFILE = "timeoutProfile"
         private const val KEY_MANIFEST = "manifest"
         private const val KEY_LOGS = "logs"
-        private val OWNER_HEADER_REGEX = Regex("^OUTPOST_OWNER [1-9][0-9]{0,9}\\r?\\n$")
-        private val WORKSPACE_TOKEN_REGEX = Regex("(?<![A-Za-z0-9_.-])/workspace(?=$|[/\\s'\"`;|&)>])")
-
         @Volatile private var instance: AndroidLinuxSandbox? = null
 
         fun get(context: Context): AndroidLinuxSandbox =

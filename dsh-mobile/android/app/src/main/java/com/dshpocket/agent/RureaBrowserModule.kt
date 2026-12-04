@@ -15,7 +15,7 @@ class RureaBrowserModule(private val react: ReactApplicationContext) :
     @ReactMethod
     fun state(threadId: String?, promise: Promise) {
         try {
-            promise.resolve(AgentRuntime.get(react, threadId).browser.state().toString())
+            promise.resolve(AgentRuntime.get(react, threadId).browserForSession().state().toString())
         } catch (e: Exception) {
             promise.reject("BROWSER_STATE_FAILED", e)
         }
@@ -32,7 +32,7 @@ class RureaBrowserModule(private val react: ReactApplicationContext) :
         try {
             val lane = AgentRuntime.get(react, threadId)
             promise.resolve(
-                lane.browser.command(action, tabId, argument, lane::resumeBrowser).toString()
+                lane.browserForSession().command(action, tabId, argument, lane::resumeBrowser).toString()
             )
         } catch (e: Exception) {
             promise.reject("BROWSER_COMMAND_FAILED", e)

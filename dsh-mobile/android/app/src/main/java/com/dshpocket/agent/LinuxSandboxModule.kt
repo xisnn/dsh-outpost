@@ -161,7 +161,7 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
         runCatching {
             val parsed = sandbox.resolveManifest(rawManifest)
             val uri = Uri.parse(uriString)
-            val input = requireNotNull(react.contentResolver.openInputStream(uri)) { "无法读取所选文件" }
+            val input = requireNotNull(react.contentResolver.openInputStream(react.externalDocument(uri))) { "无法读取所选文件" }
             sandbox.manager.importSaf(input, parsed) { bytes, total -> emitProgress(bytes, total) }
             sandbox.statusJson().toString()
         }.onSuccess(promise::resolve)
@@ -188,7 +188,7 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
                     unattended = unattended,
                 ),
             )
-            sandbox.recordExecution(command, result)
+            sandbox.recordExecution(result)
             if (result.producedFiles.isNotEmpty()) {
                 val outputs = AgentRuntime.get(react).outputs
                 result.producedFiles.forEach { rel -> runCatching { outputs.record(rel) } }
@@ -236,7 +236,7 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
             val uri: Uri = data.data!!
             worker.execute {
                 runCatching {
-                    val input = requireNotNull(react.contentResolver.openInputStream(uri)) { "无法读取所选文件" }
+                    val input = requireNotNull(react.contentResolver.openInputStream(react.externalDocument(uri))) { "无法读取所选文件" }
                     sandbox.manager.importSaf(input, selected.first) { bytes, total -> emitProgress(bytes, total) }
                     sandbox.statusJson().toString()
                 }.onSuccess(selected.second::resolve)

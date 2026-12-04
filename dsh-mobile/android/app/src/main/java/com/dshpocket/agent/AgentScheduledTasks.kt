@@ -45,7 +45,6 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         if (value == settings.paused()) return
         if (!value) store.advancePastPause(System.currentTimeMillis())
         settings.setPaused(value)
-        if (value) runCatching { AndroidLinuxSandbox.get(app).abortRunningProcesses() }
         rearm()
         OutpostAccessibilityService.instance?.refreshCapsule()
         if (!value) dispatch()
@@ -140,7 +139,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         return JSONObject().put("enabled", hours.enabled).put("start", hours.start.toString()).put("end", hours.end.toString())
     }
 
-    fun finish(task: ScheduledTask, outcome: ScheduledOutcome, summary: String, notify: Boolean, delivered: Boolean = false) {
+    @Synchronized fun finish(task: ScheduledTask, outcome: ScheduledOutcome, summary: String, notify: Boolean, delivered: Boolean = false) {
         val id = task.pending?.id ?: return
         val silenced = notify && quietHours().silenceScheduledResult(LocalTime.now(), task.pending?.userInitiated == true)
         val notified = notify && !settings.paused() && !silenced && store.get(task.id)?.pending?.id == id &&

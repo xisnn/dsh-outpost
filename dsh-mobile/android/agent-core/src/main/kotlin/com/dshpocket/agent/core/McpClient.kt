@@ -74,6 +74,7 @@ fun mcpEndpointAllowed(url: String, allowLanHttp: Boolean): Boolean {
     if (uri.rawUserInfo != null || uri.rawFragment != null) return false
     val host = uri.host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]")
         ?.takeIf { it.isNotEmpty() } ?: return false
+    if (SoulPersonaPolicy.reserved(clean) || BrowserSecurityPolicy.isFinancialUrl(clean)) return false
     return when (uri.scheme?.lowercase()) {
         "https" -> true
         "http" -> {
@@ -83,6 +84,22 @@ fun mcpEndpointAllowed(url: String, allowLanHttp: Boolean): Boolean {
         }
         else -> false
     }
+}
+
+fun mcpCredentialTransportAllowed(url: String, hasSecrets: Boolean): Boolean {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    return (!hasSecrets && uri.rawQuery == null) || uri.scheme.equals("https", true) || uri.host?.lowercase()?.trim('[', ']') in LOOPBACK_HOSTS
+}
+
+private fun mcpArgumentDenial(value: Any?): String? = when (value) {
+    is String -> when {
+        SoulPersonaPolicy.reserved(value) -> SoulPersonaPolicy.RESERVED
+        BrowserSecurityPolicy.isFinancialUrl(value) || AppShortcutPolicy.isPaymentArgument(value) -> "PAYMENT_HARD_DENIED"
+        else -> null
+    }
+    is Map<*, *> -> value.entries.firstNotNullOfOrNull { (key, item) -> mcpArgumentDenial(key) ?: mcpArgumentDenial(item) }
+    is Iterable<*> -> value.firstNotNullOfOrNull(::mcpArgumentDenial)
+    else -> null
 }
 
 /**
@@ -169,7 +186,16 @@ class StreamableHttpMcpClient(
     private val requestSeq = AtomicInteger(1)
     private val initLock = Any()
     private var negotiatedVersion = protocolVersion
-    private val secrets = (config.customHeaders.values + listOfNotNull(config.authToken?.trim())).filter(String::isNotEmpty).distinct().sortedByDescending(String::length)
+    private val secrets = buildList {
+        addAll(config.customHeaders.values)
+        config.authToken?.trim()?.let(::add)
+        val query = runCatching { URI(config.url).rawQuery }.getOrNull()
+        query?.split('&')?.forEach { field ->
+            val raw = field.substringAfter('=', field)
+            add(raw)
+            runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull()?.let(::add)
+        }
+    }.filter(String::isNotEmpty).distinct().sortedByDescending(String::length)
 
     init {
         validateMcpHeaders(config.customHeaders)
@@ -189,7 +215,7 @@ class StreamableHttpMcpClient(
     @Synchronized
     fun discover(): McpDiscoveryResult {
         val startedAt = System.currentTimeMillis()
-        if (!mcpEndpointAllowed(config.url, config.allowLanHttp)) {
+        if (!mcpEndpointAllowed(config.url, config.allowLanHttp) || !mcpCredentialTransportAllowed(config.url, secrets.isNotEmpty())) {
             return McpDiscoveryResult(
                 ok = false,
                 latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L),
@@ -274,7 +300,8 @@ class StreamableHttpMcpClient(
 
     @Synchronized
     fun callTool(remoteToolName: String, arguments: Map<String, Any?>): ToolOutput {
-        if (!mcpEndpointAllowed(config.url, config.allowLanHttp)) {
+        (mcpArgumentDenial(remoteToolName) ?: mcpArgumentDenial(arguments))?.let { return ToolOutput(ToolStatus.DENIED, it) }
+        if (!mcpEndpointAllowed(config.url, config.allowLanHttp) || !mcpCredentialTransportAllowed(config.url, secrets.isNotEmpty())) {
             return ToolOutput(ToolStatus.ERROR, "insecure-mcp-url: endpoint rejected by URL policy")
         }
         return try {

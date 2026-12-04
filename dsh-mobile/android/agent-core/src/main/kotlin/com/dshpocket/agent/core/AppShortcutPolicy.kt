@@ -151,7 +151,7 @@ object AppShortcutPolicy {
             text
         }
         val destination = (listOf(host) + decoded).joinToString("/")
-        if (isPaymentArgument(url) || isBlockedText(destination)) return null
+        if (BrowserSecurityPolicy.isFinancialUrl(url) || isPaymentArgument(url) || isBlockedText(destination)) return null
         if (decoded.any { segment ->
                 val words = normalizedWords(segment)
                 redirectRoutes.any { SensitiveWordMatch.matchesExactWord(words, it) }

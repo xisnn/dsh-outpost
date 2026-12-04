@@ -33,8 +33,7 @@ internal class MiniAppDocuments(private val react: ReactApplicationContext, priv
         if (resultCode != Activity.RESULT_OK) { task.promise.resolve(null); return }
         try { io.execute {
             try {
-                val uri = requireNotNull(data?.data)
-                require(uri.scheme == "content" && react.packageManager.resolveContentProvider(requireNotNull(uri.authority), 0)?.packageName != react.packageName)
+                val uri = react.externalDocument(requireNotNull(data?.data))
                 val resolver = react.contentResolver
                 val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
                 require(name != null && name.matches(Regex("[a-zA-Z0-9_ ()-]{1,96}\\.rurea-mini\\.json"))) { "请选择 .rurea-mini.json 小工具定义包" }
