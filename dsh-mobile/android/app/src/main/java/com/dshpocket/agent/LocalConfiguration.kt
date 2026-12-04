@@ -27,6 +27,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
             .put("skills", JSONArray(skills.list().rows().filterNot { it.getBoolean("builtin") }))
             .put("schedules", JSONArray(schedules.store.list().map { JSONObject(ScheduledTaskJson.encode(it.copy(pending = null)).toString()) }))
             .put("miniApps", JSONObject(miniApps.snapshot()))
+            .put("capsuleArc", JSONObject(settings.arcQuickConfig().encode()))
             .put("blocked", JSONArray(settings.blockedPackages().sorted())).toString().toByteArray()
     }
     fun recover() { if (journal.exists()) restore(journal.readBytes(), true) }
@@ -35,6 +36,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         require(data.getInt("version") == 1) { "暂不支持此备份版本" }
         val style = appearance(data.getJSONObject("appearance"))
         val apps = if (data.has("miniApps")) data.getJSONObject("miniApps").toString().also { MiniAppStore.validateSnapshot(it) } else null
+        val arc = if (data.has("capsuleArc")) ArcQuickConfig.decode(data.getJSONObject("capsuleArc").toString()) else null
         val persona = data.getJSONObject("soul")
         val body = SoulPersonaPolicy.validate(persona.getString("text")); val enabled = persona.getBoolean("enabled")
         val notes = data.getJSONArray("memory").rows()
@@ -56,6 +58,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         if (!recovering) StorageMigrator.atomicWriteBytes(journal.toPath(), payload, ".restore-", requireAtomicMove = true)
         memory.restoreNotes(notes); skills.restoreCustom(all); soul.save(enabled, body)
         apps?.let(miniApps::restore)
+        arc?.let { check(settings.saveArcQuickConfig(it)) { "快捷盘设置保存失败" } }
         settings.replaceBlocked(blocked); schedules.store.replacePlans(plans)
         check(app.getSharedPreferences("configuration-import", 0).edit().putString("appearance", style.toString()).commit())
         check(journal.delete()) { "配置已写入，等待完成恢复" }

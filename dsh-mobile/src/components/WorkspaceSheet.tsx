@@ -5,7 +5,8 @@
  * 只做「本地展示层覆盖」——DSH 的 cwd 是路径本身，不能真的改名。
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

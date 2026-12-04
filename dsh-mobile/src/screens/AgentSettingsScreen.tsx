@@ -25,6 +25,7 @@ import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
 import { settingsGroups, settingsHealth, type SettingsPage } from '../core/settingsHealth';
+import { AssistantSettings } from '../components/AssistantSettings';
 import { AppAccessPanel } from '../components/AppAccessPanel';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { Header } from '../components/Header';
@@ -1380,6 +1381,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <AppAccessPanel />
       </>}
       {page === 'phone' && <>
+        <AssistantSettings active={active} />
         <PhoneDataPermissions status={phone?.phoneData} refresh={loadPhone} />
         <BackgroundDisplayScreen embedded phoneReady={Boolean(phone?.accessibilityConnected)} />
         <AppAccessPanel section="phone" />
@@ -1401,7 +1403,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <View style={styles.card}>
           <View style={styles.capRow}>
             <View style={styles.capMain}>
-              <Text style={styles.capTitle}>远端电脑与标准 MCP 工具</Text>
+              <Text style={styles.capTitle}>远程 MCP 服务</Text>
               <Text style={styles.capSub}>
                 按需挂载局域网、Tailscale 或 HTTPS 的电脑 MCP 节点；写操作仍逐次审批。
               </Text>
@@ -1412,7 +1414,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
               accessibilityLabel="打开电脑节点与 MCP 管理"
               style={styles.softCardBtn}
             >
-              <Text style={styles.softCardBtnText}>管理节点</Text>
+              <Text style={styles.softCardBtnText}>服务目录</Text>
             </Pressable>
           </View>
         </View>

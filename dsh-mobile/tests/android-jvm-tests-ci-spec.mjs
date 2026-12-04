@@ -81,6 +81,9 @@ const EXPECTED = {
   'KeyOutcomeDecisionTest.kt': 5,
   // R1 电脑节点 / Streamable HTTP MCP 客户端与安全门适配（14）。
   'McpClientTest.kt': 14,
+  'RemoteMcpBoundaryTest.kt': 7,
+  'ArcQuickLauncherTest.kt': 4,
+  'AssistantPageTest.kt': 3,
   // R3 手机独立助理策略校验（URL/提醒/技能Slug/安全门扩展）（10）。
   'LocalAssistantPolicyTest.kt': 10,
   // R4 多模型 ThinkingEffort / Stream Thinking + TokenUsage / 均衡安全门 / 每日技能调度（14）。

@@ -130,6 +130,13 @@ class ActionExecutor(
             ActionSafetyPolicy.Tier.REQUIRE_APPROVAL -> {
                 if (batchGuard != null) return ToolResult(call.id, call.name, ToolStatus.DENIED, "APPROVAL_REQUIRED: " + verdict.code, digest)
                 val decision = try {
+                    if (tool is McpToolAdapter && tool.remoteFilePreview) {
+                        val previewDecision = approvals.decide(ApprovalRequest(runId, call, tool.spec, tool.risk, digest,
+                            "允许向服务查询目标文件的当前版本？核对预览后会再次确认写入。", "REMOTE_FILE_PREVIEW"))
+                        if (previewDecision != ApprovalDecision.ALLOW_ONCE) {
+                            return ToolResult(call.id, call.name, ToolStatus.DENIED, "preview rejected", digest)
+                        }
+                    }
                     prepared = tool.prepareWrite(call)
                     prepared?.let { digest = digestArguments(mapOf("call" to call.arguments, "base" to it.version)) }
                     approvals.decide(

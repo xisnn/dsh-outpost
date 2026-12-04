@@ -11,7 +11,8 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { useDialog } from '../components/RureaDialog';
 
 import { ChatComposer } from '../components/ChatComposer';
 import { Header } from '../components/Header';
@@ -171,6 +172,7 @@ function TaskTurn({
 }
 
 export function LocalButlerScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const runtime = useLocalRuntime(active);
@@ -360,7 +362,7 @@ export function LocalButlerScreen({ active = true }: { active?: boolean }) {
   }, [butler, checkReceipt, draft, refreshNow, sending, tasks, unknown]);
 
   const stopTask = useCallback((task: ButlerTaskView) => {
-    Alert.alert(
+    showDialog(
       '停止本机任务？',
       '停止后该任务不会自动恢复；需要继续时请核对结果后新建任务。',
       [
@@ -389,7 +391,7 @@ export function LocalButlerScreen({ active = true }: { active?: boolean }) {
   }, [butler, refreshNow]);
 
   const cancelTask = useCallback((task: ButlerTaskView) => {
-    Alert.alert('取消本机任务？', '已完成的步骤会保留在任务记录里。', [
+    showDialog('取消本机任务？', '已完成的步骤会保留在任务记录里。', [
       { text: '再想想', style: 'cancel' },
       {
         text: '取消任务',

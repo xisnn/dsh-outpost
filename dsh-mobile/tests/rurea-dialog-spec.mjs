@@ -47,7 +47,7 @@ test('back or backdrop runs only cancellation and a single informational prompt 
   assert.deepEqual(Array.from(state.request.buttons, b => b.text), ['好']);
 });
 
-test('dialog renders labeled 44dp actions with semantic colors in each palette and native fallback outside provider', () => {
+test('dialog renders labeled 44dp actions with semantic colors in each palette and requires a provider', () => {
   for (const colors of Object.values(palettes)) {
     const nativeAlert = () => {};
     const react = { createContext: value => ({ value }), useContext: context => context.value,
@@ -57,7 +57,7 @@ test('dialog renders labeled 44dp actions with semantic colors in each palette a
       '../design/theme': { useTheme: () => ({ colors }) }, './MotionPressable': { MotionPressable: 'Pressable' },
       './MotionModal': { MotionModal: 'Modal', DialogPanel: 'Panel', SheetScrim: 'Scrim' },
     });
-    assert.equal(dialog.useDialog(), nativeAlert);
+    assert.throws(() => dialog.useDialog(), /DialogProvider/);
     for (const style of ['destructive', 'default']) {
       const request = { title: '标题', message: '说明', buttons: [{ text: '取消', style: 'cancel' }, { text: '确认', style }] };
       const calls = [];
@@ -81,10 +81,9 @@ test('dialog renders labeled 44dp actions with semantic colors in each palette a
 test('active Rurea modules use themed alerts, switches and text inputs', () => {
   const src = fileURLToPath(new URL('../src/', import.meta.url));
   const legacy = path.resolve(src, 'App.tsx');
-  const adapter = path.resolve(src, 'components/RureaDialog.tsx');
   const seen = new Set();
   function visit(file) {
-    if (file === legacy || seen.has(file)) return;
+    if (seen.has(file)) return;
     seen.add(file);
     const source = fs.readFileSync(file, 'utf8');
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -108,7 +107,7 @@ test('active Rurea modules use themed alerts, switches and text inputs', () => {
       ts.forEachChild(node, checkControl);
     }
     checkControl(tree);
-    if (file !== adapter) assert.doesNotMatch(source, /\bAlert\s*\.\s*alert\b|import\s*\{[^}]*\bAlert\b[^}]*\}\s*from\s*['"]react-native['"]/, path.relative(src, file));
+    assert.doesNotMatch(source, /\bAlert\s*\.\s*alert\b|import\s*\{[^}]*\bAlert\b[^}]*\}\s*from\s*['"]react-native['"]/, path.relative(src, file));
     for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
       if (!fileName.startsWith('.')) continue;
       const base = path.resolve(path.dirname(file), fileName);
@@ -117,6 +116,7 @@ test('active Rurea modules use themed alerts, switches and text inputs', () => {
     }
   }
   visit(path.resolve(src, 'rurea/RureaApp.tsx'));
+  visit(legacy);
   for (const name of ['screens/QuickPassScreen.tsx', 'components/ImageViewer.tsx', 'screens/AgentMemoryScreen.tsx']) {
     assert.ok(seen.has(path.resolve(src, name)), name);
   }

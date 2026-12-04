@@ -214,7 +214,7 @@ await check('撤销走二次确认（不可逆操作）', () => {
   const i = src.indexOf('askRevoke');
   if (i < 0) return '没有二次确认';
   const body = src.slice(i, i + 900);
-  if (!body.includes('Alert.alert')) return '没有弹确认框';
+  if (!body.includes('showDialog')) return '没有弹确认框';
   return /style:\s*'cancel'/.test(body) ? true : '没有「取消」选项';
 });
 

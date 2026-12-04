@@ -21,6 +21,8 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.dshpocket.agent.core.ArcAction
+import com.dshpocket.agent.core.ArcQuickConfig
 import com.dshpocket.agent.core.CapsuleEdge
 import com.dshpocket.agent.core.CapsuleSignal
 import com.dshpocket.agent.core.CapsuleTransition
@@ -57,6 +59,10 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private var tapPackage: String? = null
     private var expanded = false
     private var dragging = false
+    private var arc: ArcQuickDial? = null
+    private var arcTouch = false
+    private var arcSource: String? = null
+    private var arcConfig: ArcQuickConfig? = null
     private var usingVoice = false
     private var pendingCaptures = 0
     private var closed = false
@@ -119,6 +125,11 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }
         val state = state()
         if (!FloatingCapsulePolicy.visible(state)) { if (window != null) hide(); return }
+        val config = settings.arcQuickConfig()
+        if (arcTouch || arc != null) {
+            if (arcSource == state.foregroundPackage && arcConfig == config && config.enabled) return
+            dismissArc()
+        }
         if (usingVoice || gesture.phase != CapsuleGesture.Phase.IDLE || dragging || SystemClock.uptimeMillis() < launchUntil) return
         val runtime = AgentRuntime.get(service).overlaySnapshot()
         val running = runtime.optBoolean("active")
@@ -128,7 +139,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         val signal = FloatingCapsulePolicy.signal(state.copy(running = running, approvalPending = approval, takeoverPending = takeover))
         val step = runtime.optInt("step")
         val hasPanel = expanded || progress > 0f
-        val next = listOf(hasPanel, dock, signal, if (hasPanel) step else null, if (hasPanel) approval else null,
+        val next = listOf(hasPanel, dock, config.enabled, signal, if (hasPanel) step else null, if (hasPanel) approval else null,
             if (hasPanel) takeover else null, if (hasPanel) learning else null, tray.items, ui.paper, screenWidth, screenHeight)
         if (signature == next && window != null) return
         val host = window ?: object : FrameLayout(service) {
@@ -156,6 +167,11 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }
         pillView = pill(signal).also { pill ->
             host.addView(pill, FrameLayout.LayoutParams(size, size, Gravity.TOP or side).apply { topMargin = pillTop - top })
+        }
+        if (!hasPanel && config.enabled) {
+            host.addView(arcHandle(), FrameLayout.LayoutParams(size, ui.dp(44), Gravity.TOP or side).apply {
+                topMargin = size
+            })
         }
         val params = ui.params(width, Gravity.TOP or side).apply {
             y = top
@@ -212,6 +228,94 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 override fun onAnimationEnd(animation: Animator) { animator = null; update() }
             })
             start()
+        }
+    }
+
+    private fun dismissArc() {
+        arc?.let { view ->
+            view.animate().cancel()
+            runCatching { ui.windows.removeViewImmediate(view) }
+        }
+        arc = null
+        arcTouch = false
+        arcSource = null
+        arcConfig = null
+    }
+
+    private fun finishArc(action: ArcAction?) {
+        val source = arcSource
+        val config = arcConfig
+        dismissArc()
+        if (closed || dispatching || action == null || config != settings.arcQuickConfig() ||
+            source != service.mainApplicationPackage() || !FloatingCapsulePolicy.visible(state())) return
+        when (action) {
+            ArcAction.CAPTURE -> captureScreen()
+            ArcAction.VOICE -> open("arc_voice")
+            ArcAction.MINI_APPS -> open("mini_apps")
+            ArcAction.TASK -> open("attention")
+        }
+    }
+
+    private fun showArc(handle: View, pinned: Boolean) {
+        val config = settings.arcQuickConfig()
+        if (closed || dispatching || !config.enabled || !FloatingCapsulePolicy.visible(state())) return
+        val pos = IntArray(2).also(handle::getLocationOnScreen)
+        val dial = ArcQuickDial(service, ui, dock, pos[0] + handle.width / 2f, pos[1] + handle.height / 2f, config.slots, ::finishArc)
+        val params = ui.params(-1, Gravity.TOP or Gravity.LEFT).apply {
+            height = WindowManager.LayoutParams.MATCH_PARENT
+            if (!pinned) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        runCatching { ui.windows.addView(dial, params) }.onSuccess {
+            arc = dial
+            arcConfig = config
+            arcSource = service.mainApplicationPackage()
+            if (animationsEnabled(service)) {
+                dial.alpha = 0f
+                dial.animate().alpha(1f).setDuration(100).start()
+            }
+        }.onFailure { dismissArc() }
+    }
+
+    private fun arcHandle() = ui.button(if (dock == CapsuleEdge.LEFT) "›" else "‹") {}.apply {
+        contentDescription = "拉出弧形快捷盘"
+        background = ui.rounded()
+        setTextColor(ui.accent)
+        if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, size, ui.dp(44)))
+        setOnClickListener { handle -> if (arc == null) showArc(handle, true) }
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+        setOnTouchListener { handle, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (dispatching || expanded || usingVoice) return@setOnTouchListener true
+                    downX = event.rawX
+                    downY = event.rawY
+                    moved = false
+                    arcTouch = true
+                    arcSource = service.mainApplicationPackage()
+                    arcConfig = settings.arcQuickConfig()
+                }
+                MotionEvent.ACTION_MOVE -> if (arcTouch) {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (kotlin.math.hypot(dx, dy) > slop) moved = true
+                    val inward = if (dock == CapsuleEdge.LEFT) dx else -dx
+                    if (arc == null && inward > slop) showArc(handle, false)
+                    arc?.track(event.rawX, event.rawY)
+                }
+                MotionEvent.ACTION_UP -> if (arcTouch) {
+                    if (!moved && arc == null) {
+                        dismissArc()
+                        handle.performClick()
+                    } else {
+                        val returned = kotlin.math.hypot(event.rawX - downX, event.rawY - downY) < ui.dp(24)
+                        finishArc(if (returned) null else arc?.track(event.rawX, event.rawY))
+                    }
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE -> dismissArc()
+            }
+            true
         }
     }
 
@@ -633,6 +737,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private fun clearTap() { lastTap = null; tapPackage = null; main.removeCallbacks(singleTap) }
     private fun hide() { main.removeCallbacks(hold); gesture.release(); clearTap(); expanded = false; dragging = false; usingVoice = false; voice.cancel(); removeWindow(); removeNotice() }
     private fun removeWindow() {
+        dismissArc()
         animator?.removeAllListeners()
         animator?.cancel()
         animator = null

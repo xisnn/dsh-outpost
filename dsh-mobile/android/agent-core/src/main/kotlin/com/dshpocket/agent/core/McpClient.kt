@@ -27,7 +27,10 @@ data class McpNodeConfig(
     val enabled: Boolean = true,
     val allowLanHttp: Boolean = false,
     val allowAutonomousRead: Boolean = false,
-)
+    val customHeaders: Map<String, String> = emptyMap(),
+) {
+    override fun toString(): String = "McpNodeConfig(id=$id, enabled=$enabled)"
+}
 
 data class McpRemoteTool(
     val name: String,
@@ -68,7 +71,7 @@ fun mcpEndpointAllowed(url: String, allowLanHttp: Boolean): Boolean {
     } catch (_: Exception) {
         return false
     }
-    if (uri.rawUserInfo != null) return false
+    if (uri.rawUserInfo != null || uri.rawFragment != null) return false
     val host = uri.host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]")
         ?.takeIf { it.isNotEmpty() } ?: return false
     return when (uri.scheme?.lowercase()) {
@@ -92,18 +95,14 @@ fun mcpQualifiedToolName(nodeId: String, nodeName: String, remoteToolName: Strin
         .replace(Regex("[^a-z0-9]+"), "_")
         .trim('_')
         .take(12)
-    val idHash = sha256Hex(nodeId).take(4)
-    val nodeTag = if (asciiSlug.isNotEmpty()) "${asciiSlug}_$idHash" else "node_$idHash"
-    val toolSlug = remoteToolName
-        .replace(Regex("[^A-Za-z0-9_-]+"), "_")
-        .trim('_')
-        .ifEmpty { "tool" }
-    val raw = "mcp__${nodeTag}__${toolSlug}"
-    if (raw.length <= MAX_QUALIFIED_TOOL_NAME_LEN) return raw
-    val disambiguator = sha256Hex("$nodeId:$remoteToolName").take(6)
-    val budget = MAX_QUALIFIED_TOOL_NAME_LEN - 1 - disambiguator.length
-    val prefix = raw.take(budget).trimEnd('_')
-    return "${prefix}_$disambiguator"
+    val idHash = sha256Hex(nodeId).take(12)
+    val nodeTag = "${asciiSlug.ifEmpty { "node" }}_$idHash"
+    val prefix = "mcp__${nodeTag}__"
+    val slug = remoteToolName.replace(Regex("[^A-Za-z0-9_-]+"), "_").ifBlank { "tool" }
+    if (slug == remoteToolName && !slug.startsWith("encoded_") && prefix.length + slug.length <= MAX_QUALIFIED_TOOL_NAME_LEN) return prefix + slug
+    val hash = sha256Hex(remoteToolName).take(12)
+    val encodedPrefix = prefix + "encoded_"
+    return encodedPrefix + slug.take(MAX_QUALIFIED_TOOL_NAME_LEN - encodedPrefix.length - hash.length - 1) + "_$hash"
 }
 
 fun defaultMcpInputSchema(): Map<String, Any?> = mapOf(
@@ -118,7 +117,7 @@ fun defaultMcpInputSchema(): Map<String, Any?> = mapOf(
 fun normalizeMcpInputSchema(raw: JsonObject?): Map<String, Any?> {
     if (raw == null) return defaultMcpInputSchema()
     val cleaned = sanitizeSchemaObject(raw).toMutableMap()
-    if (cleaned["type"] !is String) cleaned["type"] = "object"
+    cleaned["type"] = "object"
     if (cleaned["properties"] !is Map<*, *>) cleaned["properties"] = emptyMap<String, Any?>()
     return cleaned
 }
@@ -131,9 +130,27 @@ fun normalizeMcpInputSchema(raw: JsonObject?): Map<String, Any?> {
  */
 fun resolveMcpToolRisk(tool: McpRemoteTool, allowAutonomousRead: Boolean): ToolRisk = when {
     tool.destructiveHint -> ToolRisk.DANGEROUS
+    tool.openWorldHint || MUTATION_VERB.containsMatchIn(tool.name.replace(CAMEL_BOUNDARY, "_")) -> ToolRisk.WRITE
     allowAutonomousRead && tool.readOnlyHint -> ToolRisk.READ
     else -> ToolRisk.WRITE
 }
+
+private val CAMEL_BOUNDARY = Regex("(?<=[a-z])(?=[A-Z])")
+private val MUTATION_VERB = Regex("(?:^|[^a-zA-Z])(?:send|submit|post|publish|share|forward|export|upload|write|create|update|set|delete|remove|exec|execute|run)(?:$|[^a-zA-Z])", RegexOption.IGNORE_CASE)
+
+fun validateMcpHeaders(headers: Map<String, String>) {
+    val names = mutableSetOf<String>()
+    require(headers.size <= 16 && headers.entries.sumOf { it.key.length + it.value.length } <= 8192) { "请求头过长" }
+    for ((name, value) in headers) {
+        val key = name.lowercase()
+        require(name.matches(Regex("[A-Za-z0-9-]{1,64}")) && names.add(key) &&
+            key !in RESERVED_HEADERS && !key.startsWith("mcp-") && !key.startsWith("proxy-") &&
+            value.length in 1..4096 && value.all { it.code in 32..126 }) { "请求头格式或名称不受支持" }
+    }
+}
+
+private val RESERVED_HEADERS = setOf("host", "connection", "authorization", "content-type", "content-length", "transfer-encoding",
+    "accept", "cookie", "upgrade", "expect", "te", "trailer", "origin", "accept-encoding", "keep-alive", "last-event-id")
 
 /**
  * Standard MCP Streamable HTTP client (MCP 2025-03-26 JSON-RPC 2.0 over HTTP POST).
@@ -143,7 +160,7 @@ fun resolveMcpToolRisk(tool: McpRemoteTool, allowAutonomousRead: Boolean): ToolR
  */
 class StreamableHttpMcpClient(
     private val config: McpNodeConfig,
-    private val transport: HttpTransport = UrlConnectionTransport(),
+    private val transport: HttpTransport = McpHttpTransport(),
     private val protocolVersion: String = DEFAULT_PROTOCOL_VERSION,
 ) {
     @Volatile
@@ -151,16 +168,25 @@ class StreamableHttpMcpClient(
     private val initialized = AtomicBoolean(false)
     private val requestSeq = AtomicInteger(1)
     private val initLock = Any()
+    private var negotiatedVersion = protocolVersion
+    private val secrets = (config.customHeaders.values + listOfNotNull(config.authToken?.trim())).filter(String::isNotEmpty).distinct().sortedByDescending(String::length)
+
+    init {
+        validateMcpHeaders(config.customHeaders)
+        require(config.authToken?.all { it.code in 33..126 } != false) { "Bearer 凭据格式不正确" }
+    }
 
     fun cancelInFlight() {
         transport.cancelInFlight()
     }
 
-    fun redact(text: String): String {
-        val token = config.authToken?.trim()?.takeIf { it.isNotEmpty() } ?: return text
-        return text.replace(token, "[redacted]")
+    fun redact(text: String): String = secrets.fold(text) { clean, secret -> clean.replace(secret, "[redacted]") }
+
+    private fun finishLegacySession() {
+        if ((transport as? McpHttpTransport)?.closeLegacySession() == true) initialized.set(false)
     }
 
+    @Synchronized
     fun discover(): McpDiscoveryResult {
         val startedAt = System.currentTimeMillis()
         if (!mcpEndpointAllowed(config.url, config.allowLanHttp)) {
@@ -183,8 +209,8 @@ class StreamableHttpMcpClient(
             }
             val initResult = handshake.result
             val serverInfo = initResult?.get("serverInfo") as? JsonObject
-            val serverName = serverInfo?.str("name")
-            val serverVersion = serverInfo?.str("version")
+            val serverName = serverInfo?.str("name")?.let(::redact)
+            val serverVersion = serverInfo?.str("version")?.let(::redact)
             val negotiatedProtocol = initResult?.str("protocolVersion") ?: protocolVersion
 
             val allTools = mutableListOf<McpRemoteTool>()
@@ -210,10 +236,12 @@ class StreamableHttpMcpClient(
                     )
                 }
                 val resultObj = rpc.result ?: JsonObject(emptyMap())
-                val toolsArray = resultObj["tools"] as? JsonArray ?: JsonArray(emptyList())
+                val toolsArray = resultObj["tools"] as? JsonArray ?: error("tools/list 缺少工具清单")
                 for (elem in toolsArray) {
                     if (allTools.size >= MAX_DISCOVERED_TOOLS) break
                     val toolObj = elem as? JsonObject ?: continue
+                    // Ignore a descriptor that echoes credential bytes, including its schema or name.
+                    if (containsSecret(toolObj)) continue
                     val parsed = parseRemoteTool(toolObj) ?: continue
                     if (allTools.none { it.name == parsed.name }) {
                         allTools += parsed
@@ -237,11 +265,14 @@ class StreamableHttpMcpClient(
                 ok = false,
                 latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L),
                 errorCode = "mcp-transport",
-                message = redact(error.message?.take(400) ?: error.javaClass.simpleName),
+                message = redact(error.message ?: error.javaClass.simpleName).take(400),
             )
+        } finally {
+            finishLegacySession()
         }
     }
 
+    @Synchronized
     fun callTool(remoteToolName: String, arguments: Map<String, Any?>): ToolOutput {
         if (!mcpEndpointAllowed(config.url, config.allowLanHttp)) {
             return ToolOutput(ToolStatus.ERROR, "insecure-mcp-url: endpoint rejected by URL policy")
@@ -282,8 +313,10 @@ class StreamableHttpMcpClient(
                 ToolOutput(ToolStatus.OK, formatted.ifBlank { "OK" })
             }
         } catch (error: Exception) {
-            val detail = redact(error.message?.take(400) ?: error.javaClass.simpleName)
+            val detail = redact(error.message ?: error.javaClass.simpleName).take(400)
             ToolOutput(ToolStatus.ERROR, "mcp-transport: $detail")
+        } finally {
+            finishLegacySession()
         }
     }
 
@@ -301,6 +334,7 @@ class StreamableHttpMcpClient(
     private fun performInitialize(): RpcOutcome {
         synchronized(initLock) {
             sessionId = null
+            negotiatedVersion = protocolVersion
             initialized.set(false)
             val initParams = buildJsonObject {
                 put("protocolVersion", protocolVersion)
@@ -315,22 +349,24 @@ class StreamableHttpMcpClient(
             }
             val outcome = callJsonRpc("initialize", initParams)
             if (outcome.error != null) return outcome
-            // Best-effort MCP initialized notification (stateless servers may return 404/405).
+            val version = outcome.result?.str("protocolVersion")
+            if (version == null || version !in SUPPORTED_VERSIONS) return RpcOutcome(error = RpcError("mcp-version", "服务使用不支持的协议版本"))
+            negotiatedVersion = version
+
             val notifBody = buildJsonObject {
                 put("jsonrpc", "2.0")
                 put("method", "notifications/initialized")
             }.toString()
-            runCatching {
-                transport.post(
-                    HttpRequest(
-                        url = config.url.trim(),
-                        headers = requestHeaders(),
-                        body = notifBody,
-                        connectTimeoutMs = CONNECT_TIMEOUT_MS,
-                        readTimeoutMs = READ_TIMEOUT_MS,
-                    ),
-                ).also { captureSessionId(it) }
-            }
+            val notification = transport.post(
+                HttpRequest(
+                    url = config.url.trim(),
+                    headers = requestHeaders(),
+                    body = notifBody,
+                    connectTimeoutMs = CONNECT_TIMEOUT_MS,
+                    readTimeoutMs = READ_TIMEOUT_MS,
+                ),
+            )
+            if (notification.status !in 200..299) return RpcOutcome(error = RpcError("http-${notification.status}", "初始化通知失败"))
             return outcome
         }
     }
@@ -350,15 +386,14 @@ class StreamableHttpMcpClient(
             put("method", method)
             put("params", params)
         }.toString()
-        val response = transport.post(
-            HttpRequest(
-                url = config.url.trim(),
-                headers = requestHeaders(),
-                body = body,
-                connectTimeoutMs = CONNECT_TIMEOUT_MS,
-                readTimeoutMs = READ_TIMEOUT_MS,
-            ),
+        val request = HttpRequest(
+            url = config.url.trim(),
+            headers = requestHeaders(),
+            body = body,
+            connectTimeoutMs = CONNECT_TIMEOUT_MS,
+            readTimeoutMs = READ_TIMEOUT_MS,
         )
+        val response = transport.post(request)
         captureSessionId(response)
         if (response.status !in 200..299) {
             val detail = redact(response.body).replace(Regex("\\s+"), " ").trim().take(360)
@@ -392,13 +427,23 @@ class StreamableHttpMcpClient(
 
     private fun captureSessionId(response: HttpResponse) {
         val next = response.header("Mcp-Session-Id")?.trim()?.takeIf { it.isNotEmpty() }
-        if (next != null) sessionId = next
+        if (next != null) {
+            require(next.length <= 1024 && next.all { it.code in 33..126 }) { "无效的 MCP 会话标识" }
+            sessionId = next
+        }
+    }
+
+    private fun containsSecret(value: JsonElement): Boolean = when (value) {
+        is JsonObject -> value.any { (key, item) -> secrets.any(key::contains) || containsSecret(item) }
+        is JsonArray -> value.any(::containsSecret)
+        is JsonPrimitive -> secrets.any(value.content::contains)
     }
 
     private fun requestHeaders(): Map<String, String> = linkedMapOf<String, String>().apply {
         put("Content-Type", "application/json")
         put("Accept", "application/json, text/event-stream")
-        put("MCP-Protocol-Version", protocolVersion)
+        putAll(config.customHeaders)
+        put("MCP-Protocol-Version", negotiatedVersion)
         val token = config.authToken?.trim()?.takeIf { it.isNotEmpty() }
         if (token != null) put("Authorization", "Bearer $token")
         val sid = sessionId?.trim()?.takeIf { it.isNotEmpty() }
@@ -406,28 +451,9 @@ class StreamableHttpMcpClient(
     }
 
     private fun extractJsonRpcObject(response: HttpResponse, expectedId: Int): JsonObject? {
-        val contentType = response.contentType?.lowercase().orEmpty()
-        val trimmed = response.body.trim()
-        if (trimmed.isEmpty()) return null
-        if (!contentType.contains("text/event-stream") && trimmed.startsWith("{")) {
-            return parseObject(trimmed)
-        }
-        val events = parseSse(response.body)
-        if (events.isEmpty()) return parseObject(trimmed)
-        var fallback: JsonObject? = null
-        for (event in events) {
-            val obj = parseObject(event.data.trim()) ?: continue
-            val idPrim = obj["id"] as? JsonPrimitive
-            val matchesId = idPrim != null &&
-                (idPrim.longOrNull == expectedId.toLong() || idPrim.contentOrNull == expectedId.toString())
-            if (matchesId && (obj.containsKey("result") || obj.containsKey("error"))) {
-                return obj
-            }
-            if (fallback == null && (obj.containsKey("result") || obj.containsKey("error"))) {
-                fallback = obj
-            }
-        }
-        return fallback
+        val events = response.contentType?.substringBefore(';')?.trim().equals("text/event-stream", true)
+        val messages = if (events) parseSse(response.body).asSequence().map { it.data } else sequenceOf(response.body)
+        return messages.mapNotNull(::parseMcpObject).firstOrNull { matchesMcpResponse(it, expectedId.toLong()) }
     }
 
     companion object {
@@ -437,6 +463,7 @@ class StreamableHttpMcpClient(
         const val MAX_DISCOVERY_PAGES = 5
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val READ_TIMEOUT_MS = 30_000
+        private val SUPPORTED_VERSIONS = setOf("2024-11-05", DEFAULT_PROTOCOL_VERSION, "2025-06-18", "2025-11-25")
         private const val CLIENT_NAME = "rurea-android"
         private const val CLIENT_VERSION = "0.18.3"
     }
@@ -452,6 +479,7 @@ class McpToolAdapter(
     val remoteTool: McpRemoteTool,
     private val client: StreamableHttpMcpClient,
     allowAutonomousRead: Boolean,
+    private val isCurrent: () -> Boolean = { true },
 ) : AgentTool {
     override val risk: ToolRisk = resolveMcpToolRisk(remoteTool, allowAutonomousRead)
 
@@ -461,32 +489,36 @@ class McpToolAdapter(
         parameters = remoteTool.inputSchema,
     )
 
+    internal val remoteFilePreview: Boolean get() = remoteTool.name == "pc_write_file"
+
     override fun prepareWrite(call: ToolCall): PreparedWrite? {
-        if (remoteTool.name != "pc_write_file") return null
+        if (!remoteFilePreview) return null
         val path = call.arguments["path"] as? String ?: error("missing path")
         SoulPersonaPolicy.checkPath(path)
         val content = call.arguments["content"] as? String ?: error("missing content")
         require(content.toByteArray().size <= 256 * 1024) { "content is too large" }
-        val result = client.callTool("rurea_file_approval_base", mapOf("path" to path, "content" to content))
+        check(isCurrent()) { "服务配置已变更" }
+        val result = client.callTool("rurea_file_approval_base", mapOf("path" to path))
         check(result.status == ToolStatus.OK) { "电脑节点无法校验文件版本，请更新节点：" + result.content.take(180) }
         val base = mcpJson.parseToJsonElement(result.content).jsonObject
         val version = requireNotNull(base.str("version"))
         require(version == "missing" || version.matches(Regex("[a-f0-9]{64}"))) { "invalid file version" }
-        val preview = if ("lines" in base || "note" in base) {
-            val note = base.str("note")?.take(100)?.takeIf(String::isNotEmpty)
-            val lines = (base["lines"] as? JsonArray).orEmpty().take(12).map {
-                val row = it.jsonObject
-                ChangeLine(requireNotNull(row.str("kind")).also { kind -> require(kind in setOf("add", "del", "ctx")) }, row.str("text").orEmpty())
-            }
-            FileChangePreview(path, base.str("added")?.toIntOrNull(), base.str("removed")?.toIntOrNull(), lines, note)
-        } else previewWrite(path, FileBase(version, requireNotNull(base.str("before")).toByteArray(), version != "missing"), base.str("after") ?: content, false)
+        val before = base.str("before")
+        val preview = if (before != null) {
+            previewWrite(path, FileBase(version, before.toByteArray(), version != "missing"), content, false)
+        } else {
+            FileChangePreview(path, null, null, emptyList(), "已绑定文件版本。服务省略了原文，请核对写入内容。")
+        }
         return PreparedWrite(version, preview) {
-            client.callTool(remoteTool.name, mapOf("path" to path, "content" to content, "expectedVersion" to version))
+            if (!isCurrent()) ToolOutput(ToolStatus.DENIED, "服务配置已变更")
+            else client.callTool(remoteTool.name, mapOf("path" to path, "content" to content, "expectedVersion" to version))
         }
     }
 
-    override fun execute(call: ToolCall): ToolOutput =
-        client.callTool(remoteTool.name, call.arguments)
+    override fun execute(call: ToolCall): ToolOutput {
+        if (!isCurrent()) return ToolOutput(ToolStatus.DENIED, "服务配置已变更")
+        return client.callTool(remoteTool.name, call.arguments)
+    }
 }
 
 private const val MAX_QUALIFIED_TOOL_NAME_LEN = 64
@@ -495,7 +527,7 @@ private val MDNS_LOCAL_REGEX = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.local$")
 private val STRIPPED_SCHEMA_KEYS = setOf("\$schema", "additionalProperties", "\$id")
 private val mcpJson = Json {
     ignoreUnknownKeys = true
-    isLenient = true
+    isLenient = false
 }
 
 private fun isPrivateIpv4(host: String): Boolean {
@@ -520,14 +552,20 @@ private fun sha256Hex(value: String): String {
     return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 
-private fun parseObject(raw: String): JsonObject? = try {
+internal fun matchesMcpResponse(obj: JsonObject, expectedId: Long): Boolean {
+    val id = obj["id"] as? JsonPrimitive ?: return false
+    return obj["jsonrpc"] == JsonPrimitive("2.0") && !id.isString && id.longOrNull == expectedId &&
+        "method" !in obj && (("result" in obj) xor ("error" in obj))
+}
+
+internal fun parseMcpObject(raw: String): JsonObject? = try {
     mcpJson.parseToJsonElement(raw) as? JsonObject
 } catch (_: Exception) {
     null
 }
 
 private fun parseRemoteTool(obj: JsonObject): McpRemoteTool? {
-    val name = obj.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val name = obj.str("name")?.takeIf { it.length in 1..128 && it.none(Char::isISOControl) && it.isNotBlank() } ?: return null
     val description = obj.str("description")?.trim().orEmpty()
     val inputSchema = normalizeMcpInputSchema(obj["inputSchema"] as? JsonObject)
     val annotations = obj["annotations"] as? JsonObject
@@ -632,4 +670,4 @@ private fun JsonObject.str(name: String): String? =
     (this[name] as? JsonPrimitive)?.contentOrNull
 
 private fun JsonObject.bool(name: String): Boolean? =
-    (this[name] as? JsonPrimitive)?.booleanOrNull
+    (this[name] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull

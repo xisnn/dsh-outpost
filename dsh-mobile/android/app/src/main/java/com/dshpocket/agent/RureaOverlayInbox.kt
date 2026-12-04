@@ -12,7 +12,7 @@ import org.json.JSONObject
 internal object RureaOverlayInbox {
     private val main = Handler(Looper.getMainLooper())
     private data class Item(val route: String, val text: String?, val attachments: JSONArray, val origin: String?,
-        val finish: (Boolean) -> Unit)
+        val finish: (Boolean) -> Unit, val assistantSource: String? = null)
     private var pending: Item? = null
     private val timeout = Runnable { cancel() }
 
@@ -27,11 +27,21 @@ internal object RureaOverlayInbox {
 
     @Synchronized fun open(context: Context, route: String, value: String? = null,
         attachments: JSONArray = JSONArray(), origin: String? = null, completed: (Boolean) -> Unit = {}) {
+        launch(context, Item(route, value, attachments, origin, completed)) {
+            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+    }
+
+    @Synchronized fun openAssistant(context: Context, summary: AssistantContext.Summary?, start: () -> Unit) {
+        launch(context, Item("assistant", summary?.text, JSONArray(), null, {}, summary?.source), start)
+    }
+
+    private fun launch(context: Context, item: Item, start: () -> Unit) {
         finish(false)
-        pending = Item(route, value, attachments, origin, completed)
+        pending = item
         main.postDelayed(timeout, 120_000)
         try {
-            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            start()
             PhoneBridge.notifyCapabilitiesChanged("r21_overlay_open")
         } catch (_: Exception) {
             finish(false)
@@ -51,7 +61,10 @@ internal object RureaOverlayInbox {
                 check(item.attachments.length() <= room) { "草稿附件空间不足，素材已保留在胶囊中" }
                 check(item.text.orEmpty().length <= textRoom || item.text.isNullOrEmpty()) { "草稿字数不足，素材已保留在胶囊中" }
             }
-            return JSONObject().put("route", item.route).put("text", item.text).put("attachments", item.attachments).put("sessionId", item.origin)
+            val text = if (item.route == "assistant") item.text?.takeIf {
+                item.assistantSource != null && AssistantContext.allowed(context, item.assistantSource)
+            }?.take(textRoom.coerceAtLeast(0)) else item.text
+            return JSONObject().put("route", item.route).put("text", text).put("attachments", item.attachments).put("sessionId", item.origin)
                 .also { finish(true) }
         } catch (e: Exception) { finish(false); throw e }
     }

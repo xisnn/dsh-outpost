@@ -12,7 +12,8 @@
  *   3. 顺便列出电脑上已有工作区的同级目录，方便「在同一个父目录下加一个」
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { MotionModal as Modal } from './MotionModal';
 

@@ -73,6 +73,40 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         val prefs = react.getSharedPreferences("configuration-import", 0)
         promise.resolve(prefs.getString("appearance", null) != style || prefs.edit().remove("appearance").commit())
     }
+    @ReactMethod
+    fun isDefaultAssistant(promise: Promise) {
+        try {
+            val component = ComponentName(react, RureaAssistantService::class.java)
+            val selected = android.service.voice.VoiceInteractionService.isActiveService(react, component) ||
+                if (Build.VERSION.SDK_INT >= 29) {
+                    react.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
+                } else {
+                    Settings.Secure.getString(react.contentResolver, "assistant")?.let(ComponentName::unflattenFromString)?.packageName == react.packageName
+                }
+            promise.resolve(selected)
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun openAssistantSettings(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val roles = react.getSystemService(android.app.role.RoleManager::class.java)
+                val role = android.app.role.RoleManager.ROLE_ASSISTANT
+                val activity = react.currentActivity
+                if (activity != null && roles?.isRoleAvailable(role) == true && !roles.isRoleHeld(role) &&
+                    runCatching { activity.startActivity(roles.createRequestRoleIntent(role)) }.isSuccess) {
+                    promise.resolve(null)
+                    return
+                }
+            }
+            val opened = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                .any { action -> runCatching { react.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
+            check(opened) { "无法打开默认数字助理设置" }
+            promise.resolve(null)
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
     private val personaDocuments = PersonaDocuments(react, packageExecutor)
 
     @ReactMethod
@@ -148,6 +182,14 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun setFloatingCapsule(enabled: Boolean, promise: Promise) {
         packageExecutor.execute { promise.resolve(AgentSettingsStore(react).setCapsuleEnabled(enabled)) }
+    }
+
+    @ReactMethod
+    fun setCapsuleArc(config: String, promise: Promise) {
+        packageExecutor.execute {
+            try { promise.resolve(AgentSettingsStore(react).saveArcQuickConfig(com.dshpocket.agent.core.ArcQuickConfig.decode(config))) }
+            catch (error: Exception) { fail(promise, error) }
+        }
     }
 
     @ReactMethod
@@ -619,6 +661,15 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun listMcpCalls(promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).listMcpCalls().toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
     fun listMcpNodes(promise: Promise) {
         if (!supported()) { promise.resolve("[]"); return }
         try {
@@ -638,6 +689,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         enabled: Boolean,
         allowLanHttp: Boolean,
         allowAutonomousRead: Boolean,
+        headersJson: String?,
         promise: Promise,
     ) {
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
@@ -649,6 +701,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                     url = url,
                     authToken = authToken,
                     clearToken = clearToken,
+                    headersJson = headersJson,
                     enabled = enabled,
                     allowLanHttp = allowLanHttp,
                     allowAutonomousRead = allowAutonomousRead,
@@ -1839,6 +1892,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                 promise.resolve(org.json.JSONObject().put("apps", org.json.JSONArray(rows))
                     .put("repairEnabled", settings.accessibilityRepairEnabled())
                     .put("floatingCapsule", settings.capsuleEnabled())
+                    .put("capsuleArc", JSONObject(settings.arcQuickConfig().encode()))
                     .put("autoMute", settings.backgroundAutoMuteEnabled()).toString())
             } catch (error: Exception) { promise.reject("APP_ACCESS", error) }
         }

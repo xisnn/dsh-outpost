@@ -10,12 +10,12 @@ import com.dshpocket.agent.core.McpRemoteTool
 import com.dshpocket.agent.core.StorageMigrator
 import com.dshpocket.agent.core.ToolRisk
 import com.dshpocket.agent.core.mcpEndpointAllowed
+import com.dshpocket.agent.core.validateMcpHeaders
 import com.dshpocket.agent.core.mcpQualifiedToolName
 import com.dshpocket.agent.core.resolveMcpToolRisk
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.URI
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
@@ -86,6 +86,7 @@ class AgentMcpStore(context: Context) {
         url: String,
         authToken: String?,
         clearToken: Boolean,
+        headersJson: String?,
         enabled: Boolean,
         allowLanHttp: Boolean,
         allowAutonomousRead: Boolean,
@@ -111,20 +112,18 @@ class AgentMcpStore(context: Context) {
         val now = System.currentTimeMillis()
         val nodeId = if (existingIndex >= 0) nodes[existingIndex].id else "mcp-" + UUID.randomUUID().toString().take(8)
         val prev = if (existingIndex >= 0) nodes[existingIndex] else null
-        val endpointChanged = prev != null && endpointIdentity(prev.url) != endpointIdentity(cleanUrl)
-
-        val explicitToken = authToken?.trim()?.takeIf { it.isNotEmpty() }
-        if (explicitToken != null) {
-            writeToken(nodeId, explicitToken)
-        } else if (clearToken || endpointChanged) {
-            // Crossing to a new scheme/host/port without providing a new token
-            // must drop the old credential so secrets are never replayed to another host.
-            removeToken(nodeId)
-        }
-
-        val keepCachedTools = prev != null && !endpointChanged
+        val sameEndpoint = prev != null && prev.url == cleanUrl
+        val previous = if (sameEndpoint) credentials(prev!!) else Credentials()
+        val token = authToken?.trim()?.takeIf { it.isNotEmpty() } ?: previous.token?.takeUnless { clearToken }
+        require(token == null || (token.length <= 4096 && token.all { it.code in 33..126 })) { "Bearer 凭据格式不正确" }
+        val next = Credentials(token, headersJson?.let(::parseHeaders) ?: previous.headers)
+        val credentialsChanged = !sameEndpoint || previous != next
+        // Publish the endpoint and its new credential reference together in the atomic file rename.
+        val secretRef = if (credentialsChanged) storeCredentials(next) else prev?.secretRef
+        val keepCachedTools = sameEndpoint && !credentialsChanged
         val updated = StoredNode(
             id = nodeId,
+            secretRef = secretRef,
             name = cleanName,
             url = cleanUrl,
             enabled = enabled,
@@ -146,7 +145,13 @@ class AgentMcpStore(context: Context) {
         } else {
             nodes.add(0, updated)
         }
-        saveNodes(nodes)
+        try {
+            saveNodes(nodes)
+        } catch (error: Exception) {
+            if (credentialsChanged && secretRef != null) prefs.edit().remove(secretRef).commit()
+            throw error
+        }
+        if (credentialsChanged && prev != null) removeCredentials(prev)
         return toPublicJson(updated)
     }
 
@@ -166,21 +171,23 @@ class AgentMcpStore(context: Context) {
     fun deleteNode(id: String): Boolean {
         val cleanId = id.trim()
         val nodes = loadNodes().toMutableList()
-        val removed = nodes.removeAll { it.id == cleanId }
-        removeToken(cleanId)
-        if (removed) saveNodes(nodes)
-        return removed
+        val removed = nodes.firstOrNull { it.id == cleanId } ?: return false
+        saveNodes(nodes - removed)
+        removeCredentials(removed)
+        return true
     }
 
     @Synchronized
     fun resolveNodeConfig(id: String): McpNodeConfig? {
         val cleanId = id.trim()
         val node = loadNodes().firstOrNull { it.id == cleanId } ?: return null
+        val secrets = credentials(node)
         return McpNodeConfig(
             id = node.id,
             name = node.name,
             url = node.url,
-            authToken = readToken(node.id),
+            authToken = secrets.token,
+            customHeaders = secrets.headers,
             enabled = node.enabled,
             allowLanHttp = node.allowLanHttp,
             allowAutonomousRead = node.allowAutonomousRead,
@@ -194,11 +201,10 @@ class AgentMcpStore(context: Context) {
     }
 
     @Synchronized
-    fun recordDiscovery(id: String, result: McpDiscoveryResult, persist: Boolean = true): JSONObject {
-        val cleanId = id.trim()
+    fun recordDiscovery(expected: McpNodeConfig, result: McpDiscoveryResult, persist: Boolean = true): JSONObject {
+        check(resolveNodeConfig(expected.id) == expected) { "服务配置已变更，请重新测试" }
         val nodes = loadNodes().toMutableList()
-        val index = nodes.indexOfFirst { it.id == cleanId }
-        if (index < 0) throw IllegalArgumentException("MCP_NODE_NOT_FOUND")
+        val index = nodes.indexOfFirst { it.id == expected.id }
         val prev = nodes[index]
         val now = System.currentTimeMillis()
         val updated = if (result.ok) {
@@ -236,12 +242,14 @@ class AgentMcpStore(context: Context) {
         for (node in nodes) {
             if (!node.enabled || node.tools.isEmpty()) continue
             if (!mcpEndpointAllowed(node.url, node.allowLanHttp)) continue
+            val secrets = credentials(node)
             bindings += ActiveNodeBinding(
                 config = McpNodeConfig(
                     id = node.id,
                     name = node.name,
                     url = node.url,
-                    authToken = readToken(node.id),
+                    authToken = secrets.token,
+                    customHeaders = secrets.headers,
                     enabled = true,
                     allowLanHttp = node.allowLanHttp,
                     allowAutonomousRead = node.allowAutonomousRead,
@@ -252,7 +260,29 @@ class AgentMcpStore(context: Context) {
         return bindings
     }
 
+    @Synchronized
+    fun isCurrent(config: McpNodeConfig, tool: McpRemoteTool): Boolean {
+        val node = loadNodes().firstOrNull { it.id == config.id } ?: return false
+        return node.enabled && tool in node.tools && resolveNodeConfig(node.id) == config
+    }
+
+    private val logFile = File(app.noBackupFilesDir, "mcp-call-log.json")
+
+    @Synchronized
+    fun listCalls(): JSONArray = if (logFile.exists()) JSONArray(logFile.readText()) else JSONArray()
+
+    @Synchronized
+    fun recordCall(service: String, tool: String, status: String, durationMs: Long?) {
+        val row = JSONObject().put("time", System.currentTimeMillis()).put("service", service)
+            .put("tool", tool).put("status", status).put("durationMs", durationMs)
+        val previous = listCalls()
+        val next = JSONArray().put(row)
+        for (i in 0 until minOf(previous.length(), 199)) next.put(previous.getJSONObject(i))
+        StorageMigrator.atomicWriteBytes(logFile.toPath(), next.toString().toByteArray(), ".mcp-log-")
+    }
+
     private data class StoredNode(
+        val secretRef: String?,
         val id: String,
         val name: String,
         val url: String,
@@ -272,7 +302,7 @@ class AgentMcpStore(context: Context) {
     )
 
     private fun toPublicJson(node: StoredNode): JSONObject {
-        val hasAuthToken = hasReadableToken(node.id)
+        val secrets = credentials(node)
         val toolsArr = JSONArray().apply {
             for (tool in node.tools) {
                 val risk = resolveMcpToolRisk(tool, node.allowAutonomousRead)
@@ -298,7 +328,8 @@ class AgentMcpStore(context: Context) {
             .put("enabled", node.enabled)
             .put("allowLanHttp", node.allowLanHttp)
             .put("allowAutonomousRead", node.allowAutonomousRead)
-            .put("hasAuthToken", hasAuthToken)
+            .put("hasAuthToken", secrets.token != null)
+            .put("hasCustomHeaders", secrets.headers.isNotEmpty())
             .put("serverName", node.serverName ?: JSONObject.NULL)
             .put("serverVersion", node.serverVersion ?: JSONObject.NULL)
             .put("protocolVersion", node.protocolVersion ?: JSONObject.NULL)
@@ -348,8 +379,9 @@ class AgentMcpStore(context: Context) {
             arr.put(
                 JSONObject()
                     .put("id", node.id)
+                    .put("secretRef", node.secretRef)
                     .put("name", node.name)
-                    .put("url", node.url)
+                    .put("urlCipher", encrypt(node.url))
                     .put("enabled", node.enabled)
                     .put("allowLanHttp", node.allowLanHttp)
                     .put("allowAutonomousRead", node.allowAutonomousRead)
@@ -378,7 +410,9 @@ class AgentMcpStore(context: Context) {
     private fun parseStoredNode(obj: JSONObject): StoredNode? {
         val id = obj.optString("id").trim().takeIf { it.isNotEmpty() } ?: return null
         val name = obj.optString("name").trim().takeIf { it.isNotEmpty() } ?: return null
-        val url = obj.optString("url").trim().takeIf { it.isNotEmpty() } ?: return null
+        val cipherUrl = obj.optNullableString("urlCipher")
+        val url = if (cipherUrl != null) decrypt(cipherUrl) else obj.optString("url").trim()
+        if (url.isBlank()) return null
         val toolsArr = obj.optJSONArray("tools")
         val tools = mutableListOf<McpRemoteTool>()
         if (toolsArr != null) {
@@ -399,6 +433,7 @@ class AgentMcpStore(context: Context) {
         }
         val now = System.currentTimeMillis()
         return StoredNode(
+            secretRef = obj.optNullableString("secretRef"),
             id = id,
             name = name,
             url = url,
@@ -469,41 +504,42 @@ class AgentMcpStore(context: Context) {
         else -> value
     }
 
-    private fun endpointIdentity(url: String?): String? {
-        val raw = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val uri = runCatching { URI(raw) }.getOrNull()
-        if (uri?.host == null) return raw.lowercase()
-        val defaultPort = when (uri.scheme?.lowercase()) {
-            "https" -> 443
-            "http" -> 80
-            else -> -1
+    private data class Credentials(val token: String? = null, val headers: Map<String, String> = emptyMap())
+
+    private fun parseHeaders(raw: String): Map<String, String> {
+        require(raw.length <= 8192) { "请求头过长" }
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: error("请填写请求头 JSON 对象")
+        val headers = obj.keys().asSequence().associateWith { name ->
+            obj.opt(name) as? String ?: error("请求头的值须为字符串")
         }
-        val port = if (uri.port > 0) uri.port else defaultPort
-        return "${uri.scheme?.lowercase()}://${uri.host.lowercase()}:$port"
+        validateMcpHeaders(headers)
+        return headers
     }
 
-    private fun hasReadableToken(nodeId: String): Boolean {
-        val cipher = prefs.getString(tokenKey(nodeId), null) ?: return false
-        return runCatching { decrypt(cipher) }.getOrNull()?.isNotBlank() == true
-    }
-
-    private fun readToken(nodeId: String): String? {
-        val cipher = prefs.getString(tokenKey(nodeId), null) ?: return null
-        return runCatching { decrypt(cipher) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-    }
-
-    private fun writeToken(nodeId: String, token: String) {
-        check(prefs.edit().putString(tokenKey(nodeId), encrypt(token)).commit()) {
-            "无法加密保存 MCP Token"
+    private fun credentials(node: StoredNode): Credentials {
+        val ref = node.secretRef
+        if (ref == null) {
+            val legacy = prefs.getString("token_" + node.id, null) ?: return Credentials()
+            return Credentials(decrypt(legacy))
         }
+        val raw = prefs.getString(ref, null) ?: error("服务凭据不可用")
+        val obj = JSONObject(decrypt(raw))
+        return Credentials(obj.optNullableString("token"), parseHeaders(obj.getJSONObject("headers").toString()))
     }
 
-    private fun removeToken(nodeId: String) {
-        if (!prefs.contains(tokenKey(nodeId))) return
-        prefs.edit().remove(tokenKey(nodeId)).commit()
+    private fun storeCredentials(value: Credentials): String {
+        val ref = "bundle_" + UUID.randomUUID()
+        val json = JSONObject().put("token", value.token).put("headers", JSONObject(value.headers))
+        check(prefs.edit().putString(ref, encrypt(json.toString())).commit()) { "无法保存服务凭据" }
+        return ref
     }
 
-    private fun tokenKey(nodeId: String): String = "token_$nodeId"
+    private fun removeCredentials(node: StoredNode) {
+        prefs.edit().apply {
+            remove("token_" + node.id)
+            node.secretRef?.let { remove(it) }
+        }.apply()
+    }
 
     private fun encrypt(value: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

@@ -10,7 +10,8 @@
  *   - 其他文件：文件名 + 点击用系统应用打开
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useDialog } from './RureaDialog';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 import ReactNativeBlobUtil from 'react-native-blob-util';
@@ -46,6 +47,7 @@ export function FileCard({
   expectedSha256?: string;
   expectedSize?: number;
 }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const { store, butlerWorkspace } = useApp();
@@ -225,10 +227,10 @@ export function FileCard({
       const { shareFile } = await import('../core/fileSave');
       const r = await shareFile(f.fsPath, f.name);
       if (!r.ok) {
-        Alert.alert('转发失败', r.reason, [{ text: '好' }]);
+        showDialog('转发失败', r.reason, [{ text: '好' }]);
       }
     } catch (e) {
-      Alert.alert('转发失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
+      showDialog('转发失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
     }
   };
 
@@ -242,13 +244,13 @@ export function FileCard({
     try {
       const { saveToDownloads } = await import('../core/fileSave');
       const r = await saveToDownloads(f.fsPath, f.name);
-      Alert.alert(
+      showDialog(
         r.ok ? '已保存' : '保存失败',
         r.ok ? `已存到${r.where}，文件名：${f.name}` : r.reason,
         [{ text: '好' }],
       );
     } catch (e) {
-      Alert.alert('保存失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
+      showDialog('保存失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
     }
   };
 

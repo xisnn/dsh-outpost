@@ -328,7 +328,17 @@ object ActionSafetyPolicy {
         return Verdict(Tier.REQUIRE_APPROVAL, "SHORTCUT_OPEN_APPROVAL", "opening an app shortcut requires user approval")
     }
 
+    private fun referencesPersonaFile(value: Any?): Boolean = when (value) {
+        is String -> SoulPersonaPolicy.reserved(value)
+        is Map<*, *> -> value.values.any(::referencesPersonaFile)
+        is Iterable<*> -> value.any(::referencesPersonaFile)
+        else -> false
+    }
+
     fun evaluate(ctx: ActionContext): Verdict {
+        if (ctx.toolName.startsWith("mcp__") && referencesPersonaFile(ctx.arguments)) {
+            return Verdict(Tier.HARD_DENY, SoulPersonaPolicy.RESERVED, "人格文件仅可在设置中管理")
+        }
         if (ctx.toolName.startsWith("workspace_") || ctx.toolName.startsWith("doc_") ||
             ctx.toolName in setOf("phone_share_file", "phone_gallery_copy_to_workspace")) {
             if (listOf("path", "sourcePath", "outputPath", "relativePath").any { key ->

@@ -1,20 +1,28 @@
 import React, { createContext, useContext, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { DialogQueue, type DialogRequest, type DialogState, type ShowDialog } from '../core/dialogQueue';
 import { useTheme } from '../design/theme';
 import { DialogPanel, MotionModal, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 
-const DialogContext = createContext<ShowDialog>(Alert.alert);
-export const useDialog = () => useContext(DialogContext);
+const DialogContext = createContext<ShowDialog | null>(null);
+export function useDialog(): ShowDialog {
+  const show = useContext(DialogContext);
+  if (!show) throw new Error('DialogProvider is required');
+  return show;
+}
 
-export function LegacyDialogScope({ children }: React.PropsWithChildren) {
-  return <DialogContext.Provider value={Alert.alert}>{children}</DialogContext.Provider>;
+export function useDialogController() {
+  const [state, setState] = useState<DialogState>(null);
+  const [queue] = useState(() => new DialogQueue(setState));
+  return { queue, state };
 }
 
 export function DialogProvider({ children }: React.PropsWithChildren) {
-  const [state, setState] = useState<DialogState>(null);
-  const [queue] = useState(() => new DialogQueue(setState));
+  return <DialogHost {...useDialogController()}>{children}</DialogHost>;
+}
+
+export function DialogHost({ children, queue, state }: React.PropsWithChildren<ReturnType<typeof useDialogController>>) {
   return <DialogContext.Provider value={queue.show}>
     {children}
     {state && <RureaDialog request={state.request} visible={!state.closing} queue={queue} />}

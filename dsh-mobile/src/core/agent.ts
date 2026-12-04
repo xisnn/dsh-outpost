@@ -183,6 +183,14 @@ export interface AgentMcpTool {
   openWorldHint: boolean;
 }
 
+export interface McpCallLogEntry {
+  time: number;
+  service: string;
+  tool: string;
+  status: 'OK' | 'DENIED' | 'ERROR';
+  durationMs?: number;
+}
+
 export interface AgentMcpNode {
   id: string;
   name: string;
@@ -191,6 +199,7 @@ export interface AgentMcpNode {
   allowLanHttp: boolean;
   allowAutonomousRead: boolean;
   hasAuthToken: boolean;
+  hasCustomHeaders?: boolean;
   serverName: string | null;
   serverVersion: string | null;
   protocolVersion: string | null;
@@ -763,6 +772,7 @@ interface NativeAgent {
   saveAppPlaybook(payload: AgentAppPlaybookInput): Promise<AgentAppPlaybook>;
   deleteAppPlaybook(packageName: string): Promise<boolean>;
   setAppPlaybookPinned(packageName: string, pinned: boolean): Promise<AgentAppPlaybook>;
+  listMcpCalls(): Promise<string>;
   listMcpNodes(): Promise<string>;
   saveMcpNode(
     id: string | null,
@@ -773,6 +783,7 @@ interface NativeAgent {
     enabled: boolean,
     allowLanHttp: boolean,
     allowAutonomousRead: boolean,
+    headersJson: string | null,
   ): Promise<string>;
   setMcpNodeEnabled(id: string, enabled: boolean): Promise<string>;
   deleteMcpNode(id: string): Promise<boolean>;
@@ -1022,6 +1033,7 @@ export const agentClient = {
   deleteAppPlaybook: async (packageName: string) => native().deleteAppPlaybook(packageName),
   setAppPlaybookPinned: async (packageName: string, pinned: boolean) =>
     native().setAppPlaybookPinned(packageName, pinned),
+  listMcpCalls: async () => JSON.parse(await native().listMcpCalls()) as McpCallLogEntry[],
   listMcpNodes: async () => JSON.parse(await native().listMcpNodes()) as AgentMcpNode[],
   saveMcpNode: async (input: {
     id?: string | null;
@@ -1029,6 +1041,7 @@ export const agentClient = {
     url: string;
     authToken?: string | null;
     clearToken?: boolean;
+    headersJson?: string | null;
     enabled: boolean;
     allowLanHttp: boolean;
     allowAutonomousRead: boolean;
@@ -1043,6 +1056,7 @@ export const agentClient = {
         input.enabled,
         input.allowLanHttp,
         input.allowAutonomousRead,
+        input.headersJson ?? null,
       ),
     ) as AgentMcpNode,
   setMcpNodeEnabled: async (id: string, enabled: boolean) =>

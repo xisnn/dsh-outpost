@@ -14,14 +14,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
-  Alert,
   RefreshControl,
   FlatList,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
+import { useDialog } from '../components/RureaDialog';
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 
 import { useApp } from '../App';
 import { Header } from '../components/Header';
@@ -97,6 +97,7 @@ const TaskListCard = React.memo(function TaskListCard({ task, styles, color, onO
 });
 
 export function ButlerTasksScreen({ cwd: cwdProp }: { cwd?: string }) {
+  const showDialog = useDialog();
   const { store, butlerWorkspace } = useApp();
   // 电脑任务页只负责电脑位置；本机任务有独立面板。两者共用 ButlerClient 语义。
   const client = useMemo(() => new DesktopButlerClient(store), [store]);
@@ -280,7 +281,7 @@ export function ButlerTasksScreen({ cwd: cwdProp }: { cwd?: string }) {
 
   const cancel = useCallback(
     (task: ButlerTask) => {
-      Alert.alert('取消任务？', '当前执行会停止，已经完成的步骤会保留在会话里。', [
+      showDialog('取消任务？', '当前执行会停止，已经完成的步骤会保留在会话里。', [
         { text: '再想想', style: 'cancel' },
         { text: '取消任务', style: 'destructive', onPress: () => void doCancel(task) },
       ]);

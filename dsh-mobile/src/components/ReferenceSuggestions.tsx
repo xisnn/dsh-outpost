@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, ScrollView, StyleSheet, Text, View} from 'react-native';
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import {MotionPressable as Pressable} from './MotionPressable';
 import {useTheme} from '../design/theme';
 import {maskCredentials} from '../core/credentialDisplay';

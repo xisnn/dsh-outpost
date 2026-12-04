@@ -386,7 +386,7 @@ await check('不使用虚假的「操作成功」提示', () => {
   if (i < 0) return '没有处理撤销失败';
   const body = screenSrc.slice(i, i + 700);
   if (!/撤销失败/.test(body)) return '撤销失败时没有明确提示';
-  if (/撤销成功|已撤销/.test(body.split('Alert.alert')[0] ?? '')) {
+  if (/撤销成功|已撤销/.test(body.split('showDialog')[0] ?? '')) {
     return '失败分支里出现了成功文案';
   }
   return true;

@@ -160,7 +160,8 @@ test('R1 native Keystore store, runtime injection, bridge, overlay, and CDS scre
     'utf8',
   );
   assert.match(mcpStore, /dsh\.agent\.mcp\.key\.v1/);
-  assert.match(mcpStore, /endpointIdentity\(/);
+  assert.match(mcpStore, /sameEndpoint = prev != null && prev.url == cleanUrl/);
+  assert.match(mcpStore, /if \(sameEndpoint\) credentials\(prev!!\) else Credentials\(\)/);
   assert.match(mcpStore, /hasAuthToken/);
   assert.doesNotMatch(mcpStore, /\.put\("authToken"/);
 
@@ -205,4 +206,27 @@ test('R1 native Keystore store, runtime injection, bridge, overlay, and CDS scre
 
   const appTsx = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.match(appTsx, /case 'AgentNodes':/);
+});
+
+
+test('service directory offers editable templates, protected headers, discovery and a reachable call log', () => {
+  const source = name => fs.readFileSync(new URL('../src/' + name, import.meta.url), 'utf8');
+  const directory = source('screens/AgentNodesScreen.tsx');
+  for (const field of ['技术文档检索', '本机工作区', '自定义请求头 JSON', 'headersJson.trim() || null', 'testMcpNode', 'setMcpNodeEnabled', "nav.push('McpCallLog')"]) assert.ok(directory.includes(field), field);
+  assert.match(directory, /value=\{headersJson\} onChangeText=\{setHeadersJson\} secureTextEntry/);
+  for (const shell of ['App.tsx','rurea/RureaApp.tsx']) assert.match(source(shell), /case 'McpCallLog':/);
+});
+
+test('MCP log renders native outcomes and never renders transport payloads', async () => {
+  const { componentHarness } = await import('./support/component-harness.mjs');
+  const entries = ['OK','DENIED','ERROR'].map((status, index) => ({time:index + 1, service:'阅读目录', tool:'mcp__reader__index', status, durationMs:32, body:'hidden-body'}));
+  const page = componentHarness('screens/McpCallLogScreen.tsx', 'McpCallLogScreen', {active:true}, {
+    '../core/agent': {agentClient:{listMcpCalls:async () => entries}}, '../components/Header': {Header:'Header'},
+    '../components/MotionPressable': {MotionPressable:'Pressable'},
+  });
+  page.effects.forEach(effect => effect());
+  await new Promise(resolve => setImmediate(resolve));
+  page.render();
+  for (const label of ['成功','已拒绝','失败','mcp__reader__index']) assert.ok(page.text().includes(label));
+  assert.ok(!page.text().includes('hidden-body'));
 });

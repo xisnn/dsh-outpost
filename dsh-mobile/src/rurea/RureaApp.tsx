@@ -18,7 +18,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ThemeProvider, useTheme } from '../design/theme';
-import { DialogProvider, LegacyDialogScope } from '../components/RureaDialog';
+import { DialogProvider } from '../components/RureaDialog';
 import { MotionProvider } from '../design/motion';
 import { themeLabels, type ThemeMode } from '../design/tokens';
 import { localConfiguration } from '../core/localConfiguration';
@@ -83,6 +83,10 @@ function renderScreen(screen: Screen, active: boolean) {
     }
     case 'AgentHistory':
       return <AgentHistoryScreen active={active} />;
+    case 'McpCallLog': {
+      const { McpCallLogScreen } = require('../screens/McpCallLogScreen') as typeof import('../screens/McpCallLogScreen');
+      return <McpCallLogScreen active={active} />;
+    }
     case 'AgentNodes':
       return <AgentNodesScreen active={active} />;
     case 'MiniApps':
@@ -105,7 +109,7 @@ function renderScreen(screen: Screen, active: boolean) {
     case 'DshClient': {
       // Evaluate the legacy client on first entry. Metro caches the loaded module.
       const { default: DshApp } = require('../App') as typeof import('../App');
-      return <LegacyDialogScope><DshApp /></LegacyDialogScope>;
+      return <DshApp />;
     }
     default:
       return <AgentButlerScreen active={active} voiceCalls />;

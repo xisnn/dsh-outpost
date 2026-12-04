@@ -285,7 +285,7 @@ class McpClientTest {
                         200,
                         contentType = "application/json",
                         headers = mapOf("Mcp-Session-Id" to "sess-$initCount"),
-                        body = """{"jsonrpc":"2.0","id":$initCount,"result":{"protocolVersion":"2025-03-26","serverInfo":{"name":"N","version":"1"}}}""",
+                        body = """{"jsonrpc":"2.0","id":${if (initCount == 1) 1 else 3},"result":{"protocolVersion":"2025-03-26","serverInfo":{"name":"N","version":"1"}}}""",
                     )
                 }
                 req.body.contains("\"notifications/initialized\"") -> HttpResponse(202, "")
@@ -298,7 +298,7 @@ class McpClientTest {
                         HttpResponse(
                             200,
                             contentType = "application/json",
-                            body = """{"jsonrpc":"2.0","id":9,"result":{"content":[{"type":"text","text":"RECOVERED_OK"}]}}""",
+                            body = """{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"RECOVERED_OK"}]}}""",
                         )
                     }
                 }

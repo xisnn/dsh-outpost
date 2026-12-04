@@ -6,7 +6,8 @@ export type TeachState =
   | { phase: 'review'; id: string; source: 'demonstrated'; goal: string; steps: { packageName: string; text: string }[] };
 
 export type OverlayAction =
-  | { route: 'teach' | 'attention' | 'compose' }
+  | { route: 'teach' | 'attention' | 'compose' | 'arc_voice' | 'mini_apps' }
+  | { route: 'assistant'; text?: string }
   | { route: 'voice_draft' | 'voice_send'; text: string }
   | { route: 'tray_draft'; sessionId: string; text?: string; attachments: AgentAttachment[] };
 

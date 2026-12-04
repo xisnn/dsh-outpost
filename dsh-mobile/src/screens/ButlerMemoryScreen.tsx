@@ -6,7 +6,9 @@
  * 不参与审批或工具权限（记忆页没有任何授权开关）。
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useDialog } from '../components/RureaDialog';
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 
 import { useApp } from '../App';
 import { Header } from '../components/Header';
@@ -89,6 +91,7 @@ function EntryRow({
 }
 
 export function ButlerMemoryScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const { store, location } = useApp();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -168,7 +171,7 @@ export function ButlerMemoryScreen({ active = true }: { active?: boolean }) {
   }, [busy, client, editing, load]);
 
   const remove = useCallback((entry: ButlerMemoryEntry) => {
-    Alert.alert('删除这条记忆？', `「${entry.key}」会从${location === 'local' ? '本机' : '电脑'}管家的记忆中删除。`, [
+    showDialog('删除这条记忆？', `「${entry.key}」会从${location === 'local' ? '本机' : '电脑'}管家的记忆中删除。`, [
       { text: '再想想', style: 'cancel' },
       {
         text: '删除',

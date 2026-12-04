@@ -764,6 +764,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     if (sendNow) submitGoal(merged, true, stagedAttachments);
   }, [draft, handleDraftChange, reportError, stagedAttachments, submitGoal]);
 
+  const openVoiceCall = () => {
+    if (!voiceCalls || !supportsCall) { reportError('action', new Error('当前版本不支持语音对讲')); return; }
+    const open = () => { nav.push('VoiceCall'); void startCall(); };
+    if (consent) open();
+    else showDialog('语音通话数据说明', dataNotice, [{text: '稍后', style: 'cancel'},
+      {text: '同意', onPress: () => { agreeConsent(); open(); }}]);
+  };
+
   const handleOverlay = useRef<() => Promise<void>>(async () => {});
   handleOverlay.current = async () => {
     if (!isAppForeground() || overlayIntake.current) return;
@@ -774,9 +782,15 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       if (!active) nav.popToRoot();
       if (next.route === 'teach') setTeachOpen(true);
       else if (next.route === 'attention') setOverlayAttention(true);
+      else if (next.route === 'mini_apps') nav.push('MiniApps');
+      else if (next.route === 'arc_voice') openVoiceCall();
       else if (next.route === 'voice_draft' || next.route === 'voice_send') voiceResult(next.text, next.route === 'voice_send');
       else if (next.route === 'compose') setComposerFocus(value => (value ?? 0) + 1);
-      else if (next.route === 'tray_draft') {
+      else if (next.route === 'assistant') {
+        if (next.text) handleDraftChange(appendVoiceTranscript(draft, '当前页面摘要\n' + next.text, MAX_DRAFT));
+        else showDialog('页面内容未带入', '当前页面受保护、系统未提供内容，或草稿空间已满。你可以直接输入想问的问题。');
+        setComposerFocus(value => (value ?? 0) + 1);
+      } else if (next.route === 'tray_draft') {
         if (selectedThread.current !== next.sessionId) {
           const saved = composers.current.get(next.sessionId) ?? {text: '', files: []};
           composers.current.set(next.sessionId, {text: next.text ? appendVoiceTranscript(saved.text, next.text, MAX_DRAFT) : saved.text,
@@ -2086,12 +2100,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           onRemoveAttachment={handleRemoveAttachment}
           onSend={send}
           onVoiceResult={voiceResult}
-          onVoiceCall={voiceCalls && supportsCall ? () => {
-            const openCall = () => { nav.push('VoiceCall'); void startCall(); };
-            if (consent) openCall();
-            else showDialog('语音通话数据说明', dataNotice, [{text: '稍后', style: 'cancel'},
-              {text: '同意', onPress: () => { agreeConsent(); openCall(); }}]);
-          } : undefined}
+          onVoiceCall={voiceCalls && supportsCall ? openVoiceCall : undefined}
           focusRequest={composerFocus}
           onStop={() => void stop()}
         />

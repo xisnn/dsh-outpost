@@ -26,6 +26,7 @@ import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { ScanSheet } from '../components/ScanSheet';
 import { SectionLabel } from '../components/ui';
 import { useTheme } from '../design/theme';
+import { useNav } from '../nav/NavHost';
 import {
   agentClient,
   type AgentMcpNode,
@@ -56,6 +57,7 @@ function toolRiskMeta(tool: AgentMcpTool): {
 
 export function AgentNodesScreen({ active = true }: { active?: boolean }) {
   const showDialog = useDialog();
+  const nav = useNav();
   const tv = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -69,6 +71,8 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [authToken, setAuthToken] = useState('');
+  const [headersJson, setHeadersJson] = useState('');
+  const [hasHeaders, setHasHeaders] = useState(false);
   const [showDraftToken, setShowDraftToken] = useState(false);
   const [clearToken, setClearToken] = useState(false);
   const [enabled, setEnabled] = useState(true);
@@ -93,6 +97,8 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
       return;
     }
     setEditingId(null);
+    setHeadersJson('');
+    setHasHeaders(false);
     setHadSavedToken(false);
     setName(parsed.name || '我的电脑');
     setUrl(parsed.url);
@@ -134,9 +140,18 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
     if (active) void load();
   }, [active, load]);
 
+  const closeForm = useCallback(() => {
+    setFormOpen(false);
+    setAuthToken('');
+    setHeadersJson('');
+    setShowDraftToken(false);
+  }, []);
+
   const openCreateForm = useCallback(() => {
     const preset = MCP_NODE_PRESETS[0];
     setEditingId(null);
+    setHeadersJson('');
+    setHasHeaders(false);
     setHadSavedToken(false);
     setName(preset.defaultName);
     setUrl('');
@@ -153,6 +168,8 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
 
   const openEditForm = useCallback((node: AgentMcpNode) => {
     setEditingId(node.id);
+    setHeadersJson('');
+    setHasHeaders(Boolean(node.hasCustomHeaders));
     setHadSavedToken(node.hasAuthToken);
     setName(node.name);
     setUrl(node.url);
@@ -201,11 +218,13 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
           url: cleanUrl,
           authToken: authToken.trim() || null,
           clearToken,
+          headersJson: headersJson.trim() || null,
           enabled,
           allowLanHttp,
           allowAutonomousRead,
         });
         setFormOpen(false);
+        setHeadersJson('');
         setAuthToken('');
         if (testAfterSave) {
           setTestingId(savedNode.id);
@@ -235,6 +254,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
       allowLanHttp,
       authToken,
       clearToken,
+      headersJson,
       downgradeBlocked,
       editingId,
       enabled,
@@ -325,7 +345,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
   return (
     <View style={styles.root}>
       <Header
-        title="电脑节点与 MCP"
+        title="远程 MCP 服务"
         subtitle="Rurea"
         right={
           <View style={styles.headerActions}>
@@ -340,7 +360,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
               <Text style={styles.headerSoftText}>扫码</Text>
             </Pressable>
             <Pressable
-              onPress={formOpen ? () => setFormOpen(false) : openCreateForm}
+              onPress={formOpen ? closeForm : openCreateForm}
               disabled={downgradeBlocked}
               accessibilityRole="button"
               accessibilityLabel={formOpen ? '收起添加表单' : '添加电脑 MCP 节点'}
@@ -379,6 +399,9 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
             Rurea 手机本地功能始终独立可用；接入电脑或远端 Streamable HTTP MCP 后，模型可在任务中按需调用电脑侧工作区与代码工具。所有远端写入与高危动作仍受逐次审批门保护。
           </Text>
           <View style={styles.quickImportRow}>
+            <Pressable onPress={() => nav.push('McpCallLog')} accessibilityRole="button" style={styles.softBtn}>
+              <Text style={styles.softBtnText}>MCP 调用日志</Text>
+            </Pressable>
             <Pressable
               onPress={() => setScanOpen(true)}
               disabled={downgradeBlocked}
@@ -428,6 +451,17 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                   </Pressable>
                 </View>
               </View>
+              {!editingId && <>
+                <Text style={styles.fieldLabel}>服务目录</Text>
+                <View style={styles.presetRow}>{[
+                  { name: '技术文档检索', url: 'https://learn.microsoft.com/api/mcp' },
+                  { name: '本机工作区', url: 'http://127.0.0.1:3095/mcp' },
+                ].map(item => <Pressable key={item.url} style={styles.softBtn} accessibilityRole="button"
+                  onPress={() => { setUrl(item.url); setName(item.name); setAllowLanHttp(false);
+                    setAuthToken(''); setHeadersJson(''); setAllowAutonomousRead(false); }}>
+                  <Text style={styles.softBtnText}>{item.name}</Text>
+                </Pressable>)}</View>
+              </>}
               <Text style={styles.fieldLabel}>连接场景预设</Text>
               <View style={styles.presetRow}>
                 {MCP_NODE_PRESETS.map((preset) => {
@@ -526,13 +560,18 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                 </Pressable>
               ) : null}
 
+              <Text style={styles.fieldLabel}>自定义请求头（可选）</Text>
+              <Text style={styles.switchHint}>{hasHeaders ? '已加密保存。留空沿用，输入 {} 清除。' : '填写 JSON 对象，如 {"X-Team":"mobile"}，请求头使用可打印 ASCII 字符。'}</Text>
+              <TextInput value={headersJson} onChangeText={setHeadersJson} secureTextEntry
+                style={styles.input} autoCapitalize="none" autoCorrect={false} maxLength={8192}
+                accessibilityLabel="自定义请求头 JSON" placeholder='{"X-Team":"mobile"}' />
               <View style={styles.switchList}>
                 <View style={styles.switchRow}>
                   <View style={styles.switchTextWrap}>
                     <Text style={styles.switchTitle}>启用该节点</Text>
                     <Text style={styles.switchHint}>开启后会在云端对话运行前自动挂载其发现的工具</Text>
                   </View>
-                  <Switch value={enabled} {...switchColors(tv.colors, enabled)} onValueChange={setEnabled} />
+                  <Switch hitSlop={8} value={enabled} {...switchColors(tv.colors, enabled)} onValueChange={setEnabled} />
                 </View>
 
                 <View style={styles.switchRow}>
@@ -540,7 +579,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                     <Text style={styles.switchTitle}>允许局域网 / Tailscale 明文 HTTP</Text>
                     <Text style={styles.switchHint}>仅限内网私有 IP 与 *.local；公网域名仍强制 HTTPS</Text>
                   </View>
-                  <Switch value={allowLanHttp} {...switchColors(tv.colors, allowLanHttp)} onValueChange={setAllowLanHttp} />
+                  <Switch hitSlop={8} value={allowLanHttp} {...switchColors(tv.colors, allowLanHttp)} onValueChange={setAllowLanHttp} />
                 </View>
 
                 <View style={styles.switchRow}>
@@ -550,7 +589,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                       仅对服务端声明 readOnlyHint 且非高危的工具生效；默认关闭，更安全
                     </Text>
                   </View>
-                  <Switch value={allowAutonomousRead} {...switchColors(tv.colors, allowAutonomousRead)} onValueChange={setAllowAutonomousRead} />
+                  <Switch hitSlop={8} value={allowAutonomousRead} {...switchColors(tv.colors, allowAutonomousRead)} onValueChange={setAllowAutonomousRead} />
                 </View>
               </View>
 
@@ -574,7 +613,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                   <Text style={styles.secondaryText}>仅保存</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => setFormOpen(false)}
+                  onPress={closeForm}
                   disabled={busy}
                   accessibilityRole="button"
                   accessibilityLabel="取消编辑节点"
@@ -809,7 +848,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     content: { paddingBottom: tv.space.xxxl },
     headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     headerSoftBtn: {
-      minHeight: 34,
+      minHeight: 44,
       paddingHorizontal: 10,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
@@ -818,7 +857,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     headerSoftText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500' },
     headerBtn: {
-      minHeight: 34,
+      minHeight: 44,
       paddingHorizontal: 11,
       borderRadius: tv.radius.pill,
       backgroundColor: C.brandWash,
@@ -836,7 +875,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderBottomColor: C.border,
     },
     formImportBtns: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    inlineLinkBtn: { paddingVertical: 4 },
+    inlineLinkBtn: { minHeight: 44, justifyContent: 'center' },
     inlineLinkText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600' },
     overviewCard: {
       marginHorizontal: tv.layout.screenPadding,
@@ -898,6 +937,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     tokenLabelFlush: { marginTop: 0, marginBottom: 0 },
     presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     presetChip: {
+      minHeight: 44, justifyContent: 'center',
       paddingHorizontal: 11,
       paddingVertical: 7,
       borderRadius: tv.radius.pill,
@@ -948,9 +988,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: tv.space.md,
       paddingVertical: Platform.OS === 'ios' ? 11 : 9,
     },
-    eyeBtn: { paddingHorizontal: 12, minHeight: 40, justifyContent: 'center' },
+    eyeBtn: { paddingHorizontal: 12, minHeight: 44, justifyContent: 'center' },
     eyeText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '600' },
-    clearTokenToggle: { marginTop: 6, alignSelf: 'flex-start' },
+    clearTokenToggle: { minHeight: 44, justifyContent: 'center', marginTop: 6, alignSelf: 'flex-start' },
     clearTokenText: { color: C.warning, fontSize: tv.type.xs },
     switchList: { marginTop: tv.space.md, gap: 10 },
     switchRow: {
@@ -967,7 +1007,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     switchHint: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, marginTop: 2, lineHeight: 16 },
     formActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: tv.space.lg },
     primaryBtn: {
-      minHeight: 42,
+      minHeight: 44,
       paddingHorizontal: 16,
       borderRadius: tv.radius.md,
       backgroundColor: C.brand,
@@ -977,7 +1017,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     primaryText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
     secondaryBtn: {
-      minHeight: 42,
+      minHeight: 44,
       paddingHorizontal: 14,
       borderRadius: tv.radius.md,
       backgroundColor: C.fillControl,
@@ -1034,7 +1074,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     nodeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
     softBtn: {
-      minHeight: 34,
+      minHeight: 44,
       paddingHorizontal: 11,
       borderRadius: tv.radius.sm,
       backgroundColor: C.fillControl,
@@ -1043,7 +1083,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     softBtnText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500' },
     dangerSoftBtn: {
-      minHeight: 34,
+      minHeight: 44,
       paddingHorizontal: 11,
       borderRadius: tv.radius.sm,
       backgroundColor: C.dangerWash,

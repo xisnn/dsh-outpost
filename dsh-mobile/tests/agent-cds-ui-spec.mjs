@@ -356,7 +356,7 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
     '@gorhom/bottom-sheet': { BottomSheetModalProvider: 'BottomSheetModalProvider' },
     '@react-native-async-storage/async-storage': {},
     'react-native': { StatusBar: 'StatusBar' },
-    '../components/RureaDialog': { DialogProvider: 'DialogProvider', LegacyDialogScope: 'LegacyDialogScope' },
+    '../components/RureaDialog': { DialogProvider: 'DialogProvider' },
     '../design/theme': { ThemeProvider: 'ThemeProvider' },
     '../design/motion': { MotionProvider: 'MotionProvider' },
     '../core/agent': {},
@@ -381,8 +381,7 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
   assert.equal(legacyLoads, 0);
 
   const legacy = nav.render({ name: 'DshClient' }, true);
-  assert.equal(legacy.type, 'LegacyDialogScope');
-  assert.equal(legacy.children[0].type, LegacyApp);
+  assert.equal(legacy.type, LegacyApp);
   assert.equal(legacyLoads, 1);
 });
 

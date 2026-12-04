@@ -12,7 +12,7 @@
  *         Chat
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, type AppStateStatus, StatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, type AppStateStatus, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
@@ -80,7 +80,8 @@ import { AgentMemoryScreen } from './screens/AgentMemoryScreen';
 import { AgentHistoryScreen } from './screens/AgentHistoryScreen';
 import { AgentNodesScreen } from './screens/AgentNodesScreen';
 import {MiniAppsScreen, MiniAppRunner} from './screens/MiniAppsScreen';
-import {DialogProvider} from './components/RureaDialog';
+import { DialogHost, useDialogController } from './components/RureaDialog';
+import type { ShowDialog } from './core/dialogQueue';
 import { AgentWorkspaceScreen } from './screens/AgentWorkspaceScreen';
 import { BackgroundDisplayScreen } from './screens/BackgroundDisplayScreen';
 
@@ -298,7 +299,7 @@ export interface AppContextValue {
  *
  * ⚠️ 绝不出现 Cookie / token / 设备 UUID 原文，只说结论。
  */
-function notifyClearResult(result: ClearAuthorizationResult): void {
+function notifyClearResult(result: ClearAuthorizationResult, showDialog: ShowDialog): void {
   const problems: string[] = [];
 
   // ── 服务端那半边 ────────────────────────────────────────────
@@ -380,7 +381,7 @@ function notifyClearResult(result: ClearAuthorizationResult): void {
   // 不该发生：调用方只在 !isFullyClear 时进来
   if (problems.length === 0) return;
 
-  Alert.alert(
+  showDialog(
     '已清除本机授权，但有部分内容未能确认',
     `凭据主体已清除，下面这些没能确认完成：\n\n  · ${problems.join('\n  · ')}`,
     [{ text: '知道了' }],
@@ -466,6 +467,8 @@ function parseCustomMap(raw: string | null): Record<string, WorkspaceCustom> | n
 }
 
 export default function App() {
+  const dialog = useDialogController();
+  const showDialog = dialog.queue.show;
   const [ready, setReady] = useState(false);
   const [authed, setAuthed] = useState(false);
   // 服务地址由用户在配对页填写；这里默认留空，避免把开发者的地址带进开源仓库
@@ -1095,7 +1098,7 @@ export default function App() {
     // 只有**确认全部干净**才静默。任何一半没做成都要说清楚，
     // 否则用户以为「彻底清了」，实际电脑上 / 本机还留着可用的授权。
     if (!isFullyClear(result)) {
-      notifyClearResult(result);
+      notifyClearResult(result, showDialog);
     }
 
     return result;
@@ -1169,7 +1172,7 @@ export default function App() {
     // 只有「本机真的撤销了一部分但服务端不确定」才提示，避免刷屏：
     // 本地成功是常态，提示的重点是服务端残留风险。
     if (!serverOk && localOk) {
-      Alert.alert(
+      showDialog(
         '本机审批已停止，但电脑上的授权没能确认撤销',
         `${serverReason}。\n\n` +
           '本机不会再自动连接审批。但**电脑上这台设备的记录可能仍然有效**。\n' +
@@ -1475,11 +1478,13 @@ export default function App() {
           <AppContext.Provider value={ctxValue}>
             <MotionProvider>
               <BottomSheetModalProvider>
-                <ThemedStatusBar />
-                {enterApp ? <NavHost initial={{ name: 'Home' }} render={renderScreen} rootIsList={!butlerMode} /> : <PairScreen />}
-                {/* 全局通知横幅：盖在导航之上，任意页面都能看到 */}
-                {authed ? <GlobalNotices /> : null}
-                {authed ? <SharedInboxHost /> : null}
+                <DialogHost {...dialog}>
+                  <ThemedStatusBar />
+                  {enterApp ? <NavHost initial={{ name: 'Home' }} render={renderScreen} rootIsList={!butlerMode} /> : <PairScreen />}
+                  {/* 全局通知横幅：盖在导航之上，任意页面都能看到 */}
+                  {authed ? <GlobalNotices /> : null}
+                  {authed ? <SharedInboxHost /> : null}
+                </DialogHost>
               </BottomSheetModalProvider>
             </MotionProvider>
           </AppContext.Provider>
@@ -1650,9 +1655,13 @@ function renderScreen(screen: Screen, active: boolean) {
     }
     case 'AgentHistory':
       return <AgentHistoryScreen active={active} />;
+    case 'McpCallLog': {
+      const { McpCallLogScreen } = require('./screens/McpCallLogScreen') as typeof import('./screens/McpCallLogScreen');
+      return <McpCallLogScreen active={active} />;
+    }
     case 'AgentNodes':
       return <AgentNodesScreen active={active} />;
-    case 'MiniApps': return <DialogProvider><MiniAppsScreen active={active} /></DialogProvider>;
+    case 'MiniApps': return <MiniAppsScreen active={active} />;
     case 'MiniAppRunner': return <MiniAppRunner id={String(screen.params?.id)} title={String(screen.params?.title ?? '小工具')} />;
     case 'AgentWorkspace':
       return (
