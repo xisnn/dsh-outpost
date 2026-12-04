@@ -417,11 +417,11 @@ test('agentPip models on-demand visibility, compact/expanded/hidden modes, and f
     null,
   );
 
-  // Active on-demand virtual display in compact mode (frameless zero-bezel dimensions).
+  // Active on-demand virtual display in compact mode (frameless 96dp / 220dp dimensions).
   assert.equal(COMPACT_PIP_DIMENSIONS.cardWidth, COMPACT_PIP_DIMENSIONS.viewportWidth);
   assert.equal(EXPANDED_PIP_DIMENSIONS.cardWidth, EXPANDED_PIP_DIMENSIONS.viewportWidth);
-  assert.equal(COMPACT_PIP_DIMENSIONS.cardWidth, 118);
-  assert.equal(EXPANDED_PIP_DIMENSIONS.cardWidth, 232);
+  assert.equal(COMPACT_PIP_DIMENSIONS.cardWidth, 96);
+  assert.equal(EXPANDED_PIP_DIMENSIONS.cardWidth, 220);
 
   const compactVm = resolveAgentPipViewModel({
     background: {
@@ -446,9 +446,9 @@ test('agentPip models on-demand visibility, compact/expanded/hidden modes, and f
   assert.equal(compactVm.title, '副屏 #7');
   assert.match(compactVm.statusLabel, /执行中/);
   assert.deepEqual({ ...compactVm.dimensions }, {
-    cardWidth: 118,
-    viewportWidth: 118,
-    viewportHeight: 263,
+    cardWidth: 96,
+    viewportWidth: 96,
+    viewportHeight: 214,
   });
   assert.equal(nextPipModeOnToggleZoom('compact'), 'expanded');
   assert.equal(nextPipModeOnToggleZoom('expanded'), 'compact');
@@ -546,10 +546,12 @@ test('AgentFloatingPip switches between compact, expanded, and hidden modes and 
     { '../core/agentPip': agentPip },
   );
 
-  assert.match(h.text(), /Agent 操作中/);
-  assert.doesNotMatch(h.text(), /副屏就绪/);
+  // Compact mode -> pure live screen with zero buttons and zero text badges.
+  assert.equal(h.text(), '');
+  assert.equal(h.button('关闭小窗'), undefined);
+  assert.equal(h.button('停止后台屏'), undefined);
 
-  // Compact idle mode -> zero overlay clutter text when screenshot is present.
+  // Compact idle mode -> still zero overlay clutter text when screenshot is present.
   const compactIdleModel = resolveAgentPipViewModel({
     background: baseBg,
     mode: 'compact',
@@ -558,50 +560,47 @@ test('AgentFloatingPip switches between compact, expanded, and hidden modes and 
   h.render({ model: compactIdleModel });
   assert.equal(h.text(), '');
 
-  // Restore operating compact mode and test zoom/hide/stop controls.
+  // Restore operating compact mode and test tap-to-expand.
   h.render({ model: compactModel });
   h.render({ model: { ...compactModel, visible: false, connected: false, displayId: -1 } });
   h.render({ model: compactModel });
 
-  // Zoom in (放大) -> expanded
-  const zoomInBtn = h.button('点击放大副屏画面，长按拖动');
-  assert.ok(zoomInBtn);
-  zoomInBtn.props.onPanResponderGrant({ nativeEvent: { pageX: 1, pageY: 1 } });
-  zoomInBtn.props.onPanResponderRelease();
+  // Tap compact 96dp PiP -> expanded
+  const compactSurface = h.button('副屏小窗，轻点展开或拖动吸附到四角');
+  assert.ok(compactSurface);
+  compactSurface.props.onPanResponderGrant({ nativeEvent: { touches: [{ pageX: 1, pageY: 1 }] } });
+  compactSurface.props.onPanResponderRelease({ nativeEvent: {} }, { dx: 0, dy: 0, vx: 0, vy: 0 });
   assert.deepEqual(modeHistory, ['expanded']);
 
-  // Hide (隐藏) -> hidden
-  const hideBtn = h.button('隐藏副屏小窗');
-  assert.ok(hideBtn);
-  hideBtn.props.onPress();
-  assert.deepEqual(modeHistory, ['expanded', 'hidden']);
-
-  // Re-render in expanded mode
+  // Re-render in expanded mode -> controls appear only when expanded
   const expandedModel = resolveAgentPipViewModel({
     background: baseBg,
     mode: 'expanded',
     running: false,
   });
   h.render({ model: expandedModel });
-  assert.match(h.text(), /副屏 #7/);
-  assert.match(h.text(), /设置/);
-  const zoomOutBtn = h.button('点击缩小副屏画面，长按拖动');
-  assert.ok(zoomOutBtn);
-  zoomOutBtn.props.onPanResponderGrant({ nativeEvent: { pageX: 1, pageY: 1 } });
-  zoomOutBtn.props.onPanResponderRelease();
+
+  const hideBtn = h.button('关闭小窗');
+  assert.ok(hideBtn);
+  hideBtn.props.onPress();
+  assert.deepEqual(modeHistory, ['expanded', 'hidden']);
+
+  const collapseBtn = h.button('收起小窗');
+  assert.ok(collapseBtn);
+  collapseBtn.props.onPress();
   assert.equal(modeHistory[modeHistory.length - 1], 'compact');
 
-  const settingsBtn = h.button('进入副屏详细设置');
-  assert.ok(settingsBtn);
-  settingsBtn.props.onPress();
+  const fullscreenBtn = h.button('全屏查看后台屏');
+  assert.ok(fullscreenBtn);
+  fullscreenBtn.props.onPress();
   assert.equal(settingsOpened, 1);
 
-  const stopBtn = h.button('关闭并释放副屏');
+  const stopBtn = h.button('停止后台屏');
   assert.ok(stopBtn);
   stopBtn.props.onPress();
   assert.equal(stopped, 1);
 
-  // Re-render in hidden pill mode -> tap to restore compact
+  // Re-render in hidden pill mode -> bottom-right glass capsule 「显示画面」 restores compact
   const hiddenModel = resolveAgentPipViewModel({
     background: baseBg,
     mode: 'hidden',
@@ -609,8 +608,8 @@ test('AgentFloatingPip switches between compact, expanded, and hidden modes and 
     runBackgroundDisplayId: 7,
   });
   h.render({ model: hiddenModel });
-  assert.match(h.text(), /工作中/);
-  const restoreBtn = h.button('展开副屏悬浮窗');
+  assert.match(h.text(), /显示画面/);
+  const restoreBtn = h.button('显示画面，重新打开副屏小窗');
   assert.ok(restoreBtn);
   restoreBtn.props.onPress();
   assert.equal(modeHistory[modeHistory.length - 1], 'compact');

@@ -118,7 +118,12 @@ function renderScreen(screen: Screen, active: boolean) {
         />
       );
     case 'BackgroundDisplay':
-      return <BackgroundDisplayScreen diagnostics={screen.params?.diagnostics === true} />;
+      return (
+        <BackgroundDisplayScreen
+          diagnostics={screen.params?.diagnostics === true}
+          initialFullscreen={screen.params?.initialFullscreen === true}
+        />
+      );
     case 'Browser':
       return <BrowserScreen active={active} threadId={screen.params?.threadId as string | undefined} />;
     case 'AgentDemo':

@@ -1,41 +1,59 @@
 /**
- * 聊天界面右上角无边框悬浮副屏小窗（PiP）与主题对齐侧边隐藏栏：
- * - 零外框/零黑边：直接以圆角柔光浮影呈现副屏实时画面，并随副屏实际像素比例贴合；
- * - 极简主题毛玻璃微控件（暖白宣纸瓷感 / 纯白素面 / 暮夜墨紫自适应）；
- * - 隐藏态化为与 Rurea 顶栏视觉一致的贴边书签胶囊（紫藤左折角 + 光晕状态点 + 萤火微金活跃徽标）。
- * - 平时纯聊天完全隐藏；仅当 Agent 按需唤醒副屏或副屏处于活动连接时浮出。
+ * Rurea R26.2 副屏悬浮小窗（PiP）与右下角毛玻璃关闭胶囊：
+ * - 收起态（96dp）：纯画面、0 按钮、0 文字角标、大圆角柔影、零黑边，仅以极细边缘光表达状态
+ *   （运行中温润绿光、需接管/审批暖橙呼吸光晕、连接建立中柔和脉动）；
+ * - 默认停靠于右下角输入栏正上方，1:1 原生驱动即时拖拽（无长按等待、零每帧整树 setState），
+ *   松手按甩动速度投射落点，以临界阻尼弹簧吸附至视口四角最近处；
+ * - 轻点平滑展开至 220dp + 全屏 12% 柔雾暗幕（轻点暗幕任意处立即缩回），支持双指捏合无级缩放，
+ *   仅展开后露出极简真实控件（隐藏为胶囊 / 全屏查看 / 真实静音（原生可用时）/ 停止后台屏 / 收起）；
+ * - 关闭小窗后在右下角输入栏正上方收为毛玻璃圆角胶囊「显示画面」（暂停轮询省电）；
+ *   若出现审批/人工接管，胶囊即刻亮起暖橙呼吸圆点并切换为「等你处理」，轻点直达待处理卡片。
+ * - 全面适配 Rurea / Hotaru 双品牌 × 浅/暖/暗主题 × Reduce Motion。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Easing,
   Image,
+  PanResponder,
   StyleSheet,
   Text,
   View,
-  PanResponder,
 } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
-import { useTheme } from '../design/theme';
+import { AgentTouchFeedbackOverlay } from './AgentTouchFeedbackOverlay';
 import {
+  COMPACT_PIP_WIDTH,
+  EXPANDED_PIP_WIDTH,
+  LANDSCAPE_COMPACT_PIP_WIDTH,
+  LANDSCAPE_EXPANDED_PIP_WIDTH,
+  PIP_EDGE_MARGIN,
   clampPipAspectRatio,
+  clampPipScale,
+  fitPipSize,
   framePipAspectRatio,
-  nextPipModeOnToggleZoom,
   type AgentPipSizeMode,
   type AgentPipViewModel,
+  type PipCorner,
   type PipRect,
   type PipViewport,
-  clampPipRect,
-  dragPip,
-  resizePip,
-  defaultPipRect,
 } from '../core/agentPip';
-import { AgentTouchFeedbackOverlay } from './AgentTouchFeedbackOverlay';
+import {
+  cornerPosition,
+  pinchDistance,
+  pipGlowState,
+  resolveClosedPipCapsule,
+  restingInsets,
+  snapCorner,
+  softenEdge,
+  type PipBounds,
+} from '../core/pipPhysics';
 import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
-import { pipLight, softenEdge, springProgress, springRect } from '../core/pipPhysics';
-import { useMotionPreference } from '../design/motion';
 import { haptic } from '../design/haptics';
+import { MOTION, useMotionPreference } from '../design/motion';
+import { useTheme } from '../design/theme';
 
 export interface AgentFloatingPipProps {
   model: AgentPipViewModel;
@@ -45,21 +63,25 @@ export interface AgentFloatingPipProps {
   onOpenAttention?: () => void;
   onChangeMode: (nextMode: AgentPipSizeMode) => void;
   onOpenSettings: () => void;
+  onOpenFullscreen?: () => void;
   onStop: () => void;
+  /** 仅当 Android 原生支持对当前后台副屏应用静音/恢复时为 true，绝不伪造按钮。 */
+  audioSupported?: boolean;
+  audioMuted?: boolean;
+  onToggleAudio?: () => void;
   viewport?: PipViewport;
+  safeInsets?: { top: number; bottom: number };
+  corner?: PipCorner;
+  onChangeCorner?: (corner: PipCorner) => void;
+  /** 保留兼容回调（向后兼容旧调用方） */
   rect?: PipRect | null;
   onChangeRect?: (rect: PipRect) => void;
 }
 
-function CloseGlyph({
-  size,
-  color,
-  stroke = 1.6,
-}: {
-  size: number;
-  color: string;
-  stroke?: number;
-}) {
+const TOUCH_SLOP = 8;
+const THIN_BORDER = 1.5;
+
+function CloseGlyph({ size, color, stroke = 1.6 }: { size: number; color: string; stroke?: number }) {
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <View
@@ -86,52 +108,24 @@ function CloseGlyph({
   );
 }
 
-function ZoomGlyph({
-  expanded,
-  size,
-  color,
-}: {
-  expanded: boolean;
-  size: number;
-  color: string;
-}) {
+function HideGlyph({ size, color }: { size: number; color: string }) {
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: size * 0.9,
+          height: 1.8,
+          borderRadius: 0.9,
+          backgroundColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
+function FullscreenGlyph({ size, color }: { size: number; color: string }) {
   const stroke = 1.6;
-  if (expanded) {
-    // 缩小：向内聚拢的对角折角（四角留出清晰间距，避免中心粘连成十字）
-    const arm = 4.5;
-    return (
-      <View style={{ width: size, height: size }}>
-        <View
-          style={{
-            position: 'absolute',
-            top: 0,
-            right: 0,
-            width: arm,
-            height: arm,
-            borderBottomWidth: stroke,
-            borderLeftWidth: stroke,
-            borderColor: color,
-            borderBottomLeftRadius: 1,
-          }}
-        />
-        <View
-          style={{
-            position: 'absolute',
-            bottom: 0,
-            left: 0,
-            width: arm,
-            height: arm,
-            borderTopWidth: stroke,
-            borderRightWidth: stroke,
-            borderColor: color,
-            borderTopRightRadius: 1,
-          }}
-        />
-      </View>
-    );
-  }
-  const arm = Math.max(3.5, Math.round(size * 0.42));
-  // 放大：向外展开的对角折角
+  const arm = Math.max(4, Math.round(size * 0.42));
   return (
     <View style={{ width: size, height: size }}>
       <View
@@ -144,7 +138,7 @@ function ZoomGlyph({
           borderTopWidth: stroke,
           borderRightWidth: stroke,
           borderColor: color,
-          borderTopRightRadius: 1,
+          borderTopRightRadius: 1.5,
         }}
       />
       <View
@@ -157,39 +151,68 @@ function ZoomGlyph({
           borderBottomWidth: stroke,
           borderLeftWidth: stroke,
           borderColor: color,
-          borderBottomLeftRadius: 1,
+          borderBottomLeftRadius: 1.5,
         }}
       />
     </View>
   );
 }
 
-function HideGlyph({ width, color }: { width: number; color: string }) {
+function StopGlyph({ size, color }: { size: number; color: string }) {
+  const side = Math.max(7, Math.round(size * 0.68));
   return (
     <View
       style={{
-        width,
-        height: 1.8,
-        borderRadius: 0.9,
+        width: side,
+        height: side,
+        borderRadius: 2,
         backgroundColor: color,
       }}
     />
   );
 }
 
-function ChevronLeftGlyph({ size, color }: { size: number; color: string }) {
+function ScreenMiniGlyph({ size, color }: { size: number; color: string }) {
   return (
     <View
       style={{
         width: size,
-        height: size,
-        marginLeft: 2,
-        borderTopWidth: 1.7,
-        borderLeftWidth: 1.7,
+        height: Math.round(size * 0.8),
+        borderRadius: 2.5,
+        borderWidth: THIN_BORDER,
         borderColor: color,
-        transform: [{ rotate: '-45deg' }],
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        paddingBottom: 1.5,
       }}
-    />
+    >
+      <View
+        style={{
+          width: Math.max(4, Math.round(size * 0.42)),
+          height: 1.5,
+          borderRadius: 1,
+          backgroundColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
+function AudioGlyph({ muted, size, color }: { muted: boolean; size: number; color: string }) {
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <Text
+        style={{
+          color,
+          fontSize: size,
+          lineHeight: size + 2,
+          fontWeight: '600',
+          includeFontPadding: false,
+        }}
+      >
+        {muted ? '🔇' : '🔊'}
+      </Text>
+    </View>
   );
 }
 
@@ -197,490 +220,722 @@ export function AgentFloatingPip({
   model,
   frame,
   busy = false,
-  attention, onOpenAttention,
+  attention = null,
+  onOpenAttention,
   onChangeMode,
   onOpenSettings,
+  onOpenFullscreen,
   onStop,
+  audioSupported = false,
+  audioMuted = false,
+  onToggleAudio,
   viewport,
-  rect: savedRect,
+  safeInsets,
+  corner: controlledCorner,
+  onChangeCorner,
   onChangeRect,
 }: AgentFloatingPipProps) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
-  const [frameAspect, setFrameAspect] = useState<number | null>(null);
-  const touchEvents = useAgentTouchFeedback(model.displayId);
-  const dragX = useRef(new Animated.Value(0)).current;
-  const dragY = useRef(new Animated.Value(0)).current;
-  const dragOpacity = useRef(new Animated.Value(1)).current;
-  const dragAnim = useRef<Animated.CompositeAnimation | null>(null);
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const gesture = useRef({ active: false, moved: false, startX: 0, startY: 0, corner: 'topRight' as 'bottomLeft' | 'topRight', rect: savedRect ?? { x: 0, y: 0, width: 0, height: 0 } });
-  const bounds = viewport ?? { width: 390, height: 844, top: 0, bottom: 100 };
-  const liveDimensions = {
-    ...model.dimensions,
-    viewportHeight: Math.round(model.dimensions.cardWidth * (frameAspect ?? clampPipAspectRatio())),
-  };
-  const target = savedRect && savedRect.width > 0 ? clampPipRect({ ...savedRect, height: frameAspect ? savedRect.width * frameAspect : savedRect.height }, bounds) : defaultPipRect(liveDimensions, bounds);
-  const [transient, setTransient] = useState<PipRect | null>(null);
-  const rect = transient ?? target;
-  const baseRect = useRef(rect);
-  baseRect.current = rect;
-  const displayed = useRef(rect);
-  displayed.current = rect;
-  const present = (value: PipRect) => { displayed.current = value; setTransient(value); };
   const reduce = useMotionPreference();
-  const raf = useRef<number | null>(null);
-  const interrupt = () => {
-    if (raf.current !== null) cancelAnimationFrame(raf.current);
-    raf.current = null;
-    dragAnim.current?.stop();
-    dragAnim.current = null;
+  const touchEvents = useAgentTouchFeedback(model.displayId);
+
+  const [frameAspect, setFrameAspect] = useState<number | null>(null);
+  const [internalCorner, setInternalCorner] = useState<PipCorner>('bottomEnd');
+  const [expandedScale, setExpandedScale] = useState(1);
+
+  const corner = controlledCorner ?? internalCorner;
+  const setCorner = (next: PipCorner) => {
+    setInternalCorner(next);
+    onChangeCorner?.(next);
   };
-  const latest = useRef({ bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode, reduce });
-  latest.current = { bounds, frameAspect, onChangeRect, onChangeMode, mode: model.mode, reduce };
-  const settle = (destination: PipRect) => {
-    interrupt();
-    latest.current.onChangeRect?.(destination);
-    if (latest.current.reduce) {
-      dragX.setValue(0);
-      dragY.setValue(0);
-      dragOpacity.setValue(1);
-      setTransient(null);
-      return;
-    }
-    const from = displayed.current;
-    present(from);
-    const start = performance.now();
-    const tick = () => {
-      const seconds = (performance.now() - start) / 1000;
-      if (springProgress(seconds) >= 0.999) { raf.current = null; setTransient(null); return; }
-      present(springRect(from, destination, seconds));
-      raf.current = requestAnimationFrame(tick);
-    };
-    raf.current = requestAnimationFrame(tick);
-  };
-  const settleDrag = (destination: PipRect) => {
-    interrupt();
-    displayed.current = destination;
-    if (latest.current.reduce || typeof Animated.spring !== 'function') {
-      dragX.setValue(0);
-      dragY.setValue(0);
-      dragOpacity.setValue(1);
-      latest.current.onChangeRect?.(destination);
-      return;
-    }
-    const origin = baseRect.current;
-    const anim = Animated.parallel([
-      Animated.spring(dragX, { toValue: destination.x - origin.x, stiffness: 360, damping: 32, mass: 0.85, overshootClamping: true, useNativeDriver: true }),
-      Animated.spring(dragY, { toValue: destination.y - origin.y, stiffness: 360, damping: 32, mass: 0.85, overshootClamping: true, useNativeDriver: true }),
-      Animated.timing(dragOpacity, { toValue: 1, duration: 130, useNativeDriver: true }),
-    ]);
-    dragAnim.current = anim;
-    anim.start(({ finished }) => {
-      if (!finished) return;
-      dragAnim.current = null;
-      dragX.setValue(0);
-      dragY.setValue(0);
-      latest.current.onChangeRect?.(destination);
-    });
-  };
-  const zoom = () => {
-    const next = nextPipModeOnToggleZoom(latest.current.mode);
-    const current = displayed.current;
-    if (current.width > 0) {
-      const width = next === 'expanded' ? 232 : 118;
-      settle(clampPipRect({ ...current, width, height: width * current.height / current.width }, latest.current.bounds));
-    }
-    latest.current.onChangeMode(next);
-  };
-  useEffect(() => {
-    interrupt();
-    dragX.setValue(0);
-    dragY.setValue(0);
-    dragOpacity.setValue(1);
-    setTransient(null);
-    return () => { interrupt(); if (longPressTimer.current) clearTimeout(longPressTimer.current); };
-  }, [reduce, model.visible, bounds.width, bounds.height, frameAspect, dragX, dragY, dragOpacity]);
-  const light = pipLight(model.isAgentOperating, attention === 'approval', attention === 'handoff');
+
+  const boundsViewport = viewport ?? { width: 390, height: 844, top: 64, bottom: 112 };
+  const safeTop = safeInsets?.top ?? Math.min(boundsViewport.top, 24);
+  const safeBottom = safeInsets?.bottom ?? 16;
+
+  const isExpanded = model.mode === 'expanded';
+  const aspect = frameAspect ?? clampPipAspectRatio();
+  const isLandscape = aspect < 1;
+
+  const insets = restingInsets(
+    boundsViewport.top,
+    boundsViewport.bottom,
+    safeTop,
+    safeBottom,
+    isExpanded ? 0 : 1,
+  );
+
+  const availableWidth = Math.max(120, boundsViewport.width - PIP_EDGE_MARGIN * 2);
+  const availableHeight = Math.max(120, boundsViewport.height - insets.top - insets.bottom - PIP_EDGE_MARGIN * 2);
+  const framePadding = isExpanded ? 6 : 4;
+  const baseWidth = isLandscape
+    ? isExpanded
+      ? LANDSCAPE_EXPANDED_PIP_WIDTH
+      : LANDSCAPE_COMPACT_PIP_WIDTH
+    : isExpanded
+      ? EXPANDED_PIP_WIDTH
+      : COMPACT_PIP_WIDTH;
+  const requestedWidth = isExpanded ? baseWidth * clampPipScale(expandedScale) : baseWidth;
+  const fitted = fitPipSize(requestedWidth, aspect, availableWidth, availableHeight, framePadding);
+  const pipWidth = Math.round(fitted.width);
+  const pipHeight = Math.round(fitted.height);
+
+  const pipBounds: PipBounds = useMemo(
+    () => ({
+      width: boundsViewport.width,
+      height: boundsViewport.height,
+      pipWidth,
+      pipHeight,
+      margin: PIP_EDGE_MARGIN,
+      top: insets.top,
+      bottom: insets.bottom,
+    }),
+    [boundsViewport.width, boundsViewport.height, pipWidth, pipHeight, insets.top, insets.bottom],
+  );
+
+  const anchor = cornerPosition(corner, pipBounds);
+
+  // 原生驱动绝对位移 / 缩放 / 暗幕 / 光晕，拖拽与捏合过程零每帧全树 setState 且四角落位零跳帧
+  const dragX = useRef(new Animated.Value(anchor.x)).current;
+  const dragY = useRef(new Animated.Value(anchor.y)).current;
+  const pinchScale = useRef(new Animated.Value(1)).current;
+  const modeAnim = useRef(new Animated.Value(isExpanded ? 1 : 0)).current;
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const dragSpringRef = useRef<Animated.CompositeAnimation | null>(null);
   const pulse = useRef(new Animated.Value(1)).current;
-  useEffect(() => {
-    if (reduce || light !== 'attention' || !model.visible) { pulse.setValue(1); return; }
-    const breathe = Animated.loop(Animated.sequence([0.42, 1].map(toValue => Animated.timing(pulse, { toValue, duration: 900, useNativeDriver: true, isInteraction: false }))));
-    breathe.start();
-    return () => breathe.stop();
-  }, [light, model.visible, pulse, reduce]);
-  const movePan = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: event => {
-      interrupt();
-      gesture.current.active = false;
-      gesture.current.moved = false;
-      const startX = event.nativeEvent.pageX;
-      const startY = event.nativeEvent.pageY;
-      longPressTimer.current = setTimeout(() => {
-        gesture.current = { active: true, moved: false, startX, startY, corner: 'topRight', rect: displayed.current };
-        dragOpacity.setValue(0.92);
-        haptic('longPress');
-      }, 220);
-    },
-    onPanResponderMove: event => {
-      if (!gesture.current.active) return;
-      gesture.current.moved = true;
-      const current = gesture.current;
-      const dx = event.nativeEvent.pageX - current.startX;
-      const dy = event.nativeEvent.pageY - current.startY;
-      const edge = dragPip(current.rect, dx, dy, latest.current.bounds);
-      const nextRect = latest.current.reduce
-        ? edge
-        : { ...edge, x: softenEdge(current.rect.x + dx, edge.x), y: softenEdge(current.rect.y + dy, edge.y) };
-      displayed.current = nextRect;
-      dragX.setValue(nextRect.x - baseRect.current.x);
-      dragY.setValue(nextRect.y - baseRect.current.y);
-    },
-    onPanResponderRelease: () => {
-      const wasMoving = gesture.current.active;
-      if (longPressTimer.current) clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-      gesture.current.active = false;
-      if (wasMoving) settleDrag(clampPipRect(displayed.current, latest.current.bounds));
-      else if (!gesture.current.moved) zoom();
-    },
-    onPanResponderTerminate: () => {
-      if (longPressTimer.current) clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-      const wasMoving = gesture.current.active;
-      gesture.current.active = false;
-      if (wasMoving) settleDrag(clampPipRect(displayed.current, latest.current.bounds));
-      else dragOpacity.setValue(1);
-    },
-  })).current;
-  const createResizePan = (corner: 'bottomLeft' | 'topRight') => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: event => {
-      interrupt();
-      gesture.current = { active: true, moved: false, startX: event.nativeEvent.pageX, startY: event.nativeEvent.pageY, corner, rect: displayed.current };
-    },
-    onPanResponderMove: event => {
-      const current = gesture.current;
-      const result = resizePip(current.rect, current.corner, event.nativeEvent.pageX - current.startX, event.nativeEvent.pageY - current.startY,
-        latest.current.frameAspect ?? current.rect.height / current.rect.width, latest.current.bounds);
-      present(result.rect);
-      if (result.limited && !gesture.current.moved) haptic('tick');
-      gesture.current.moved = result.limited;
-    },
-    onPanResponderRelease: () => { gesture.current.active = false; settle(displayed.current); },
-    onPanResponderTerminate: () => { gesture.current.active = false; settle(displayed.current); },
+  const haloOpacity = useMemo(
+    () =>
+      pulse.interpolate({
+        inputRange: [0.45, 1],
+        outputRange: [0.16, 0.34],
+      }),
+    [pulse],
+  );
+
+  const glow = pipGlowState(model.connecting, model.isAgentOperating || model.connected, Boolean(attention));
+
+  const latest = useRef({
+    pipBounds,
+    anchor,
+    corner,
+    isExpanded,
+    expandedScale,
+    reduce,
+    attention,
+    onOpenAttention,
+    onChangeMode,
+    onChangeCorner,
+    onChangeRect,
   });
-  const resizePans = useRef({ bottomLeft: createResizePan('bottomLeft'), topRight: createResizePan('topRight') }).current;
+  latest.current = {
+    pipBounds,
+    anchor,
+    corner,
+    isExpanded,
+    expandedScale,
+    reduce,
+    attention,
+    onOpenAttention,
+    onChangeMode,
+    onChangeCorner,
+    onChangeRect,
+  };
+
+  // 展开/收起 350ms 丝滑过渡（backdrop + 轻微弹性缩放，Reduce Motion 降为快速淡入）
+  const prevExpandedRef = useRef(isExpanded);
+  useEffect(() => {
+    const prev = prevExpandedRef.current;
+    prevExpandedRef.current = isExpanded;
+    if (prev !== isExpanded) {
+      dragSpringRef.current?.stop();
+      dragSpringRef.current = null;
+      pinchScale.setValue(1);
+    }
+    const duration = reduce ? (MOTION.reducedFade ?? 120) : 350;
+    const pipEase =
+      typeof Easing.bezier === 'function'
+        ? Easing.bezier(0.2, 0.8, 0.2, 1)
+        : Easing.out(Easing.cubic);
+    const easing = reduce ? Easing.out(Easing.cubic) : pipEase;
+    const anims: Animated.CompositeAnimation[] = [
+      Animated.timing(modeAnim, {
+        toValue: isExpanded ? 1 : 0,
+        duration,
+        easing,
+        useNativeDriver: true,
+      }),
+    ];
+    if (prev !== isExpanded && !reduce) {
+      scaleAnim.setValue(isExpanded ? 0.82 : 1.08);
+      anims.push(
+        Animated.timing(scaleAnim, {
+          toValue: 1,
+          duration: 350,
+          easing: pipEase,
+          useNativeDriver: true,
+        }),
+      );
+    } else {
+      scaleAnim.setValue(1);
+    }
+    const parallel = Animated.parallel(anims);
+    parallel.start();
+    return () => parallel.stop();
+  }, [isExpanded, modeAnim, scaleAnim, reduce, pinchScale]);
+
+  // 当窗口尺寸、安全区或角落锚点变化时（非拖拽/弹簧进行中）同步原生坐标
+  useEffect(() => {
+    if (gestureState.current.dragging || dragSpringRef.current) return;
+    dragX.setValue(anchor.x);
+    dragY.setValue(anchor.y);
+  }, [anchor.x, anchor.y, dragX, dragY]);
+
+  // 状态边光与关闭胶囊呼吸动效（仅暖橙「等你处理」或连接建立中柔和呼吸；Reduce Motion 下常亮）
+  useEffect(() => {
+    if (reduce || !model.visible || (glow !== 'attention' && glow !== 'connecting')) {
+      pulse.setValue(1);
+      return;
+    }
+    const minOpacity = glow === 'attention' ? 0.45 : 0.55;
+    const halfCycle = glow === 'attention' ? 1000 : 1200;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: minOpacity, duration: halfCycle, useNativeDriver: true, isInteraction: false }),
+        Animated.timing(pulse, { toValue: 1, duration: halfCycle, useNativeDriver: true, isInteraction: false }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [glow, model.visible, pulse, reduce]);
+
+  // 同步矩形给可选旧监听者（不触发内部拖拽重渲染）
+  useEffect(() => {
+    if (!model.visible || model.mode === 'hidden') return;
+    onChangeRect?.({ x: anchor.x, y: anchor.y, width: pipWidth, height: pipHeight });
+  }, [anchor.x, anchor.y, pipWidth, pipHeight, model.visible, model.mode, onChangeRect]);
+
+  const gestureState = useRef({
+    dragging: false,
+    pinching: false,
+    pinchStartDist: 0,
+    pinchLiveRatio: 1,
+    lastDx: 0,
+    lastDy: 0,
+  });
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        dragSpringRef.current?.stop();
+        dragSpringRef.current = null;
+        gestureState.current = {
+          dragging: false,
+          pinching: false,
+          pinchStartDist: 0,
+          pinchLiveRatio: 1,
+          lastDx: 0,
+          lastDy: 0,
+        };
+      },
+      onPanResponderMove: (evt, g) => {
+        const touches = evt.nativeEvent.touches;
+        const cur = latest.current;
+
+        // 展开态双指捏合无级缩放
+        if (cur.isExpanded && touches && touches.length >= 2) {
+          const dist = pinchDistance(touches[0], touches[1]);
+          if (!gestureState.current.pinching) {
+            gestureState.current.pinching = true;
+            gestureState.current.dragging = false;
+            gestureState.current.pinchStartDist = Math.max(dist, 1);
+            dragX.setValue(cur.anchor.x);
+            dragY.setValue(cur.anchor.y);
+          }
+          const rawRatio = dist / Math.max(gestureState.current.pinchStartDist, 1);
+          const nextScale = clampPipScale(cur.expandedScale * rawRatio);
+          const visualRatio = nextScale / Math.max(cur.expandedScale, 0.01);
+          gestureState.current.pinchLiveRatio = visualRatio;
+          pinchScale.setValue(visualRatio);
+          return;
+        }
+
+        // 一旦进入捏合态，剩余单指抬起前不误触发拖动或点击
+        if (gestureState.current.pinching) return;
+
+        const distMoved = Math.hypot(g.dx, g.dy);
+        if (!gestureState.current.dragging && distMoved > TOUCH_SLOP) {
+          gestureState.current.dragging = true;
+          haptic('tick');
+        }
+        if (gestureState.current.dragging) {
+          const b = cur.pipBounds;
+          const minX = b.margin;
+          const maxX = Math.max(minX, b.width - b.pipWidth - b.margin);
+          const minY = b.top + b.margin;
+          const maxY = Math.max(minY, b.height - b.pipHeight - b.bottom - b.margin);
+          const rawX = cur.anchor.x + g.dx;
+          const rawY = cur.anchor.y + g.dy;
+          const clampedX = Math.min(maxX, Math.max(minX, rawX));
+          const clampedY = Math.min(maxY, Math.max(minY, rawY));
+          const displayX = cur.reduce ? clampedX : softenEdge(rawX, clampedX);
+          const displayY = cur.reduce ? clampedY : softenEdge(rawY, clampedY);
+          gestureState.current.lastDx = displayX - cur.anchor.x;
+          gestureState.current.lastDy = displayY - cur.anchor.y;
+          dragX.setValue(displayX);
+          dragY.setValue(displayY);
+        }
+      },
+      onPanResponderRelease: (_evt, g) => {
+        const cur = latest.current;
+        const gs = gestureState.current;
+
+        if (gs.pinching) {
+          const committed = clampPipScale(cur.expandedScale * gs.pinchLiveRatio);
+          pinchScale.setValue(1);
+          setExpandedScale(committed);
+          gs.pinching = false;
+          return;
+        }
+
+        if (gs.dragging) {
+          gs.dragging = false;
+          const releaseX = cur.anchor.x + gs.lastDx;
+          const releaseY = cur.anchor.y + gs.lastDy;
+          const vxDpSec = (g?.vx ?? 0) * 1000;
+          const vyDpSec = (g?.vy ?? 0) * 1000;
+          const targetCorner = snapCorner(releaseX, releaseY, vxDpSec, vyDpSec, cur.pipBounds);
+          const targetPos = cornerPosition(targetCorner, cur.pipBounds);
+
+          if (cur.reduce || typeof Animated.spring !== 'function') {
+            dragX.setValue(targetPos.x);
+            dragY.setValue(targetPos.y);
+            setCorner(targetCorner);
+            return;
+          }
+
+          const anim = Animated.parallel([
+            Animated.spring(dragX, {
+              toValue: targetPos.x,
+              velocity: g?.vx ?? 0,
+              stiffness: 300,
+              damping: 32,
+              mass: 0.9,
+              overshootClamping: true,
+              useNativeDriver: true,
+            }),
+            Animated.spring(dragY, {
+              toValue: targetPos.y,
+              velocity: g?.vy ?? 0,
+              stiffness: 300,
+              damping: 32,
+              mass: 0.9,
+              overshootClamping: true,
+              useNativeDriver: true,
+            }),
+          ]);
+          dragSpringRef.current = anim;
+          anim.start(({ finished }) => {
+            if (!finished) return;
+            dragSpringRef.current = null;
+            setCorner(targetCorner);
+          });
+          return;
+        }
+
+        // 未拖动且未捏合 -> 轻点语义
+        if (cur.attention) {
+          cur.onOpenAttention?.();
+        } else if (!cur.isExpanded) {
+          cur.onChangeMode('expanded');
+        }
+      },
+      onPanResponderTerminate: () => {
+        const cur = latest.current;
+        gestureState.current.dragging = false;
+        gestureState.current.pinching = false;
+        pinchScale.setValue(1);
+        dragX.setValue(cur.anchor.x);
+        dragY.setValue(cur.anchor.y);
+      },
+    }),
+  ).current;
 
   if (!model.visible) {
     return null;
   }
 
-  const dotColor = light === 'attention' ? tv.colors.warning : model.connecting
-    ? tv.colors.warning
-    : model.isAgentOperating
-      ? tv.colors.brand
-      : tv.colors.success;
+  // 1. 关闭态（hidden）：右下角输入栏正上方毛玻璃圆角胶囊（「显示画面」/「等你处理」）
+  const closedCapsule = resolveClosedPipCapsule({
+    pipVisible: model.visible,
+    pipMode: model.mode,
+    attention,
+  });
 
-  const dotHaloColor = light === 'attention' ? tv.colors.warningWash : model.connecting
-    ? tv.colors.warningWash
-    : model.isAgentOperating
-      ? tv.colors.goldWash
-      : tv.colors.successWash;
-
-  const glyphColor = tv.colors.text;
-
-  // 1. 隐藏态：与 Rurea 主题同源的右侧贴边书签胶囊（宣纸瓷白 / 暮夜墨紫自适应）
-  if (model.mode === 'hidden') {
+  if (closedCapsule.visible) {
+    const capsuleBottom = boundsViewport.bottom + PIP_EDGE_MARGIN;
     return (
-      <View style={styles.floatingAnchorHidden} pointerEvents="box-none">
+      <View
+        style={[styles.closedAnchor, { bottom: capsuleBottom, right: PIP_EDGE_MARGIN }]}
+        pointerEvents="box-none"
+      >
         <Pressable
-          onPress={() => attention ? onOpenAttention?.() : onChangeMode('compact')}
+          onPress={() => (closedCapsule.needsYou ? onOpenAttention?.() : onChangeMode('compact'))}
           accessibilityRole="button"
-          accessibilityLabel={attention ? '等你处理，查看待办' : '展开副屏悬浮窗'}
+          accessibilityLabel={closedCapsule.accessibilityLabel}
+          hitSlop={4}
           style={[
-            styles.hiddenEdgeTab,
-            light !== 'idle' && { borderColor: dotColor },
+            styles.closedCapsule,
+            closedCapsule.needsYou
+              ? { borderColor: tv.colors.warning, borderWidth: THIN_BORDER }
+              : null,
           ]}
         >
-          <ChevronLeftGlyph size={6.5} color={tv.colors.brand} />
-          <View style={[styles.statusHalo, { backgroundColor: dotHaloColor }]}>
-            <Animated.View style={[styles.statusDot, { backgroundColor: dotColor, opacity: pulse }]} />
-          </View>
-          <Text style={styles.hiddenTabTitle} numberOfLines={1}>
-            {attention ? '等你处理' : model.connected ? '副屏' : '启动中'}
+          {closedCapsule.needsYou ? (
+            <Animated.View
+              style={[
+                styles.closedWarnDot,
+                { backgroundColor: tv.colors.warning, opacity: pulse },
+              ]}
+            />
+          ) : (
+            <ScreenMiniGlyph size={14} color={tv.colors.textSecondary} />
+          )}
+          <Text
+            style={[
+              styles.closedCapsuleText,
+              closedCapsule.needsYou ? { color: tv.colors.warning } : null,
+            ]}
+            numberOfLines={1}
+          >
+            {closedCapsule.label}
           </Text>
-          {!attention && model.isAgentOperating ? (
-            <View style={styles.hiddenTabLivePill}>
-              <Text style={styles.hiddenTabLive}>工作中</Text>
-            </View>
-          ) : null}
         </Pressable>
       </View>
     );
   }
 
-  const isExpanded = model.mode === 'expanded';
-  const cornerRadius = isExpanded ? 22 : 18;
-  const inset = isExpanded ? 10 : 7;
+  const cornerRadius = isExpanded ? 20 : 16;
+  const innerRadius = isExpanded ? 16 : 13;
+  const glowColor =
+    glow === 'attention'
+      ? tv.colors.warning
+      : glow === 'running'
+        ? tv.colors.success
+        : glow === 'connecting'
+          ? tv.colors.brand
+          : null;
+  const glyphColor = tv.colors.text;
+
+  const openFullscreen = () => {
+    if (onOpenFullscreen) onOpenFullscreen();
+    else onOpenSettings();
+  };
+
   return (
     <>
-    {isExpanded && <Pressable accessibilityRole="button" accessibilityLabel="收起放大预览" onPress={zoom} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.12)', zIndex: 9 }]} />}
-    <Animated.View
-      style={[
-        styles.floatingAnchor,
-        {
-          top: rect.y,
-          left: rect.x,
-          right: undefined,
-          opacity: dragOpacity,
-          transform: [{ translateX: dragX }, { translateY: dragY }],
-        },
-      ]}
-      pointerEvents="box-none"
-    >
-      {/* 外层纯粹负责圆角柔和浮影（零padding、零外框线） */}
-      <View
+      {/* 展开态全屏 12% 柔雾暗幕：轻点任意空白处立即缩回 96dp 小窗 */}
+      {isExpanded ? (
+        <Animated.View
+          style={[
+            styles.backdropWrap,
+            { opacity: modeAnim },
+          ]}
+          pointerEvents="auto"
+        >
+          <Pressable
+            feedback="none"
+            accessibilityRole="button"
+            accessibilityLabel="收起放大预览"
+            onPress={() => onChangeMode('compact')}
+            style={styles.backdropTouch}
+          />
+        </Animated.View>
+      ) : null}
+
+      <Animated.View
         style={[
-          styles.pipShadowWrap,
+          styles.floatingAnchor,
           {
-            width: rect.width,
-            height: rect.height,
-            borderRadius: cornerRadius,
+            top: 0,
+            left: 0,
+            transform: [
+              { translateX: dragX },
+              { translateY: dragY },
+              { scale: scaleAnim },
+              { scale: pinchScale },
+            ],
           },
         ]}
+        pointerEvents="box-none"
       >
-        {/* 内层无边框圆角裁切视口：画面全铺 edge-to-edge */}
+        {/* 暖橙呼吸外光晕（仅需要用户接管/审批时柔和透出） */}
+        {glow === 'attention' ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.attentionHalo,
+              {
+                width: pipWidth + 10,
+                height: pipHeight + 10,
+                borderRadius: cornerRadius + 4,
+                backgroundColor: tv.colors.warning,
+                opacity: haloOpacity,
+              },
+            ]}
+          />
+        ) : null}
+
         <View
           style={[
-            styles.pipClipSurface,
-            { borderRadius: cornerRadius },
+            styles.pipGlassShell,
+            {
+              width: pipWidth,
+              height: pipHeight,
+              borderRadius: cornerRadius,
+              padding: framePadding / 2,
+            },
           ]}
         >
-          <View {...movePan.panHandlers} style={styles.viewportFill} accessibilityRole="button"
-            accessibilityLabel={isExpanded ? '点击缩小副屏画面，长按拖动' : '点击放大副屏画面，长按拖动'}>
-            {frame ? (
-              <Image
-                source={{ uri: `data:image/png;base64,${frame}` }}
-                style={[styles.viewportImage, { borderRadius: cornerRadius }]}
-                resizeMode="contain"
-                accessibilityLabel="后台副屏实时预览"
-                onLoad={(event) => {
-                  const src = event?.nativeEvent?.source;
-                  if (src && src.width > 0 && src.height > 0) {
-                    const nextRatio = framePipAspectRatio(src.width, src.height);
-                    setFrameAspect((prev) => (prev === nextRatio ? prev : nextRatio));
-                    if (!savedRect && onChangeRect) onChangeRect(defaultPipRect({ ...model.dimensions, viewportHeight: model.dimensions.cardWidth * nextRatio }, bounds));
-                  }
-                }}
+          <View style={[styles.pipClipSurface, { borderRadius: innerRadius }]}>
+            <View
+              {...panResponder.panHandlers}
+              style={styles.viewportFill}
+              accessibilityRole="button"
+              accessibilityLabel={
+                attention
+                  ? '后台屏等你处理，轻点查看待处理卡片'
+                  : isExpanded
+                    ? '副屏放大画面，双指捏合缩放或拖动吸附'
+                    : '副屏小窗，轻点展开或拖动吸附到四角'
+              }
+            >
+              {frame ? (
+                <Image
+                  source={{ uri: `data:image/png;base64,${frame}` }}
+                  style={[styles.viewportImage, { borderRadius: innerRadius }]}
+                  resizeMode="contain"
+                  accessibilityLabel="后台副屏实时预览"
+                  onLoad={(event) => {
+                    const src = event?.nativeEvent?.source;
+                    if (src && src.width > 0 && src.height > 0) {
+                      const nextRatio = framePipAspectRatio(src.width, src.height);
+                      setFrameAspect((prev) => (prev === nextRatio ? prev : nextRatio));
+                    }
+                  }}
+                />
+              ) : (
+                <View style={styles.viewportEmpty}>
+                  <ActivityIndicator size="small" color={tv.colors.brand} />
+                  {isExpanded ? (
+                    <Text style={styles.viewportEmptyText}>
+                      {model.connecting ? '正在唤醒副屏…' : '同步画面中…'}
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+              <AgentTouchFeedbackOverlay
+                events={touchEvents}
+                width={pipWidth - framePadding}
+                height={pipHeight - framePadding}
               />
-            ) : (
-              <View style={styles.viewportEmpty}>
-                <ActivityIndicator size="small" color={tv.colors.brand} />
-                <Text style={styles.viewportEmptyText}>
-                  {model.connecting ? '正在唤醒副屏…' : '同步画面中…'}
-                </Text>
-              </View>
-            )}
-          <AgentTouchFeedbackOverlay events={touchEvents} width={rect.width} height={rect.height} />
+            </View>
+
+            {/* 仅展开态露出极简真实控件；收起态 96dp 画面 0 按钮、0 文字角标 */}
+            {isExpanded ? (
+              <>
+                <View style={styles.expandedTopLeftRow}>
+                  <Pressable
+                    onPress={() => onChangeMode('hidden')}
+                    accessibilityRole="button"
+                    accessibilityLabel="关闭小窗"
+                    hitSlop={8}
+                    style={styles.expandedIconBtn}
+                  >
+                    <HideGlyph size={12} color={glyphColor} />
+                  </Pressable>
+                  <Pressable
+                    onPress={openFullscreen}
+                    accessibilityRole="button"
+                    accessibilityLabel="全屏查看后台屏"
+                    hitSlop={8}
+                    style={styles.expandedIconBtn}
+                  >
+                    <FullscreenGlyph size={11} color={glyphColor} />
+                  </Pressable>
+                  {audioSupported && onToggleAudio ? (
+                    <Pressable
+                      onPress={onToggleAudio}
+                      accessibilityRole="button"
+                      accessibilityLabel={audioMuted ? '恢复副屏声音' : '静音副屏'}
+                      hitSlop={8}
+                      style={styles.expandedIconBtn}
+                    >
+                      <AudioGlyph muted={audioMuted} size={11} color={glyphColor} />
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={onStop}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel="停止后台屏"
+                    hitSlop={8}
+                    style={[styles.expandedIconBtn, busy ? styles.muted : null]}
+                  >
+                    <StopGlyph size={12} color={tv.colors.danger} />
+                  </Pressable>
+                </View>
+
+                <Pressable
+                  onPress={() => onChangeMode('compact')}
+                  accessibilityRole="button"
+                  accessibilityLabel="收起小窗"
+                  hitSlop={8}
+                  style={styles.expandedCollapseBtn}
+                >
+                  <CloseGlyph size={10} color={glyphColor} stroke={1.7} />
+                </Pressable>
+
+                {attention && onOpenAttention ? (
+                  <Pressable
+                    onPress={onOpenAttention}
+                    accessibilityRole="button"
+                    accessibilityLabel="查看待处理卡片"
+                    hitSlop={6}
+                    style={styles.expandedAttentionPill}
+                  >
+                    <View style={[styles.attentionDotSmall, { backgroundColor: tv.colors.warning }]} />
+                    <Text style={styles.expandedAttentionText}>去处理</Text>
+                  </Pressable>
+                ) : (
+                  <View style={styles.expandedZoomRow}>
+                    <Pressable
+                      onPress={() => setExpandedScale((s) => clampPipScale(s / 1.2))}
+                      accessibilityRole="button"
+                      accessibilityLabel="缩小小窗"
+                      hitSlop={6}
+                      style={styles.zoomStepBtn}
+                    >
+                      <Text style={styles.zoomStepText}>−</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setExpandedScale((s) => clampPipScale(s * 1.2))}
+                      accessibilityRole="button"
+                      accessibilityLabel="放大小窗"
+                      hitSlop={6}
+                      style={styles.zoomStepBtn}
+                    >
+                      <Text style={styles.zoomStepText}>＋</Text>
+                    </Pressable>
+                    {Math.abs(expandedScale - 1) > 0.04 ? (
+                      <Pressable
+                        onPress={() => setExpandedScale(1)}
+                        accessibilityRole="button"
+                        accessibilityLabel="重置小窗尺寸"
+                        hitSlop={6}
+                        style={styles.zoomStepBtn}
+                      >
+                        <Text style={styles.zoomStepText}>↺</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                )}
+              </>
+            ) : null}
           </View>
 
-          {light !== 'idle' && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 2, borderColor: dotColor, opacity: pulse, borderRadius: cornerRadius }]} />}
-          {/* 放大态顶部居中的紫藤微调握持条 */}
-          {isExpanded ? <View style={styles.topGrabber} pointerEvents="none" /> : null}
-
-          {/* 左上角主题自适应半透明关闭小圆钮 */}
-          <Pressable
-            onPress={onStop}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel="关闭并释放副屏"
-            hitSlop={6}
-            style={[
-              styles.cornerCloseBtn,
-              {
-                top: inset,
-                left: inset,
-                width: isExpanded ? 28 : 22,
-                height: isExpanded ? 28 : 22,
-              },
-              busy ? styles.muted : null,
-            ]}
-          >
-            <CloseGlyph
-              size={isExpanded ? 10 : 8}
-              color={glyphColor}
-              stroke={isExpanded ? 1.7 : 1.5}
-            />
-          </Pressable>
-
-          {/* 右上角主题自适应毛玻璃微胶囊：放大/缩小 + 收起隐藏 */}
-          <View
-            style={[
-              styles.cornerGlassCapsule,
-              {
-                top: inset,
-                right: inset + 30,
-                paddingHorizontal: isExpanded ? 4 : 3,
-                paddingVertical: isExpanded ? 3 : 2,
-                gap: isExpanded ? 4 : 2,
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => onChangeMode('hidden')}
-              accessibilityRole="button"
-              accessibilityLabel="隐藏副屏小窗"
-              hitSlop={6}
+          {/* 极细状态边缘光：画在玻璃外沿，零侵入画面 */}
+          {glowColor ? (
+            <Animated.View
+              pointerEvents="none"
               style={[
-                styles.capsuleIconBtn,
+                StyleSheet.absoluteFill,
                 {
-                  width: isExpanded ? 24 : 20,
-                  height: isExpanded ? 22 : 18,
+                  borderRadius: cornerRadius,
+                  borderWidth: glow === 'attention' ? 2 : THIN_BORDER,
+                  borderColor: glowColor,
+                  opacity: glow === 'attention' || glow === 'connecting' ? pulse : 0.92,
                 },
               ]}
-            >
-              <HideGlyph width={isExpanded ? 10 : 8} color={glyphColor} />
-            </Pressable>
-          </View>
-          <View accessibilityLabel="左下角缩放副屏" {...resizePans.bottomLeft.panHandlers} hitSlop={12} style={[styles.resizeHandle, { left: -4, bottom: -4, borderLeftWidth: 2, borderBottomWidth: 2 }]} />
-          <View accessibilityLabel="右上角缩放副屏" {...resizePans.topRight.panHandlers} hitSlop={12} style={[styles.resizeHandle, { right: -4, top: -4, borderRightWidth: 2, borderTopWidth: 2 }]} />
-
-          {/* 左下角：仅 Agent 操作副屏时显示半透明状态微胶囊，平时 100% 干净无字 */}
-          {!attention && model.isAgentOperating ? (
-            <View
-              pointerEvents="none"
-              style={[styles.liveBadge, { bottom: inset, left: inset }]}
-            >
-              <View style={[styles.liveBadgeDot, { backgroundColor: dotColor }]} />
-              <Text style={styles.liveBadgeText} numberOfLines={1}>
-                Agent 操作中
-              </Text>
-            </View>
-          ) : null}
-
-          {/* 右下角：仅放大态显示轻巧主题设置胶囊，保持小窗纯净无文字 */}
-          {isExpanded ? (
-            <Pressable
-              onPress={onOpenSettings}
-              accessibilityRole="button"
-              accessibilityLabel="进入副屏详细设置"
-              hitSlop={6}
-              style={styles.expandedSettingsPill}
-            >
-              <View style={[styles.settingsDot, { backgroundColor: dotColor }]} />
-              <Text style={styles.expandedSettingsText} numberOfLines={1}>
-                {model.title} · 设置
-              </Text>
-            </Pressable>
+            />
           ) : null}
         </View>
-      </View>
-    </Animated.View>
+      </Animated.View>
     </>
   );
 }
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
-  const isDark = Boolean(tv.isDark || C.bg === '#131118');
-  const isWarm = tv.resolvedMode === 'warm' || C.bg === '#FAF6F5';
+  const isDark = Boolean(tv.isDark);
+  const isWarm = tv.resolvedMode === 'warm';
   const glassBg = isDark
-    ? 'rgba(31, 28, 42, 0.84)'
+    ? 'rgba(31, 28, 42, 0.88)'
     : isWarm
-      ? 'rgba(252, 249, 248, 0.88)'
-      : 'rgba(255, 255, 255, 0.88)';
-  const glassActiveBg = isDark
-    ? 'rgba(31, 28, 42, 0.90)'
-    : isWarm
-      ? 'rgba(252, 249, 248, 0.94)'
-      : 'rgba(255, 255, 255, 0.94)';
-  const shadowColor = isDark ? '#0B0912' : '#2E243B';
+      ? 'rgba(252, 249, 248, 0.90)'
+      : 'rgba(255, 255, 255, 0.90)';
+  const shadowColor = isDark ? '#09070E' : '#2E243B';
 
   return StyleSheet.create({
+    backdropWrap: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: 'rgba(0, 0, 0, 0.12)',
+      zIndex: 24,
+    },
+    backdropTouch: {
+      flex: 1,
+    },
     floatingAnchor: {
       position: 'absolute',
-      top: 10,
-      right: 12,
       zIndex: 28,
-      alignItems: 'flex-end',
     },
-    floatingAnchorHidden: {
+    closedAnchor: {
       position: 'absolute',
-      top: 14,
-      right: 0,
       zIndex: 28,
       alignItems: 'flex-end',
     },
-    hiddenEdgeTab: {
+    closedCapsule: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      minHeight: 36,
-      paddingLeft: 11,
-      paddingRight: 12,
-      paddingVertical: 6,
-      borderTopLeftRadius: tv.radius.pill,
-      borderBottomLeftRadius: tv.radius.pill,
-      borderTopRightRadius: 0,
-      borderBottomRightRadius: 0,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderLeftWidth: StyleSheet.hairlineWidth,
-      borderRightWidth: 0,
-      borderColor: C.bubbleUserBorder,
-      backgroundColor: C.surfaceElevated,
-      elevation: 8,
+      gap: 7,
+      minHeight: 38,
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: tv.radius.pill,
+      backgroundColor: glassBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.borderStrong,
+      elevation: 10,
       shadowColor,
-      shadowOpacity: isDark ? 0.34 : 0.12,
-      shadowRadius: 12,
-      shadowOffset: { width: -2, height: 4 },
+      shadowOpacity: isDark ? 0.36 : 0.14,
+      shadowRadius: 14,
+      shadowOffset: { width: 0, height: 5 },
     },
-    statusHalo: {
-      width: 14,
-      height: 14,
-      borderRadius: 7,
-      alignItems: 'center',
-      justifyContent: 'center',
+    closedWarnDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
     },
-    statusDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-    },
-    hiddenTabTitle: {
+    closedCapsuleText: {
       color: C.text,
       fontSize: tv.type.xs,
       fontWeight: '600',
     },
-    hiddenTabLivePill: {
-      paddingHorizontal: 6,
-      paddingVertical: 1.5,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.goldWash,
+    attentionHalo: {
+      position: 'absolute',
+      top: -5,
+      left: -5,
     },
-    hiddenTabLive: {
-      color: C.gold,
-      fontSize: tv.type.micro - 0.5,
-      fontWeight: '700',
-    },
-    hiddenEdgeAccentBar: {
-      width: 2.5,
-      height: 13,
-      borderRadius: 1.25,
-      marginLeft: 1,
-      opacity: 0.72,
-    },
-    pipShadowWrap: {
-      padding: 0,
-      borderWidth: 0,
-      backgroundColor: C.surfaceElevated,
+    pipGlassShell: {
+      backgroundColor: glassBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.borderStrong,
       elevation: 16,
       shadowColor,
-      shadowOpacity: isDark ? 0.42 : 0.18,
+      shadowOpacity: isDark ? 0.44 : 0.18,
       shadowRadius: 18,
       shadowOffset: { width: 0, height: 8 },
     },
@@ -688,7 +943,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flex: 1,
       overflow: 'hidden',
       backgroundColor: C.bgCard,
-      borderWidth: 0,
     },
     viewportFill: {
       flex: 1,
@@ -701,7 +955,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: 10,
+      paddingHorizontal: 8,
       gap: 6,
       backgroundColor: C.bgCard,
     },
@@ -710,92 +964,94 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: 10,
       textAlign: 'center',
     },
-    topGrabber: {
+    expandedTopLeftRow: {
       position: 'absolute',
-      top: 6,
-      alignSelf: 'center',
-      width: 28,
-      height: 3,
-      borderRadius: 1.5,
-      backgroundColor: C.accentDim,
-    },
-    resizeHandle: {
-      position: 'absolute', width: 24, height: 24, borderColor: tv.colors.brand,
-      borderRadius: 8, backgroundColor: 'transparent', zIndex: 40,
-    },
-    cornerCloseBtn: {
-      position: 'absolute',
-      borderRadius: tv.radius.pill,
-      backgroundColor: glassBg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.bubbleUserBorder,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    cornerGlassCapsule: {
-      position: 'absolute',
+      top: 7,
+      left: 7,
       flexDirection: 'row',
       alignItems: 'center',
-      borderRadius: tv.radius.pill,
+      gap: 6,
+    },
+    expandedIconBtn: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
       backgroundColor: glassBg,
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.bubbleUserBorder,
-    },
-    capsuleIconBtn: {
+      borderColor: C.borderStrong,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: tv.radius.pill,
+      elevation: 4,
+      shadowColor,
+      shadowOpacity: isDark ? 0.3 : 0.12,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
     },
-    capsuleDivider: {
-      width: StyleSheet.hairlineWidth,
-      height: 10,
-      backgroundColor: C.borderStrong,
-    },
-    liveBadge: {
+    expandedCollapseBtn: {
       position: 'absolute',
+      top: 7,
+      right: 7,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: glassBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.borderStrong,
+      alignItems: 'center',
+      justifyContent: 'center',
+      elevation: 4,
+      shadowColor,
+      shadowOpacity: isDark ? 0.3 : 0.12,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
+    },
+    expandedZoomRow: {
+      position: 'absolute',
+      bottom: 7,
+      right: 7,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      paddingHorizontal: 8,
-      paddingVertical: 3.5,
-      borderRadius: tv.radius.pill,
-      backgroundColor: glassActiveBg,
+    },
+    zoomStepBtn: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: glassBg,
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.bubbleUserBorder,
+      borderColor: C.borderStrong,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
-    liveBadgeDot: {
-      width: 5.5,
-      height: 5.5,
-      borderRadius: 2.75,
-    },
-    liveBadgeText: {
+    zoomStepText: {
       color: C.text,
-      fontSize: 9.5,
+      fontSize: 12,
       fontWeight: '600',
+      includeFontPadding: false,
     },
-    expandedSettingsPill: {
+    expandedAttentionPill: {
       position: 'absolute',
-      bottom: 10,
-      right: 10,
+      bottom: 8,
+      alignSelf: 'center',
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 10,
-      paddingVertical: 4.5,
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 5,
       borderRadius: tv.radius.pill,
-      backgroundColor: glassActiveBg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.bubbleUserBorder,
+      backgroundColor: glassBg,
+      borderWidth: THIN_BORDER,
+      borderColor: C.warning,
     },
-    settingsDot: {
+    attentionDotSmall: {
       width: 6,
       height: 6,
       borderRadius: 3,
     },
-    expandedSettingsText: {
-      color: C.text,
-      fontSize: 10.5,
-      fontWeight: '600',
+    expandedAttentionText: {
+      color: C.warning,
+      fontSize: tv.type.xs,
+      fontWeight: '700',
     },
     muted: {
       opacity: 0.45,

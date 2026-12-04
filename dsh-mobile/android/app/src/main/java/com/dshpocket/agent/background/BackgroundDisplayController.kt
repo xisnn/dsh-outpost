@@ -28,6 +28,7 @@ import com.dshpocket.agent.BackgroundAudioController
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppShortcutPolicy
 import com.dshpocket.agent.core.AppAccessPolicy
+import com.dshpocket.agent.core.BackgroundDirectInputPolicy
 import com.dshpocket.agent.background.adb.AdbClient
 import com.dshpocket.agent.background.adb.AdbKey
 import com.dshpocket.agent.background.adb.AdbMdnsDiscovery
@@ -1786,6 +1787,162 @@ class BackgroundDisplayController private constructor(
         } catch (error: Throwable) {
             Log.w(TAG, "moveTaskToDisplay failed", error)
             "FAILED: " + (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private fun appLabelForPackage(packageName: String?): String? {
+        if (packageName.isNullOrBlank()) return null
+        return runCatching {
+            val info = react.packageManager.getApplicationInfo(packageName, 0)
+            react.packageManager.getApplicationLabel(info)?.toString()?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: packageName
+    }
+
+    private fun resolveDirectInputSnapshot(): Triple<IBackgroundDisplayService?, Int, BackgroundDirectInputPolicy.Snapshot> {
+        val remote: IBackgroundDisplayService?
+        val id: Int
+        val size: Pair<Int, Int>?
+        synchronized(lock) {
+            remote = service
+            id = displayId
+            size = latestDisplaySize
+        }
+        val fgPkg = if (remote != null && id > 0) {
+            val task = topTaskId(id)
+            if (task >= 0) packageOfTask(task) else null
+        } else null
+        val a11yScreen = if (id > 0) OutpostAccessibilityService.instance?.snapshotSummary(id) else null
+        val blocked = runCatching { AgentSettingsStore(react).blockedPackages() }.getOrDefault(emptySet())
+        val snapshot = BackgroundDirectInputPolicy.Snapshot(
+            displayId = if (remote != null) id else -1,
+            displayWidth = size?.first ?: 0,
+            displayHeight = size?.second ?: 0,
+            selfPackage = react.packageName,
+            foregroundPackage = fgPkg,
+            screenPackage = a11yScreen?.packageName,
+            hasPasswordField = a11yScreen?.elements?.any { it.isPassword } == true,
+            screenSensitive = a11yScreen?.sensitive == true,
+            screenSensitiveReason = a11yScreen?.sensitiveReason,
+            blockedPackages = blocked,
+        )
+        return Triple(remote, id, snapshot)
+    }
+
+    /** Returns the foreground app currently visible on the background virtual display. */
+    fun foregroundAppInfo(): JSONObject {
+        val id = synchronized(lock) { displayId }
+        val pkg = if (id > 0) {
+            val task = topTaskId(id)
+            if (task >= 0) packageOfTask(task) else null
+        } else null
+        return JSONObject()
+            .put("displayId", id)
+            .put("packageName", pkg ?: JSONObject.NULL)
+            .put("label", appLabelForPackage(pkg) ?: JSONObject.NULL)
+    }
+
+    /** Reports real audio-mute capability for the current background display foreground app. */
+    fun audioControlState(): JSONObject {
+        val id = synchronized(lock) { displayId }
+        val helper = builtinHelper()
+        if (id <= 0 || helper == null) {
+            return JSONObject().put("supported", false).put("muted", false).put("packageName", JSONObject.NULL)
+        }
+        val task = topTaskId(id)
+        val pkg = if (task >= 0) packageOfTask(task) else null
+        if (pkg.isNullOrBlank() || pkg == react.packageName || pkg.startsWith("com.android.")) {
+            val anyMuted = BackgroundAudioController.hasPending(react)
+            return JSONObject()
+                .put("supported", anyMuted)
+                .put("muted", anyMuted)
+                .put("packageName", JSONObject.NULL)
+        }
+        val muted = BackgroundAudioController.isMuted(react, pkg)
+        return JSONObject()
+            .put("supported", true)
+            .put("muted", muted)
+            .put("packageName", pkg)
+    }
+
+    /** Toggles real audio mute/restore on the current background display app via BackgroundAudioController. */
+    fun setAudioMuted(muted: Boolean): JSONObject {
+        val id = synchronized(lock) { displayId }
+        val helper = builtinHelper()
+        if (id <= 0 || helper == null) {
+            return JSONObject().put("supported", false).put("muted", false).put("packageName", JSONObject.NULL)
+        }
+        val task = topTaskId(id)
+        val pkg = if (task >= 0) packageOfTask(task) else null
+        if (!muted) {
+            if (!pkg.isNullOrBlank()) BackgroundAudioController.restore(react, pkg)
+            else BackgroundAudioController.restoreAll(react)
+        } else if (!pkg.isNullOrBlank() && pkg != react.packageName && !pkg.startsWith("com.android.")) {
+            BackgroundAudioController.mute(react, pkg, mainForeground = react.packageName)
+        }
+        return audioControlState()
+    }
+
+    /** User-initiated direct tap on the virtual display, guarded by double-layer safety policy. */
+    fun injectDirectTap(normalizedX: Double, normalizedY: Double): JSONObject {
+        val (remote, id, snapshot) = resolveDirectInputSnapshot()
+        val verdict = BackgroundDirectInputPolicy.evaluate(snapshot, BackgroundDirectInputPolicy.ActionKind.TAP)
+        if (!verdict.allowed || remote == null) {
+            return JSONObject().put("ok", false).put("code", verdict.code).put("message", verdict.message)
+        }
+        val point = BackgroundDirectInputPolicy.mapNormalizedToPixel(
+            normalizedX, normalizedY, snapshot.displayWidth, snapshot.displayHeight,
+        ) ?: return JSONObject().put("ok", false).put("code", "INVALID_COORDINATES").put("message", "触点坐标无效。")
+        return try {
+            remote.injectTap(id, point.x, point.y)
+            JSONObject().put("ok", true).put("code", "OK").put("message", "已发送点击")
+        } catch (error: Throwable) {
+            JSONObject().put("ok", false).put("code", "INJECT_FAILED").put("message", error.message ?: "点击注入失败")
+        }
+    }
+
+    /** User-initiated direct swipe on the virtual display, guarded by double-layer safety policy. */
+    fun injectDirectSwipe(
+        fromX: Double,
+        fromY: Double,
+        toX: Double,
+        toY: Double,
+        durationMs: Int,
+    ): JSONObject {
+        val (remote, id, snapshot) = resolveDirectInputSnapshot()
+        val verdict = BackgroundDirectInputPolicy.evaluate(snapshot, BackgroundDirectInputPolicy.ActionKind.SWIPE)
+        if (!verdict.allowed || remote == null) {
+            return JSONObject().put("ok", false).put("code", verdict.code).put("message", verdict.message)
+        }
+        val start = BackgroundDirectInputPolicy.mapNormalizedToPixel(
+            fromX, fromY, snapshot.displayWidth, snapshot.displayHeight,
+        )
+        val end = BackgroundDirectInputPolicy.mapNormalizedToPixel(
+            toX, toY, snapshot.displayWidth, snapshot.displayHeight,
+        )
+        if (start == null || end == null || (start.x == end.x && start.y == end.y)) {
+            return JSONObject().put("ok", false).put("code", "INVALID_COORDINATES").put("message", "滑动轨迹无效。")
+        }
+        val clampedDuration = BackgroundDirectInputPolicy.clampSwipeDurationMs(durationMs)
+        return try {
+            remote.injectGesture(id, start.x, start.y, end.x, end.y, clampedDuration, false)
+            JSONObject().put("ok", true).put("code", "OK").put("message", "已发送滑动")
+        } catch (error: Throwable) {
+            JSONObject().put("ok", false).put("code", "INJECT_FAILED").put("message", error.message ?: "滑动注入失败")
+        }
+    }
+
+    /** User-initiated navigation key ("back" only) on the virtual display, guarded by safety policy. */
+    fun injectDirectKey(key: String): JSONObject {
+        val (remote, id, snapshot) = resolveDirectInputSnapshot()
+        val verdict = BackgroundDirectInputPolicy.evaluate(snapshot, BackgroundDirectInputPolicy.ActionKind.KEY, key)
+        if (!verdict.allowed || remote == null) {
+            return JSONObject().put("ok", false).put("code", verdict.code).put("message", verdict.message)
+        }
+        return try {
+            remote.injectKey(id, key.trim().lowercase())
+            JSONObject().put("ok", true).put("code", "OK").put("message", "已发送返回键")
+        } catch (error: Throwable) {
+            JSONObject().put("ok", false).put("code", "INJECT_FAILED").put("message", error.message ?: "按键注入失败")
         }
     }
 

@@ -1492,6 +1492,85 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun backgroundForegroundApp(promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(BackgroundDisplayController.get(react).foregroundAppInfo().toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun backgroundAudioState(promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(BackgroundDisplayController.get(react).audioControlState().toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun backgroundSetAudioMuted(muted: Boolean, promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(BackgroundDisplayController.get(react).setAudioMuted(muted).toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun backgroundInjectTap(normalizedX: Double, normalizedY: Double, promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(
+                    BackgroundDisplayController.get(react).injectDirectTap(normalizedX, normalizedY).toString(),
+                )
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun backgroundInjectSwipe(
+        fromX: Double,
+        fromY: Double,
+        toX: Double,
+        toY: Double,
+        durationMs: Int,
+        promise: Promise,
+    ) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(
+                    BackgroundDisplayController.get(react)
+                        .injectDirectSwipe(fromX, fromY, toX, toY, durationMs)
+                        .toString(),
+                )
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun backgroundInjectKey(key: String, promise: Promise) {
+        probeExecutor.execute {
+            try {
+                promise.resolve(BackgroundDisplayController.get(react).injectDirectKey(key).toString())
+            } catch (error: Exception) {
+                fail(promise, error)
+            }
+        }
+    }
+
+    @ReactMethod
     fun isIgnoringBatteryOptimizations(promise: Promise) {
         promise.resolve(react.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(react.packageName))
     }

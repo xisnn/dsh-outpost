@@ -284,6 +284,7 @@ export interface AgentSidebarDrawerProps {
   running: boolean;
   configured: boolean;
   modelLabel: string;
+  backgroundConnected?: boolean;
   onClose: () => void;
   onCreate: () => void;
   onSelect: (sessionId: string) => void;
@@ -296,6 +297,7 @@ export interface AgentSidebarDrawerProps {
   onOpenBrowser: () => void;
   onOpenFiles: () => void;
   onOpenReminders: () => void;
+  onOpenBackgroundScreens?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -312,6 +314,7 @@ export function AgentSidebarDrawer({
   running,
   configured,
   modelLabel,
+  backgroundConnected = false,
   onClose,
   onCreate,
   onSelect,
@@ -324,6 +327,7 @@ export function AgentSidebarDrawer({
   onOpenBrowser,
   onOpenFiles,
   onOpenReminders,
+  onOpenBackgroundScreens,
   onOpenSettings,
 }: AgentSidebarDrawerProps) {
   const tv = useTheme();
@@ -583,14 +587,53 @@ export function AgentSidebarDrawer({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {runningSessions.length > 0 ? (
+          {runningSessions.length > 0 || backgroundConnected ? (
             <View style={styles.sessionSection}>
               <View style={styles.sectionHead}>
-                <Text style={styles.sectionTitle}>进行中</Text>
-                <Text style={styles.sectionCount}>{runningSessions.length}</Text>
+                <View style={styles.sectionHeadLeft}>
+                  <Text style={styles.sectionTitle}>进行中</Text>
+                  {runningSessions.length > 0 ? (
+                    <Text style={styles.sectionCount}>{runningSessions.length}</Text>
+                  ) : null}
+                </View>
+                {onOpenBackgroundScreens ? (
+                  <Pressable
+                    onPress={() => closeAnd(onOpenBackgroundScreens)}
+                    feedback="button"
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="打开后台屏"
+                    style={styles.screensLinkBtn}
+                  >
+                    {backgroundConnected ? (
+                      <View style={[styles.screensLinkDot, { backgroundColor: tv.colors.success }]} />
+                    ) : null}
+                    <Text style={styles.screensLinkText}>后台屏 ›</Text>
+                  </Pressable>
+                ) : null}
               </View>
               <View style={styles.sessionGroup}>
                 {runningSessions.map(renderSessionRow)}
+                {runningSessions.length === 0 && backgroundConnected && onOpenBackgroundScreens ? (
+                  <Pressable
+                    onPress={() => closeAnd(onOpenBackgroundScreens)}
+                    feedback="row"
+                    accessibilityRole="button"
+                    accessibilityLabel="查看已连接的后台屏"
+                    style={styles.liveScreenBanner}
+                  >
+                    <View style={[styles.sessionDot, { backgroundColor: tv.colors.success }]} />
+                    <View style={styles.liveScreenBannerText}>
+                      <Text style={styles.sessionTitle} numberOfLines={1}>
+                        后台副屏运行中
+                      </Text>
+                      <Text style={styles.sessionMeta} numberOfLines={1}>
+                        点击查看实时画面与全屏缩放
+                      </Text>
+                    </View>
+                    <Text style={styles.liveScreenChevron}>›</Text>
+                  </Pressable>
+                ) : null}
               </View>
             </View>
           ) : null}
@@ -747,6 +790,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'space-between',
       paddingHorizontal: 10,
       paddingBottom: 6,
+      minHeight: 34,
+    },
+    sectionHeadLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
     },
     sectionTitle: {
       color: C.textTertiary,
@@ -758,6 +807,45 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       color: C.textTertiary,
       fontSize: tv.type.micro,
       fontVariant: ['tabular-nums'],
+    },
+    screensLinkBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      minHeight: 32,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.brandWash,
+    },
+    screensLinkDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    screensLinkText: {
+      color: C.brand,
+      fontSize: tv.type.xs,
+      fontWeight: '600',
+    },
+    liveScreenBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 9,
+      minHeight: 48,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.bgRaised,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    liveScreenBannerText: {
+      flex: 1,
+      minWidth: 0,
+    },
+    liveScreenChevron: {
+      color: C.textTertiary,
+      fontSize: 16,
+      fontWeight: '500',
     },
     sessionList: {
       flex: 1,

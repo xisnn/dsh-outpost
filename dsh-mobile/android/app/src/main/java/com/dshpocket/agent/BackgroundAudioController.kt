@@ -40,6 +40,7 @@ object BackgroundAudioController {
         }
     }
     @Synchronized fun hasPending(context: Context): Boolean = ledger(context).snapshot().isNotEmpty()
+    @Synchronized fun isMuted(context: Context, packageName: String): Boolean = packageName in ledger(context).snapshot()
     @Synchronized fun status(context: Context): String = ledger(context).snapshot().toString()
     @Synchronized fun restore(context: Context, packageName: String): Boolean {
         val records = ledger(context)

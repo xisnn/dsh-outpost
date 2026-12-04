@@ -32,12 +32,15 @@ export function JumpToBottomFab({
   hasNewContent,
   onPress,
   bottomOffset = 0,
+  rightOffset,
 }: {
   visible: boolean;
   hasNewContent: boolean;
   onPress: () => void;
   /** 输入区高度：按钮浮在输入区正上方（由聊天页测量后传入） */
   bottomOffset?: number;
+  /** 与右下角副屏小窗或关闭胶囊礼让时的水平右边距（dp） */
+  rightOffset?: number;
 }) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
@@ -70,6 +73,7 @@ export function JumpToBottomFab({
         styles.host,
         {
           bottom: bottomOffset + tv.space.sm,
+          ...(rightOffset !== undefined ? { right: rightOffset } : null),
           opacity: anim,
           transform: [
             { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) },

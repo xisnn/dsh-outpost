@@ -667,6 +667,24 @@ export interface BackgroundSpillDecision {
   displayAfter?: number;
 }
 
+export interface BackgroundForegroundApp {
+  displayId: number;
+  packageName: string | null;
+  label: string | null;
+}
+
+export interface BackgroundAudioState {
+  supported: boolean;
+  muted: boolean;
+  packageName: string | null;
+}
+
+export interface BackgroundDirectInputResult {
+  ok: boolean;
+  code: string;
+  message: string;
+}
+
 export interface BackgroundSpillStatus {
   lastDecision: BackgroundSpillDecision | null;
   recentDecisions?: BackgroundSpillDecision[];
@@ -905,6 +923,18 @@ interface NativeAgent {
   openWirelessDebuggingSettings(): Promise<string>;
   openWifiSettings(): Promise<string>;
   backgroundFrame(): Promise<string | null>;
+  backgroundForegroundApp?(): Promise<string>;
+  backgroundAudioState?(): Promise<string>;
+  backgroundSetAudioMuted?(muted: boolean): Promise<string>;
+  backgroundInjectTap?(normalizedX: number, normalizedY: number): Promise<string>;
+  backgroundInjectSwipe?(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    durationMs: number,
+  ): Promise<string>;
+  backgroundInjectKey?(key: string): Promise<string>;
   getSoulPersona(): Promise<string>;
   saveSoulPersona(enabled: boolean, text: string): Promise<boolean>;
   chooseSoulDocument(text: string | null): Promise<string | boolean | null>;
@@ -1305,6 +1335,42 @@ export const agentClient = {
   openWifiSettings: async () =>
     JSON.parse(await native().openWifiSettings()) as { opened: boolean },
   backgroundFrame: async () => native().backgroundFrame(),
+  backgroundForegroundApp: async (): Promise<BackgroundForegroundApp> => {
+    const fn = native().backgroundForegroundApp;
+    if (!fn) return { displayId: -1, packageName: null, label: null };
+    return JSON.parse(await fn()) as BackgroundForegroundApp;
+  },
+  backgroundAudioState: async (): Promise<BackgroundAudioState> => {
+    const fn = native().backgroundAudioState;
+    if (!fn) return { supported: false, muted: false, packageName: null };
+    return JSON.parse(await fn()) as BackgroundAudioState;
+  },
+  backgroundSetAudioMuted: async (muted: boolean): Promise<BackgroundAudioState> => {
+    const fn = native().backgroundSetAudioMuted;
+    if (!fn) return { supported: false, muted: false, packageName: null };
+    return JSON.parse(await fn(muted)) as BackgroundAudioState;
+  },
+  backgroundInjectTap: async (normalizedX: number, normalizedY: number): Promise<BackgroundDirectInputResult> => {
+    const fn = native().backgroundInjectTap;
+    if (!fn) return { ok: false, code: 'UNSUPPORTED', message: '当前版本不支持直接点击注入。' };
+    return JSON.parse(await fn(normalizedX, normalizedY)) as BackgroundDirectInputResult;
+  },
+  backgroundInjectSwipe: async (
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    durationMs: number,
+  ): Promise<BackgroundDirectInputResult> => {
+    const fn = native().backgroundInjectSwipe;
+    if (!fn) return { ok: false, code: 'UNSUPPORTED', message: '当前版本不支持直接滑动注入。' };
+    return JSON.parse(await fn(fromX, fromY, toX, toY, durationMs)) as BackgroundDirectInputResult;
+  },
+  backgroundInjectKey: async (key: 'back'): Promise<BackgroundDirectInputResult> => {
+    const fn = native().backgroundInjectKey;
+    if (!fn) return { ok: false, code: 'UNSUPPORTED', message: '当前版本不支持直接按键注入。' };
+    return JSON.parse(await fn(key)) as BackgroundDirectInputResult;
+  },
   getSoulPersona: async (): Promise<SoulPersona> => JSON.parse(await native().getSoulPersona()),
   saveSoulPersona: (enabled: boolean, text: string) => native().saveSoulPersona(enabled, text),
   chooseSoulDocument: (text: string | null) => native().chooseSoulDocument(text),

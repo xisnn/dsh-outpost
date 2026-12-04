@@ -16,9 +16,15 @@ import {
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { AgentTouchFeedbackOverlay } from '../components/AgentTouchFeedbackOverlay';
+import { BackgroundScreenFullscreenModal } from '../components/BackgroundScreenFullscreenModal';
 import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
 import { useTheme } from '../design/theme';
-import { agentClient, type BackgroundDisplayStatus } from '../core/agent';
+import {
+  agentClient,
+  type AgentSessionSummary,
+  type BackgroundDisplayStatus,
+  type BackgroundForegroundApp,
+} from '../core/agent';
 import { requestOrOpenNotificationPermission } from '../core/agentCapabilities';
 import { canStopBackgroundDisplay, isBackgroundFailureState } from '../core/agentRecovery';
 
@@ -82,8 +88,8 @@ function RunPowerPreferences() {
   </>;
 }
 
-export function BackgroundDisplayScreen({ diagnostics = false, embedded = false, guideOnly = false, phoneReady = false, onFinish }: {
-  diagnostics?: boolean; embedded?: boolean; guideOnly?: boolean; phoneReady?: boolean; onFinish?: () => void;
+export function BackgroundDisplayScreen({ diagnostics = false, embedded = false, guideOnly = false, phoneReady = false, initialFullscreen = false, onFinish }: {
+  diagnostics?: boolean; embedded?: boolean; guideOnly?: boolean; phoneReady?: boolean; initialFullscreen?: boolean; onFinish?: () => void;
 } = {}) {
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
   const showDialog = useDialog();
@@ -92,6 +98,10 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
   const [status, setStatus] = useState<BackgroundDisplayStatus>(EMPTY);
   const [frame, setFrame] = useState<string | null>(null);
   const [frameAspect, setFrameAspect] = useState(0.52);
+  const [previewExpanded, setPreviewExpanded] = useState(true);
+  const [fullscreenOpen, setFullscreenOpen] = useState(initialFullscreen);
+  const [foregroundApp, setForegroundApp] = useState<BackgroundForegroundApp | null>(null);
+  const [activeTasks, setActiveTasks] = useState<AgentSessionSummary[]>([]);
   const [busy, setBusy] = useState(false);
   const [autoStart, setAutoStart] = useState(false);
   const [savingKeepalive, setSavingKeepalive] = useState(false);
@@ -168,6 +178,46 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [status.connected]);
+
+  useEffect(() => {
+    let live = true;
+    const loadMeta = async () => {
+      if (typeof agentClient.sessions === 'function') {
+        try {
+          const list = await agentClient.sessions();
+          if (live && list?.sessions) {
+            setActiveTasks(
+              list.sessions.filter(
+                (s: AgentSessionSummary) =>
+                  s.runPhase === 'running' ||
+                  s.runPhase === 'stopping' ||
+                  s.runPhase === 'waiting_user' ||
+                  s.runPhase === 'waiting_phone_seat',
+              ),
+            );
+          }
+        } catch {
+          // Optional overview metadata
+        }
+      }
+      if (status.connected && status.displayId > 0 && typeof agentClient.backgroundForegroundApp === 'function') {
+        try {
+          const fg = await agentClient.backgroundForegroundApp();
+          if (live) setForegroundApp(fg);
+        } catch {
+          // Optional foreground app label
+        }
+      } else if (live) {
+        setForegroundApp(null);
+      }
+    };
+    void loadMeta();
+    const timer = setInterval(() => void loadMeta(), 2500);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [status.connected, status.displayId]);
 
   const start = useCallback(async () => {
     setBusy(true);
@@ -471,8 +521,40 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
             </View>
             <Text style={styles.heroTitle}>{connected ? '副屏此刻，清晰可见' : '随时唤醒你的第二块屏幕'}</Text>
             <Text style={styles.heroBody}>
-              {connected ? '应用运行在独立后台屏，不占用当前聊天画面。' : '配对凭据已保存，轻点即可连接。'}
+              {connected
+                ? foregroundApp?.label
+                  ? `正在使用「${foregroundApp.label}」· 独立运行于后台屏，不占用当前聊天。`
+                  : '应用运行在独立后台屏，不占用当前聊天画面。'
+                : '配对凭据已保存，轻点即可连接。'}
             </Text>
+            {activeTasks.length > 0 ? (
+              <View style={styles.taskSummaryList}>
+                {activeTasks.map((task) => {
+                  const needsYou = task.runPhase === 'waiting_user' || task.runPhase === 'waiting_phone_seat';
+                  return (
+                    <View key={task.id} style={styles.taskSummaryRow}>
+                      <View
+                        style={[
+                          styles.statusDot,
+                          { backgroundColor: needsYou ? tv.colors.warning : tv.colors.success },
+                        ]}
+                      />
+                      <Text style={styles.taskSummaryTitle} numberOfLines={1}>
+                        {task.title}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.taskSummaryPhase,
+                          needsYou ? { color: tv.colors.warning } : null,
+                        ]}
+                      >
+                        {needsYou ? '等你处理' : '进行中'}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
             {(status.accessibilityRepairStatus === 'USER_CONFIRMATION' || status.accessibilityRepairStatus === 'GAVE_UP') && (
               <Pressable accessibilityRole="button" onPress={() => void agentClient.openAccessibilitySettings().catch(e => showDialog("无障碍设置", String(e)))} style={styles.secondaryBtn}>
                 <Text style={styles.secondaryText}>无障碍需要确认，打开 Android 设置</Text>
@@ -480,26 +562,54 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
             )}
             {connected ? (
               <>
-                <View style={styles.previewCard} onLayout={event => setPreviewSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
-                  {frame ? (
-                    <Image
-                      source={{ uri: `data:image/png;base64,${frame}` }}
-                      style={[styles.preview, { aspectRatio: frameAspect, maxHeight: frameAspect > 1 ? 240 : 430 }]}
-                      resizeMode="contain"
-                      accessibilityLabel="后台虚拟屏实时预览"
-                      onLoad={event => {
-                        const source = event.nativeEvent.source;
-                        if (source.width > 0 && source.height > 0) setFrameAspect(source.width / source.height);
-                      }}
-                    />
-                  ) : (
-                    <View style={styles.previewEmpty}>
-                      <ActivityIndicator color={tv.colors.brand} />
-                      <Text style={styles.previewEmptyText}>画面接入中…</Text>
-                    </View>
-                  )}
-                  <AgentTouchFeedbackOverlay events={touchEvents} width={previewSize.width} height={previewSize.height} />
+                <View style={styles.previewToolbar}>
+                  <Pressable
+                    onPress={() => setPreviewExpanded((open) => !open)}
+                    accessibilityRole="button"
+                    accessibilityLabel={previewExpanded ? '收起实时画面预览' : '展开实时画面预览'}
+                    style={styles.previewToggleBtn}
+                  >
+                    <Text style={styles.previewToggleText}>
+                      {previewExpanded ? '收起画面' : '看画面'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setFullscreenOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="全屏缩放与操控后台屏"
+                    style={styles.fullscreenEntryBtn}
+                  >
+                    <Text style={styles.fullscreenEntryText}>全屏查看 (1–6×)</Text>
+                  </Pressable>
                 </View>
+                {previewExpanded ? (
+                  <Pressable
+                    onPress={() => setFullscreenOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="轻点实时预览进入全屏 1 到 6 倍缩放查看"
+                    style={styles.previewCard}
+                    onLayout={event => setPreviewSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
+                  >
+                    {frame ? (
+                      <Image
+                        source={{ uri: `data:image/png;base64,${frame}` }}
+                        style={[styles.preview, frameAspect > 1 ? styles.previewLandscape : null]}
+                        resizeMode="contain"
+                        accessibilityLabel="后台虚拟屏实时预览"
+                        onLoad={event => {
+                          const source = event.nativeEvent.source;
+                          if (source.width > 0 && source.height > 0) setFrameAspect(source.width / source.height);
+                        }}
+                      />
+                    ) : (
+                      <View style={styles.previewEmpty}>
+                        <ActivityIndicator color={tv.colors.brand} />
+                        <Text style={styles.previewEmptyText}>画面接入中…</Text>
+                      </View>
+                    )}
+                    <AgentTouchFeedbackOverlay events={touchEvents} width={previewSize.width} height={previewSize.height} />
+                  </Pressable>
+                ) : null}
                 <View style={styles.controlRow}>
                   <Pressable
                     onPress={() => void launch('com.android.settings')}
@@ -563,7 +673,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
           <View style={styles.preferenceRow}>
             <View style={styles.preferenceText}>
               <Text style={styles.preferenceTitle}>按需自动唤醒</Text>
-              <Text style={styles.preferenceBody}>纯聊天不启动副屏，仅在 Rurea 需要操作手机应用时拉起，并在聊天页右上角浮出小窗。</Text>
+              <Text style={styles.preferenceBody}>纯聊天不启动副屏，仅在 Rurea 需要操作手机应用时拉起，并在聊天页右下角浮出小窗。</Text>
             </View>
             <Switch value={autoStart} {...switchColors(tv.colors, autoStart)} disabled={busy} onValueChange={(value) => void toggleAutoStart(value)} accessibilityLabel="按需自动唤醒后台虚拟屏" />
           </View>
@@ -637,6 +747,16 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
           ) : null}
         </View>
       </Container>
+      {fullscreenOpen ? (
+        <BackgroundScreenFullscreenModal
+          visible={fullscreenOpen}
+          connected={connected}
+          displayId={status.displayId}
+          frame={frame}
+          foregroundLabel={foregroundApp?.label ?? null}
+          onClose={() => setFullscreenOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -681,8 +801,18 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     statusDot: { width: 6, height: 6, borderRadius: 3 },
     statusBadgeText: { fontSize: tv.type.xs, fontWeight: '600' },
     lightTag: { color: C.textTertiary, fontSize: tv.type.xs, paddingHorizontal: 8, paddingVertical: 5 },
-    previewCard: { marginTop: tv.space.lg, borderRadius: tv.radius.lg, backgroundColor: C.bgOverlay, overflow: 'hidden' },
-    preview: { width: '100%', aspectRatio: 0.52, maxHeight: 430 },
+    taskSummaryList: { marginTop: tv.space.md, gap: 6 },
+    taskSummaryRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11, paddingVertical: 8, borderRadius: tv.radius.md, backgroundColor: C.bgRaised },
+    taskSummaryTitle: { flex: 1, color: C.text, fontSize: tv.type.xs, fontWeight: '600' },
+    taskSummaryPhase: { color: C.success, fontSize: tv.type.micro, fontWeight: '600' },
+    previewToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: tv.space.md, gap: tv.space.sm },
+    previewToggleBtn: { minHeight: 40, paddingHorizontal: 12, borderRadius: tv.radius.pill, backgroundColor: C.fillControl, justifyContent: 'center' },
+    previewToggleText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600' },
+    fullscreenEntryBtn: { minHeight: 40, paddingHorizontal: 14, borderRadius: tv.radius.pill, backgroundColor: C.brandWash, justifyContent: 'center' },
+    fullscreenEntryText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600' },
+    previewCard: { marginTop: tv.space.sm, height: 260, paddingVertical: 8, borderRadius: tv.radius.lg, backgroundColor: C.bgOverlay, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+    preview: { width: '100%', height: '100%' },
+    previewLandscape: { maxHeight: 220 },
     previewEmpty: { height: 190, alignItems: 'center', justifyContent: 'center', gap: tv.space.sm },
     previewEmptyText: { color: C.textTertiary, fontSize: tv.type.xs },
     controlRow: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.sm, marginTop: tv.space.md },

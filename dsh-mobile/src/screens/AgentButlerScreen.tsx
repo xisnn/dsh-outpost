@@ -99,8 +99,10 @@ import {
 import { formatModelBadge } from '../core/agentUi';
 import {
   framePollIntervalForPip,
+  jumpFabOffsetForPip,
   resolveAgentPipViewModel,
   type AgentPipSizeMode,
+  type PipCorner,
   type PipRect,
 } from '../core/agentPip';
 import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
@@ -223,14 +225,25 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [backgroundBusy, setBackgroundBusy] = useState(false);
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
   const [pipMode, setPipMode] = useState<AgentPipSizeMode>('compact');
+  const [pipCorner, setPipCorner] = useState<PipCorner>('bottomEnd');
+  const [pipAudio, setPipAudio] = useState<{ supported: boolean; muted: boolean }>({ supported: false, muted: false });
   const [pipRect, setPipRect] = useState<PipRect | null>(null);
-  const pipStorageKey = '{{SECRET_on6pwu1a}}';
+  const pipCornerStorageKey = 'rurea.pipCorner.v2';
   useEffect(() => {
-    AsyncStorage.getItem(pipStorageKey).then(raw => { if (raw) setPipRect(JSON.parse(raw) as PipRect); }).catch(() => undefined);
+    AsyncStorage.getItem(pipCornerStorageKey)
+      .then((raw) => {
+        if (raw === 'topStart' || raw === 'topEnd' || raw === 'bottomStart' || raw === 'bottomEnd') {
+          setPipCorner(raw);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+  const changePipCorner = useCallback((next: PipCorner) => {
+    setPipCorner(next);
+    AsyncStorage.setItem(pipCornerStorageKey, next).catch(() => undefined);
   }, []);
   const changePipRect = useCallback((next: PipRect) => {
     setPipRect(next);
-    AsyncStorage.setItem(pipStorageKey, JSON.stringify(next)).catch(() => undefined);
   }, []);
   const previousApproval = useRef<string | null>(null);
   const previousPhase = useRef<string | null>(null);
@@ -248,6 +261,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [showJumpFab, setShowJumpFab] = useState(false);
   const [hasNewBelow, setHasNewBelow] = useState(false);
   const [chatBounds, setChatBounds] = useState<{width: number; height: number} | null>(null);
+  const [rootBounds, setRootBounds] = useState<{width: number; height: number} | null>(null);
+  const [topBarHeight, setTopBarHeight] = useState(64);
   const [composerHeight, setComposerHeight] = useState(112);
   const attentionCardY = useRef({ approval: 0, handoff: 0 });
   const scroll = useRef<ScrollView>(null);
@@ -1294,6 +1309,44 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   });
 
   useEffect(() => {
+    if (!visible || !pipModel.connected || pipModel.mode !== 'expanded') {
+      return;
+    }
+    let live = true;
+    void agentClient
+      .backgroundAudioState()
+      .then((next) => {
+        if (live) setPipAudio({ supported: Boolean(next.supported), muted: Boolean(next.muted) });
+      })
+      .catch(() => {
+        if (live) setPipAudio({ supported: false, muted: false });
+      });
+    return () => {
+      live = false;
+    };
+  }, [visible, pipModel.connected, pipModel.mode]);
+
+  const togglePipAudio = useCallback(() => {
+    const targetMuted = !pipAudio.muted;
+    void agentClient
+      .backgroundSetAudioMuted(targetMuted)
+      .then((next) => setPipAudio({ supported: Boolean(next.supported), muted: Boolean(next.muted) }))
+      .catch(() => undefined);
+  }, [pipAudio.muted]);
+
+  const jumpFabYield = useMemo(
+    () =>
+      jumpFabOffsetForPip({
+        pipVisible: pipModel.visible,
+        pipMode: pipModel.mode,
+        pipCorner,
+        pipWidth: pipRect?.width,
+        defaultRight: tv.layout.screenPadding,
+      }),
+    [pipModel.visible, pipModel.mode, pipCorner, pipRect?.width, tv.layout.screenPadding],
+  );
+
+  useEffect(() => {
     if (!visible || pipFramePollMs === null) {
       return;
     }
@@ -1548,9 +1601,18 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     <KeyboardAvoidingView
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      onLayout={({ nativeEvent: { layout: { width, height } } }) => {
+        setRootBounds((prev) => (prev?.width === width && prev.height === height ? prev : { width, height }));
+      }}
     >
       {/* 1. 极致留白顶栏：左 ☰ 侧边栏 · 正中人物头像与标题胶囊 · 右上角完全留白（等宽透明占位保证严格居中） */}
-      <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+      <View
+        style={[styles.topBar, { paddingTop: insets.top + 8 }]}
+        onLayout={(event) => {
+          const h = Math.round(event.nativeEvent.layout.height);
+          if (h > 0) setTopBarHeight((prev) => (prev === h ? prev : h));
+        }}
+      >
         <Pressable
           onPress={() => {
             void refreshSessions();
@@ -2030,27 +2092,11 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             onAction={action => { if (snapshot?.threadId) void actOnQueue(snapshot.threadId, task, action); }} />)}
         </ScrollView>
 
-        <AgentFloatingPip
-          model={pipModel}
-          attention={pending ? 'approval' : handoff ? 'handoff' : null}
-          onOpenAttention={() => {
-            nearBottomRef.current = false;
-            scroll.current?.scrollTo({ y: attentionCardY.current[pending ? 'approval' : 'handoff'], animated: !reduceMotion });
-          }}
-          frame={backgroundFrame}
-          busy={backgroundBusy}
-          onOpenSettings={() => nav.push('BackgroundDisplay')}
-          onStop={() => void stopBackground()}
-          rect={pipRect}
-          onChangeRect={changePipRect}
-          viewport={{ width: chatBounds?.width ?? windowDims.width, height: chatBounds?.height ?? windowDims.height, top: 8, bottom: 8 }}
-          onChangeMode={setPipMode}
-        />
-
         <JumpToBottomFab
           visible={showJumpFab}
           hasNewContent={hasNewBelow}
-          bottomOffset={composerHeight}
+          bottomOffset={jumpFabYield.extraBottom}
+          rightOffset={jumpFabYield.rightOffset}
           onPress={jumpToBottom}
         />
       </View>
@@ -2186,6 +2232,42 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onClearThread={clearThread}
       />
 
+      <AgentFloatingPip
+        model={pipModel}
+        attention={pending ? 'approval' : handoff ? 'handoff' : null}
+        onOpenAttention={() => {
+          setPipMode('compact');
+          nearBottomRef.current = false;
+          scroll.current?.scrollTo({
+            y: attentionCardY.current[pending ? 'approval' : 'handoff'],
+            animated: !reduceMotion,
+          });
+        }}
+        frame={backgroundFrame}
+        busy={backgroundBusy}
+        audioSupported={pipAudio.supported}
+        audioMuted={pipAudio.muted}
+        onToggleAudio={togglePipAudio}
+        onOpenSettings={() => nav.push('BackgroundDisplay')}
+        onOpenFullscreen={() => {
+          setPipMode('compact');
+          nav.push('BackgroundDisplay', { initialFullscreen: true });
+        }}
+        onStop={() => void stopBackground()}
+        corner={pipCorner}
+        onChangeCorner={changePipCorner}
+        rect={pipRect}
+        onChangeRect={changePipRect}
+        safeInsets={{ top: insets.top, bottom: insets.bottom }}
+        viewport={{
+          width: rootBounds?.width ?? chatBounds?.width ?? windowDims.width,
+          height: rootBounds?.height ?? windowDims.height,
+          top: topBarHeight,
+          bottom: composerHeight,
+        }}
+        onChangeMode={setPipMode}
+      />
+
       <AgentSidebarDrawer
         open={sidebarOpen}
         controller={sidebarGesture}
@@ -2199,6 +2281,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         running={running}
         configured={configured}
         modelLabel={modelBadge.text}
+        backgroundConnected={Boolean(background?.connected && (background?.displayId ?? -1) > 0)}
         onClose={() => {
           setSidebarOpen(false);
           setRenamingSessionId(null);
@@ -2217,6 +2300,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onOpenBrowser={() => nav.push('Browser')}
         onOpenFiles={() => nav.push('AgentWorkspace', { initialTab: 'files' })}
         onOpenReminders={() => nav.push('AgentWorkspace', { initialTab: 'reminders' })}
+        onOpenBackgroundScreens={() => nav.push('BackgroundDisplay')}
         onOpenSettings={() => nav.push('AgentSettings')}
       />
 
