@@ -229,7 +229,7 @@ test('AgentWelcomeCanvas shows greetings and editable examples before and after 
   });
 
   assert.match(h.text(), /早上好|下午好|晚上好/);
-  assert.ok(h.button('尝试任务：查看工作区'));
+  assert.ok(h.button('尝试任务：收集小红书攻略'));
   h.button('当前模型 配置模型，点击进入设置').props.onPress();
   assert.equal(settingsCalls, 1);
 
@@ -241,8 +241,8 @@ test('AgentWelcomeCanvas shows greetings and editable examples before and after 
   assert.match(h.text(), /deepseek-chat/);
   assert.match(h.text(), /无障碍已连接/);
   assert.match(h.text(), /悬浮控制已就绪/);
-  h.button('尝试任务：查看工作区').props.onPress();
-  assert.match(promptGoal, /工作区/);
+  h.button('尝试任务：收集小红书攻略').props.onPress();
+  assert.match(promptGoal, /小红书/);
 });
 
 test('CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell isolation hold across layers', () => {
@@ -363,6 +363,8 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
     '../nav/NavHost': { NavHost: 'NavHost' },
     './RureaSplashOverlay': { RureaSplashOverlay: 'RureaSplashOverlay' },
     './VoiceCallScreen': { CallBanner: 'CallBanner', VoiceCallScreen: 'VoiceCallScreen' },
+    // R26.3：悬浮文档查看器 + 小书架的唯一宿主（挂在 App 根部）。
+    '../components/DocumentViewerHost': { DocumentViewerHost: 'DocumentViewerHost' },
     get '../App'() {
       legacyLoads += 1;
       return { default: LegacyApp };

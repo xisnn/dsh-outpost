@@ -5,15 +5,16 @@
  */
 import { useDialog } from './RureaDialog';
 import React, { useMemo, useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 
-import { DocumentViewer } from './DocumentViewer';
 import { FileTypeBadge } from './FileTypeBadge';
 import { ImageViewer, type ViewerImage } from './ImageViewer';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { AgentPdfViewerModal } from './AgentPdfViewerModal';
 import type { AgentAttachment } from '../core/agent';
 import { canPreviewInside } from '../core/docx';
+import { noteTapPoint } from '../core/tapPoint';
+import { openDocument } from '../core/useDocumentViewer';
 import { formatBytes } from '../core/picker';
 import { useTheme } from '../design/theme';
 
@@ -33,7 +34,6 @@ export function AgentMessageAttachments({
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [imageIndex, setImageIndex] = useState<number | null>(null);
-  const [docFile, setDocFile] = useState<{ uri: string; name: string } | null>(null);
   const [pdfFile, setPdfFile] = useState<AgentAttachment | null>(null);
 
   if (!attachments || attachments.length === 0) return null;
@@ -48,13 +48,16 @@ export function AgentMessageAttachments({
     save: { fsPath: img.localPath, name: img.name },
   }));
 
-  const handleOpenFile = (file: AgentAttachment) => {
+  const handleOpenFile = (file: AgentAttachment, event?: GestureResponderEvent) => {
     if (isPdfAttachment(file)) {
       setPdfFile(file);
       return;
     }
     if (canPreviewInside(file.name)) {
-      setDocFile({ uri: file.uri, name: file.name });
+      // 记下真实点击位置：悬浮查看器从被点的这张附件卡拓开到屏幕正中。
+      // 悬浮查看器由 App 根部的宿主统一渲染，这里只负责发起打开。
+      noteTapPoint(event);
+      openDocument({ name: file.name, uri: file.uri });
       return;
     }
     showDialog(
@@ -130,7 +133,7 @@ export function AgentMessageAttachments({
         return (
           <Pressable
             key={file.id}
-            onPress={() => handleOpenFile(file)}
+            onPress={(event) => handleOpenFile(file, event)}
             accessibilityRole="button"
             accessibilityLabel={`打开文件 ${file.name}`}
             style={({ pressed }: { pressed: boolean }) => [
@@ -156,12 +159,6 @@ export function AgentMessageAttachments({
         images={viewerImages}
         initialIndex={imageIndex ?? 0}
         onClose={() => setImageIndex(null)}
-      />
-
-      <DocumentViewer
-        visible={docFile !== null}
-        file={docFile}
-        onClose={() => setDocFile(null)}
       />
 
       <AgentPdfViewerModal

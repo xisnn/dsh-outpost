@@ -47,6 +47,9 @@ function native(members) {
 
 const cardBoundaries = {
   './DocumentViewer': { DocumentViewer: 'DocumentViewer' },
+  // R26.3：产出卡预览改用悬浮光晕查看器（由 App 根部宿主渲染），这里只给壳。
+  './FloatingDocumentViewer': { FloatingDocumentViewer: 'FloatingViewer' },
+  '../core/tapPoint': { noteTapPoint: () => {} },
   './AgentPptPreviewModal': { AgentPptPreviewModal: 'PptPreview' },
   './AgentPdfViewerModal': { AgentPdfViewerModal: ({ actions, ...props }) => ({ type: 'PdfViewer', props, children: [actions] }) },
 };

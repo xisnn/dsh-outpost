@@ -6,7 +6,7 @@
  *   2. 自定义显示名 —— App 内全站实时生效，可一键恢复当前主题默认名；
  *   3. 自定义本地图片头像（系统选择器安全导入）与「发送专属图标到桌面」。
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
@@ -26,6 +26,12 @@ import {
 } from '../core/brand';
 import { brandArt } from '../core/brandArt';
 import { useBrandIdentity } from '../core/useBrand';
+import {
+  getFloatingAvatarSnapshot,
+  hydrateFloatingAvatar,
+  setFloatingAvatarEnabled,
+  subscribeFloatingAvatar,
+} from '../core/chatAvatarPreference';
 import { haptic } from '../design/haptics';
 
 const BRAND_BLURB: Record<BrandId, { tagline: string; light: string; dark: string }> = {
@@ -50,6 +56,17 @@ export function BrandSettingsPanel() {
   const [draft, setDraft] = useState(identity.customName ?? '');
   const [busy, setBusy] = useState(false);
   const [launcherBrand, setLauncherBrand] = useState<BrandId | null>(null);
+  // 「聊天页悬浮人物头像」开关：默认开启，持久化，重启保留。
+  const floatingAvatar = useSyncExternalStore(
+    subscribeFloatingAvatar,
+    getFloatingAvatarSnapshot,
+    getFloatingAvatarSnapshot,
+  );
+  const [floatingAvatarDraft, setFloatingAvatar] = useState(floatingAvatar);
+  useEffect(() => {
+    void hydrateFloatingAvatar().then(setFloatingAvatar);
+  }, []);
+  useEffect(() => { setFloatingAvatar(floatingAvatar); }, [floatingAvatar]);
 
   useEffect(() => { setDraft(identity.customName ?? ''); }, [identity.customName]);
 
@@ -259,6 +276,35 @@ export function BrandSettingsPanel() {
         <Text style={styles.hint}>支持 JPG / PNG / WebP 等常见图片格式，单张不超过 12 MB。</Text>
       </View>
 
+      <SectionLabel text="聊天页悬浮人物头像" />
+      <View style={styles.card}>
+        <View style={styles.toggleRow}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={styles.capTitle}>在标题下方悬浮人物头像</Text>
+            <Text style={styles.capSub}>关闭后把空间还给消息，聊天区恢复全高。</Text>
+          </View>
+          {/* 自绘主题开关：品牌面板不使用系统原生开关控件，颜色全走主题 token。 */}
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="聊天页悬浮人物头像"
+            accessibilityState={{ checked: floatingAvatar }}
+            testID="chat-floating-avatar"
+            feedback="button"
+            onPress={() => {
+              const next = !floatingAvatar;
+              setFloatingAvatar(next);
+              void setFloatingAvatarEnabled(next).then(() => haptic('tick'));
+            }}
+            style={[styles.switchTrack, { backgroundColor: floatingAvatar ? C.brand : C.fillControl, borderColor: floatingAvatar ? C.brand : C.borderStrong }]}
+          >
+            <View style={[styles.switchThumb, { backgroundColor: floatingAvatar ? C.onBrand : C.textTertiary, alignSelf: floatingAvatar ? 'flex-end' : 'flex-start' }]} />
+          </Pressable>
+        </View>
+        <Text style={styles.hint}>
+          默认开启。头像跟随 {brandNames[identity.brand]} 与你的自选头像；思考或回复时轻微流光，消息滚过会柔和淡出。新对话欢迎页已有大头像时自动礼让，不会出现两枚头像。
+        </Text>
+      </View>
+
       <SectionLabel text="发送到桌面" />
       <View style={styles.card}>
         <Text style={styles.capTitle}>用自定义图片和名字生成专属桌面入口</Text>
@@ -332,6 +378,17 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     actionBtn: { flex: 1, minHeight: 44, borderRadius: tv.radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
     actionText: { fontSize: tv.type.sm, fontWeight: '600' },
     previewRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.md },
+    toggleRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.md },
+    // 自绘主题开关：热区 ≥44dp，颜色全走主题 token（不用系统原生开关控件）。
+    switchTrack: {
+      width: 52,
+      height: 44,
+      paddingHorizontal: 4,
+      justifyContent: 'center',
+      borderRadius: tv.radius.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+    },
+    switchThumb: { width: 20, height: 20, borderRadius: 10 },
     previewAvatar: { width: 56, height: 56, borderRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: C.borderStrong },
     capTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
     capSub: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5 },

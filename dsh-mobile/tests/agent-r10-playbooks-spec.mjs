@@ -289,6 +289,8 @@ test('the workbench menu opens the playbook route in the standalone and legacy s
     '../core/agent': {}, '../nav/NavHost': { NavHost: 'NavHost' },
     './RureaSplashOverlay': { RureaSplashOverlay: 'RureaSplashOverlay' },
     './VoiceCallScreen': { CallBanner: 'CallBanner', VoiceCallScreen: 'VoiceCallScreen' },
+    // R26.3：悬浮文档查看器 + 小书架的唯一宿主（挂在 App 根部）。
+    '../components/DocumentViewerHost': { DocumentViewerHost: 'DocumentViewerHost' },
     get '../screens/AgentPlaybooksScreen'() { loads += 1; return { AgentPlaybooksScreen: 'AgentPlaybooksScreen' }; },
   });
   RureaApp();

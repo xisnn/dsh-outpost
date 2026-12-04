@@ -50,6 +50,40 @@ export function makeAgentButlerStyles(tv: Theme) {
       shadowOffset: { width: 0, height: 2 },
     },
     sessionPillTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', flexShrink: 1 },
+    // 顶栏正中：纯标题（不再挤小头像），热区仍 ≥44dp。
+    sessionTitleHit: {
+      flexShrink: 1,
+      maxWidth: '100%',
+      minHeight: 44,
+      paddingHorizontal: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sessionTitle: {
+      color: C.text,
+      fontSize: tv.type.base + 1,
+      fontWeight: '600',
+      letterSpacing: 0.3,
+      flexShrink: 1,
+    },
+    // 悬浮人物头像带：单独悬在标题下、聊天上方。
+    floatingAvatarBand: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: 2,
+      paddingBottom: 6,
+      backgroundColor: C.bg,
+    },
+    // 头像区域后方的顶部背景色柔和渐变羽化层：消息上滚经过时淡出不撞脸。
+    floatingAvatarFeather: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 22,
+      backgroundColor: C.bg,
+      opacity: 0.92,
+    },
     sessionPillMeta: { color: C.textTertiary, fontSize: 11 },
     topBarRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     iconBtn: {
@@ -82,6 +116,17 @@ export function makeAgentButlerStyles(tv: Theme) {
       borderColor: C.surfaceElevated,
     },
     bodyWrap: { flex: 1, position: 'relative' },
+    // 聊天区顶部的羽化层：与背景同色，让滚上来的消息在头像带下沿柔和淡出。
+    avatarScrollFeather: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      top: 0,
+      height: 18,
+      zIndex: 2,
+      backgroundColor: C.bg,
+      opacity: 0.9,
+    },
     scroll: { flex: 1 },
     messages: { paddingTop: tv.space.xs, paddingBottom: tv.space.xl },
     systemCardWrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },

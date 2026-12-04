@@ -50,7 +50,11 @@ class AgentService : Service() {
             }
         }
 
-        private fun displayName(context: Context): String =
+        /**
+         * 当前生效的软件显示名（用户自定义名或品牌默认名）。
+         * 供前台常驻通知与系统顶部悬浮状态胶囊共用，保证两处名字一致。
+         */
+        internal fun displayName(context: Context): String =
             context.getSharedPreferences(DISPLAY_NAME_PREFS, 0).getString(DISPLAY_NAME_KEY, null)?.takeIf { it.isNotBlank() } ?: "Rurea"
     }
     private val runtime by lazy { AgentRuntime.get(this) }

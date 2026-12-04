@@ -569,30 +569,36 @@ export interface RureaStarterPrompt {
   goal: string;
 }
 
+/**
+ * 新对话欢迎页的四条「你可以这样」。
+ *
+ * 每条都是可以直接开始的日常任务，并把「做完之后你拿到什么」写清楚 ——
+ * 不再用「查看工作区 / 识别当前屏幕 / 检查系统设置」这类开发味文案。
+ */
 export const RUREA_STARTER_PROMPTS: readonly RureaStarterPrompt[] = [
   {
-    id: 'workspace_check',
-    title: '查看工作区',
-    subtitle: '检查本机文档与笔记目录',
-    goal: '帮我列出本机工作区里现有的文件，并总结它们的内容概览。',
+    id: 'collect_guide',
+    title: '收集小红书攻略',
+    subtitle: '整理成一份可离线看的文档',
+    goal: '请去小红书搜集「周末两天一夜周边游」的攻略，把交通、住宿、景点路线和花费整理成一份 Markdown 文档存到工作区，写完把文档发给我。',
   },
   {
-    id: 'read_screen',
-    title: '识别当前屏幕',
-    subtitle: '只读分析屏幕结构',
-    goal: '请先只读查看当前手机屏幕内容或最近界面状态，然后用中文告诉我看到了什么。',
+    id: 'offline_mini_tool',
+    title: '做一个离线小工具',
+    subtitle: '一句话造个不用联网的小应用',
+    goal: '请帮我做一个可以离线使用的小工具：输入金额和人数，自动算出每人应付和四舍五入后的零钱。做好后放到小工具里，我点开就能用。',
   },
   {
-    id: 'open_settings',
-    title: '检查系统设置',
-    subtitle: '打开系统设置（需你确认）',
-    goal: '请帮我查看已安装应用，如需要再申请确认后打开手机系统设置页。',
+    id: 'morning_brief',
+    title: '设每日早间简报',
+    subtitle: '每天早上定时把重点送到手机上',
+    goal: '请设一个每天早上 8 点的定时简报：把当天的天气、我在工作区里的待办和最近三条重要记忆汇总成一段话推送到手机上。',
   },
   {
-    id: 'daily_note',
-    title: '写一份待办摘要',
-    subtitle: '整理想法到工作区文件',
-    goal: '请在工作区新建或更新 todo-summary.md，帮我整理今天的三件重点事项模板。',
+    id: 'browser_compare',
+    title: '浏览器比价整理成表',
+    subtitle: '查完资料汇总成一张对比表',
+    goal: '请用内置浏览器查一下「降噪耳机」在几个主流电商的价格和主要参数，整理成一张对比表（型号、价格、续航、降噪深度、优缺点）存到工作区，并把表格发给我。',
   },
 ];
 

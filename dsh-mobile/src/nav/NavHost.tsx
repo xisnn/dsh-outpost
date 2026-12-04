@@ -36,6 +36,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { decelerate, MOTION, useMotionPreference } from '../design/motion';
 import { useTheme } from '../design/theme';
@@ -74,6 +75,38 @@ export function useNav(): NavContextValue {
   const ctx = useContext(NavContext);
   if (!ctx) throw new Error('useNav must be used inside NavHost');
   return ctx;
+}
+
+/**
+ * 当前页面名的极简外部订阅。
+ *
+ * 挂在 NavHost **之外**的全局宿主（例如 R26.3 的悬浮文档查看器 + 小书架宿主）
+ * 读不到 NavContext，需要判断「现在是不是聊天页」来决定书架显不显示，
+ * 所以由 NavHost 把当前页面名发布到这里。
+ */
+let currentScreenName: string | null = null;
+const screenListeners = new Set<() => void>();
+
+export function subscribeCurrentScreen(listener: () => void) {
+  screenListeners.add(listener);
+  return () => {
+    screenListeners.delete(listener);
+  };
+}
+
+export function getCurrentScreenName(): string | null {
+  return currentScreenName;
+}
+
+function publishCurrentScreen(name: string | null) {
+  if (currentScreenName === name) return;
+  currentScreenName = name;
+  screenListeners.forEach((listener) => listener());
+}
+
+/** 读取当前页面名（可在 NavHost 之外使用）。 */
+export function useCurrentScreenName(): string | null {
+  return useSyncExternalStore(subscribeCurrentScreen, getCurrentScreenName, getCurrentScreenName);
 }
 
 interface NavHostProps {
@@ -487,6 +520,11 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
     updateEntries(entriesRef.current.slice(0, index));
   };
   const topIndex = stack.length - 1;
+
+  // 把当前页面名发布给 NavHost 之外的全局宿主（见 subscribeCurrentScreen）。
+  useEffect(() => {
+    publishCurrentScreen(topScreen?.name ?? null);
+  }, [topScreen?.name]);
 
   return (
     <NavContext.Provider value={value}>

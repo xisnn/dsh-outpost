@@ -11,8 +11,11 @@ test('AgentScreenOffNotice renders the screen-off semantics verbatim', () => {
   assert.ok(texts.includes(SEMANTICS), `missing semantics text; got: ${JSON.stringify(texts)}`);
 });
 
-test('AgentButlerScreen wires AgentScreenOffNotice', () => {
-  const src = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
-  assert.match(src, /import \{ AgentScreenOffNotice \} from '\.\.\/components\/AgentScreenOffNotice';/);
-  assert.match(src, /<AgentScreenOffNotice\s*\/>/);
+test('R26.3: screen-off notice lives in settings, not pinned under the chat composer', () => {
+  const chat = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(chat, /<AgentScreenOffNotice\s*\/>/);
+
+  const settings = fs.readFileSync(new URL('../src/screens/AgentSettingsScreen.tsx', import.meta.url), 'utf8');
+  assert.match(settings, /import \{ AgentScreenOffNotice \} from '\.\.\/components\/AgentScreenOffNotice';/);
+  assert.match(settings, /<AgentScreenOffNotice \/>/);
 });

@@ -162,7 +162,8 @@ class AgentOverlayController(
             val inForeground = RuntimeSupervisor.isAppForeground()
             renderedThemeMode = palette.key
             renderedInForeground = inForeground
-            addStatus(palette, inForeground)
+            // R26.3：前台不挂系统浮窗；退到后台后由 update() 立即浮出。
+            if (!inForeground) addStatus(palette)
         } catch (_: Exception) {
             started = false
             return
@@ -201,24 +202,35 @@ class AgentOverlayController(
 
         val palette = currentPalette()
         val inForeground = RuntimeSupervisor.isAppForeground()
+
+        // R26.3：系统顶部悬浮状态胶囊「仅退到后台时显示」。
+        // App 在前台时彻底不挂这个系统浮窗 —— 应用内已有居中标题与人物头像，
+        // 绝不让它压住；切出应用到桌面 / 别的 App 时立即自动浮出，回前台及时隐藏。
+        if (inForeground) {
+            renderedInForeground = true
+            removeCard()
+            removeStatus()
+            return
+        }
+
         if (palette.key != renderedThemeMode || inForeground != renderedInForeground) {
             val themeChanged = palette.key != renderedThemeMode
             renderedThemeMode = palette.key
             renderedInForeground = inForeground
             val hadCard = cardView != null
-            if (inForeground || themeChanged) {
+            removeStatus()
+            if (themeChanged) {
                 removeCard()
             }
-            removeStatus()
             try {
-                addStatus(palette, inForeground)
-                if (!inForeground && themeChanged && hadCard) addCard(palette)
+                addStatus(palette)
+                if (themeChanged && hadCard) addCard(palette)
             } catch (_: Exception) {
                 return
             }
         } else if (statusView == null) {
             try {
-                addStatus(palette, inForeground)
+                addStatus(palette)
             } catch (_: Exception) {
                 return
             }
@@ -246,14 +258,9 @@ class AgentOverlayController(
         val canTogglePause = handoff == null && approval == null
         pauseButton?.isEnabled = canTogglePause
         pauseButton?.alpha = if (canTogglePause) 1f else 0.42f
-        pauseButton?.visibility = if (inForeground) View.GONE else View.VISIBLE
-        openButton?.visibility = if (inForeground) View.GONE else View.VISIBLE
 
-        if (inForeground) {
-            // Rurea's own in-app approval/handoff cards are already visible in front;
-            // suppress the duplicate system-overlay card so bottom sheets and composer stay clear.
-            removeCard()
-        } else if (approval != null) {
+        // 走到这里一定是后台（前台已在上方提前返回），审批 / 接管卡片正常浮出。
+        if (approval != null) {
             showApprovalCard(approval, palette, snapshot.optString("runId"))
         } else if (handoff != null) {
             showHandoffCard(handoff, palette, snapshot.optString("runId"))
@@ -265,7 +272,8 @@ class AgentOverlayController(
     private fun buildCapsuleTitle(palette: OverlayPalette, stateLabel: String): CharSequence {
         val sb = SpannableStringBuilder()
         val brandStart = 0
-        sb.append("Rurea")
+        // 品牌 / 用户自定义显示名：与前台常驻通知同源，切换品牌或改名后立即同步。
+        sb.append(AgentService.displayName(app))
         sb.setSpan(StyleSpan(Typeface.BOLD), brandStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         sb.setSpan(ForegroundColorSpan(palette.text), brandStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
@@ -415,18 +423,17 @@ class AgentOverlayController(
         }
     }
 
-    private fun addStatus(
-        palette: OverlayPalette,
-        inForeground: Boolean = RuntimeSupervisor.isAppForeground(),
-    ) {
+    /**
+     * 挂载系统顶部悬浮状态胶囊。
+     *
+     * R26.3 起只在 App 退到后台 / 别的 App 时调用（前台由 update() 提前返回，
+     * 绝不挂这个系统浮窗）。因此这里固定是后台形态：完整暂停 / 停止 / 打开三键。
+     */
+    private fun addStatus(palette: OverlayPalette) {
         val root = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            if (inForeground) {
-                setPadding(dp(7), dp(5), dp(6), dp(5))
-            } else {
-                setPadding(dp(8), dp(6), dp(7), dp(6))
-            }
+            setPadding(dp(8), dp(6), dp(7), dp(6))
             background = roundedStroke(palette.capsuleSurface, palette.stroke, 999)
             elevation = dp(10).toFloat()
         }
@@ -454,7 +461,7 @@ class AgentOverlayController(
 
         statusText = TextView(app).apply {
             text = buildCapsuleTitle(palette, "运行中")
-            textSize = if (inForeground) 11.5f else 12f
+            textSize = 12f
             typeface = Typeface.SERIF
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -463,19 +470,16 @@ class AgentOverlayController(
         brandSection.addView(statusText, LinearLayout.LayoutParams(WRAP, WRAP))
         root.addView(brandSection, LinearLayout.LayoutParams(WRAP, WRAP))
 
-        pauseButton = smallButton("暂停", palette.controlFill, palette.controlText, compact = inForeground) {
+        pauseButton = smallButton("暂停", palette.controlFill, palette.controlText) {
             val paused = runtime.snapshot().optBoolean("paused", false)
             if (paused) runtime.resume() else runtime.pause()
-        }.apply {
-            visibility = if (inForeground) View.GONE else View.VISIBLE
         }
         root.addView(pauseButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
         root.addView(
-            smallButton("停止", palette.dangerFill, palette.dangerText, compact = inForeground) { runtime.stop() },
+            smallButton("停止", palette.dangerFill, palette.dangerText) { runtime.stop() },
             LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(5) },
         )
-        openButton = smallButton("打开", palette.brand, palette.onBrand, compact = inForeground) { openApp() }.apply {
-            visibility = if (inForeground) View.GONE else View.VISIBLE
+        openButton = smallButton("打开", palette.brand, palette.onBrand) { openApp() }.apply {
         }
         root.addView(
             openButton,
@@ -486,7 +490,7 @@ class AgentOverlayController(
         val params = overlayParams(
             Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             topInset,
-            x = if (inForeground) dp(14) else 0,
+            x = 0,
         )
         windowManager.addView(root, params)
         statusView = root

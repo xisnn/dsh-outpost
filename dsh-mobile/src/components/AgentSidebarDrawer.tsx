@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MotionPressable as Pressable } from './MotionPressable';
 import { RureaLiveAvatar } from './RureaLiveAvatar';
+import { ShortcutGlyph } from './VectorGlyphs';
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { type AgentSessionSummary } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
@@ -353,10 +354,10 @@ export function AgentSidebarDrawer({
   };
 
   const quickTools = [
-    { key: 'browser', icon: '◎', title: '浏览器', label: '打开内置浏览器', run: onOpenBrowser },
-    { key: 'miniApps', icon: '▧', title: '小工具', label: '打开小工具', run: onOpenMiniApps },
-    { key: 'files', icon: '▦', title: '文件库', label: '打开产出文件库', run: onOpenFiles },
-    { key: 'reminders', icon: '◷', title: '定时任务', label: '打开定时任务', run: onOpenReminders },
+    { key: 'browser', title: '浏览器', label: '打开内置浏览器', run: onOpenBrowser },
+    { key: 'miniApps', title: '小工具', label: '打开小工具', run: onOpenMiniApps },
+    { key: 'files', title: '文件库', label: '打开产出文件库', run: onOpenFiles },
+    { key: 'reminders', title: '定时任务', label: '打开定时任务', run: onOpenReminders },
   ] as const;
 
   const isActiveRunPhase = (phase?: AgentSessionSummary['runPhase']) =>
@@ -572,7 +573,7 @@ export function AgentSidebarDrawer({
               accessibilityLabel={tool.label}
               style={styles.shortcutCard}
             >
-              <Text style={styles.shortcutIcon}>{tool.icon}</Text>
+              <ShortcutGlyph kind={tool.key} size={22} color={tv.colors.text} />
               <Text style={styles.shortcutLabel} numberOfLines={1}>
                 {tool.title}
               </Text>

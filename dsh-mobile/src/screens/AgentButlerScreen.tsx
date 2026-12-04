@@ -6,7 +6,7 @@
  * - 可折叠 TurnStatus 执行步骤时间线 + McpToolDecisionCard 安全审批卡 + 回到底部悬浮按钮。
  */
 import { useDialog } from '../components/RureaDialog';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AppState,
   DeviceEventEmitter,
@@ -41,7 +41,7 @@ import { advanceOnboarding, ONBOARDING_KEY, resumeOnboarding, type Progress } fr
 import { AgentFloatingPip } from '../components/AgentFloatingPip';
 import { AgentModelEffortSheet } from '../components/AgentModelEffortSheet';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
-import { AgentScreenOffNotice } from '../components/AgentScreenOffNotice';
+import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
 import { AgentSlashSkillsTray } from '../components/AgentSlashSkillsTray';
 import { AgentThinkingAccordion } from '../components/AgentThinkingAccordion';
 import { AgentWelcomeCanvas } from '../components/AgentWelcomeCanvas';
@@ -105,8 +105,13 @@ import {
   type PipCorner,
   type PipRect,
 } from '../core/agentPip';
-import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
 import { useDisplayName } from '../core/useBrand';
+import {
+  getFloatingAvatarSnapshot,
+  hydrateFloatingAvatar,
+  subscribeFloatingAvatar,
+} from '../core/chatAvatarPreference';
+import { useDocumentViewer, openDocument } from '../core/useDocumentViewer';
 
 import {
   applySkillToDraft,
@@ -134,6 +139,8 @@ import {
 
 const CONSENT_KEY = 'agent_consent_v1';
 const MAX_DRAFT = 4000;
+/** 悬浮人物头像的舞台尺寸（dp）：用户草图要求约 76–84dp。 */
+const FLOATING_AVATAR_SIZE = 80;
 const MAX_STAGED_ATTACHMENTS = 6;
 const HANDOFF_PROBLEM_HINTS: Record<string, string> = {
   MOVE_TO_MAIN_UNSUPPORTED: '此系统不支持跨屏搬运：可「暂停副屏去主屏处理」或「重置副屏」。',
@@ -154,6 +161,15 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const tv = useTheme();
   const nav = useNav();
   const displayName = useDisplayName();
+  // 「聊天页悬浮人物头像」开关：默认开启，持久化；关闭后把空间还给消息。
+  const floatingAvatar = useSyncExternalStore(
+    subscribeFloatingAvatar,
+    getFloatingAvatarSnapshot,
+    getFloatingAvatarSnapshot,
+  );
+  useEffect(() => {
+    void hydrateFloatingAvatar();
+  }, []);
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const windowDims = useWindowDimensions();
@@ -180,6 +196,23 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [thread, setThread] = useState<AgentThreadMessage[]>([]);
   const [previewDeliverable, setPreviewDeliverable] = useState<AgentDeliverable | null>(null);
+  // R26.3 悬浮文档查看器 + 小书架（跨对话共用）
+  const docViewer = useDocumentViewer();
+  /** 产出卡预览：记下点击位置并入架（同一文档只入架一次）。 */
+  const previewDeliverableFromTap = useCallback((deliverable: AgentDeliverable) => {
+    // PPT / PDF 仍走各自的专用查看器。
+    if (deliverable.kind === 'pptx' || deliverable.kind === 'pdf') {
+      setPreviewDeliverable(deliverable);
+      return;
+    }
+    // 其余内置可看的文档统一走 App 根部的悬浮光晕查看器 + 小书架宿主。
+    const relativePath = deliverable.relativePath;
+    openDocument({
+      name: deliverable.name,
+      uri: relativePath,
+      readBytes: () => agentClient.readWorkspaceDocument(relativePath),
+    });
+  }, []);
   const [sessionsState, setSessionsState] = useState<AgentSessionsState | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
@@ -263,6 +296,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [chatBounds, setChatBounds] = useState<{width: number; height: number} | null>(null);
   const [rootBounds, setRootBounds] = useState<{width: number; height: number} | null>(null);
   const [topBarHeight, setTopBarHeight] = useState(64);
+  const [floatingAvatarHeight, setFloatingAvatarHeight] = useState(0);
   const [composerHeight, setComposerHeight] = useState(112);
   const attentionCardY = useRef({ approval: 0, handoff: 0 });
   const scroll = useRef<ScrollView>(null);
@@ -1605,7 +1639,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         setRootBounds((prev) => (prev?.width === width && prev.height === height ? prev : { width, height }));
       }}
     >
-      {/* 1. 极致留白顶栏：左 ☰ 侧边栏 · 正中人物头像与标题胶囊 · 右上角完全留白（等宽透明占位保证严格居中） */}
+      {/* 1. 极致留白顶栏：左 ☰ 侧边栏 · 正中纯标题（点开原有会话信息）· 右上角完全留白 */}
       <View
         style={[styles.topBar, { paddingTop: insets.top + 8 }]}
         onLayout={(event) => {
@@ -1636,29 +1670,44 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             feedback="button"
             accessibilityRole="button"
             accessibilityLabel="查看当前对话信息"
-            style={styles.sessionPill}
+            style={styles.sessionTitleHit}
           >
-            <RureaLiveAvatar
-              variant="compact"
-              size={28}
-              active={running}
-              unconfigured={!configured}
-              statusDotColor={
-                running
-                  ? tv.colors.gold
-                  : configured
-                    ? tv.colors.success
-                    : tv.colors.warning
-              }
-            />
-            <Text style={styles.sessionPillTitle} numberOfLines={1}>
-              {truncateSessionTitle(activeSession?.title ?? '默认对话', 12)}
+            <Text style={styles.sessionTitle} numberOfLines={1} ellipsizeMode="tail">
+              {truncateSessionTitle(activeSession?.title ?? '默认对话', 14)}
             </Text>
           </Pressable>
         </View>
 
         <View style={styles.topBarSpacer} pointerEvents="none" accessible={false} />
       </View>
+
+      {/* 1b. 悬浮人物头像：单独悬在标题下、聊天上方；可一键关闭把空间还给消息。
+          欢迎页本身已有一枚大头像 —— 这里礼让，绝不出现双头像重影。 */}
+      {floatingAvatar && !showWelcome ? (
+        <View
+          style={styles.floatingAvatarBand}
+          pointerEvents="box-none"
+          onLayout={(event) => {
+            const h = Math.round(event.nativeEvent.layout.height);
+            if (h > 0) setFloatingAvatarHeight((prev) => (prev === h ? prev : h));
+          }}
+        >
+          <View style={styles.floatingAvatarFeather} pointerEvents="none" />
+          <RureaLiveAvatar
+            variant="hero"
+            size={FLOATING_AVATAR_SIZE}
+            active={running}
+            unconfigured={!configured}
+            onTap={() => {
+              void refreshSessions();
+              setSessionInfoOpen(true);
+            }}
+            accessibilityLabel={`${displayName}，查看当前对话信息`}
+            accessibilityHint="轻触查看当前对话信息"
+            imageAccessibilityLabel={`${displayName} 头像`}
+          />
+        </View>
+      ) : null}
 
       <PhoneSeatNotice snapshot={snapshot} styles={styles} onView={selectSession} onCancel={stop} />
 
@@ -1670,6 +1719,10 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           setChatBounds(previous => previous?.width === width && previous.height === height ? previous : { width, height });
         }}
       >
+        {/* 消息滚过头像带时柔和淡出，不撞脸：顶部一层与背景同色的羽化遮罩。 */}
+        {floatingAvatar && !showWelcome ? (
+          <View style={styles.avatarScrollFeather} pointerEvents="none" />
+        ) : null}
         <ScrollView
           ref={scroll}
           style={styles.scroll}
@@ -1769,7 +1822,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             styles={styles}
             onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
             onDeleteMessage={downgradeBlocked || running ? undefined : confirmDeleteMessage}
-            onPreviewDeliverable={setPreviewDeliverable}
+            onPreviewDeliverable={previewDeliverableFromTap}
             onOpenMiniApp={app => nav.push('MiniAppRunner', {id: app.id, title: app.name})}
           />
 
@@ -1913,7 +1966,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               <AgentDeliverableList
                 key={snapshot?.runId}
                 deliverables={streamingBubble.deliverables}
-                onPreview={setPreviewDeliverable}
+                onPreview={previewDeliverableFromTap}
               />
             </View>
           ) : null}
@@ -2198,8 +2251,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           focusRequest={composerFocus}
           onStop={() => void stop()}
         />
-
-        <AgentScreenOffNotice />
       </View>
 
       {supportsTeachRurea && <TeachRureaSheet visible={teachOpen && visible} running={running} onClose={() => setTeachOpen(false)}
@@ -2262,7 +2313,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         viewport={{
           width: rootBounds?.width ?? chatBounds?.width ?? windowDims.width,
           height: rootBounds?.height ?? windowDims.height,
-          top: topBarHeight,
+          top: topBarHeight + (floatingAvatar && !showWelcome ? floatingAvatarHeight : 0),
           bottom: composerHeight,
         }}
         onChangeMode={setPipMode}

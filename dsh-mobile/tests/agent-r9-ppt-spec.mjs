@@ -102,6 +102,9 @@ test('PowerPoint delivery uses the outline preview and first-party file actions'
   const boundaries = {
     '../core/agent': { agentClient: client },
     './DocumentViewer': { DocumentViewer: 'DocumentViewer' },
+    // R26.3：产出卡预览改用悬浮光晕查看器（由 App 根部宿主渲染），这里只给壳。
+    './FloatingDocumentViewer': { FloatingDocumentViewer: 'FloatingViewer' },
+    '../core/tapPoint': { noteTapPoint: () => {} },
     './AgentPptPreviewModal': { AgentPptPreviewModal: 'PptPreview' },
   };
   const h = componentHarness(cardSource, 'AgentDeliverableCard', {
@@ -283,6 +286,8 @@ test('Workspace routes a case-insensitive PPTX file to the same preview on filen
   const workspaceCard = componentHarness(cardSource, 'AgentDeliverableCard', row.props, {
     '../core/agent': { agentClient: client },
     './DocumentViewer': { DocumentViewer: 'DocumentViewer' },
+    './FloatingDocumentViewer': { FloatingDocumentViewer: 'FloatingViewer' },
+    '../core/tapPoint': { noteTapPoint: () => {} },
     './AgentPptPreviewModal': { AgentPptPreviewModal: 'PptPreview' },
   });
   workspaceCard.button(`查看文件 ${listed.name}`).props.onPress();

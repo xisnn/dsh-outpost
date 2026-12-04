@@ -337,20 +337,6 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
     }
   }, []);
 
-  const launch = useCallback(async (packageName: string) => {
-    setBusy(true);
-    errorSource.current = null;
-    setError(null);
-    try {
-      setStatus(await agentClient.backgroundLaunch(packageName));
-    } catch (failure) {
-      errorSource.current = 'action';
-      setError(failureText(failure));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
   const toggleAutoStart = useCallback(async (next: boolean) => {
     setAutoStart(next);
     errorSource.current = null;
@@ -427,7 +413,6 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
 
   const touchEvents = useAgentTouchFeedback(status.displayId);
   const connected = status.connected && status.displayId > 0;
-  const usable = connected && status.permissionGranted;
   const needsAuthorize = status.shizukuRunning && !status.permissionGranted && status.backend !== 'builtin';
   const startLabel = needsAuthorize ? '重新授权后台虚拟屏' : '唤醒后台虚拟屏';
   const connecting = ['starting', 'binding', 'retrying'].includes(status.state);
@@ -610,25 +595,10 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
                     <AgentTouchFeedbackOverlay events={touchEvents} width={previewSize.width} height={previewSize.height} />
                   </Pressable>
                 ) : null}
+                {/* 只保留真正功能入口：停止后台屏。
+                    开发期遗留的「在副屏打开设置 / 打开联系人」冒烟按钮已移除 ——
+                    副屏上打开什么应用由任务里的工具决定，不是这个页面的手动入口。 */}
                 <View style={styles.controlRow}>
-                  <Pressable
-                    onPress={() => void launch('com.android.settings')}
-                    disabled={busy || !usable}
-                    accessibilityRole="button"
-                    accessibilityLabel="在副屏打开设置"
-                    style={[styles.secondaryBtn, busy || !usable ? styles.muted : null]}
-                  >
-                    <Text style={styles.secondaryText}>在副屏打开设置</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void launch('com.android.contacts')}
-                    disabled={busy || !usable}
-                    accessibilityRole="button"
-                    accessibilityLabel="在副屏打开联系人"
-                    style={[styles.secondaryBtn, busy || !usable ? styles.muted : null]}
-                  >
-                    <Text style={styles.secondaryText}>在副屏打开联系人</Text>
-                  </Pressable>
                   <Pressable
                     onPress={() => void stop()}
                     disabled={busy || !canStop}

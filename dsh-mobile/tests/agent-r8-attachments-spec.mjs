@@ -49,15 +49,11 @@ function createAttachmentViewMocks() {
             }
           : null,
     },
-    './DocumentViewer': {
-      DocumentViewer: ({ visible, file }) =>
-        visible
-          ? {
-              type: 'MockDocumentViewer',
-              props: { name: file?.name, uri: file?.uri },
-              children: [],
-            }
-          : null,
+    // R26.3：文档卡不再自带全屏查看器，改为调用 App 根部宿主的悬浮光晕查看器。
+    '../core/useDocumentViewer': {
+      openDocument: (entry) => {
+        globalThis.__r8OpenedDocument = entry;
+      },
     },
     './AgentPdfViewerModal': {
       AgentPdfViewerModal: ({ visible, file }) =>
@@ -277,11 +273,14 @@ test('R8 AgentMessageAttachments renders single image, multi-image grid, PDF/DOC
   assert.equal(pdfViewer.props.name, 'architecture.pdf');
   assert.equal(pdfViewer.props.pageCount, 12);
 
+  // R26.3：点文档附件卡 → 通过共享入口发起打开（悬浮查看器由 App 根部宿主渲染）。
+  globalThis.__r8OpenedDocument = undefined;
   multiH.button('打开文件 plan.docx').props.onPress();
   multiH.render();
-  const docViewer = multiH.find((node) => node.type === 'MockDocumentViewer');
-  assert.ok(docViewer);
-  assert.equal(docViewer.props.name, 'plan.docx');
+  const opened = globalThis.__r8OpenedDocument;
+  assert.ok(opened, 'docx card must open the shared floating viewer');
+  assert.equal(opened.name, 'plan.docx');
+  assert.equal(opened.uri, mixedAttachments.find((a) => a.name === 'plan.docx').uri);
 });
 
 test('R8 AgentPdfViewerModal renders metadata header across palettes', () => {

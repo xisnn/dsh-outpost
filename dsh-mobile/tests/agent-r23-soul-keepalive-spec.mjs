@@ -20,9 +20,10 @@ test('editor has the same Unicode budget as the native store and an explicit sav
 });
 test('foreground service binds the stop button and power lease to a specific run', () => {
   const service = read(native + 'AgentService.kt');
-  // 前台通知标题取当前显示名（自定义名或品牌默认名），默认回落 Rurea
+  // 前台通知标题取当前显示名（自定义名或品牌默认名），默认回落 Rurea。
+  // R26.3 起该读取器是 internal：系统顶部悬浮状态胶囊与前台通知共用同一个名字。
   assert.match(service, /setContentTitle\(displayName\(this\)\)/);
-  assert.match(service, /private fun displayName\(context: Context\): String/);
+  assert.match(service, /internal fun displayName\(context: Context\): String/);
   assert.match(service, /\?: "Rurea"/);
   assert.match(service, /stopById\(intended\)/);
   assert.match(service, /acquire\(BackgroundKeepAlivePolicy.WAKE_TIMEOUT_MS\)/);

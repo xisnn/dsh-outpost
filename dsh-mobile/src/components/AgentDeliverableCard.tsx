@@ -1,13 +1,15 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 
 import { agentClient, type AgentDeliverable } from '../core/agent';
 import { localConfiguration } from '../core/localConfiguration';
+import { noteTapPoint } from '../core/tapPoint';
 import { useDialog } from './RureaDialog';
 import { formatFileSize } from '../core/agentSkills';
 import { useTheme } from '../design/theme';
 import { AgentPptPreviewModal } from './AgentPptPreviewModal';
 import { DocumentViewer } from './DocumentViewer';
+import { FloatingDocumentViewer } from './FloatingDocumentViewer';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 const FORMAT_LABEL: Record<AgentDeliverable['kind'], string> = {
@@ -91,7 +93,9 @@ export function AgentDeliverableCard({
     ? [summary || (pageCount ? `PDF 文档 · ${pageCount} 页` : ''), pageSize].filter(Boolean).join(' · ')
     : summary;
 
-  const preview = () => {
+  const preview = (event?: GestureResponderEvent) => {
+    // 记下真实点击位置：悬浮查看器从被点的这张卡拓开到屏幕正中。
+    noteTapPoint(event);
     if (onPreview) onPreview(deliverable);
     else setPreviewOpen(true);
   };
@@ -255,26 +259,26 @@ function DocumentActions({
   );
 }
 
+/**
+ * 产出卡的独立预览（PPT / PDF 走各自专用查看器）。
+ *
+ * R26.3 起，docx / xlsx 等内置可看的文档不再在这里自带一个查看器 ——
+ * 聊天页点「预览」时统一走 App 根部的悬浮光晕查看器 + 小书架宿主，
+ * 避免同时挂两个 Modal。这里只保留 PPT / PDF 的专用路径。
+ */
 export function AgentDeliverablePreview({
   deliverable,
   onClose,
 }: {
   deliverable: AgentDeliverable;
+  /** ✕：从查看器与书架彻底移除该引用，源文件保留。 */
   onClose: () => void;
 }) {
-  const { kind, name, relativePath } = deliverable;
-  const readBytes = useCallback(() => agentClient.readWorkspaceDocument(relativePath), [relativePath]);
+  const { kind, relativePath } = deliverable;
   if (kind === 'pptx' || kind === 'pdf') {
     return <DocumentPreviewWithActions key={relativePath} deliverable={deliverable} onClose={onClose} />;
   }
-  return (
-    <DocumentViewer
-      visible
-      file={{ uri: relativePath, name }}
-      readBytes={readBytes}
-      onClose={onClose}
-    />
-  );
+  return null;
 }
 
 function DocumentPreviewWithActions({ deliverable, onClose }: {

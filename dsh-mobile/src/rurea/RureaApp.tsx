@@ -28,6 +28,7 @@ import { RUREA_SPLASH_PALETTE } from '../core/rureaSplash';
 import { NavHost, type Screen } from '../nav/NavHost';
 import { RureaSplashOverlay } from './RureaSplashOverlay';
 import { CallBanner, VoiceCallScreen } from './VoiceCallScreen';
+import { DocumentViewerHost } from '../components/DocumentViewerHost';
 import { AgentButlerScreen } from '../screens/AgentButlerScreen';
 import { AgentDemoScreen } from '../screens/AgentDemoScreen';
 import { settingsPage } from '../core/settingsHealth';
@@ -169,6 +170,8 @@ export default function RureaApp() {
                 <ThemeHydrator onReady={handleHydrated} />
                 <ThemedStatusBar splashActive={showSplash} />
                 <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} header={<CallBanner />} />
+                {/* R26.3：悬浮光晕文档查看器 + 跨对话共用小书架的唯一宿主 */}
+                <DocumentViewerHost />
                 {showSplash ? (
                   <RureaSplashOverlay ready={themeHydrated} onFinished={handleSplashFinished} />
                 ) : null}

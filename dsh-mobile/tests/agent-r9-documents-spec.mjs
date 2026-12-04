@@ -59,6 +59,8 @@ test('SheetJS reads generated Excel values, formula, filter and frozen header', 
 
 const palettes = loadSource('design/tokens.ts');
 const documentViewerMock = { DocumentViewer: 'MockDocumentViewer' };
+// R26.3：产出卡预览改用悬浮光晕查看器（由 App 根部宿主渲染），这里只给壳。
+const floatingViewerMock = { FloatingDocumentViewer: 'MockFloatingDocumentViewer' };
 const press = (h, action) => {
   const button = h.button(`${action} ${deliverable.name}`);
   assert.ok(button, action);
@@ -75,6 +77,8 @@ test('Office delivery card uses each theme and only acts on a user press', async
     onPreview: (file) => calls.push(['preview', file]),
   }, {
     './DocumentViewer': documentViewerMock,
+    './FloatingDocumentViewer': floatingViewerMock,
+    '../core/tapPoint': { noteTapPoint: () => {} },
     '../core/agent': { agentClient: {
       saveWorkspaceDocument: (path) => {
         calls.push(['save', path]);
@@ -119,22 +123,23 @@ test('Office delivery card uses each theme and only acts on a user press', async
   ]);
 });
 
-test('Word preview delegates document bytes to the controlled workspace reader', async () => {
+test('R26.3: built-in document previews go through the shared floating viewer host', async () => {
+  // 产出卡不再自带全屏查看器：docx / xlsx 统一由 App 根部的悬浮光晕查看器 + 小书架宿主渲染，
+  // 这里断言它不会自己再挂一个 Modal（否则会同时出现两个查看器）。
   const document = { ...deliverable, relativePath: 'reports/总结.docx', name: '总结.docx', kind: 'docx' };
-  const paths = [];
   const h = componentHarness(cardSource, 'AgentDeliverablePreview', { deliverable: document, onClose() {} }, {
     './DocumentViewer': documentViewerMock,
-    '../core/agent': { agentClient: { readWorkspaceDocument: async (path) => {
-      paths.push(path);
-      return 'UEsDBA==';
-    } } },
+    './FloatingDocumentViewer': floatingViewerMock,
+    '../core/tapPoint': { noteTapPoint: () => {} },
+    '../core/agent': { agentClient: { readWorkspaceDocument: async () => 'UEsDBA==' } },
   });
-  const preview = h.find((node) => node.type === 'MockDocumentViewer');
-  assert.equal(preview.props.file.name, '总结.docx');
-  assert.equal(preview.props.visible, true);
-  assert.deepEqual(paths, []);
-  assert.equal(await preview.props.readBytes(), 'UEsDBA==');
-  assert.deepEqual(paths, [document.relativePath]);
+  assert.equal(h.find((node) => node.type === 'MockFloatingDocumentViewer'), undefined);
+  assert.equal(h.find((node) => node.type === 'MockDocumentViewer'), undefined);
+
+  // 聊天页点「预览」时，字节读取交给同一个受控工作区读取器。
+  const chat = readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  assert.match(chat, /readBytes: \(\) => agentClient\.readWorkspaceDocument\(relativePath\)/);
+  assert.match(chat, /openDocument\(\{/);
 });
 
 test('Download storage permission is requested only on Android API 26–28 saves', async () => {

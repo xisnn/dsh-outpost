@@ -22,6 +22,7 @@ import {
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { LocalConfigurationPanel } from '../components/LocalConfigurationPanel';
 import { BrandSettingsPanel } from '../components/BrandSettingsPanel';
+import { AgentScreenOffNotice } from '../components/AgentScreenOffNotice';
 import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
@@ -1484,6 +1485,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <AssistantSettings active={active} />
         <PhoneDataPermissions status={phone?.phoneData} refresh={loadPhone} />
         <BackgroundDisplayScreen embedded phoneReady={Boolean(phone?.accessibilityConnected)} />
+        {/* 息屏语义说明：R26.3 起从聊天底栏移到这里，不再霸占主聊天页底部。 */}
+        <AgentScreenOffNotice />
         <AppAccessPanel section="phone" />
         {phoneError && <Text style={styles.inlineError}>{phoneError}</Text>}
         <View style={styles.checklistWrap}>
