@@ -18,6 +18,9 @@ enum class ThinkingEffort {
 data class TokenUsage(
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
+    val cachedInputTokens: Int? = null,
+    val cacheCreationInputTokens: Int? = null,
+    val measuredInputTokens: Int = if (cachedInputTokens == null) 0 else inputTokens,
 ) {
     val totalTokens: Int
         get() = inputTokens + outputTokens
@@ -25,29 +28,37 @@ data class TokenUsage(
     operator fun plus(other: TokenUsage): TokenUsage = TokenUsage(
         inputTokens = inputTokens + other.inputTokens,
         outputTokens = outputTokens + other.outputTokens,
+        cachedInputTokens = addReported(cachedInputTokens, other.cachedInputTokens),
+        cacheCreationInputTokens = addReported(cacheCreationInputTokens, other.cacheCreationInputTokens),
+        measuredInputTokens = measuredInputTokens + other.measuredInputTokens,
     )
+
+    private fun addReported(left: Int?, right: Int?): Int? =
+        if (left == null && right == null) null else (left ?: 0) + (right ?: 0)
 }
 
 data class ModelRequest(
     val messages: List<AgentMessage>,
     val tools: List<ToolSpec>,
+    val sessionId: String? = null,
 )
 
 sealed interface ModelReply {
+    val usage: TokenUsage?
     data class Text(
         val text: String,
         val thinking: String? = null,
-        val usage: TokenUsage? = null,
+        override val usage: TokenUsage? = null,
     ) : ModelReply
 
     data class Calls(
         val calls: List<ToolCall>,
         val text: String? = null,
         val thinking: String? = null,
-        val usage: TokenUsage? = null,
+        override val usage: TokenUsage? = null,
     ) : ModelReply
 
-    data class Failure(val code: String, val message: String) : ModelReply
+    data class Failure(val code: String, val message: String, override val usage: TokenUsage? = null) : ModelReply
 }
 
 /**

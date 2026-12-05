@@ -37,6 +37,9 @@ export interface AgentWebSearchTestResult {
 }
 
 export interface AgentTokenUsage {
+  cachedInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  measuredInputTokens?: number;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -573,6 +576,7 @@ export interface AgentAppPlaybookLearning {
 }
 
 export interface AgentSessionSummary {
+  cacheUsage?: {measuredInputTokens: number; cachedInputTokens?: number; cacheCreationInputTokens?: number};
   buddyId?: string;
   parentId?: string;
   avatar?: string;

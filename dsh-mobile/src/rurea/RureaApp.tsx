@@ -15,7 +15,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ThemeProvider, useTheme } from '../design/theme';
 import { DialogProvider } from '../components/RureaDialog';
@@ -27,18 +26,11 @@ import { agentClient } from '../core/agent';
 import { RUREA_SPLASH_PALETTE } from '../core/rureaSplash';
 import { NavHost, type Screen } from '../nav/NavHost';
 import { RureaSplashOverlay } from './RureaSplashOverlay';
-import { CallBanner, VoiceCallScreen } from './VoiceCallScreen';
+import { CallBanner } from './CallBanner';
+import type { WorkspaceTab } from '../screens/AgentWorkspaceScreen';
 import { DocumentViewerHost } from '../components/DocumentViewerHost';
 import { AgentButlerScreen } from '../screens/AgentButlerScreen';
-import { AgentDemoScreen } from '../screens/AgentDemoScreen';
 import { settingsPage } from '../core/settingsHealth';
-import { AgentSettingsScreen } from '../screens/AgentSettingsScreen';
-import { AgentMemoryScreen } from '../screens/AgentMemoryScreen';
-import { AgentHistoryScreen } from '../screens/AgentHistoryScreen';
-import { AgentNodesScreen } from '../screens/AgentNodesScreen';
-import { AgentWorkspaceScreen, type WorkspaceTab } from '../screens/AgentWorkspaceScreen';
-import { BackgroundDisplayScreen } from '../screens/BackgroundDisplayScreen';
-import { BrowserScreen } from '../screens/BrowserScreen';
 
 const THEME_KEY = 'rurea_theme_v1';
 
@@ -79,12 +71,19 @@ function renderScreen(screen: Screen, active: boolean) {
       const {SpeechSettingsScreen} = require('./SpeechSettingsScreen') as typeof import('./SpeechSettingsScreen');
       return <SpeechSettingsScreen active={active} />;
     }
-    case 'VoiceCall': return <VoiceCallScreen focused={active} />;
-    case 'AgentSettings':
+    case 'VoiceCall': {
+      const {VoiceCallScreen} = require('./VoiceCallScreen') as typeof import('./VoiceCallScreen');
+      return <VoiceCallScreen focused={active} />;
+    }
+    case 'AgentSettings': {
+      const {AgentSettingsScreen} = require('../screens/AgentSettingsScreen') as typeof import('../screens/AgentSettingsScreen');
       // showDshEntry: the single legacy-dsh entry, only in the Rurea context.
       return <AgentSettingsScreen showDshEntry page={settingsPage(screen.params?.page)} active={active} />;
-    case 'AgentMemory':
+    }
+    case 'AgentMemory': {
+      const {AgentMemoryScreen} = require('../screens/AgentMemoryScreen') as typeof import('../screens/AgentMemoryScreen');
       return <AgentMemoryScreen active={active} />;
+    }
     case 'AgentPlaybooks': {
       const { AgentPlaybooksScreen } = require('../screens/AgentPlaybooksScreen') as typeof import('../screens/AgentPlaybooksScreen');
       return <AgentPlaybooksScreen active={active} />;
@@ -93,14 +92,18 @@ function renderScreen(screen: Screen, active: boolean) {
       const { QuickPassScreen } = require('../screens/QuickPassScreen') as typeof import('../screens/QuickPassScreen');
       return <QuickPassScreen active={active} />;
     }
-    case 'AgentHistory':
+    case 'AgentHistory': {
+      const {AgentHistoryScreen} = require('../screens/AgentHistoryScreen') as typeof import('../screens/AgentHistoryScreen');
       return <AgentHistoryScreen active={active} />;
+    }
     case 'McpCallLog': {
       const { McpCallLogScreen } = require('../screens/McpCallLogScreen') as typeof import('../screens/McpCallLogScreen');
       return <McpCallLogScreen active={active} />;
     }
-    case 'AgentNodes':
+    case 'AgentNodes': {
+      const {AgentNodesScreen} = require('../screens/AgentNodesScreen') as typeof import('../screens/AgentNodesScreen');
       return <AgentNodesScreen active={active} />;
+    }
     case 'AgentSandbox': {
       const { AgentSandboxScreen } = require('../screens/AgentSandboxScreen') as typeof import('../screens/AgentSandboxScreen');
       return <AgentSandboxScreen active={active} />;
@@ -111,24 +114,32 @@ function renderScreen(screen: Screen, active: boolean) {
       return screen.name === 'MiniApps' ? <MiniAppsScreen active={active} /> :
         <MiniAppRunner id={String(screen.params?.id)} title={String(screen.params?.title ?? '小工具')} />;
     }
-    case 'AgentWorkspace':
+    case 'AgentWorkspace': {
+      const {AgentWorkspaceScreen} = require('../screens/AgentWorkspaceScreen') as typeof import('../screens/AgentWorkspaceScreen');
       return (
         <AgentWorkspaceScreen
           active={active}
           initialTab={(screen.params?.initialTab as WorkspaceTab | undefined) ?? 'files'}
         />
       );
-    case 'BackgroundDisplay':
+    }
+    case 'BackgroundDisplay': {
+      const {BackgroundDisplayScreen} = require('../screens/BackgroundDisplayScreen') as typeof import('../screens/BackgroundDisplayScreen');
       return (
         <BackgroundDisplayScreen
           diagnostics={screen.params?.diagnostics === true}
           initialFullscreen={screen.params?.initialFullscreen === true}
         />
       );
-    case 'Browser':
+    }
+    case 'Browser': {
+      const {BrowserScreen} = require('../screens/BrowserScreen') as typeof import('../screens/BrowserScreen');
       return <BrowserScreen active={active} threadId={screen.params?.threadId as string | undefined} />;
-    case 'AgentDemo':
+    }
+    case 'AgentDemo': {
+      const {AgentDemoScreen} = require('../screens/AgentDemoScreen') as typeof import('../screens/AgentDemoScreen');
       return <AgentDemoScreen active={active} />;
+    }
     case 'DshClient': {
       // Evaluate the legacy client on first entry. Metro caches the loaded module.
       const { default: DshApp } = require('../App') as typeof import('../App');
@@ -166,16 +177,14 @@ export default function RureaApp() {
         <ThemeProvider initial="warm" onChange={onThemeChange}>
           <MotionProvider>
             <DialogProvider>
-              <BottomSheetModalProvider>
-                <ThemeHydrator onReady={handleHydrated} />
-                <ThemedStatusBar splashActive={showSplash} />
-                <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} header={<CallBanner />} />
-                {/* R26.3：悬浮光晕文档查看器 + 跨对话共用小书架的唯一宿主 */}
-                <DocumentViewerHost />
-                {showSplash ? (
-                  <RureaSplashOverlay ready={themeHydrated} onFinished={handleSplashFinished} />
-                ) : null}
-              </BottomSheetModalProvider>
+              <ThemeHydrator onReady={handleHydrated} />
+              <ThemedStatusBar splashActive={showSplash} />
+              <NavHost initial={{ name: 'AgentButler' }} render={renderScreen} rootIsList={false} header={<CallBanner />} />
+              {/* R26.3：悬浮光晕文档查看器 + 跨对话共用小书架的唯一宿主 */}
+              <DocumentViewerHost />
+              {showSplash ? (
+                <RureaSplashOverlay ready={themeHydrated} onFinished={handleSplashFinished} />
+              ) : null}
             </DialogProvider>
           </MotionProvider>
         </ThemeProvider>

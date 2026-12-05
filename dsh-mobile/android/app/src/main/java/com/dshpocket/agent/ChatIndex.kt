@@ -4,17 +4,20 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.dshpocket.agent.core.ChatSearchText
+import com.dshpocket.agent.core.TokenUsage
+import org.json.JSONObject
 
 internal data class SearchExclusion(val ciphertext: String, val values: () -> List<String>)
 
 internal data class SearchMessage(val session: String, val anchor: String, val body: String?, val owner: String,
                                  val role: String, val at: Long, val text: String)
 
-internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-index.db", null, 3) {
+internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-index.db", null, 4) {
     override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() } }
 
     override fun onCreate(db: SQLiteDatabase) {
         createTimeline(db)
+        createUsage(db)
         db.execSQL("CREATE TABLE revision(value TEXT NOT NULL)")
         db.execSQL("CREATE TABLE message(session TEXT NOT NULL, anchor TEXT NOT NULL, digest TEXT, UNIQUE(session,anchor))")
         db.execSQL("CREATE VIRTUAL TABLE words USING fts4(tokens, tokenize=simple)")
@@ -25,6 +28,7 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         if (old < 3) { createTimeline(db); db.execSQL("DELETE FROM revision") }
+        if (old < 4) createUsage(db)
         if (old < 2) {
             db.execSQL("ALTER TABLE message ADD COLUMN digest TEXT DEFAULT ''")
             db.execSQL("DELETE FROM revision")
@@ -32,6 +36,35 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
     }
 
     private data class Entry(val id: Long, val digest: String?)
+
+    private fun createUsage(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE cache_usage(session TEXT PRIMARY KEY, measured INTEGER NOT NULL DEFAULT 0, reads INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT 0, read_reports INTEGER NOT NULL DEFAULT 0, write_reports INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE INDEX safe_session_time ON safe_turn(owner,session,at)")
+    }
+
+    fun addUsage(session: String, usage: TokenUsage) {
+        if (usage.cachedInputTokens == null && usage.cacheCreationInputTokens == null) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("INSERT OR IGNORE INTO cache_usage(session) VALUES (?)", arrayOf(session))
+            db.execSQL("UPDATE cache_usage SET measured=measured+?, reads=reads+?, created=created+?, read_reports=read_reports+?, write_reports=write_reports+? WHERE session=?",
+                arrayOf(usage.measuredInputTokens, usage.cachedInputTokens ?: 0, usage.cacheCreationInputTokens ?: 0,
+                    if (usage.cachedInputTokens != null) 1 else 0, if (usage.cacheCreationInputTokens != null) 1 else 0, session))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun usage(session: String): JSONObject? = readableDatabase.rawQuery(
+        "SELECT measured,reads,created,read_reports,write_reports FROM cache_usage WHERE session=?", arrayOf(session)
+    ).use { row ->
+        if (!row.moveToFirst()) null else JSONObject().put("measuredInputTokens", row.getLong(0)).apply {
+            if (row.getLong(3) > 0) put("cachedInputTokens", row.getLong(1))
+            if (row.getLong(4) > 0) put("cacheCreationInputTokens", row.getLong(2))
+        }
+    }
+
+    fun clearUsage(session: String) { writableDatabase.delete("cache_usage", "session=?", arrayOf(session)) }
 
     fun current(revision: String) = readableDatabase.rawQuery("SELECT value FROM revision", null).use { it.moveToFirst() && it.getString(0) == revision }
 

@@ -30,6 +30,9 @@ class SessionToolPacks(
     private val guide: (String) -> String = { "" },
 ) {
     private val groups = available.mapNotNull { ToolPacks.owner(it.spec.name) }.toSet()
+    private var previousSpecs: List<ToolSpec>? = null
+    private var previousSelection: PackSelection? = null
+    private var previousOrder = emptyList<ToolSpec>()
     fun rejection(name: String): String? {
         val pack = ToolPacks.owner(name) ?: return null
         val state = selection()
@@ -39,15 +42,19 @@ class SessionToolPacks(
             else -> null
         }
     }
-    fun ordered(specs: List<ToolSpec>): List<ToolSpec> {
+    @Synchronized fun ordered(specs: List<ToolSpec>): List<ToolSpec> {
         val state = selection()
-        val sorted = specs.sortedBy { it.name }
-        val groups = sorted.groupBy { ToolPacks.owner(it.name) }
-        return buildList {
+        if (specs === previousSpecs && state == previousSelection) return previousOrder
+        val groups = specs.groupBy { ToolPacks.owner(it.name) }
+        val order = buildList {
             addAll(groups[null].orEmpty())
-            addAll(sorted.filter { spec -> ToolPacks.owner(spec.name)?.let { state.mode(it) == "always" } == true })
+            addAll(specs.filter { spec -> ToolPacks.owner(spec.name)?.let { state.mode(it) == "always" } == true })
             for (pack in state.mounted.distinct()) if (state.mode(pack) == "catalog") addAll(groups[pack].orEmpty())
         }
+        previousSpecs = specs
+        previousSelection = state
+        previousOrder = order
+        return order
     }
     fun catalog(): String {
         val state = selection()

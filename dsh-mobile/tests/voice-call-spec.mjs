@@ -22,7 +22,7 @@ test('only live states keep the collapsed call available', () => {
 test('the collapsed call paints the active theme behind its translucent button', () => {
   const {darkPalette, warmPalette} = loadSource('design/tokens.ts');
   for (const colors of [darkPalette, warmPalette]) {
-    const {render} = componentHarness('rurea/VoiceCallScreen.tsx', 'CallBanner', {}, {
+    const {render} = componentHarness('rurea/CallBanner.tsx', 'CallBanner', {}, {
       '../design/theme': {useTheme: () => ({colors, isDark: colors === darkPalette})},
       '../components/MotionPressable': {MotionPressable: 'Button'},
       '../components/RureaDialog': {}, '../core/agent': {}, './CallPortrait': {},

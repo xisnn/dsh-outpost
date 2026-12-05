@@ -431,8 +431,16 @@ test('end-to-end streaming wiring spans CloudModel (4/4 protocols), AgentRuntime
     new URL('../android/agent-core/src/main/kotlin/com/dshpocket/agent/core/CloudModel.kt', import.meta.url),
     'utf8',
   );
-  const streamCalls = cloudModel.match(/transport\.stream\(/g) || [];
-  assert.equal(streamCalls.length, 4, `expected all 4 cloud protocols to use transport.stream, got ${streamCalls.length}`);
+  for (const [method, next, stream] of [
+    ['openAiCompatible', 'openAiResponses', 'streamCompatible("/chat/completions"'],
+    ['openAiResponses', 'anthropic', 'streamCompatible("/responses"'],
+    ['anthropic', 'gemini', 'transport.stream('],
+    ['gemini', 'streamCompatible', 'transport.stream('],
+    ['streamCompatible', 'bearerHeaders', 'transport.stream('],
+  ]) {
+    const adapter = cloudModel.slice(cloudModel.indexOf('private fun ' + method + '('), cloudModel.indexOf('private fun ' + next + '('));
+    assert.ok(adapter.includes(stream), method + ' streams through ' + stream);
+  }
   assert.match(cloudModel, /responsesTextDelta\(event\)/);
 
   const runtime = fs.readFileSync(

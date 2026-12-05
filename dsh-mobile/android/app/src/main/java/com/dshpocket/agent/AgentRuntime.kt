@@ -207,7 +207,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 "- For cross-app work, use workspace_export_media to put workspace media in public Android media folders or phone_share_file to open an explicit receiver with a file. For long-press or drag, observe the current screen then use phone_gesture. Capture sinceEpochMs with phone_device_info or media_latest_output before starting an external export. Use one phone_wait_for call for the expected output or progress change. Use media_latest_output to verify the output and optionally import it into the workspace before sending it to the next app. Check the new output and exact target.\n" +
                 "- On any publishing platform (including Douyin, Xiaohongshu, Bilibili, Weibo and Kuaishou), default to a verified local Save draft action and stop there. Use phone_handoff if there is no clear local draft action. Only attempt public posting if the user explicitly asked to publish, and always let the user approve the exact Publish/Post/Send button in person. Never bypass its approval with a gesture, coordinates or another route."
 
-        private fun localTimeBlock(): String {
+        private fun localTimeLabel(): String {
             val timeLabel = if (Build.VERSION.SDK_INT >= 26) {
                 val now = ZonedDateTime.now()
                 now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE) HH:mm XXX '['VV']'", Locale.US))
@@ -215,7 +215,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 val sdf = SimpleDateFormat("yyyy-MM-dd (EEE) HH:mm Z", Locale.US)
                 "${sdf.format(Date())} [${TimeZone.getDefault().id}]"
             }
-            return "\n\nCurrent local time: $timeLabel."
+            return timeLabel
         }
 
         private fun buildTimeAndWebPromptBlock(mode: WebSearchMode): String {
@@ -333,7 +333,12 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private var closingRun = false
     @Volatile private var claimedRevision = 0L
     private fun directionChanged() = steerInbox.revision != claimedRevision
-    private fun runModel(config: ModelConfig) = CloudModelClient(config, UrlConnectionTransport { isRunStopped() || directionChanged() })
+    private fun sessionModel(config: ModelConfig, transport: com.dshpocket.agent.core.HttpTransport = UrlConnectionTransport()) =
+        CloudModelClient(config, transport, threadId) { usage ->
+            runCatching { thread.recordCacheUsage(threadId, usage) }.onFailure { Log.w("AgentUsage", "Cache counters could not be saved", it) }
+        }
+
+    private fun runModel(config: ModelConfig) = sessionModel(config, UrlConnectionTransport { isRunStopped() || directionChanged() })
 
     private fun batchInterrupt() = when {
         PhoneBridge.runBackgroundLost() -> "BACKGROUND_DISPLAY_LOST"
@@ -433,9 +438,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private var thinkingFinishedAt: Long = 0L
     private var lastThinkingText: String? = null
     private var lastThinkingMs: Long = 0L
-    private var runUsageInput: Int = 0
-    private var runUsageOutput: Int = 0
-    private var runUsageTotal: Int = 0
+    private var runUsage = TokenUsage()
     private var lastCompactionNotice: String? = null
     private var lastRetryNotice: String? = null
     private var runContextWindowTokens: Int = 0
@@ -470,12 +473,14 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
 
     private fun usageJsonLocked(): JSONObject? {
-        val total = if (runUsageTotal > 0) runUsageTotal else runUsageInput + runUsageOutput
-        if (runUsageInput <= 0 && runUsageOutput <= 0 && total <= 0) return null
+        if (runUsage.totalTokens <= 0) return null
         return JSONObject()
-            .put("inputTokens", runUsageInput)
-            .put("outputTokens", runUsageOutput)
-            .put("totalTokens", total)
+            .put("inputTokens", runUsage.inputTokens)
+            .put("outputTokens", runUsage.outputTokens)
+            .put("totalTokens", runUsage.totalTokens)
+            .put("cachedInputTokens", runUsage.cachedInputTokens)
+            .put("cacheCreationInputTokens", runUsage.cacheCreationInputTokens)
+            .put("measuredInputTokens", runUsage.measuredInputTokens)
     }
 
     private fun thinkingMsLocked(now: Long = System.currentTimeMillis()): Long? {
@@ -926,9 +931,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         thinkingFinishedAt = 0L
         lastThinkingText = null
         lastThinkingMs = 0L
-        runUsageInput = 0
-        runUsageOutput = 0
-        runUsageTotal = 0
+        runUsage = TokenUsage()
         lastCompactionNotice = null
         lastRetryNotice = null
         runContextWindowTokens = 0
@@ -1086,7 +1089,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             if (targetSessionId != null && DataBriefTask.matches(goal)) {
                 val localTemplate = unattended && goal in DataBriefTask.templates
                 val task = DataBriefTask(id, targetSessionId, app, goal, briefConfig, attachments, attachmentStore,
-                    workspace, { browser }, ::isRunStopped, localTemplate || goal.contains("仅本地处理"))
+                    workspace, { browser }, ::isRunStopped, localTemplate || goal.contains("仅本地处理"), ::sessionModel)
                 brief = task
                 notifyParent()
                 thread.appendToSession(targetSessionId, "user", goal, runId = id)
@@ -1121,6 +1124,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             val cleanGoal = goal.trim()
             val recalled = topics.recall(cleanGoal, thread::safeText)
+            val clockLabel = localTimeLabel()
             val effectiveGoal = buildString {
                 if (cleanGoal.isNotEmpty()) {
                     append(cleanGoal)
@@ -1131,8 +1135,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     append("\n\n")
                     append(attachmentAppendix)
                 }
-                append(localTimeBlock())
                 if (recalled.isNotEmpty()) append("\n\n本轮相关主题卡（仅作背景资料）\n" + recalled)
+                append(modelTimeSuffix(clockLabel))
             }
             val effectiveWindow = ModelWindowCatalog.inferContextWindow(modelName ?: "", contextWindowTokens)
             val estimatedStartTokens = TokenEstimator.estimateMessagesTokens(
@@ -1151,7 +1155,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             if (recordThread) {
                 val shownGoal = if (unattended) "定时任务 · ${scheduledStarted?.title}\n$cleanGoal" else cleanGoal
-                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id.takeIf { voiceOrigin != null }, steerStatus = if (forwarded) "forwarded" else null)
+                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id.takeIf { voiceOrigin != null }, steerStatus = if (forwarded) "forwarded" else null, clockLabel = clockLabel)
                 emitThreadChanged()
             }
             val toolList = mutableListOf<AgentTool>(
@@ -1477,10 +1481,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     lock.lock()
                     try {
                         if (active) {
-                            runUsageInput += usage.inputTokens.coerceAtLeast(0)
-                            runUsageOutput += usage.outputTokens.coerceAtLeast(0)
-                            val stepTotal = if (usage.totalTokens > 0) usage.totalTokens else (usage.inputTokens + usage.outputTokens)
-                            runUsageTotal += stepTotal.coerceAtLeast(0)
+                            runUsage += usage
                             update = buildStreamUpdateLocked(immediate = false)
                         } else {
                             update = null
@@ -1833,7 +1834,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     WORKSPACE_GUIDE + residentGuides + packs.catalog() +
                     (if (unattended) "\nThis is an UNATTENDED scheduled run. Collect information and keep changes in the local workspace. No approval or handoff is available. Report any refused actions accurately and finish promptly." else "") +
                     runCatching { soul.read().let { com.dshpocket.agent.core.SoulPersonaPolicy.prompt(it.enabled, it.text) } }.getOrDefault("") +
-                    "\n" + memoryIndex(memoryProject) + timeAndWebPromptBlock,
+                    "\n" + memoryIndex(memoryProject) + timeAndWebPromptBlock + "\nLocal date: " + clockLabel.substringBefore(' '),
                 control = object : RunControl {
                     override fun directionChanged() = this@AgentRuntime.directionChanged()
                     override fun acceptFinalReply(): Boolean = lock.withLock {
@@ -1852,9 +1853,10 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                             activeAttachmentIds = activeAttachmentIds + items.flatMap { task -> task.attachments.map { it.id } }
                             fragment to items
                         }
+                        val steerClock = if (claimed.second.isEmpty()) null else localTimeLabel()
                         if (recordThread) {
                             claimed.first?.let { thread.appendToSession(targetSessionId, "assistant", redactRunText(it) + "\n（被插话打断）") }
-                            claimed.second.forEach { thread.appendToSession(targetSessionId, "user", it.goal, it.attachments, steerStatus = "applied") }
+                            claimed.second.forEach { thread.appendToSession(targetSessionId, "user", it.goal, it.attachments, steerStatus = "applied", clockLabel = steerClock) }
                             if (claimed.first != null || claimed.second.isNotEmpty()) emitThreadChanged()
                         }
                         val checkpoint = if (claimed.second.isNotEmpty() && ledger.active()) {
@@ -1864,7 +1866,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         } else ""
                         return claimed.second.map { task ->
                             val (appendix, images) = attachmentStore.buildModelPayload(task.attachments)
-                            AgentMessage.User(listOf(task.goal, appendix, checkpoint).filter { it.isNotBlank() }.joinToString("\n\n"), images)
+                            AgentMessage.User(listOf(task.goal, appendix, checkpoint).filter { it.isNotBlank() }.joinToString("\n\n") + modelTimeSuffix(steerClock), images)
                         }
                     }
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
@@ -2319,9 +2321,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         thinkingFinishedAt = 0L
         lastThinkingText = null
         lastThinkingMs = 0L
-        runUsageInput = 0
-        runUsageOutput = 0
-        runUsageTotal = 0
+        runUsage = TokenUsage()
         lastCompactionNotice = null
         lastRetryNotice = null
         runContextWindowTokens = 0
@@ -2370,7 +2370,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val cfg = modelForThread().second
         if (cfg != null) {
             val reply = runCatching {
-                CloudModelClient(cfg).complete(
+                sessionModel(cfg).complete(
                     ContextCompactor.buildManualCompactionRequest(existingSummary, toSummarize),
                 )
             }.getOrNull()
@@ -2657,7 +2657,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         if (!permitted()) return receipt("cancelled")
         val transport = UrlConnectionTransport(timeoutCapMs = 60_000, cancelled = { !permitted() })
         if (!clocks.attach(threadId, version, transport::cancelInFlight)) return receipt("cancelled")
-        val reply = CloudModelClient(config, transport).complete(request)
+        val reply = sessionModel(config, transport).complete(request)
         val message = (reply as? ModelReply.Text)?.text?.trim()?.lineSequence()?.firstOrNull()?.take(240)
         if (message.isNullOrBlank() || !thread.safeText(message)) return receipt("no_safe_text", 1)
         return synchronized(attachmentLifecycle) {
@@ -2960,7 +2960,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         check(existing?.source != AppPlaybook.Source.USER) { "PLAYBOOK_USER_OWNED" }
         val config = modelForThread().second ?: throw IllegalStateException("MODEL_NOT_CONFIGURED")
         check(PhoneBridge.isConnected()) { "BACKGROUND_NOT_READY" }
-        val model = CloudModelClient(config.copy(maxOutputTokens = 768, thinkingEffort = ThinkingEffort.OFF))
+        val model = sessionModel(config.copy(maxOutputTokens = 768, thinkingEffort = ThinkingEffort.OFF))
         return lock.withLock {
             check(!anyActive() && !demonstrationActive && steerInbox.size() == 0 && playbookLearning?.active != true) { "PLAYBOOK_LEARNING_BUSY" }
             val learning = PlaybookLearning(UUID.randomUUID().toString(), target, model)

@@ -163,6 +163,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
+  const openMiniApp = useCallback((app: {id: string; name: string}) => nav.push('MiniAppRunner', {id: app.id, title: app.name}), [nav.push]);
+  const scrollToHighlight = useCallback((y: number) => scroll.current?.scrollTo({y: Math.max(0, y - 16), animated: false}), []);
   const displayName = useDisplayName();
   // 「聊天页悬浮人物头像」开关：默认开启，持久化；关闭后把空间还给消息。
   const floatingAvatar = useSyncExternalStore(
@@ -1841,12 +1843,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             buddy={activeSession?.buddyId ? sessions.find(item => item.id === activeSession.buddyId) : undefined}
             thread={searchWindow?.rows ?? thread}
             highlight={searchWindow?.anchor}
-            onHighlightLayout={searchWindow ? y => scroll.current?.scrollTo({y: Math.max(0, y - 16), animated: false}) : undefined}
+            onHighlightLayout={searchWindow ? scrollToHighlight : undefined}
             styles={styles}
             onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
             onDeleteMessage={searchWindow || downgradeBlocked || running ? undefined : confirmDeleteMessage}
             onPreviewDeliverable={previewDeliverableFromTap}
-            onOpenMiniApp={app => nav.push('MiniAppRunner', {id: app.id, title: app.name})}
+            onOpenMiniApp={openMiniApp}
           />
 
           {snapshot?.dataBrief && snapshot.threadId ? <DataBriefCard key={snapshot.dataBrief.taskId}

@@ -63,6 +63,8 @@ data class ModelConfig(
 class CloudModelClient(
     private val config: ModelConfig,
     private val transport: HttpTransport = UrlConnectionTransport(),
+    private val sessionId: String? = null,
+    private val onUsage: (TokenUsage) -> Unit = {},
 ) : StreamingModelClient {
     override fun complete(request: ModelRequest): ModelReply = complete(request, {}, {})
 
@@ -100,7 +102,9 @@ class CloudModelClient(
         } catch (error: Exception) {
             ModelReply.Failure("model-transport", error.message?.take(500) ?: error.javaClass.simpleName)
         }
-        return if (reply is ModelReply.Failure) reply.copy(message = redact(reply.message)) else reply
+        reply.usage?.let(onUsage)
+        if (reply is ModelReply.Failure) return reply.copy(message = redact(reply.message))
+        return reply
     }
 
     private fun redact(value: String): String =
@@ -137,23 +141,21 @@ class CloudModelClient(
         val body = buildJsonObject {
             put("model", config.model)
             put("stream", true)
+            if (!config.model.startsWith("deepseek", ignoreCase = true) && URI(config.baseUrl).host != "api.deepseek.com") {
+                promptCacheKey(request.sessionId ?: sessionId)?.let { put("prompt_cache_key", it) }
+            }
+            put("stream_options", buildJsonObject { put("include_usage", true) })
             put("max_tokens", effectiveMaxOutputTokens(config))
             if (config.thinkingEffort in setOf(ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH)) {
                 put("reasoning_effort", config.thinkingEffort.name.lowercase())
             }
-            put("messages", openAiMessages(request.messages))
             if (request.tools.isNotEmpty()) {
                 put("tools", openAiTools(request.tools))
                 put("tool_choice", "auto")
             }
-        }.toString()
-        val response = transport.stream(
-            HttpRequest(
-                url = endpoint(config.baseUrl, "/chat/completions"),
-                headers = bearerHeaders(),
-                body = body,
-            ),
-        ) { event ->
+            put("messages", openAiMessages(request.messages))
+        }
+        val response = streamCompatible("/chat/completions", body) { event ->
             openAiTextDelta(event)?.let(onText)
             openAiThinkingDelta(event)?.let(onThinking)
         }
@@ -173,20 +175,15 @@ class CloudModelClient(
             put("model", config.model)
             put("max_output_tokens", effectiveMaxOutputTokens(config))
             put("stream", true)
+            promptCacheKey(request.sessionId ?: sessionId)?.let { put("prompt_cache_key", it) }
             if (system != null) put("instructions", system)
             if (config.thinkingEffort in setOf(ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH)) {
                 put("reasoning", buildJsonObject { put("effort", config.thinkingEffort.name.lowercase()) })
             }
-            put("input", responsesInput(request.messages))
             if (request.tools.isNotEmpty()) put("tools", responsesTools(request.tools))
-        }.toString()
-        val response = transport.stream(
-            HttpRequest(
-                url = endpoint(config.baseUrl, "/responses"),
-                headers = bearerHeaders(),
-                body = body,
-            ),
-        ) { event ->
+            put("input", responsesInput(request.messages))
+        }
+        val response = streamCompatible("/responses", body) { event ->
             responsesTextDelta(event)?.let(onText)
             responsesThinkingDelta(event)?.let(onThinking)
         }
@@ -218,7 +215,9 @@ class CloudModelClient(
             put("model", config.model)
             put("max_tokens", effectiveMaxTokens)
             put("stream", true)
-            if (system != null) put("system", system)
+            if (system != null) put("system", buildJsonArray {
+                add(buildJsonObject { put("type", "text"); put("text", system) }.cacheBreakpoint())
+            })
             when (config.thinkingEffort) {
                 ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH -> put(
                     "thinking",
@@ -233,8 +232,8 @@ class CloudModelClient(
                 )
                 ThinkingEffort.AUTO -> Unit
             }
-            put("messages", anthropicMessages(request.messages))
-            if (request.tools.isNotEmpty()) put("tools", anthropicTools(request.tools))
+            if (request.tools.isNotEmpty()) put("tools", anthropicTools(request.tools).markLastBlock(JsonObject::cacheBreakpoint))
+            put("messages", cachedHistory(request.messages, ::anthropicMessages))
         }.toString()
         val response = transport.stream(
             HttpRequest(
@@ -275,7 +274,6 @@ class CloudModelClient(
                     },
                 )
             }
-            put("contents", geminiContents(request.messages))
             if (request.tools.isNotEmpty()) {
                 put(
                     "tools",
@@ -304,6 +302,7 @@ class CloudModelClient(
                     }
                 },
             )
+            put("contents", geminiContents(request.messages))
         }.toString()
         val response = transport.stream(
             HttpRequest(
@@ -320,6 +319,32 @@ class CloudModelClient(
         }
         httpFailure(response)?.let { return it }
         return parseGeminiResponse(response.body)
+    }
+
+    // Some compatible endpoints reject optional accounting fields during validation.
+    private val unsupportedFields = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun streamCompatible(path: String, body: JsonObject, onEvent: (SseEvent) -> Unit): HttpResponse {
+        var fields = body - unsupportedFields
+        while (true) {
+            var started = false
+            val request = HttpRequest(endpoint(config.baseUrl, path), bearerHeaders(), JsonObject(fields).toString())
+            val response = transport.stream(request) { event ->
+                started = true
+                onEvent(event)
+            }
+            if (started || response.status !in setOf(400, 422)) return response
+            val error = parseObject(response.body)?.get("error") as? JsonObject
+            val detail = (error?.string("message") ?: response.body).lowercase()
+            val code = error?.string("code")
+            if (code !in setOf("unsupported_parameter", "unknown_parameter", "unrecognized_parameter") &&
+                listOf("unsupported", "not supported", "does not support", "unknown", "unrecognized", "unrecognised", "not permitted", "extra_forbidden", "unexpected").none(detail::contains)) return response
+            val param = error?.string("param") ?: detail
+            val field = listOf("prompt_cache_key", "stream_options").firstOrNull { it in fields && it in param }
+                ?: return response
+            unsupportedFields.add(field)
+            fields = fields - field
+        }
     }
 
     private fun bearerHeaders(): Map<String, String> = mapOf(
@@ -613,7 +638,8 @@ private fun parseOpenAiUsage(obj: JsonObject?): TokenUsage? {
     if (obj == null) return null
     val input = obj.int("prompt_tokens") ?: obj.int("input_tokens") ?: 0
     val output = obj.int("completion_tokens") ?: obj.int("output_tokens") ?: 0
-    return if (input > 0 || output > 0) TokenUsage(input, output) else null
+    val read = (obj["prompt_tokens_details"] as? JsonObject)?.int("cached_tokens") ?: obj.int("prompt_cache_hit_tokens") ?: obj.int("cached_tokens")
+    return if (input > 0 || output > 0) TokenUsage(input, output, read?.coerceIn(0, input.coerceAtLeast(0))) else null
 }
 
 private fun parseOpenAiResponse(body: String): ModelReply {
@@ -708,10 +734,10 @@ private fun toolCallsReply(
         if (finishReason == "length") {
             return ModelReply.Failure(
                 "empty-reply",
-                "model output truncated at max_tokens while streaming tool-call arguments",
+                "model output truncated at max_tokens while streaming tool-call arguments", usage,
             )
         }
-        return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments")
+        return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments", usage)
     }
     val resolved = calls.entries.sortedBy { it.key }.mapNotNull { it.value }
     if (resolved.isEmpty()) {
@@ -725,7 +751,7 @@ private fun toolCallsReply(
                     "model emitted reasoning only without visible text or tool calls"
                 else -> "model returned no text or tool calls"
             }
-            ModelReply.Failure("empty-reply", detail)
+            ModelReply.Failure("empty-reply", detail, usage)
         }
     }
     return ModelReply.Calls(resolved, text.ifBlank { null }, thinking, usage)
@@ -858,7 +884,8 @@ private fun parseResponsesUsage(obj: JsonObject?): TokenUsage? {
     if (obj == null) return null
     val input = obj.int("input_tokens") ?: obj.int("prompt_tokens") ?: 0
     val output = obj.int("output_tokens") ?: obj.int("completion_tokens") ?: 0
-    return if (input > 0 || output > 0) TokenUsage(input, output) else null
+    val read = (obj["input_tokens_details"] as? JsonObject)?.int("cached_tokens")
+    return if (input > 0 || output > 0) TokenUsage(input, output, read?.coerceIn(0, input.coerceAtLeast(0))) else null
 }
 
 private fun parseResponsesResponse(body: String): ModelReply {
@@ -876,20 +903,16 @@ private fun parseResponsesResponse(body: String): ModelReply {
             responsesThinkingDelta(event)?.let { streamedThinking.append(it) }
             when (event.event ?: root.string("type")) {
                 "response.completed" -> completed = root["response"] as? JsonObject ?: completed
-                "response.failed" -> {
-                    val nested = (root["response"] as? JsonObject)?.let { providerError(it) }
-                    return nested ?: ModelReply.Failure("provider-error", "provider reported a failed response")
-                }
-                "response.incomplete" -> {
-                    val reason = ((root["response"] as? JsonObject)
-                        ?.get("incomplete_details") as? JsonObject)
-                        ?.string("reason")
-                    val detail = if (!reason.isNullOrBlank()) {
-                        "provider returned an incomplete response ($reason)"
-                    } else {
-                        "provider returned an incomplete response"
+                "response.failed", "response.incomplete" -> {
+                    val response = root["response"] as? JsonObject
+                    val usage = parseResponsesUsage(response?.get("usage") as? JsonObject)
+                    val reason = (response?.get("incomplete_details") as? JsonObject)?.string("reason")
+                    val message = response?.let(::providerError)?.message ?: when {
+                        (event.event ?: root.string("type")) == "response.failed" -> "provider reported a failed response"
+                        reason.isNullOrBlank() -> "provider returned an incomplete response"
+                        else -> "provider returned an incomplete response ($reason)"
                     }
-                    return ModelReply.Failure("provider-error", detail)
+                    return ModelReply.Failure("provider-error", message, usage)
                 }
                 "error" -> return ModelReply.Failure("provider-error", providerMessage(data))
             }
@@ -905,17 +928,17 @@ private fun parseResponsesResponse(body: String): ModelReply {
 }
 
 private fun parseResponsesObject(root: JsonObject, streamedThinking: String? = null): ModelReply {
-    providerError(root)?.let { return it }
+    val usage = parseResponsesUsage(root["usage"] as? JsonObject)
+    providerError(root)?.let { return it.copy(usage = usage) }
     val status = root.string("status")
     if (status == "failed") {
-        return ModelReply.Failure("provider-error", "provider reported a failed response")
+        return ModelReply.Failure("provider-error", "provider reported a failed response", usage)
     }
     val output = root["output"] as? JsonArray
-        ?: return ModelReply.Failure("protocol-error", "missing output array")
+        ?: return ModelReply.Failure("protocol-error", "missing output array", usage)
     val text = StringBuilder()
     val objectThinking = StringBuilder()
     val calls = mutableListOf<ToolCall>()
-    val usage = parseResponsesUsage(root["usage"] as? JsonObject)
     for (element in output) {
         val item = element as? JsonObject ?: continue
         when (item.string("type")) {
@@ -941,10 +964,10 @@ private fun parseResponsesObject(root: JsonObject, streamedThinking: String? = n
             }
 
             "function_call" -> {
-                val name = item.string("name") ?: return ModelReply.Failure("protocol-error", "function_call without name")
+                val name = item.string("name") ?: return ModelReply.Failure("protocol-error", "function_call without name", usage)
                 val callId = item.string("call_id") ?: item.string("id") ?: syntheticCallId("call")
                 val arguments = parseArguments(item.string("arguments").orEmpty())
-                    ?: return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments")
+                    ?: return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments", usage)
                 calls += ToolCall(callId, name, arguments)
             }
         }
@@ -952,7 +975,7 @@ private fun parseResponsesObject(root: JsonObject, streamedThinking: String? = n
     val finalThinking = objectThinking.toString().ifBlank { null } ?: streamedThinking
     if (calls.isNotEmpty()) return ModelReply.Calls(calls, text.toString().ifBlank { null }, finalThinking, usage)
     return if (text.isNotBlank()) ModelReply.Text(text.toString(), finalThinking, usage) else {
-        ModelReply.Failure("empty-reply", "model returned no text or tool calls")
+        ModelReply.Failure("empty-reply", "model returned no text or tool calls", usage)
     }
 }
 
@@ -1090,8 +1113,16 @@ private fun parseAnthropicResponse(body: String): ModelReply {
     val calls = linkedMapOf<Int, AnthropicToolCall>()
     var inputTokens = 0
     var outputTokens = 0
+    var cacheRead: Int? = null
+    var cacheCreation: Int? = null
     var stopReason: String? = null
     var blockedReason: String? = null
+    fun updateUsage(value: JsonObject?) {
+        value?.int("input_tokens")?.let { inputTokens = it.coerceAtLeast(0) }
+        value?.int("output_tokens")?.let { outputTokens = it.coerceAtLeast(0) }
+        value?.int("cache_read_input_tokens")?.let { cacheRead = it.coerceAtLeast(0) }
+        value?.int("cache_creation_input_tokens")?.let { cacheCreation = it.coerceAtLeast(0) }
+    }
     for (event in parseSse(body)) {
         val data = event.data.trim()
         if (data.isEmpty()) continue
@@ -1101,8 +1132,7 @@ private fun parseAnthropicResponse(body: String): ModelReply {
         when (type) {
             "error" -> return ModelReply.Failure("provider-error", providerMessage(data))
             "message_start" -> {
-                val msgUsage = (root["message"] as? JsonObject)?.get("usage") as? JsonObject
-                msgUsage?.int("input_tokens")?.let { inputTokens = it }
+                updateUsage((root["message"] as? JsonObject)?.get("usage") as? JsonObject)
             }
 
             "content_block_start" -> {
@@ -1131,7 +1161,7 @@ private fun parseAnthropicResponse(body: String): ModelReply {
 
             "message_delta" -> {
                 stopReason = (root["delta"] as? JsonObject)?.string("stop_reason") ?: stopReason
-                (root["usage"] as? JsonObject)?.int("output_tokens")?.let { outputTokens = it }
+                updateUsage(root["usage"] as? JsonObject)
             }
 
             "message_stop", "content_block_stop", "ping" -> Unit
@@ -1141,8 +1171,10 @@ private fun parseAnthropicResponse(body: String): ModelReply {
             }
         }
     }
+    val allInput = inputTokens + (cacheRead ?: 0) + (cacheCreation ?: 0)
+    val usage = if (allInput > 0 || outputTokens > 0) TokenUsage(allInput, outputTokens, cacheRead, cacheCreation) else null
     if (blockedReason != null) {
-        return ModelReply.Failure("provider-blocked", "provider stopped the response: $blockedReason")
+        return ModelReply.Failure("provider-blocked", "provider stopped the response: $blockedReason", usage)
     }
     val resolved = calls.entries.sortedBy { it.key }.mapNotNull { (_, call) ->
         val name = call.name ?: return@mapNotNull null
@@ -1154,13 +1186,12 @@ private fun parseAnthropicResponse(body: String): ModelReply {
         ToolCall(call.id ?: syntheticCallId("call"), name, arguments)
     }
     if (calls.isNotEmpty() && resolved.size != calls.size) {
-        return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments")
+        return ModelReply.Failure("tool-arguments", "model returned invalid tool-call arguments", usage)
     }
-    val usage = if (inputTokens > 0 || outputTokens > 0) TokenUsage(inputTokens, outputTokens) else null
     val finalThinking = thinking.toString().ifBlank { null }
     if (resolved.isNotEmpty()) return ModelReply.Calls(resolved, text.toString().ifBlank { null }, finalThinking, usage)
     if (stopReason == "tool_use") {
-        return ModelReply.Failure("protocol-error", "provider stopped for tool_use without a tool call")
+        return ModelReply.Failure("protocol-error", "provider stopped for tool_use without a tool call", usage)
     }
     if (text.isNotBlank()) return ModelReply.Text(text.toString(), finalThinking, usage)
     val detail = when {
@@ -1168,7 +1199,7 @@ private fun parseAnthropicResponse(body: String): ModelReply {
         finalThinking != null -> "model emitted reasoning only without visible text or tool calls"
         else -> "model returned no text or tool calls"
     }
-    return ModelReply.Failure("empty-reply", detail)
+    return ModelReply.Failure("empty-reply", detail, usage)
 }
 
 // ---------------------------------------------------------------------------
@@ -1293,7 +1324,7 @@ private fun geminiTools(tools: List<ToolSpec>): JsonArray = buildJsonArray {
  */
 private fun geminiSchema(value: Any?): JsonElement = when (value) {
     is Map<*, *> -> buildJsonObject {
-        for ((key, child) in value) {
+        for ((key, child) in value.entries.sortedBy { it.key.toString() }) {
             if (key == "type" && child is String) {
                 put("type", child.uppercase())
             } else {
@@ -1313,7 +1344,8 @@ private fun parseGeminiUsage(root: JsonObject): TokenUsage? {
     val candidates = meta.int("candidatesTokenCount") ?: 0
     val thoughts = meta.int("thoughtsTokenCount") ?: 0
     val output = candidates + thoughts
-    return if (input > 0 || output > 0) TokenUsage(input, output) else null
+    val read = meta.int("cachedContentTokenCount")
+    return if (input > 0 || output > 0) TokenUsage(input, output, read?.coerceIn(0, input.coerceAtLeast(0))) else null
 }
 
 private fun parseGeminiResponse(body: String): ModelReply {
@@ -1346,12 +1378,12 @@ private fun parseGeminiResponse(body: String): ModelReply {
     if (calls.isNotEmpty()) return ModelReply.Calls(calls, text.toString().ifBlank { null }, finalThinking, usage)
     if (text.isNotBlank()) return ModelReply.Text(text.toString(), finalThinking, usage)
     if (blockReason != null) {
-        return ModelReply.Failure("provider-blocked", "provider stopped the response: $blockReason")
+        return ModelReply.Failure("provider-blocked", "provider stopped the response: $blockReason", usage)
     }
     if (finishReason != null && finishReason != "STOP") {
-        return ModelReply.Failure("provider-stop", "provider stopped with finish reason $finishReason")
+        return ModelReply.Failure("provider-stop", "provider stopped with finish reason $finishReason", usage)
     }
-    return ModelReply.Failure("empty-reply", "model returned no text or tool calls")
+    return ModelReply.Failure("empty-reply", "model returned no text or tool calls", usage)
 }
 
 private fun parseGeminiRoot(
@@ -1449,7 +1481,7 @@ private fun Any?.toJsonElement(): JsonElement = when (this) {
     is Float -> JsonPrimitive(this)
     is Number -> JsonPrimitive(this.toString())
     is Map<*, *> -> buildJsonObject {
-        for ((key, value) in this@toJsonElement) {
+        for ((key, value) in this@toJsonElement.entries.sortedBy { it.key.toString() }) {
             put(key.toString(), value.toJsonElement())
         }
     }
@@ -1474,7 +1506,7 @@ private fun JsonElement?.textContent(): String? = when (this) {
     else -> null
 }
 
-private fun providerError(root: JsonObject): ModelReply? {
+private fun providerError(root: JsonObject): ModelReply.Failure? {
     val error = root["error"] as? JsonObject ?: return null
     val message = error.string("message") ?: "provider returned an error"
     return ModelReply.Failure("provider-error", message.take(500))

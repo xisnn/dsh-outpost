@@ -77,7 +77,10 @@ class AgentLoopTest {
         assertEquals(1, physicalScrolls)
         assertEquals(listOf("first", "note", "draft"), gate.requests.map { it.call.id })
         assertTrue(result.toolResults.single { it.callId == "blocked" }.content.contains("COLLECTION_WRAP_UP_RESERVED"))
-        assertTrue((model.requests[3].messages.first() as AgentMessage.System).text.contains("wrap-up budget is active"))
+        assertTrue(model.requests.all { it.messages.first() == model.requests.first().messages.first() })
+        val wrapUp = model.requests[3].messages.last() as AgentMessage.User
+        assertTrue(wrapUp.reminder && wrapUp.text.contains("wrap-up budget is active"))
+        assertEquals(1, model.requests.last().messages.count { it == wrapUp })
         assertEquals("# Report\n\nsaved source", Files.readString(workspace.resolve("report.md")))
     }
 

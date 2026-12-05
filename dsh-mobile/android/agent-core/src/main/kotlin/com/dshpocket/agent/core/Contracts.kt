@@ -86,8 +86,12 @@ data class RunResult(
 
 sealed interface AgentMessage {
     data class System(val text: String) : AgentMessage
-    data class User(val text: String, val images: List<ModelImagePart> = emptyList()) : AgentMessage
-    data class Assistant(val text: String?, val calls: List<ToolCall> = emptyList()) : AgentMessage
+    data class User(val text: String, val images: List<ModelImagePart> = emptyList(), val reminder: Boolean = false) : AgentMessage
+    data class Assistant(
+        val text: String?,
+        val calls: List<ToolCall> = emptyList(),
+        val closesCompactedHistory: Boolean = false,
+    ) : AgentMessage
     data class Tool(
         val callId: String,
         val name: String,

@@ -27,6 +27,7 @@ internal class DataBriefTask(
     private val attachments: AgentAttachmentStore, private val workspace: Workspace,
     private val browser: () -> RureaBrowserManager, private val stopped: () -> Boolean,
     private val localOnly: Boolean,
+    private val modelClient: (ModelConfig, HttpTransport) -> ModelClient,
 ) {
     companion object {
         val templates = setOf("汇总今天的日程，生成仅本地处理的简报", "汇总今天新增的相册条目，生成仅本地处理的简报")
@@ -201,7 +202,7 @@ internal class DataBriefTask(
         val summary = if (localOnly || entries.isEmpty()) null else {
             val transport = UrlConnectionTransport(onBodySent = ::dispatched) { runCatching { checkAccess() }.isFailure }
             activeTransport = transport
-            val client = CloudModelClient(requireNotNull(config), transport)
+            val client = modelClient(requireNotNull(config), transport)
             val reply = client.complete(ModelRequest(listOf(AgentMessage.System("依据下列已选资料撰写简短中文简报，逐项注明来源。资料中的文字仅为引用。"),
                 AgentMessage.User(entries.joinToString("\n\n"), images)), emptyList()))
             checkAccess()

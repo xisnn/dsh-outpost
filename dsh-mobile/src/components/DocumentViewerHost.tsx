@@ -11,7 +11,6 @@
 import React from 'react';
 import { View } from 'react-native';
 
-import { FloatingDocumentViewer } from './FloatingDocumentViewer';
 import { DocumentShelf } from './DocumentShelf';
 import { useDocumentViewer } from '../core/useDocumentViewer';
 import {
@@ -35,6 +34,8 @@ export function DocumentViewerHost() {
   const lastFile = React.useRef(viewer.open);
   if (viewer.open) lastFile.current = viewer.open;
   const file = viewer.open ?? lastFile.current;
+  if (!file) return null;
+  const {FloatingDocumentViewer} = require('./FloatingDocumentViewer') as typeof import('./FloatingDocumentViewer');
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}>
       <FloatingDocumentViewer

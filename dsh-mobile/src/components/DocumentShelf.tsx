@@ -122,6 +122,7 @@ export function DocumentShelf({
   // ── 长按 + 竖向滑选状态 ──
   const gesture = useRef<ShelfGestureState>(initialShelfGesture);
   const [hover, setHover] = useState<{ index: number | null; y: number; outside: boolean; name: string | null } | null>(null);
+  const bubbleY = useRef(new Animated.Value(0)).current;
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const scrollY = useRef(0);
@@ -192,6 +193,7 @@ export function DocumentShelf({
         const hit = point(event);
         longPressTimer.current = setTimeout(() => {
           gesture.current = { ...enterShelfLongPress(gesture.current, 0), hoverIndex: hit.index };
+          bubbleY.setValue(Math.max(0, Math.min(hit.y - 20, baseRectRef.current.height - 34)));
           setHover(hit);
           haptic('longPress');
         }, SHELF_LONG_PRESS_MS);
@@ -200,8 +202,9 @@ export function DocumentShelf({
         if (gesture.current.phase === 'longpress') {
           const hit = point(event);
           if (hit.index !== null && hit.index !== gesture.current.hoverIndex) haptic('tick');
+          bubbleY.setValue(Math.max(0, Math.min(hit.y - 20, baseRectRef.current.height - 34)));
+          if (hit.index !== gesture.current.hoverIndex || hit.outside !== gesture.current.outside) setHover(hit);
           gesture.current = { ...gesture.current, hoverIndex: hit.index, outside: hit.outside };
-          setHover(hit);
           return;
         }
         if (!moving.current) {
@@ -209,13 +212,13 @@ export function DocumentShelf({
           clearLongPressTimer();
           const overflow = shelfContentHeight(entriesRef.current.length) > baseRectRef.current.height;
           moving.current = overflow && Math.abs(g.dy) > Math.abs(g.dx) ? 'scroll' : 'drag';
+          if (moving.current === 'drag') setDragging(true);
         }
         if (moving.current === 'scroll') {
           const max = shelfContentHeight(entriesRef.current.length) - baseRectRef.current.height;
           scrollY.current = Math.min(max, Math.max(0, scrollStart.current - g.dy));
           scrollRef.current?.scrollTo({ y: scrollY.current, animated: false });
         } else {
-          setDragging(true);
           dragX.setValue(g.dx);
           dragY.setValue(g.dy);
         }
@@ -297,20 +300,20 @@ export function DocumentShelf({
 
       {/* 长按文件名气泡：跟随手指，不挡手指（放在架子内侧） */}
       {hover && hover.name ? (
-        <View
+        <Animated.View
           pointerEvents="none"
           style={[
             styles.bubble,
             side === 'end' ? styles.bubbleEnd : styles.bubbleStart,
             { width: Math.min(210, viewport.width - SHELF_WIDTH - 30),
-              top: Math.max(0, Math.min(hover.y - 20, baseRect.height - 34)) },
+              top: 0, transform: [{translateY: bubbleY}] },
           ]}
           accessibilityLiveRegion="polite"
         >
           <Text style={styles.bubbleText} numberOfLines={1} ellipsizeMode="middle">
             {hover.name}
           </Text>
-        </View>
+        </Animated.View>
       ) : null}
     </Animated.View>
   );

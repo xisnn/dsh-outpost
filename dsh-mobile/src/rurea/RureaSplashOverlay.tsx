@@ -15,7 +15,6 @@ import {
   RUREA_SPLASH_PALETTE,
   RUREA_SPLASH_TIMING,
   resolveRureaSplashWhisper,
-  shouldDismissRureaSplash,
 } from '../core/rureaSplash';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { brandArt } from '../core/brandArt';
@@ -39,6 +38,7 @@ export function RureaSplashOverlay({
   // The splash sits above the themed tree, so it paints its own paper tone per brand/scheme.
   const splashBg = isDark ? (brand === 'hotaru' ? '#171219' : '#131118') : (brand === 'hotaru' ? '#FDF7F8' : RUREA_SPLASH_PALETTE.bg);
   const splashArt = brandArt[brand].splash;
+  const enteredAt = useRef(Date.now()).current;
   const [displayReady, setDisplayReady] = useState(false);
 
   const reveal = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
@@ -133,24 +133,19 @@ export function RureaSplashOverlay({
       petalLoop.start();
     }
 
-    const startMs = Date.now();
-    const pollTimer = setInterval(() => {
-      const elapsed = Date.now() - startMs;
-      if (elapsed >= 780 && ready) {
-        setDisplayReady(true);
-      }
-      if (shouldDismissRureaSplash(elapsed, ready)) {
-        clearInterval(pollTimer);
-        startExit();
-      }
-    }, 90);
-
     return () => {
-      clearInterval(pollTimer);
       sparkLoop?.stop();
       petalLoop?.stop();
     };
-  }, [petalDrift, ready, reduceMotion, reveal, sparkPulse, startExit]);
+  }, [petalDrift, reduceMotion, reveal, sparkPulse]);
+
+  useEffect(() => {
+    const elapsed = Date.now() - enteredAt;
+    const badge = ready ? setTimeout(() => setDisplayReady(true), Math.max(0, 780 - elapsed)) : undefined;
+    const due = ready ? RUREA_SPLASH_TIMING.minShowcaseMs : RUREA_SPLASH_TIMING.maxShowcaseMs;
+    const exit = setTimeout(startExit, Math.max(0, due - elapsed));
+    return () => { clearTimeout(badge); clearTimeout(exit); };
+  }, [enteredAt, ready, startExit]);
 
   const artScale = reveal.interpolate({
     inputRange: [0, 1],

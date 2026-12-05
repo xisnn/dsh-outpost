@@ -7,7 +7,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import android.widget.ImageView
-import androidx.appcompat.app.AppCompatActivity
+import android.app.Activity
 import androidx.core.content.ContextCompat
 
 /**
@@ -16,7 +16,7 @@ import androidx.core.content.ContextCompat
  * 背景色采用 Rurea 宣纸粉白（@color/splash_background，Android 12+ 系统闪屏与
  * RN 开屏遮罩层均使用同一底色），系统闪屏 → 首帧 → RN 开屏动效之间零跳变。
  */
-class SplashActivity : AppCompatActivity() {
+class SplashActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val openMain = Runnable { forwardToMain(intent) }
 

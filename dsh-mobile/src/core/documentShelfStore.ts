@@ -12,12 +12,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {
-  defaultShelfRect,
   shelveEntry,
   unshelveEntry,
   type ShelfEntry,
   type ShelfSide,
-  type ShelfViewport,
 } from './documentShelf';
 
 const SHELF_KEY = '{{SECRET_wq8m4k1d}}';
@@ -133,12 +131,6 @@ export function rememberShelfPlacement(side: ShelfSide, offsetY: number): Promis
   const safeOffset = Number.isFinite(offsetY) && offsetY >= 0 ? offsetY : 0;
   if (side === current.side && Math.round(safeOffset) === Math.round(current.offsetY)) return Promise.resolve(current);
   return persist(state => ({ ...state, side, offsetY: safeOffset }));
-}
-
-/** 按当前停靠边与记住的偏移，求架子的实际矩形。 */
-export function resolveShelfRect(viewport: ShelfViewport): { x: number; y: number; width: number; height: number } {
-  const base = defaultShelfRect(viewport, current.side);
-  return { ...base, y: base.y + current.offsetY };
 }
 
 /** 测试用：重置内存状态（不触碰存储）。 */

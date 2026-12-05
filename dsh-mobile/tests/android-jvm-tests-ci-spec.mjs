@@ -68,6 +68,7 @@ const EXPECTED = {
   // CloudModelClientTest 新增 5 条 Responses/Anthropic/Gemini 流式增量与失败闭环契约（13 -> 18）。
   'AgentLoopTest.kt': 20,
   'CloudModelClientTest.kt': 18,
+  'PromptCacheTest.kt': 10,
   'ModelCapabilityProbeTest.kt': 5,
   'FixedPhoneLocatorTest.kt': 1,
   // C3 记忆与持久化深度，及 R9 Office 交付物持久化。

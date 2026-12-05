@@ -20,7 +20,7 @@ class AgentLoop(
         require(spec.id.isNotBlank()) { "run id required" }
         require(spec.goal.isNotBlank()) { "goal required" }
         require(spec.maxSteps > 0) { "maxSteps must be positive" }
-        var messages = mutableListOf<AgentMessage>(AgentMessage.System(systemPrompt))
+        val messages = mutableListOf<AgentMessage>(AgentMessage.System(systemPrompt))
         messages += spec.priorMessages.filter { it is AgentMessage.User || it is AgentMessage.Assistant }
         messages += AgentMessage.User(spec.goal, spec.goalImages)
         val toolResults = mutableListOf<ToolResult>()
@@ -31,9 +31,32 @@ class AgentLoop(
         val completedStepSummaries = mutableListOf<String>()
         var totalInputTokens = 0
         var totalOutputTokens = 0
+        fun recordUsage(usage: TokenUsage) {
+            if (usage.totalTokens <= 0) return
+            totalInputTokens += usage.inputTokens.coerceAtLeast(0)
+            totalOutputTokens += usage.outputTokens.coerceAtLeast(0)
+            observer.onUsage(usage)
+        }
         var compactionCount = 0
         var visionFallbackApplied = false
         var emptyReplyNudgeApplied = false
+        val wrapUp = AgentMessage.User(
+            "The collection wrap-up budget is active. Stop searching or browsing for material. Use the saved notes to finish the requested document, then export or share it and verify any recipient and delivery result.",
+            reminder = true,
+        )
+        var anchor = emptyList<AgentMessage>()
+        var anchorEnd = 0
+        fun requestHistory(): List<AgentMessage> {
+            val history = if (anchorEnd == 0) messages else anchor + messages.subList(anchorEnd, messages.size)
+            val (projection, report) = ContextCompactor.compactForRequest(history, contextBudget)
+            if (report.applied) {
+                anchor = projection
+                anchorEnd = messages.size
+                compactionCount++
+                observer.onContextCompacted(report)
+            }
+            return projection
+        }
         val collectionBudget = navigationBudget ?: collectionScreen?.let { CollectionBudgetGuard(spec.maxSteps, isCollectionApplication) }
         store.begin(spec)
         store.transition(spec.id, RunPhase.RUNNING)
@@ -53,25 +76,15 @@ class AgentLoop(
             }
             store.step(spec.id, step)
             observer.onStepStarted(step)
-            val (compactedMessages, compactionReport) = ContextCompactor.compactForRequest(messages, contextBudget)
-            if (compactionReport.applied && (compactionReport.stage == "tool_prune" || compactionReport.stage == "turn_summary")) {
-                compactionCount += 1
-                observer.onContextCompacted(compactionReport)
-                if (compactionReport.stage == "turn_summary") {
-                    messages = compactedMessages.toMutableList()
+            fun buildRequest(): ModelRequest {
+                var history = requestHistory()
+                if (collectionBudget?.wrapUpDue(step) == true && wrapUp !in history) {
+                    messages += wrapUp
+                    history = history + wrapUp
                 }
+                return ModelRequest(history, executor.registry.specs, spec.sessionId)
             }
-            fun buildRequest(history: List<AgentMessage>): ModelRequest {
-                val requestMessages = if (collectionBudget?.wrapUpDue(step) == true) {
-                    history.mapIndexed { index, message ->
-                        if (index == 0 && message is AgentMessage.System) {
-                            message.copy(text = message.text + "\n\nThe collection wrap-up budget is active. Stop searching or browsing for material. Use the saved notes to finish the requested document, then export or share it and verify any recipient and delivery result.")
-                        } else message
-                    }
-                } else history
-                return ModelRequest(requestMessages, executor.registry.specs)
-            }
-            var request = buildRequest(compactedMessages)
+            var request = buildRequest()
             val availableToolNames = request.tools.map { it.name }
 
             var reply: ModelReply
@@ -80,7 +93,7 @@ class AgentLoop(
                 val steers = control.claimSteers()
                 if (steers.isNotEmpty()) {
                     messages.addAll(steers)
-                    request = buildRequest(ContextCompactor.compactForRequest(messages, contextBudget).first)
+                    request = buildRequest()
                 }
                 reply = try {
                     if (model is StreamingModelClient) {
@@ -106,6 +119,7 @@ class AgentLoop(
                     store.transition(spec.id, RunPhase.FAILED, "model-error")
                     return RunResult(spec.id, RunPhase.FAILED, null, "model-error: ${error.message}", messages.toList(), toolResults.toList())
                 }
+                reply.usage?.let(::recordUsage)
                 if (!control.isStopped() && control.directionChanged()) continue
                 if (control.isStopped()) {
                     return interrupted(
@@ -129,6 +143,8 @@ class AgentLoop(
                     }
                 ) {
                     visionFallbackApplied = true
+                    anchorEnd = 0
+                    anchor = emptyList()
                     val notice = "\n[Harness Notice: Current model (${spec.modelName ?: "active model"}) does not support image/vision input (${reply.code}). Image pixels were stripped automatically so this run can continue; please inform the user clearly and suggest switching to a vision-capable model.]"
                     for (i in messages.indices) {
                         when (val existing = messages[i]) {
@@ -142,8 +158,7 @@ class AgentLoop(
                         }
                     }
                     observer.onModelRetry(attempt + 1, "vision-unsupported-fallback")
-                    val (recompacted, _) = ContextCompactor.compactForRequest(messages, contextBudget)
-                    request = buildRequest(recompacted)
+                    request = buildRequest()
                     continue
                 }
                 if (
@@ -177,26 +192,16 @@ class AgentLoop(
                     emptyReplyNudgeApplied = true
                     messages += AgentMessage.User(
                         "[Harness Notice: Your previous response ended without any visible text or complete tool call (possibly truncated during long thinking). Do not over-think: output your next tool call or your concise final answer directly.]",
+                        reminder = true,
                     )
                     observer.onModelRetry(attempt + 1, "empty-reply-nudge")
-                    val (recompacted, _) = ContextCompactor.compactForRequest(messages, contextBudget)
-                    request = buildRequest(recompacted)
+                    request = buildRequest()
                     continue
                 }
                 if (reply is ModelReply.Text && !control.acceptFinalReply()) continue
                 break
             }
 
-            val replyUsage = when (reply) {
-                is ModelReply.Text -> reply.usage
-                is ModelReply.Calls -> reply.usage
-                is ModelReply.Failure -> null
-            }
-            if (replyUsage != null && (replyUsage.inputTokens > 0 || replyUsage.outputTokens > 0 || replyUsage.totalTokens > 0)) {
-                totalInputTokens += replyUsage.inputTokens.coerceAtLeast(0)
-                totalOutputTokens += replyUsage.outputTokens.coerceAtLeast(0)
-                observer.onUsage(replyUsage)
-            }
             when (reply) {
                 is ModelReply.Text -> {
                     messages += AgentMessage.Assistant(reply.text)
@@ -422,9 +427,9 @@ class AgentLoop(
             observer.onStepStarted(spec.maxSteps)
             messages += AgentMessage.User(
                 "[Harness Notice: Maximum tool step budget (${spec.maxSteps} steps) reached for this turn; tools are now disabled. Summarize everything you have already discovered or completed clearly for the user, and state concisely what remains if they want to reply \"继续\".]",
+                reminder = true,
             )
-            val (compactedSynth, _) = ContextCompactor.compactForRequest(messages, contextBudget)
-            val synthRequest = ModelRequest(compactedSynth, emptyList())
+            val synthRequest = ModelRequest(requestHistory(), emptyList(), spec.sessionId)
             val synthReply = runCatching {
                 if (model is StreamingModelClient) {
                     model.complete(synthRequest, { observer.onText(it) }, { observer.onThinking(it) })
@@ -432,16 +437,7 @@ class AgentLoop(
                     model.complete(synthRequest)
                 }
             }.getOrNull()
-            val synthUsage = when (synthReply) {
-                is ModelReply.Text -> synthReply.usage
-                is ModelReply.Calls -> synthReply.usage
-                else -> null
-            }
-            if (synthUsage != null && (synthUsage.inputTokens > 0 || synthUsage.outputTokens > 0 || synthUsage.totalTokens > 0)) {
-                totalInputTokens += synthUsage.inputTokens.coerceAtLeast(0)
-                totalOutputTokens += synthUsage.outputTokens.coerceAtLeast(0)
-                observer.onUsage(synthUsage)
-            }
+            synthReply?.usage?.let(::recordUsage)
             if (synthReply is ModelReply.Text && synthReply.text.isNotBlank() && !control.isStopped()) {
                 messages += AgentMessage.Assistant(synthReply.text)
                 completedStepSummaries += sanitizeRunEventDetail("step ${spec.maxSteps}: synthesized summary at step budget", 140)

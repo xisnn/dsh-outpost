@@ -64,11 +64,13 @@ test('floating viewer keeps the file-name + "⋯ + ✕" title row and drops the 
   // 展开起点来自实际点击位置。
   assert.match(src, /originRect/);
   // 复用现有真实文件类型处理：md / text / docx / sheet 四条加载路径都在。
+  assert.match(src, /readDocumentPreview\(kind, fsPath, readBytes/);
+  const preview = read('src/core/documentPreview.ts');
   for (const kind of ["kind === 'md'", "kind === 'text'", "kind === 'docx'", "kind === 'sheet'"]) {
-    assert.ok(src.includes(kind), `missing load path ${kind}`);
+    assert.ok(preview.includes(kind), `missing load path ${kind}`);
   }
-  assert.match(src, /mammoth/);
-  assert.match(src, /xlsx\/dist\/xlsx\.mini\.min\.js/);
+  assert.match(preview, /mammoth/);
+  assert.match(preview, /xlsx\/dist\/xlsx\.mini\.min\.js/);
 });
 
 // ── 小书架数据规则 ────────────────────────────────────────────────────

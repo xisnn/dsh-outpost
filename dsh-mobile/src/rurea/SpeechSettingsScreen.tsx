@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {NativeModules, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {AppState, NativeModules, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Header} from '../components/Header';
 import {MotionPressable} from '../components/MotionPressable';
 import {useDialog} from '../components/RureaDialog';
@@ -37,13 +37,31 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   const [editing, setEditing] = useState(false); const [editId, setEditId] = useState<string>(); const [custom, setCustom] = useState(false); const [manifest, setManifest] = useState('');
   const [installing, setInstalling] = useState(false);
   async function refresh() { setState(JSON.parse(await api.snapshot()) as Snapshot); }
+  const trackingInstall = installing || Boolean(state?.pack?.busy);
   useEffect(() => {
     if (!active) return;
     let live = true;
-    const read = () => api.snapshot().then(raw => { if (live) setState(JSON.parse(raw)); }).catch(() => { if (live) setStatus('暂时无法读取语音设置'); });
-    void read(); const timer = setInterval(read, 750);
-    return () => { live = false; clearInterval(timer); api.endPreview(); };
-  }, [active]);
+    let reading = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      clearTimeout(timer);
+      if (!live || reading || AppState.currentState === 'background') return;
+      reading = true;
+      try {
+        const next: Snapshot = JSON.parse(await api.snapshot());
+        if (live) setState(next);
+      } catch {
+        if (live) setStatus('暂时无法读取语音设置');
+      } finally {
+        reading = false;
+        if (live && trackingInstall && AppState.currentState === 'active') timer = setTimeout(read, 750);
+      }
+    };
+    void read();
+    const sub = AppState.addEventListener('change', next => { if (next === 'active') void read(); else clearTimeout(timer); });
+    return () => { live = false; clearTimeout(timer); sub.remove(); };
+  }, [active, trackingInstall]);
+  useEffect(() => { if (active) return () => { api.endPreview(); }; }, [active]);
   async function perform(fn: () => Promise<unknown>, message = '') {
     try { const result = await fn(); setStatus(typeof result === 'string' ? result : message); await refresh(); }
     catch (e) { setStatus(e instanceof Error ? e.message : '操作未完成，请重试'); }

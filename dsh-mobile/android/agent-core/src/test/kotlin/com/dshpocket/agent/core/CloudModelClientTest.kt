@@ -296,7 +296,10 @@ class CloudModelClientTest {
         assertEquals("test-key", transport.request.headers["x-api-key"])
         assertEquals("2023-06-01", transport.request.headers["anthropic-version"])
         val body = bodyOf(transport)
-        assertEquals("system prompt", body["system"]!!.jsonPrimitive.content)
+        val system = body["system"]!!.jsonArray.single().jsonObject
+        assertEquals("system prompt", system["text"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", system["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertTrue("cache_control" in body["tools"]!!.jsonArray.last().jsonObject)
         assertEquals("input_schema", body["tools"]!!.jsonArray[0].jsonObject.keys.first { it == "input_schema" })
     }
 

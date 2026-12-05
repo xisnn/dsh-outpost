@@ -157,42 +157,51 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
         }
         require(name == null || !name.contains('\u0000')) { "图片文件名无效" }
 
-        val bytes = requireNotNull(resolver.openInputStream(uri)).use { input ->
-            val out = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(16 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                require(out.size() + count <= MAX_SOURCE_BYTES) { "图片过大，请选择 12 MB 以内的图片" }
-                out.write(buffer, 0, count)
+        val sourceFile = File.createTempFile("avatar-", ".image", react.cacheDir)
+        val decoded = java.io.RandomAccessFile(sourceFile, "rw").use { scratch ->
+            // Keep a single bounded snapshot even when the document provider cannot seek.
+            check(sourceFile.delete()) { "无法准备图像缓存" }
+            requireNotNull(resolver.openInputStream(uri)).use { input ->
+                val buffer = ByteArray(16 * 1024)
+                var size = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    size += count
+                    require(size <= MAX_SOURCE_BYTES) { "图片过大，请选择 12 MB 以内的图片" }
+                    scratch.write(buffer, 0, count)
+                }
             }
-            out.toByteArray()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            scratch.seek(0)
+            BitmapFactory.decodeFileDescriptor(scratch.fd, null, bounds)
+            require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法识别所选图片" }
+            require(bounds.outWidth.toLong() * bounds.outHeight <= MAX_SOURCE_PIXELS) { "图片分辨率过高，请选择更小的图片" }
+            scratch.seek(0)
+            BitmapFactory.decodeFileDescriptor(scratch.fd, null, BitmapFactory.Options().apply {
+                inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, ICON_PX)
+            }) ?: error("无法解码所选图片")
         }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法识别所选图片" }
-        require(bounds.outWidth.toLong() * bounds.outHeight.toLong() <= MAX_SOURCE_PIXELS) { "图片分辨率过高，请选择更小的图片" }
-
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
-            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, ICON_PX)
-        }) ?: error("无法解码所选图片")
-
-        val scaled = Bitmap.createScaledBitmap(decoded, ICON_PX, ICON_PX, true)
-        val target = buddy?.let { BuddyFiles.directory(react, it) } ?: File(react.filesDir, "brand")
-        target.mkdirs()
-        // 单文件覆盖写：同名旧头像不会残留，且不会读到半张图。
-        val file = File(target, if (buddy == null) "custom-icon.png" else "avatar.png")
-        val temporary = File(target, file.name + ".tmp")
-        FileOutputStream(temporary).use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        check(temporary.renameTo(file) || (file.delete() && temporary.renameTo(file))) { "无法保存自定义头像" }
-        if (scaled !== decoded) scaled.recycle()
-        decoded.recycle()
-        return Uri.fromFile(file).buildUpon().appendQueryParameter("revision", java.util.UUID.randomUUID().toString()).build().toString()
+        try {
+            val scaled = Bitmap.createScaledBitmap(decoded, ICON_PX, ICON_PX, true)
+            try {
+                val target = buddy?.let { BuddyFiles.directory(react, it) } ?: File(react.filesDir, "brand")
+                target.mkdirs()
+                val file = File(target, if (buddy == null) "custom-icon.png" else "avatar.png")
+                val temporary = File.createTempFile("avatar-", ".png", target)
+                try {
+                    FileOutputStream(temporary).use { check(scaled.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    android.system.Os.rename(temporary.path, file.path)
+                } finally { temporary.delete() }
+                return Uri.fromFile(file).buildUpon().appendQueryParameter("revision", java.util.UUID.randomUUID().toString()).build().toString()
+            } finally { if (scaled !== decoded) scaled.recycle() }
+        } finally { decoded.recycle() }
     }
 
     private fun sampleSizeFor(width: Int, height: Int, target: Int): Int {
         var sample = 1
-        while (width / sample >= target * 2 && height / sample >= target * 2) sample *= 2
+        while ((width / sample >= target * 2 && height / sample >= target * 2) ||
+            (width / sample).toLong() * (height / sample) > 2_000_000) sample *= 2
         return sample
     }
 

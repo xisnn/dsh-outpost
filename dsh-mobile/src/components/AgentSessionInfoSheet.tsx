@@ -62,6 +62,11 @@ export function AgentSessionInfoSheet({
   }, [visible, session?.id, session?.title]);
 
   const title = session?.title ?? '默认对话';
+  const usage = session?.cacheUsage;
+  const read = usage?.cachedInputTokens;
+  const rate = read != null && usage && usage.measuredInputTokens > 0
+    ? (100 * read / usage.measuredInputTokens).toFixed(1) + '%'
+    : null;
   const metaParts = [
     `${threadLength} 条消息`,
     session?.updatedAt ? `更新于 ${formatShortTime(session.updatedAt)}` : null,
@@ -113,6 +118,12 @@ export function AgentSessionInfoSheet({
                 {metaParts.join(' · ')}
               </Text>
             </View>
+          </View>
+
+          <View style={styles.usage}>
+            <Text style={styles.brandBadge}>{rate == null ? '提示缓存 · 暂无命中率数据' : '提示缓存命中率 ' + rate}</Text>
+            {read != null && <Text style={styles.sub}>已复用 {read.toLocaleString()} / {usage!.measuredInputTokens.toLocaleString()} 个输入 Token，估计少重复处理 {read.toLocaleString()} 个。</Text>}
+            {usage?.cacheCreationInputTokens != null && <Text style={styles.sub}>已写入缓存 {usage.cacheCreationInputTokens.toLocaleString()} 个 Token</Text>}
           </View>
 
           {editing ? (
@@ -257,6 +268,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       minWidth: 0,
       gap: 2,
     },
+    usage: {paddingVertical: 8, gap: 3},
     brandBadge: {
       color: C.brand,
       fontSize: tv.type.micro + 0.5,

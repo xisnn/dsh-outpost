@@ -25,7 +25,10 @@ data class AgentThreadMessage(
     val miniApps: List<JSONObject> = emptyList(),
     val anchor: String = UUID.randomUUID().toString(),
     val childId: String? = null,
+    val clockLabel: String? = null,
 )
+
+internal fun modelTimeSuffix(label: String?) = label?.let { "\n\nCurrent local time: $it." }.orEmpty()
 
 internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONArray().apply {
     for (item in items) put(JSONObject(item.toJsonString()))
@@ -111,6 +114,11 @@ class AgentThreadStore(context: Context) {
     fun activeSessionId(): String = selectedId ?: loadState().activeSessionId.also { selectedId = it }
 
     @Synchronized
+    fun recordCacheUsage(session: String, usage: com.dshpocket.agent.core.TokenUsage) {
+        if (hasSession(session)) index.addUsage(session, usage)
+    }
+
+    @Synchronized
     fun answerIn(origin: String, id: String): String? = loadState().sessions.find { it.id == origin }
         ?.messages?.lastOrNull { it.runId == id && it.role == "assistant" }?.text
 
@@ -159,6 +167,7 @@ class AgentThreadStore(context: Context) {
         steerStatus: String? = null,
         miniApps: List<JSONObject> = emptyList(),
         childId: String? = null,
+        clockLabel: String? = null,
     ) {
         if (role !in setOf("user", "assistant", "voice_marker")) return
         val clean = text.trim()
@@ -183,7 +192,7 @@ class AgentThreadStore(context: Context) {
             it.role == "voice_marker" && it.runId == runId
         } else -1
         target.messages.add(if (end < 0) target.messages.size else end,
-            AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus, miniApps, childId = childId))
+            AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus, miniApps, childId = childId, clockLabel = clockLabel))
         trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
@@ -228,6 +237,7 @@ class AgentThreadStore(context: Context) {
         active.compactedAt = null
         active.updatedAt = System.currentTimeMillis()
         saveState(state)
+        index.clearUsage(active.id)
     }
 
     @Synchronized
@@ -391,8 +401,8 @@ class AgentThreadStore(context: Context) {
         val state = loadState()
         val target = state.sessions.firstOrNull { it.id == sessionId } ?: error("SESSION_NOT_FOUND")
         require(cascade || target.buddyId != target.id) { "请在伙伴设置中选择产出文件的去向" }
-        val removed = state.sessions.removeAll { it.id == sessionId || (cascade && it.buddyId == sessionId) }
-        if (!removed) throw IllegalArgumentException("SESSION_NOT_FOUND")
+        val removed = state.sessions.filter { it.id == sessionId || (cascade && it.buddyId == sessionId) }
+        state.sessions.removeAll(removed.toSet())
         val now = System.currentTimeMillis()
         if (state.sessions.isEmpty()) {
             state.sessions += SessionRecord(
@@ -408,6 +418,7 @@ class AgentThreadStore(context: Context) {
                 ?: state.sessions.first { it.parentId == null }).id
         }
         saveState(state)
+        removed.forEach { index.clearUsage(it.id) }
         return buildSessionsStateJson(state)
     }
 
@@ -422,7 +433,7 @@ class AgentThreadStore(context: Context) {
         if (!summary.isNullOrEmpty()) {
             val countTag = if (session.compactedCount > 0) "（已归档 ${session.compactedCount} 条）" else ""
             add(AgentMessage.User("[历史对话压缩摘要$countTag]\n$summary"))
-            add(AgentMessage.Assistant("已了解历史上下文摘要，我将继续处理。"))
+                add(AgentMessage.Assistant("已了解历史上下文摘要，我将继续处理。", closesCompactedHistory = true))
         }
         val turns = session.messages.filter { it.role != "voice_marker" }
         val lastUserWithAttachmentsIdx = turns.indexOfLast {
@@ -431,7 +442,7 @@ class AgentThreadStore(context: Context) {
         for ((idx, item) in turns.withIndex()) {
             if (item.role == "user") {
                 if (item.attachments.isEmpty()) {
-                    add(AgentMessage.User(item.text))
+                    add(AgentMessage.User(item.text + modelTimeSuffix(item.clockLabel)))
                 } else if (
                     attachmentStore != null &&
                     idx == lastUserWithAttachmentsIdx &&
@@ -444,7 +455,7 @@ class AgentThreadStore(context: Context) {
                     val mergedText = listOf(item.text, "[上轮附件: $tag]")
                         .filter { it.isNotBlank() }
                         .joinToString("\n")
-                    add(AgentMessage.User(mergedText, imgs))
+                    add(AgentMessage.User(mergedText + modelTimeSuffix(item.clockLabel), imgs))
                 } else {
                     val tag = item.attachments.joinToString("、") { att ->
                         att.workspacePath?.let { "${att.name} (工作区路径: $it)" } ?: att.name
@@ -452,7 +463,7 @@ class AgentThreadStore(context: Context) {
                     val mergedText = listOf(item.text, "[历史已附文件: $tag]")
                         .filter { it.isNotBlank() }
                         .joinToString("\n")
-                    add(AgentMessage.User(mergedText))
+                    add(AgentMessage.User(mergedText + modelTimeSuffix(item.clockLabel)))
                 }
             } else {
                 val files = item.deliverables.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.relativePath }
@@ -527,6 +538,7 @@ class AgentThreadStore(context: Context) {
     }
 
     private fun buildSessionsStateJson(state: ThreadState): JSONObject {
+        val cacheUsage = try { index.usage(state.activeSessionId) } catch (_: android.database.sqlite.SQLiteException) { null }
         val ordered = state.sessions.sortedWith(
             compareByDescending<SessionRecord> { it.updatedAt }
                 .thenByDescending { it.createdAt }
@@ -556,6 +568,7 @@ class AgentThreadStore(context: Context) {
                         put(
                             JSONObject()
                                 .put("id", session.id).put("buddyId", session.buddyId).put("parentId", session.parentId).put("avatar", session.avatar)
+                                .apply { if (session.id == state.activeSessionId && cacheUsage != null) put("cacheUsage", cacheUsage) }
                                 .put("project", session.project)
                                 .put("title", session.title)
                                 .put("messageCount", session.messages.size)
@@ -661,6 +674,7 @@ class AgentThreadStore(context: Context) {
 
     private fun JSONObject.putDeliveryFields(item: AgentThreadMessage): JSONObject = apply {
         put("anchor", item.anchor)
+        item.clockLabel?.let { put("clockLabel", it) }
         item.childId?.let { put("childId", it) }
         if (item.miniApps.isNotEmpty()) put("miniApps", JSONArray(item.miniApps))
         if (item.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(item.deliverables))
@@ -691,7 +705,7 @@ class AgentThreadStore(context: Context) {
                 (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty() || miniApps.isNotEmpty())
             ) {
                 rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String, miniApps,
-                    row.optString("anchor").ifBlank { UUID.nameUUIDFromBytes("legacy:$index:$role:${row.optLong("at")}".toByteArray()).toString() }, row.opt("childId") as? String)
+                    row.optString("anchor").ifBlank { UUID.nameUUIDFromBytes("legacy:$index:$role:${row.optLong("at")}".toByteArray()).toString() }, row.opt("childId") as? String, row.opt("clockLabel") as? String)
             }
         }
         return rows
@@ -700,8 +714,9 @@ class AgentThreadStore(context: Context) {
     private fun trimSessionMessages(session: SessionRecord, nowMs: Long) {
         val rows = session.messages
         var total = rows.sumOf { it.text.length }
+        if (rows.size <= MAX_MESSAGES && total <= MAX_CHARS) return
         val evicted = mutableListOf<Pair<String, String>>()
-        while (rows.size > MAX_MESSAGES || total > MAX_CHARS) {
+        while (rows.isNotEmpty() && (rows.size > MAX_MESSAGES - 8 || total > MAX_CHARS * 3 / 4)) {
             val removed = rows.removeAt(0)
             session.archived += removed
             removed.attachments.mapTo(session.compactedAttachmentIds) { it.id }

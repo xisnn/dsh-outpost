@@ -345,6 +345,11 @@ export function AgentSidebarDrawer({
 
   const { progress, drawerWidth, interactive, closePanHandlers } = controller;
 
+  const sessionScroll = useRef<ScrollView>(null);
+  const lastScroll = useRef({session: activeSessionId, y: 0});
+  const restoreScroll = useRef(true);
+  if (!interactive) restoreScroll.current = true;
+
   const translateX = useMemo(
     () =>
       progress.interpolate({
@@ -508,6 +513,7 @@ export function AgentSidebarDrawer({
       accessibilityElementsHidden={!interactive}
       {...closePanHandlers}
     >
+      {interactive && <>
       {/* 右侧半透明遮罩：透明度 1:1 联动抽屉位移 */}
       <Animated.View
         pointerEvents="none"
@@ -590,6 +596,16 @@ export function AgentSidebarDrawer({
 
         {/* 3. 中间主体：分层对话列表（「进行中」与「最近聊天」） */}
         <ScrollView
+            ref={sessionScroll}
+            onContentSizeChange={() => {
+              if (!restoreScroll.current) return;
+              restoreScroll.current = false;
+              if (lastScroll.current.session === activeSessionId && lastScroll.current.y > 0) {
+                sessionScroll.current?.scrollTo({y: lastScroll.current.y, animated: false});
+              }
+            }}
+            onScroll={event => { lastScroll.current = {session: activeSessionId, y: event.nativeEvent.contentOffset.y}; }}
+            scrollEventThrottle={64}
           style={styles.sessionList}
           contentContainerStyle={styles.sessionListContent}
           keyboardShouldPersistTaps="handled"
@@ -699,6 +715,7 @@ export function AgentSidebarDrawer({
           </View>
         </View>
       </Animated.View>
+      </>}
     </View>
   );
 }

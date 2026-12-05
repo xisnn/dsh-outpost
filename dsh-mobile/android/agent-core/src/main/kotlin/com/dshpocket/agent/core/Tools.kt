@@ -33,7 +33,7 @@ interface AgentTool {
 
 class ToolRegistry(tools: List<AgentTool>, private val packs: SessionToolPacks? = null) {
     private val byName = tools.associateBy { it.spec.name }
-    private val definitions = tools.map { it.spec }
+    private val definitions = tools.map { it.spec }.sortedBy { it.name }
     val specs: List<ToolSpec> get() = packs?.ordered(definitions) ?: definitions
     fun rejection(name: String) = packs?.rejection(name)
 
