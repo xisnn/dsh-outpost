@@ -5,7 +5,7 @@ import { AppState, KeyboardAvoidingView, StyleSheet, Text, View } from 'react-na
 import { MotionModal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
-import { rureaR21, type TeachState } from '../core/rureaR21';
+import { rureaR21, type TeachConditions, type TeachState } from '../core/rureaR21';
 
 export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
   visible: boolean; running: boolean; onClose: () => void; onSaved: () => void;
@@ -15,6 +15,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
   const [goal, setGoal] = useState('');
   const [state, setState] = useState<TeachState>({ phase: 'idle' });
   const [edits, setEdits] = useState<(string | null)[]>([]);
+  const [conditions, setConditions] = useState<TeachConditions[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const reviewId = useRef<string | undefined>(undefined);
@@ -23,6 +24,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
     if (next.phase === 'review' && next.id !== reviewId.current) {
       reviewId.current = next.id;
       setEdits(next.steps.map(step => step.text));
+      setConditions(next.steps.map(({ startCondition, postCheck, stopCondition }) => ({ startCondition, postCheck, stopCondition })));
     }
   };
   useEffect(() => {
@@ -57,7 +59,7 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
   const save = () => {
     if (state.phase !== 'review') return;
     void act(async () => {
-      await rureaR21.saveTeach(state.id, edits);
+      await rureaR21.saveTeach(state.id, edits.map((text, i) => text === null ? null : { ...conditions[i], text }));
       reviewId.current = undefined;
       setEdits([]);
       setGoal('');
@@ -107,6 +109,12 @@ export function TeachRureaSheet({ visible, running, onClose, onSaved }: {
                   <TextInput accessibilityLabel={'示范步骤 '+(index + 1)} style={[styles.stepInput, { color: tv.colors.text }]}
                     underlineColorAndroid="transparent" value={value} maxLength={160} multiline
                     onChangeText={text => setEdits(current => current.map((step, i) => i === index ? text : step))} />
+                  {state.steps[index]?.tool && ([['startCondition', '开始时可见的文字'], ['postCheck', '完成后可见的文字'],
+                    ['stopCondition', '看到即停的文字（选填）']] as const).map(([key, label]) => <View key={key}>
+                      <Text style={{ color: tv.colors.textSecondary }}>{label}</Text>
+                      <TextInput accessibilityLabel={label} value={conditions[index]?.[key] ?? ''} style={inputStyle} maxLength={130}
+                        onChangeText={text => setConditions(rows => rows.map((row, i) => index === i ? { ...row, [key]: text } : row))} />
+                    </View>)}
                 </View>
                 <MotionPressable accessibilityRole="button" accessibilityLabel={'删除步骤 '+(index + 1)} disabled={busy}
                   accessibilityState={{ disabled: busy }} haptic="tap" style={styles.remove}

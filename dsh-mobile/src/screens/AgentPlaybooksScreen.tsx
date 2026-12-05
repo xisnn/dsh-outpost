@@ -7,7 +7,7 @@ import { Header } from '../components/Header';
 import { AppPlaybookIcon } from '../components/AppPlaybookIcon';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { SlideSegmented, type SegmentOption } from '../components/SlideSegmented';
-import { agentClient, type AgentAppCatalogRow, type AgentAppPlaybook, type AgentAppPlaybookLearning } from '../core/agent';
+import { agentClient, type AgentAppCatalogRow, type AgentAppPlaybook, type AgentAppPlaybookLearning, type AgentPlaybookRule } from '../core/agent';
 import { useTheme } from '../design/theme';
 
 type Tab = 'playbooks' | 'catalog';
@@ -57,10 +57,20 @@ const fields = [
 ] as const;
 
 type Field = typeof fields[number]['key'];
+const ruleFields = [
+  ['name', '步骤名'], ['startCondition', '开始时应看到的文字'], ['target', '目标控件文字'],
+  ['postCheck', '完成后应看到的文字'], ['stopCondition', '看到即停的文字'],
+  ['resourceId', '控件资源 ID'], ['context', '同名控件的辅助说明'], ['postGone', '完成后应消失的文字'],
+  ['postPackage', '跳转后的应用包名'], ['idempotencyCheck', '证明本条已处理的文字'],
+  ['retryCondition', '证明尚未处理的文字'], ['evidenceId', '采集正文的控件资源 ID'],
+] as const;
+const emptyRule = (): AgentPlaybookRule => ({ name: '', startCondition: '', target: '', resourceId: '', context: '',
+  postCheck: '', postGone: '', postPackage: '', stopCondition: '', idempotencyCheck: '', retryCondition: '', evidenceId: '' });
 type Draft = Record<Field, string> & {
   packageName: string;
   appName: string;
   editing: boolean;
+  steps: AgentPlaybookRule[];
 };
 
 function makeDraft(book: AgentAppPlaybook): Draft {
@@ -68,6 +78,7 @@ function makeDraft(book: AgentAppPlaybook): Draft {
     packageName: book.packageName,
     appName: book.appName,
     editing: true,
+    steps: (book.steps ?? []).map(step => ({ ...step })),
     summary: book.summary,
     entryHints: book.entryHints.join('\n'),
     pitfalls: book.pitfalls.join('\n'),
@@ -226,7 +237,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
       setActionError(null);
       setDraft({
         packageName: app.packageName, appName: app.label, editing: false,
-        summary: '', entryHints: '', pitfalls: '', shortcuts: '', keywords: '',
+        summary: '', entryHints: '', pitfalls: '', shortcuts: '', keywords: '', steps: [],
       });
     }
   };
@@ -253,6 +264,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
       pitfalls: toLines(draft.pitfalls),
       shortcuts: toLines(draft.shortcuts),
       keywords: toLines(draft.keywords),
+      ...(draft.steps.length || byPackage.get(draft.packageName)?.steps?.length ? { steps: draft.steps } : {}),
     }), (saved) => {
       updateBook(saved);
       setDraft(null);
@@ -404,6 +416,11 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
                 />
               </View>
             ))}
+            {draft.steps.map((rule, index) => <RuleEditor key={index} rule={rule} index={index} disabled={busy}
+              change={(key, value) => setDraft(current => current && { ...current, steps: current.steps.map((row, i) =>
+                i === index ? { ...row, [key]: value } : row) })}
+              remove={() => setDraft(current => current && { ...current, steps: current.steps.filter((_, i) => i !== index) })} />)}
+            {action('添加关键步骤', () => setDraft(current => current && { ...current, steps: [...current.steps, emptyRule()] }), { disabled: draft.steps.length >= 40 })}
             <View style={styles.actions}>
               {action('保存手册', save)}
               {action('取消', () => { setDraft(null); setActionError(null); })}
@@ -426,6 +443,11 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
               {book.appVersion ? <Text style={styles.meta}>手册记录版本 {book.appVersion}</Text> : null}
               {book.stale && book.pinned ? <Text style={styles.warning}>已过期</Text> : null}
               {book.summary ? <Text style={styles.body}>{book.summary}</Text> : null}
+              {(book.steps ?? []).map(step => <View key={step.name} style={styles.field}>
+                <Text style={styles.label}>{step.name}</Text>
+                {ruleFields.slice(1).filter(([key]) => step[key]).map(([key, label]) =>
+                  <Text key={key} style={styles.body}>{label} · {step[key]}</Text>)}
+              </View>)}
               {detailFields.map(({ key, label }) => {
                 const lines = book[key];
                 if (key === 'shortcuts' && lines.length === 0) return null;
@@ -460,6 +482,27 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
       )}
     </View>
   );
+}
+
+function RuleEditor({ rule, index, disabled, change, remove }: { rule: AgentPlaybookRule; index: number; disabled: boolean;
+  change: (key: keyof AgentPlaybookRule, value: string) => void; remove: () => void }) {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+  const [expanded, setExpanded] = useState(false);
+  return <View style={styles.card}>
+    <Text accessibilityRole="header" style={styles.title}>关键步骤 {index + 1}</Text>
+    {ruleFields.slice(0, expanded ? ruleFields.length : 5).map(([key, label]) => <View key={key} style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput accessibilityLabel={label} style={styles.input} editable={!disabled} value={rule[key]} maxLength={130}
+        autoCapitalize="none" onChangeText={value => change(key, value)} />
+    </View>)}
+    <View style={styles.actions}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.button} onPress={() => setExpanded(!expanded)}>
+        <Text style={styles.buttonText}>{expanded ? '收起更多条件' : '更多核验条件'}</Text></Pressable>
+      <Pressable accessibilityRole="button" style={styles.button} disabled={disabled} onPress={remove}>
+        <Text style={styles.danger}>移除此步骤</Text></Pressable>
+    </View>
+  </View>;
 }
 
 function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<typeof useTheme>) {

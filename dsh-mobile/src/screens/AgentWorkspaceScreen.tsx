@@ -49,6 +49,7 @@ import {
   SKILL_CATEGORY_LABELS,
   formatFileSize,
   setPendingSkillDraft,
+  applySkillToDraft,
 } from '../core/agentSkills';
 
 export type WorkspaceTab = 'files' | 'skills' | 'reminders' | 'tools';
@@ -97,6 +98,7 @@ export function AgentWorkspaceScreen({
 
   // 技能库状态
   const [skills, setSkills] = useState<AgentSkill[]>([]);
+  const [skillParameters, setSkillParameters] = useState<Record<string, string>>({});
   const [skillModalOpen, setSkillModalOpen] = useState(false);
   const [editingSkill, setEditingSkill] = useState<AgentSkill | null>(null);
   const [skillSlug, setSkillSlug] = useState('');
@@ -351,9 +353,9 @@ export function AgentWorkspaceScreen({
   }, [showDialog, loadSkills, showToast]);
 
   const useSkillInChat = useCallback((skill: AgentSkill) => {
-    setPendingSkillDraft(skill.prompt);
+    setPendingSkillDraft(applySkillToDraft(skill, skillParameters[skill.id]));
     nav.pop();
-  }, [nav]);
+  }, [nav, skillParameters]);
 
   const openSkillRoutineModal = useCallback((skill: AgentSkill) => {
     setRoutineSkill(skill);
@@ -616,6 +618,9 @@ export function AgentWorkspaceScreen({
                 <Text style={styles.skillPromptPreview} numberOfLines={2}>
                   {skill.prompt}
                 </Text>
+                {skill.prompt.includes('{{value}}') && <TextInput accessibilityLabel="本次示范参数" placeholder="本次示范参数"
+                  maxLength={130} style={styles.input} value={skillParameters[skill.id] ?? ''}
+                  onChangeText={value => setSkillParameters(values => ({ ...values, [skill.id]: value }))} />}
 
                 <View style={styles.skillActions}>
                   <Pressable

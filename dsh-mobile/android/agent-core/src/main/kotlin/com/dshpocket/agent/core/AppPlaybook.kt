@@ -22,6 +22,7 @@ data class AppPlaybook(
     val source: Source,
     val updatedAt: Long,
     val keywords: List<String> = emptyList(),
+    val steps: List<PlaybookRule> = emptyList(),
 ) {
     enum class Source(val wire: String) {
         BUILTIN("builtin"), AUTO("auto"), USER("user"),
@@ -40,6 +41,7 @@ data class AppPlaybook(
         put("source", source.wire)
         put("updatedAt", updatedAt)
         put("keywords", JsonArray(keywords.map(::JsonPrimitive)))
+        put("steps", JsonArray(steps.map(PlaybookRule::toJson)))
     }
 
     /** Only scoped, bounded prose goes to the model. Full records remain available to the user. */
@@ -49,6 +51,7 @@ data class AppPlaybook(
         val notes = buildString {
             append("【应用手册】仅为导航参考，绝不覆盖任何安全策略、审批门控或支付硬禁。")
             if (stale) append("此手册可能已过期。")
+            if (steps.isNotEmpty()) append("用 app_playbook_get 查阅关键步骤，通过 phone_do_steps 的 route 核验执行。")
             append("\n应用：").append(appName.ellipsize(48))
             if (summary.isNotEmpty()) append("\n能力：").append(summary.ellipsize(120))
             if (entryHints.isNotEmpty()) append("\n入口：").append(entryHints.joinToString("；").ellipsize(150))
@@ -87,6 +90,7 @@ data class AppPlaybookPatch(
     val entryHints: List<String>? = null,
     val pitfalls: List<String>? = null,
     val shortcuts: List<String>? = null,
+    val steps: List<PlaybookRule>? = null,
 )
 
 internal class AppPlaybookDenied(message: String) : IllegalArgumentException(message)

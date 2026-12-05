@@ -69,6 +69,7 @@ class AppPlaybookSaveTool(
             "keywords" to appStringArray,
             "entryHints" to appStringArray,
             "pitfalls" to appStringArray,
+            "steps" to mapOf("type" to "array", "maxItems" to 40, "items" to PlaybookRule.schema),
         ), *if (requireStructure) arrayOf("package", "summary", "keywords", "entryHints", "pitfalls") else arrayOf("package")),
     )
     override val risk = ToolRisk.WRITE
@@ -85,8 +86,9 @@ class AppPlaybookSaveTool(
             keywords = args.stringList("keywords"),
             entryHints = args.stringList("entryHints"),
             pitfalls = args.stringList("pitfalls"),
+            steps = args["steps"]?.let(PlaybookRule::list),
         )
-        require(patch.summary != null || patch.keywords != null || patch.entryHints != null || patch.pitfalls != null) {
+        require(patch.summary != null || patch.keywords != null || patch.entryHints != null || patch.pitfalls != null || patch.steps != null) {
             "EMPTY_PLAYBOOK: 请提供需要保存的手册内容"
         }
         if (requireStructure) {

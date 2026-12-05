@@ -12,6 +12,7 @@ import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.ScreenGuard
 import com.dshpocket.agent.core.AgentLoop
 import com.dshpocket.agent.core.CollectionBudgetGuard
+import com.dshpocket.agent.core.CheckpointLedger
 import com.dshpocket.agent.core.AgentMessage
 import com.dshpocket.agent.core.AgentTool
 import com.dshpocket.agent.core.AppCatalog
@@ -321,6 +322,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private fun runModel(config: ModelConfig) = CloudModelClient(config, UrlConnectionTransport { isRunStopped() || directionChanged() })
 
     private fun batchInterrupt() = when {
+        PhoneBridge.runBackgroundLost() -> "BACKGROUND_DISPLAY_LOST"
+        PhoneBridge.takeoverHandedOver() -> "HANDOFF_ACTIVE"
         isRunStopped() || PhoneBridge.isCancelled() -> "CANCELLED"
         steerInbox.hasPending() -> "skipped_for_new_message"
         else -> null
@@ -395,6 +398,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private var decision: ApprovalDecision? = null
     private var pendingHandoff: String? = null
     private var handoffResume: Boolean? = null
+    private var holdCheckpointHandoff = false
     private var handoffTakeover: VirtualDisplayTakeover? = null
     private var handoffOutcomeNote: String? = null
     private var paused = false
@@ -770,7 +774,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
 
     fun startCloudWithAttachments(goal: String, attachmentsJson: String?, steerRunId: String? = null,
-        voiceOrigin: String? = null, firstVoiceMarker: String? = null, startService: (() -> Unit)? = null): JSONObject = synchronized(attachmentLifecycle) {
+        voiceOrigin: String? = null, firstVoiceMarker: String? = null, resumedFrom: String? = null, startService: (() -> Unit)? = null): JSONObject = synchronized(attachmentLifecycle) {
         if (isStorageDowngradeBlocked()) return@synchronized error("STORAGE_DOWNGRADE_BLOCKED")
         if (!thread.hasSession(threadId)) return@synchronized error("SESSION_DELETED")
         val attachments = if (!attachmentsJson.isNullOrBlank()) {
@@ -859,6 +863,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 attachments = attachments,
                 forwarded = steerRunId != null,
                 voiceOrigin = voiceOrigin,
+                resumedFrom = resumedFrom,
             )
         }
         if (voiceOrigin != null) JSONObject().put("ok", true).put("runId", id) else snapshot()
@@ -930,7 +935,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         if (!scheduler.owns(runId)) return
         val background = quickPassRunBackground
         val displayId = when {
-            !active || stopped || paused || background == null -> null
+            !active || stopped || paused || pendingHandoff != null || background == null -> null
             !background -> android.view.Display.DEFAULT_DISPLAY
             else -> PhoneBridge.shareDisplayId().takeIf { it > android.view.Display.DEFAULT_DISPLAY }
         }
@@ -1000,9 +1005,12 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         forwarded: Boolean = false,
         scheduled: ScheduledTask? = null,
         voiceOrigin: String? = null,
+        resumedFrom: String? = null,
     ) {
         val unattended = scheduled != null
         val stopSummary = com.dshpocket.agent.core.StopSummaryBuilder()
+        val ledger by lazy { CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), id, resumedFrom) }
+        var checkBeforeResume = resumedFrom != null
         var batchSummary: String? = null
         val miniAppCards = linkedMapOf<String, JSONObject>()
         val outwardCalls = mutableSetOf<String>()
@@ -1093,7 +1101,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 WorkspaceWriteTool(workspace),
                 WorkspaceAppendTool(workspace),
                 WorkspaceListTool(workspace),
-                DocCreateWordTool(workspace),
+                DocCreateWordTool(workspace, ledger),
                 DocCreateExcelTool(workspace),
                 DocCreatePptTool(workspace),
                 DocEditWordTool(workspace),
@@ -1178,6 +1186,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             lateinit var executor: ActionExecutor
             lateinit var batchObserver: RunObserver
             toolList += com.dshpocket.agent.core.DoEachTool(
+                ledger = ledger,
                 stopped = { isRunStopped() || steerInbox.hasPending() },
                 publish = { progress ->
                     batchSummary = progress.summary()
@@ -1186,7 +1195,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         buildStreamUpdateLocked(immediate = true).copy(batchEvent = liveEvents.lastOrNull { it.optString("type") == "batch_progress" })
                     })
                 },
-                executeChild = child@{ child ->
+                executeChild = child@{ child, mark ->
                     val tool = executor.registry.find(child.name) ?: return@child ToolStatus.ERROR
                     if (BackgroundKeepAlivePolicy.needsPhoneSeat(child.name, tool.risk) && !acquirePhone(id, child, backgroundExpected)) return@child ToolStatus.DENIED
                     if (!beforeStep(reportBackgroundLoss = child.name in ON_DEMAND_DISPLAY_TOOLS)) return@child ToolStatus.DENIED
@@ -1195,18 +1204,36 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     if (navigationBudget.before(child, currentStep, screen) != null) return@child ToolStatus.DENIED
                     batchObserver.onToolStarted(child)
                     val receipt = executor.execute(id, child) {
+                        if (tool.risk != ToolRisk.READ) mark()
                         runs.toolStarted(id, child.id, child.name, com.dshpocket.agent.core.digestArguments(child.arguments), tool.risk != ToolRisk.READ)
                     }
                     runs.toolFinished(id, child.id, receipt.status.name)
                     receipt.deliverable?.let { runs.recordDeliverable(id, it) }
                     navigationBudget.after(child, receipt.status, screen, if (track) navigationScreen() else null, currentStep, receipt.content)
                     batchObserver.onToolFinished(child, receipt)
+                    if (receipt.status == ToolStatus.OK && child.name in setOf("workspace_write", "workspace_append")) {
+                        val file = workspace.resolve(child.arguments.getValue("path") as String).toFile()
+                        val bytes = (child.arguments.getValue("content") as String).toByteArray()
+                        val matches = file.isFile && java.io.RandomAccessFile(file, "r").use { reader ->
+                            val offset = reader.length() - bytes.size
+                            if (offset < 0 || child.name == "workspace_write" && offset != 0L) return@use false
+                            reader.seek(offset)
+                            bytes.contentEquals(ByteArray(bytes.size).also(reader::readFully))
+                        }
+                        if (!matches) return@child ToolStatus.ERROR
+                    }
                     receipt.status
                 },
             )
             if (phoneToolsConnected) {
                 toolList += PhoneTools(app, ::installedApps, appPlaybooks, workspaceDocuments, object : HandoffGate {
-                    override fun await(reason: String): Boolean = !executingBatchChild && awaitHandoff(reason)
+                    override fun await(reason: String): Boolean {
+                        if (executingBatchChild) return false
+                        val tracked = ledger.active()
+                        val resumed = awaitHandoff(if (tracked) reason + "\n" + ledger.summary() else reason, checkpoint = tracked)
+                        if (tracked) checkBeforeResume = true
+                        return resumed
+                    }
                     override fun lastOutcomeNote(): String? = handoffOutcomeNote
                     override val unattended: Boolean = scheduled != null
                 }).all()
@@ -1217,7 +1244,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         { PhoneScreenEvents.version }, PhoneScreenEvents::await)
                     ToolOutput(if (code == null) ToolStatus.OK else ToolStatus.DENIED, code ?: "WAIT_SATISFIED")
                 }
-                toolList += PhoneBatchTool(app, ::batchInterrupt) { child, guard ->
+                toolList += PhoneBatchTool(app, ::batchInterrupt, ledger,
+                    { pkg, name -> appPlaybooks.get(pkg)?.steps?.singleOrNull { it.name == name } },
+                    { reason -> awaitHandoff(reason, checkpoint = true).also { checkBeforeResume = true } }) { child, guard ->
                     val track = navigationBudget.needsScreen(child)
                     val before = if (track) navigationScreen() else null
                     val block = navigationBudget.before(child, currentStep, before)
@@ -1239,7 +1268,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             val phoneCapabilityPromptBlock = if (phoneToolsConnected) {
                 "\n\nLive device capability status for this turn: Accessibility screen-control service IS CONNECTED right now, " +
                     "and screen-control tools (phone_screen, phone_screenshot, phone_apps, phone_open, app_shortcut_open, phone_tap, phone_tap_xy, phone_gesture, phone_type, phone_scroll, phone_key, phone_wait_for) ARE available. " +
-                    "Use phone_do_steps for up to eight deterministic steps with local waits. Use phone_screen + phone_tap/phone_type as the default loop. Reserve phone_screenshot + phone_tap_xy(x, y, reason) only when a Canvas, game, or custom-drawn control has no usable element id in phone_screen. " +
+                    "Use phone_do_steps for up to eight deterministic steps with local waits. For learned routes, collection across sources and effects such as saving or submitting, use its route and item-specific result rules, or do_each with that instruction. Collect live text with evidenceId, preserve source and item in the document, and reissue the same route after interruption. Use phone_screen + phone_tap/phone_type for ordinary browsing. Reserve phone_screenshot + phone_tap_xy(x, y, reason) only when a Canvas, game, or custom-drawn control has no usable element id in phone_screen. " +
                     "If a tool returns SENSITIVE_SCREEN, do not retry the same read or tap: leave the page with phone_key(back/home) or phone_open toward a non-sensitive non-payment app, then read the new screen. " +
                     "When you call phone_open/phone_screen/phone_screenshot/phone_tap/phone_tap_xy/phone_type/phone_scroll/phone_key or app_shortcut_open, Rurea automatically wakes and uses the isolated background virtual display (副屏) on demand so the user's main chat screen is not interrupted. " +
                     "Only call phone_* tools when the user's task actually needs to inspect or operate apps; do not call them for ordinary chat. " +
@@ -1637,6 +1666,24 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         }
                     },
                     preExecute = preExecute@{ tool, call ->
+                        if (lock.withLock { pendingHandoff != null || handoffMoving } ||
+                            scheduler.owns(id) && PhoneBridge.takeoverHandedOver()) return@preExecute ToolOutput(ToolStatus.DENIED, "HANDOFF_ACTIVE")
+                        if (ledger.active() && !executingBatchChild) {
+                            if (checkBeforeResume && ledger.phoneDisplay() != null && tool.risk != ToolRisk.READ) {
+                                val page = observeRoutePage(app, false).second
+                                val reason = page.unsafe(PhoneBridge.currentDisplayId()) ?: if (!ledger.bindDisplay(page.screen.display)) "BACKGROUND_DISPLAY_LOST" else null
+                                val state = ledger.summary()
+                                if (reason != null && call.name != "phone_handoff") return@preExecute ToolOutput(ToolStatus.DENIED, "$reason · $state")
+                                if (reason == null) checkBeforeResume = false
+                            }
+                            if (call.name in setOf("workspace_write", "workspace_append") && ledger.entries().any { !it.completed && it.item.source == call.name }) {
+                                return@preExecute ToolOutput(ToolStatus.DENIED, "RESULT_UNCERTAIN · " + ledger.summary())
+                            }
+                            if (call.name in setOf("phone_tap", "phone_tap_xy", "phone_gesture", "phone_type", "phone_key", "phone_scroll") &&
+                                (ledger.stopReason() != null || ledger.entries().any { !it.completed && '/' in it.item.operation })) {
+                                return@preExecute ToolOutput(ToolStatus.DENIED, "CHECKPOINT_REVIEW_REQUIRED · " + ledger.summary())
+                            }
+                        }
                         if (guardScreenOff(call.name)) return@preExecute ToolOutput(ToolStatus.DENIED, "SCREEN_OFF_MAIN_DISPLAY")
                         if (isRunStopped()) return@preExecute ToolOutput(ToolStatus.DENIED, "CANCELLED")
                         if (steerInbox.hasPending()) return@preExecute ToolOutput(ToolStatus.DENIED, "skipped_for_new_message")
@@ -1739,14 +1786,22 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                             claimed.second.forEach { thread.appendToSession(targetSessionId, "user", it.goal, it.attachments, steerStatus = "applied") }
                             if (claimed.first != null || claimed.second.isNotEmpty()) emitThreadChanged()
                         }
+                        val checkpoint = if (claimed.second.isNotEmpty() && ledger.active()) {
+                            checkBeforeResume = true
+                            if (scheduler.owns(id)) ScreenGuard.reset()
+                            ledger.summary()
+                        } else ""
                         return claimed.second.map { task ->
                             val (appendix, images) = attachmentStore.buildModelPayload(task.attachments)
-                            AgentMessage.User(listOf(task.goal, appendix).filter { it.isNotBlank() }.joinToString("\n\n"), images)
+                            AgentMessage.User(listOf(task.goal, appendix, checkpoint).filter { it.isNotBlank() }.joinToString("\n\n"), images)
                         }
                     }
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
                     override fun beforeTool(call: ToolCall): Boolean {
                         val tool = executor.registry.find(call.name)
+                        if (checkBeforeResume && tool?.risk != ToolRisk.READ && ledger.phoneDisplay() != null && !scheduler.owns(id)) {
+                            if (!acquirePhone(id, call, backgroundExpected || (ledger.phoneDisplay() ?: 0) > 0)) return false
+                        }
                         if (tool != null && BackgroundKeepAlivePolicy.needsPhoneSeat(call.name, tool.risk)) {
                             if (!acquirePhone(id, call, backgroundExpected)) return false
                         }
@@ -1872,7 +1927,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                                 ?: "任务失败：${lastError ?: "未知错误"}$trail"
                         }
                     val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
-                    val safeAnswer = redactRunText(listOfNotNull(answer, batchSummary).joinToString("\n\n"))
+                    val progress = if (ledger.stopReason() != null) ledger.summary() else ledger.itemSummary() ?: batchSummary
+                    val safeAnswer = redactRunText(listOfNotNull(answer, progress).joinToString("\n\n"))
                     thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id, miniApps = miniAppCards.values.toList())
                     emitThreadChanged()
                     writtenScheduleSummary = safeAnswer
@@ -2256,7 +2312,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             if (!thread.hasSession(origin)) return error("SESSION_NOT_FOUND")
             if (origin != thread.activeSessionId()) thread.switchSession(origin)
         }
-        get(app, target.sessionId).startCloudWithAttachments(RunRecovery.buildResumeContext(target), null, startService = startService)
+        val prior = CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), cleanId)
+        val context = listOfNotNull(RunRecovery.buildResumeContext(target), prior.takeIf { it.active() }?.summary()).joinToString("\n")
+        get(app, target.sessionId).startCloudWithAttachments(context, null, resumedFrom = cleanId, startService = startService)
     }
 
     private fun checkpointJson(cp: RunCheckpoint?): Any {
@@ -2521,18 +2579,34 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
 
     internal fun saveDemonstratedSkill(draft: com.dshpocket.agent.core.DemonstrationDraft): JSONObject {
+        val reviewId = draft.reviewId ?: UUID.randomUUID().toString()
         check(!isStorageDowngradeBlocked()) { "本机技能库需要升级后才能保存" }
         val settings = AgentSettingsStore(app)
         require(draft.steps.all { it.packageName !in settings.blockedPackages() }) { "应用访问权限已变更，请删去对应步骤" }
+        val slug = "teach-" + reviewId.take(12)
+        val rules = mutableMapOf<AppCatalog.InstalledApp, MutableList<com.dshpocket.agent.core.PlaybookRule>>()
+        val installed = installedApps().associateBy { it.packageName }
         val prompt = buildString {
             appendLine("示范目标：${draft.goal}")
             appendLine("以下是待试用的语义参考。先核对当前界面及条件，找不到对应控件就停止并询问。")
             draft.steps.forEachIndexed { index, step ->
-                appendLine("${index + 1}. [${step.packageName}] ${step.text}")
+                val name = draft.goal.take(32) + "·" + reviewId.take(5) + "·" + (index + 1)
+                if (step.tool == null) appendLine("${index + 1}. [${step.packageName}] ${step.text}") else {
+                    val rule = com.dshpocket.agent.core.PlaybookRule.parse(mapOf("name" to name, "startCondition" to step.startCondition,
+                        "target" to step.target, "resourceId" to step.resourceId, "postCheck" to step.postCheck,
+                        "postPackage" to step.postPackage, "stopCondition" to step.stopCondition))
+                    val app = requireNotNull(installed[step.packageName]) { "示范应用已卸载" }
+                    rules.getOrPut(app) { mutableListOf() }.add(rule)
+                    appendLine("[" + step.packageName + "] " + step.text + " · phone_do_steps rule=" + name + " tool=" + step.tool)
+                }
             }
+            if (rules.isNotEmpty()) appendLine("用本次条目构造 route.item，输入参数使用 route.value={{value}}。按手册逐步核验。")
         }
         require(prompt.length <= 2000) { "技能内容过长，请缩短或删去部分步骤" }
-        return skills.save(null, "teach-" + UUID.randomUUID().toString().take(12), draft.goal.take(60),
+        appPlaybooks.addDemonstratedSteps(rules)
+        val existing = skills.list()
+        for (i in 0 until existing.length()) if (existing.getJSONObject(i).optString("slug") == slug) return existing.getJSONObject(i)
+        return skills.save(null, slug, draft.goal.take(60),
             "用户确认的本机示范 · 待试用", prompt, "phone", source = draft.source)
     }
 
@@ -3040,7 +3114,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         try {
             val resume = move(takeover)
             lock.withLock {
-                if (!stopped && handoffTakeover === takeover && !steerInbox.hasPending()) {
+                if (!stopped && handoffTakeover === takeover && (holdCheckpointHandoff || !steerInbox.hasPending())) {
                     if (resume) {
                         ScreenGuard.reset()
                         handoffResume = true
@@ -3458,13 +3532,15 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         true
     }
 
-    private fun awaitHandoff(reason: String, browserTab: String? = null): Boolean {
+    private fun awaitHandoff(reason: String, browserTab: String? = null, checkpoint: Boolean = false): Boolean {
         if (activeUnattended) return false
         var update: StreamUpdate? = null
         lock.lock()
         try {
             browserHandoffTab = browserTab
             pendingHandoff = reason
+            holdCheckpointHandoff = checkpoint
+            updateQuickPassRunLocked()
             handoffResume = null
             handoffOutcomeNote = null
             if (browserTab == null && PhoneBridge.runUsesBackground() && PhoneBridge.runDisplayId() > 0) {
@@ -3486,14 +3562,18 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             fallbackPhase = RunPhase.WAITING_USER.name.lowercase()
             approvalChanged.signalAll()
-            while (handoffResume == null && !stopped && !steerInbox.hasPending()) {
+            while (handoffResume == null && !stopped && (holdCheckpointHandoff || !steerInbox.hasPending())) {
+                if (browserTab == null && scheduler.owns(runId) && PhoneBridge.runBackgroundLost()) {
+                    update = stopInternalLocked("BACKGROUND_DISPLAY_LOST")
+                    break
+                }
                 val now = System.currentTimeMillis()
                 if (RunDeadline.decision(runStartedAt, now) != RunDeadline.Deadline.WITHIN) {
                     update = stopInternalLocked("run-deadline-exceeded")
                     break
                 }
                 val rem = RunDeadline.remainingMs(runStartedAt, now).coerceAtLeast(1L)
-                controlChanged.await(rem, TimeUnit.MILLISECONDS)
+                controlChanged.await(if (browserTab == null && PhoneBridge.runUsesBackground()) minOf(rem, 200L) else rem, TimeUnit.MILLISECONDS)
             }
             while (handoffMoving) controlChanged.await()
             val resumed = !stopped && handoffResume == true
@@ -3503,6 +3583,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             if (browserTab == null) PhoneBridge.setTakeoverHandedOver(false)
             browserHandoffTab = null
             pendingHandoff = null
+            holdCheckpointHandoff = false
+            updateQuickPassRunLocked()
             handoffResume = null
             fallbackPhase = if (stopped) RunPhase.STOPPING.name.lowercase() else RunPhase.RUNNING.name.lowercase()
             return resumed

@@ -986,6 +986,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             entryHints = fields.optionalPlaybookStrings("entryHints"),
             pitfalls = fields.optionalPlaybookStrings("pitfalls"),
             shortcuts = fields.optionalPlaybookStrings("shortcuts"),
+            steps = fields["steps"]?.let(com.dshpocket.agent.core.PlaybookRule::list),
         )
         Arguments.makeNativeMap(saveAppPlaybook(packageName, patch).toReactFields())
     }
@@ -1039,6 +1040,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         "entryHints" to entryHints,
         "pitfalls" to pitfalls,
         "shortcuts" to shortcuts,
+        "steps" to steps.map { it.fields() },
         "pinned" to pinned,
         "stale" to stale,
         "source" to source.wire,

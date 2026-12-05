@@ -12,7 +12,7 @@ data class DemonstrationEvent(
     val targetId: String = "",
 )
 
-data class DemonstrationStep(val action: DemonstrationAction, val packageName: String, val target: String)
+data class DemonstrationStep(val action: DemonstrationAction, val packageName: String, val target: String, val resourceId: String = "")
 
 class DemonstrationRecorder(
     private val ownPackage: String,
@@ -47,7 +47,7 @@ class DemonstrationRecorder(
             return
         }
         if (steps.size >= MAX_STEPS) return
-        steps += DemonstrationStep(event.action, event.packageName, event.target.trim().take(100))
+        steps += DemonstrationStep(event.action, event.packageName, event.target.trim().take(100), event.targetId.take(130))
         previous = event
     }
 

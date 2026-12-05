@@ -69,6 +69,7 @@ export function applySkillToDraft(skill: Pick<AgentSkill, 'prompt'>, existingDra
   if (!trimmed || parseSlashSkillQuery(existingDraft) !== null) {
     return skill.prompt;
   }
+  if (skill.prompt.includes('{{value}}')) return skill.prompt.replace(/{{value}}/g, () => trimmed);
   return `${skill.prompt}\n${trimmed}`;
 }
 

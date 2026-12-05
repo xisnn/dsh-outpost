@@ -2,7 +2,7 @@ package com.dshpocket.agent.core
 
 import kotlin.math.roundToLong
 
-class DocCreateWordTool(private val workspace: Workspace) : AgentTool {
+class DocCreateWordTool(private val workspace: Workspace, private val ledger: CheckpointLedger? = null) : AgentTool {
     override val risk = ToolRisk.WRITE
     override val spec = ToolSpec(
         name = "doc_create_word",
@@ -51,7 +51,31 @@ class DocCreateWordTool(private val workspace: Workspace) : AgentTool {
         val document = WordDocument(workspace, input, args)
         val counts = blocks.groupingBy { it["type"] }.eachCount()
         val summary = "Word 文档 · ${counts["heading"] ?: 0} 个标题 · ${counts["table"] ?: 0} 张表格 · ${counts["image"] ?: 0} 张图片"
-        return OfficeFiles.create(workspace, path, "docx", summary) { document.write(it, blocks) }
+        val journal = ledger?.takeIf { it.active() }
+            ?: return OfficeFiles.create(workspace, path, "docx", summary) { document.write(it, blocks) }
+        val relative = OfficeFiles.outputParts(path, "docx").joinToString("/")
+        val signature = digestArguments(args - "path")
+        val item = CheckpointLedger.Item("本地文件", relative, spec.name)
+        fun hash(file: java.nio.file.Path): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(java.nio.file.Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
+        synchronized(workspace) {
+            val prior = journal.get(item) ?: journal.entries().firstOrNull { it.item.operation == spec.name && it.signature == signature }
+            if (prior != null) {
+                val file = runCatching { OfficeFiles.resolve(workspace, prior.item.item) }.getOrNull()
+                if (prior.signature == signature && file != null && hash(file) == prior.evidence) {
+                    journal.confirm(prior.item, signature, prior.evidence)
+                    val saved = OfficeDeliverable(prior.item.item, file.fileName.toString(), "docx", java.nio.file.Files.size(file), summary)
+                    return ToolOutput(ToolStatus.OK, saved.toJsonString(), deliverable = saved)
+                }
+                return ToolOutput(ToolStatus.DENIED, "DOCUMENT_RECONCILIATION_REQUIRED: 请核对已登记的文件 "+prior.item.item)
+            }
+            val result = OfficeFiles.create(workspace, path, "docx", summary, beforePublish = { journal.begin(item, signature, hash(it)) }) { document.write(it, blocks) }
+            val saved = OfficeFiles.resolve(workspace, relative)
+            val expected = requireNotNull(journal.get(item)).evidence
+            check(hash(saved) == expected) { "DOCUMENT_RESULT_UNCERTAIN" }
+            journal.confirm(item, signature, expected)
+            return result
+        }
     }
 }
 

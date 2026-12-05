@@ -118,12 +118,29 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
             source = source,
             updatedAt = now,
             keywords = merge(old?.keywords.orEmpty(), keywords, source, AppPlaybookInput.MAX_KEYWORDS),
+            steps = patch.steps?.let { PlaybookRule.list(it.map(PlaybookRule::fields)) } ?: old?.steps.orEmpty(),
         )
         require(book.summary.isNotEmpty() || book.entryHints.isNotEmpty() || book.pitfalls.isNotEmpty() ||
-            book.shortcuts.isNotEmpty() || book.keywords.isNotEmpty()
+            book.shortcuts.isNotEmpty() || book.keywords.isNotEmpty() || book.steps.isNotEmpty()
         ) { "EMPTY_PLAYBOOK: 请填写能力描述、关键词、入口路标或避坑笔记" }
         commit(current, current.books + (app.packageName to book))
         book
+    }
+
+    fun addDemonstratedSteps(byApp: Map<AppCatalog.InstalledApp, List<PlaybookRule>>) = synchronized(fileLock) {
+        if (byApp.isEmpty()) return@synchronized
+        val current = readBooks()
+        val updated = current.books.toMutableMap()
+        for ((app, rules) in byApp) {
+            AppPlaybookInput.requireAllowedPackage(app.packageName)
+            val old = updated[app.packageName] ?: AppPlaybookSeeds.forInstalled(app) ?: AppPlaybook(app.packageName,
+                AppPlaybookInput.appName(app.label), AppPlaybookInput.appVersion(app.appVersion), "", emptyList(), emptyList(), emptyList(),
+                false, false, AppPlaybook.Source.USER, clock())
+            val combined = (old.steps + rules).distinctBy { it.name }
+            updated[app.packageName] = old.copy(steps = PlaybookRule.list(combined.map { it.fields() }), updatedAt = clock())
+        }
+        require(updated.size <= MAX_BOOKS) { "应用手册已满" }
+        commit(current, updated)
     }
 
     internal enum class RunUpdate { SAVED, MARKED_STALE }
@@ -267,6 +284,7 @@ class AppPlaybookStore(directory: File, private val clock: () -> Long = System::
             AppPlaybook.Source.entries.first { it.wire == json.string("source") },
             json.required("updatedAt").jsonPrimitive.long,
             AppPlaybookInput.keywords(json.strings("keywords")),
+            json["steps"]?.jsonArray?.map { PlaybookRule.decode(it.jsonObject) }.orEmpty(),
         )
     }
 

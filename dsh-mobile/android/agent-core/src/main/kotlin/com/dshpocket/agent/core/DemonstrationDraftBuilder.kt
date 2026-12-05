@@ -1,8 +1,10 @@
 package com.dshpocket.agent.core
 
-data class DemonstrationDraftStep(val packageName: String, val text: String)
+data class DemonstrationDraftStep(val packageName: String, val text: String, val tool: String? = null,
+    val target: String = "", val resourceId: String = "", val startCondition: String = "", val postCheck: String = "",
+    val postPackage: String = "", val stopCondition: String = "")
 
-data class DemonstrationDraft(val goal: String, val steps: List<DemonstrationDraftStep>) {
+data class DemonstrationDraft(val goal: String, val steps: List<DemonstrationDraftStep>, val reviewId: String? = null) {
     val source = "demonstrated"
 }
 
@@ -26,7 +28,7 @@ object DemonstrationDraftBuilder {
     }
 
     fun build(goal: String, steps: List<DemonstrationStep>): DemonstrationDraft = DemonstrationDraft(
-        goal(goal), steps.map { step ->
+        goal(goal), steps.mapIndexed { index, step ->
             val target = step.target.ifBlank { "未命名控件（需要复盘补充）" }
             val text = when (step.action) {
                 DemonstrationAction.OPEN -> "切换到 $target"
@@ -35,7 +37,14 @@ object DemonstrationDraftBuilder {
                 DemonstrationAction.INPUT -> "在 $target 输入本次任务所需内容"
                 DemonstrationAction.SCROLL -> "滚动 $target"
             }
-            DemonstrationDraftStep(step.packageName, text)
+            val tool = when (step.action) {
+                DemonstrationAction.CLICK -> "phone_tap"
+                DemonstrationAction.INPUT -> "phone_type"
+                else -> null
+            }
+            val next = steps.getOrNull(index + 1)
+            DemonstrationDraftStep(step.packageName, text, tool, step.target, step.resourceId, step.target,
+                next?.target?.takeUnless { next.action == DemonstrationAction.OPEN }.orEmpty(), next?.packageName.orEmpty())
         },
     )
 

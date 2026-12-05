@@ -119,6 +119,9 @@ android {
     if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r266') {
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r266-instrumentation')
     }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r271') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r271-instrumentation')
+    }
     if (project.hasProperty('DSH_R19_FIXTURE')) {
         if (project.findProperty('DSH_TEST_APPLICATION_ID') != 'com.dshoutpost.p1.r19') throw new GradleException('R19 requires its isolated application id')
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r19-instrumentation')

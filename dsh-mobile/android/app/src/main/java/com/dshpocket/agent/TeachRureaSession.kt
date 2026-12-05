@@ -91,7 +91,8 @@ internal object TeachRureaSession {
                 put("id", pending.id)
                 put("source", pending.draft.source)
                 put("goal", pending.draft.goal)
-                put("steps", JSONArray(pending.draft.steps.map { JSONObject().put("packageName", it.packageName).put("text", it.text) }))
+                put("steps", JSONArray(pending.draft.steps.map { JSONObject().put("packageName", it.packageName).put("text", it.text)
+                    .put("tool", it.tool).put("startCondition", it.startCondition).put("postCheck", it.postCheck).put("stopCondition", it.stopCondition) }))
             }
         }
     }
@@ -136,7 +137,17 @@ internal object TeachRureaSession {
     fun save(runtime: AgentRuntime, id: String, rawEdits: String): JSONObject {
         val pending = review?.takeIf { it.id == id } ?: error("示范草稿已失效")
         val edits = JSONArray(rawEdits)
-        val draft = DemonstrationDraftBuilder.edit(pending.draft, List(edits.length()) { i -> if (edits.isNull(i)) null else edits.getString(i) })
+        val structured = pending.draft.copy(reviewId = id, steps = pending.draft.steps.mapIndexed { i, step ->
+            val row = edits.optJSONObject(i) ?: return@mapIndexed step
+            fun field(key: String, fallback: String) = row.optString(key, fallback).trim().also {
+                require(it.length <= 130 && DemonstrationDraftBuilder.safe(it)) { "核验条件过长或含敏感信息" }
+            }
+            step.copy(startCondition = field("startCondition", step.startCondition), postCheck = field("postCheck", step.postCheck),
+                stopCondition = field("stopCondition", step.stopCondition))
+        })
+        val draft = DemonstrationDraftBuilder.edit(structured, List(edits.length()) { i ->
+            if (edits.isNull(i)) null else edits.optJSONObject(i)?.getString("text") ?: edits.getString(i)
+        })
         val saved = runtime.saveDemonstratedSkill(draft)
         review = null
         return saved

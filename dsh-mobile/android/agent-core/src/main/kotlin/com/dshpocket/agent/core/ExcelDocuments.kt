@@ -40,7 +40,7 @@ class DocCreateExcelTool(private val workspace: Workspace) : AgentTool {
         val workbook = ExcelWorkbook(input, sheets)
         val dataRows = sheets.sumOf { (it["rows"] as? List<*>)?.size?.toLong() ?: 0L }
         val summary = "Excel 工作簿 · ${sheets.size} 张工作表 · $dataRows 行数据"
-        return OfficeFiles.create(workspace, path, "xlsx", summary, workbook::write)
+        return OfficeFiles.create(workspace, path, "xlsx", summary, write = workbook::write)
     }
 }
 

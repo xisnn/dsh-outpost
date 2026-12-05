@@ -1,9 +1,10 @@
 import { NativeModules } from 'react-native';
 import type { AgentAttachment, AgentSkill } from './agent';
 
+export type TeachConditions = { startCondition: string; postCheck: string; stopCondition: string };
 export type TeachState =
   | { phase: 'idle' | 'recording' | 'paused' }
-  | { phase: 'review'; id: string; source: 'demonstrated'; goal: string; steps: { packageName: string; text: string }[] };
+  | { phase: 'review'; id: string; source: 'demonstrated'; goal: string; steps: (TeachConditions & { packageName: string; text: string; tool?: string })[] };
 
 export type OverlayAction =
   | { route: 'teach' | 'attention' | 'compose' | 'arc_voice' | 'mini_apps' | 'voice_settings' }
@@ -29,7 +30,7 @@ export const rureaR21 = {
   startTeach: (goal: string) => teach<TeachState>('start', goal),
   finishTeach: () => teach<TeachState>('finish'),
   discardTeach: () => teach<TeachState>('discard'),
-  saveTeach: (id: string, edits: (string | null)[]) => teach<AgentSkill>('save', id, JSON.stringify(edits)),
+  saveTeach: (id: string, edits: (string | (TeachConditions & { text: string }) | null)[]) => teach<AgentSkill>('save', id, JSON.stringify(edits)),
   confirmOverlayDataNotice: () => bridge?.confirmOverlayDataNotice?.(),
   takeOverlayAction: async (room: number, textRoom: number): Promise<OverlayAction | null> => {
     const raw = await bridge?.takeRureaOverlayAction?.(room, textRoom);

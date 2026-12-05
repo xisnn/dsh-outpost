@@ -520,6 +520,12 @@ export interface AgentAppCatalogRow {
   hasPlaybook: boolean;
 }
 
+export interface AgentPlaybookRule {
+  name: string; startCondition: string; target: string; resourceId: string; context: string;
+  postCheck: string; postGone: string; postPackage: string; stopCondition: string;
+  idempotencyCheck: string; retryCondition: string; evidenceId: string;
+}
+
 export interface AgentAppPlaybook {
   packageName: string;
   appName: string;
@@ -529,6 +535,7 @@ export interface AgentAppPlaybook {
   pitfalls: string[];
   shortcuts: string[];
   keywords: string[];
+  steps?: AgentPlaybookRule[];
   pinned: boolean;
   stale: boolean;
   source: 'builtin' | 'auto' | 'user';
@@ -542,6 +549,7 @@ export interface AgentAppPlaybookInput {
   pitfalls?: string[];
   keywords?: string[];
   shortcuts?: string[];
+  steps?: AgentPlaybookRule[];
 }
 
 export interface AgentAppPlaybookLearning {

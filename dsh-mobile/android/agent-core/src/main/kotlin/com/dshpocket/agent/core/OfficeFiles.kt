@@ -121,8 +121,9 @@ object OfficeFiles {
         requestedPath: String,
         extension: String,
         summary: String,
+        beforePublish: ((Path) -> Unit)? = null,
         write: (OfficePackage) -> Unit,
-    ): ToolOutput = publish(workspace, requestedPath, extension) { output ->
+    ): ToolOutput = publish(workspace, requestedPath, extension, beforePublish = beforePublish) { output ->
         ZipOutputStream(output).use { write(OfficePackage(it)) }
         DocumentSummary(summary)
     }
@@ -132,6 +133,7 @@ object OfficeFiles {
         requestedPath: String,
         extension: String,
         link: (Path, Path) -> Path = Files::createLink,
+        beforePublish: ((Path) -> Unit)? = null,
         write: (OutputStream) -> DocumentSummary,
     ): ToolOutput = synchronized(workspace) {
         val parts = outputParts(requestedPath, extension)
@@ -143,6 +145,7 @@ object OfficeFiles {
             val size = Files.size(temporary)
             require(size in 1..MAX_FILE_BYTES) { "document must contain 1–$MAX_FILE_BYTES bytes" }
             require(checkedPath(workspace, parts) == path) { "workspace changed while creating document" }
+            beforePublish?.invoke(temporary)
             try {
                 // Publish complete bytes in one operation that fails if the destination exists.
                 try {
