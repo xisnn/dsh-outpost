@@ -10,8 +10,14 @@ import zipfile
 def make_pack(archive, output, abi, version, extras=()):
     links = {}
     executables = []
+    def write(pack, name, data):
+        entry = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+        entry.create_system = 3
+        entry.external_attr = (0o40755 if name.endswith('/') else 0o100644) << 16
+        pack.writestr(entry, data, zipfile.ZIP_DEFLATED)
+
     with tarfile.open(archive) as tar, zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as pack:
-        for item in tar:
+        for item in sorted(tar.getmembers(), key=lambda m: m.name):
             path = PurePosixPath(item.name)
             if path.is_absolute() or '..' in path.parts:
                 raise ValueError(item.name)
@@ -20,17 +26,17 @@ def make_pack(archive, output, abi, version, extras=()):
             if item.issym():
                 links[name] = item.linkname
             elif item.isfile() or item.islnk():
-                pack.writestr('rootfs/' + name, tar.extractfile(item).read())
+                write(pack, 'rootfs/' + name, tar.extractfile(item).read())
                 if item.mode & 0o111: executables.append(name)
             elif item.isdir():
-                pack.writestr('rootfs/' + name + '/', b'')
+                write(pack, 'rootfs/' + name + '/', b'')
             else:
                 raise ValueError('unsupported archive entry: ' + name)
         for name, local in extras:
-            pack.write(local, 'rootfs/' + name)
+            write(pack, 'rootfs/' + name, Path(local).read_bytes())
             executables.append(name)
-        pack.writestr('rootfs-executables.json', json.dumps(executables))
-        pack.writestr('rootfs-links.json', json.dumps(links))
+        write(pack, 'rootfs-executables.json', json.dumps(sorted(executables)))
+        write(pack, 'rootfs-links.json', json.dumps(links, sort_keys=True))
     return dict(id='alpine', version=version, abi=abi, sha256=hashlib.sha256(output.read_bytes()).hexdigest(), sizeBytes=output.stat().st_size)
 
 

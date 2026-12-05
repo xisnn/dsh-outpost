@@ -8,6 +8,8 @@ import com.dshpocket.agent.core.SandboxExecRequest
 import com.dshpocket.agent.core.SandboxExecResult
 import com.dshpocket.agent.core.SandboxPackManifest
 import com.dshpocket.agent.core.SandboxPackPolicy
+import com.dshpocket.agent.core.SandboxBridgeGrant
+import com.dshpocket.agent.core.SandboxLaunchSpec
 import com.dshpocket.agent.core.ToolStatus
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -52,7 +54,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
             val process = builder.start()
             try {
                 process.waitFor(8, TimeUnit.SECONDS) && process.exitValue() == 0 &&
-                    process.inputStream.bufferedReader().readLines().containsAll(listOf("runner ok", "seccomp ok"))
+                    process.inputStream.bufferedReader().readLines().containsAll(listOf("runner ok", "seccomp ok", "pty ok"))
             } finally { if (process.isAlive) process.destroy() }
         }.getOrDefault(false)
     }
@@ -211,11 +213,42 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         sessionId: String = "sandbox-management",
         additionalPaused: () -> Boolean = { false },
         onOutputs: (List<String>) -> Unit = {},
-    ): LinuxSandboxExecutor = buildExecutor(sessionId, additionalPaused, onOutputs, ::executionAvailable)
+        onProgress: ((String) -> Unit)? = null,
+        onArtifact: ((String) -> Unit)? = null,
+    ): LinuxSandboxExecutor = buildExecutor(sessionId, additionalPaused, onOutputs, ::executionAvailable, onProgress, onArtifact)
+
+    private fun sessionKey(sessionId: String) = UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)).toString()
+
+    private fun startNative(spec: SandboxLaunchSpec, timeout: Long, directory: Path, pty: List<String> = emptyList()): Process {
+        val seconds = (timeout.coerceIn(1L, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS) + 999) / 1000
+        val argv = listOf(runner.absolutePath, "--timeout", seconds.toString(), "--net", if (spec.networkAllowed) "on" else "off") +
+            pty + listOf("--", proot.absolutePath) + spec.argv
+        return ProcessBuilder(argv).directory(directory.toFile()).apply {
+            environment().clear()
+            environment().putAll(spec.env)
+            environment()["PROOT_LOADER"] = loader.absolutePath
+            if (pty.isNotEmpty()) redirectErrorStream(true)
+        }.start()
+    }
+
+    private fun bridge(sessionId: String, dir: Path, active: () -> Boolean, progress: ((String) -> Unit)?,
+                       artifact: ((String) -> Unit)?): AndroidSandboxBridge {
+        val delivery = "sandbox-outputs/" + sessionKey(sessionId) + "/" + UUID.randomUUID() + "/"
+        lateinit var grant: SandboxBridgeGrant
+        grant = SandboxBridgeGrant(active, progress, artifact?.let { publish -> { path ->
+            val relative = delivery + path
+            val destination = Workspace(workspaceRoot).resolve(relative)
+            snapshotSandboxFile(dir, path, destination, grant::available)
+            try { check(grant.available()); publish(relative) } catch (e: Exception) { Files.deleteIfExists(destination); throw e }
+            relative
+        } })
+        return AndroidSandboxBridge(grant)
+    }
 
     private fun buildExecutor(sessionId: String, additionalPaused: () -> Boolean, onOutputs: (List<String>) -> Unit,
-                              ready: () -> Boolean): LinuxSandboxExecutor {
-        val prefix = "sandbox/" + UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)) + "/"
+                              ready: () -> Boolean, progress: ((String) -> Unit)? = null,
+                              artifact: ((String) -> Unit)? = null): LinuxSandboxExecutor {
+        val prefix = "sandbox/" + sessionKey(sessionId) + "/"
         return LinuxSandboxExecutor(
             manager = manager,
             workspace = Workspace(workspaceRoot).resolve(prefix),
@@ -224,17 +257,53 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
             onOutputs = onOutputs,
             outputPrefix = prefix,
             backendReady = ready,
-            processFactory = { spec, request, directory ->
-                val seconds = (request.timeoutMs.coerceIn(1L, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS) + 999) / 1000
-                val argv = listOf(runner.absolutePath, "--timeout", seconds.toString(), "--net",
-                    if (request.networkAllowed) "on" else "off", "--", proot.absolutePath) + spec.argv
-                ProcessBuilder(argv).directory(directory.toFile()).apply {
-                    environment().clear()
-                    environment().putAll(spec.env)
-                    environment()["PROOT_LOADER"] = loader.absolutePath
-                }.start()
+            openBridge = { dir, request ->
+                val deadline = android.os.SystemClock.elapsedRealtime() + request.timeoutMs.coerceIn(1, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS)
+                bridge(sessionId, dir, { !isPaused() && !additionalPaused() && android.os.SystemClock.elapsedRealtime() < deadline }, progress, artifact)
             },
+            processFactory = { spec, request, dir -> startNative(spec, request.timeoutMs, dir) },
         )
+    }
+
+    fun terminal(sessionId: String, columns: Int, rows: Int, closed: () -> Boolean,
+                 attach: (Process, File) -> Unit, output: (String) -> Unit, publish: (String) -> Unit): Int = manager.withExecution {
+        check(!isPaused() && !closed()) { SandboxPackPolicy.RUREA_PAUSED }
+        val pack = manager.installedManifest() ?: error(SandboxPackPolicy.SANDBOX_NOT_INSTALLED)
+        check(executionAvailable()) { SandboxPackPolicy.ISOLATION_UNAVAILABLE }
+        val dir = Workspace(workspaceRoot).resolve("sandbox/" + sessionKey(sessionId))
+        Files.createDirectories(dir)
+        Files.createDirectories(tempRoot)
+        val control = Files.createTempDirectory(tempRoot, "terminal-")
+        try {
+            val size = Files.createFile(control.resolve("size")).toFile()
+            val root = installRoot.resolve(pack.id)
+            val timeout = timeoutLimitMs()
+            val deadline = android.os.SystemClock.elapsedRealtime() + timeout
+            val active = { !closed() && !isPaused() && android.os.SystemClock.elapsedRealtime() < deadline }
+            val base = SandboxPackPolicy.launchSpec(pack, root, dir, listOf("/bin/sh", "-i"), false, control.resolve("tmp"))
+            bridge(sessionId, dir, active, { output("\r\n$it\r\n") }, publish).use { bridge ->
+                val spec = base.copy(env = base.env + bridge.environment + mapOf("TERM" to "dumb", "PS1" to "$ ", "HISTFILE" to "/dev/null"))
+                val p = startNative(spec, timeout, dir, listOf("--pty", "--pty-cols", columns.toString(), "--pty-rows", rows.toString(), "--pty-size", size.path))
+                try {
+                    val reader = Thread {
+                        runCatching { p.inputStream.reader(Charsets.UTF_8).use { stream ->
+                            val buf = CharArray(2048)
+                            while (true) { val n = stream.read(buf); if (n < 0) break; output(String(buf, 0, n)) }
+                        } }
+                    }.apply { isDaemon = true; start() }
+                    if (active()) attach(p, size)
+                    while (active() && !p.waitFor(100, TimeUnit.MILLISECONDS)) { /* Check pause and page lifetime. */ }
+                    bridge.close()
+                    if (p.isAlive) p.destroy()
+                    val result = p.waitFor()
+                    reader.join()
+                    result
+                } finally {
+                    if (p.isAlive) { p.destroy(); p.waitFor() }
+                    p.outputStream.close(); p.inputStream.close(); p.errorStream.close()
+                }
+            }
+        } finally { SandboxPackPolicy.removeTree(control) }
     }
 
     fun selfTest(): JSONObject {

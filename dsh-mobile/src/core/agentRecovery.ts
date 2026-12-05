@@ -200,6 +200,7 @@ export function formatTimelineEvent(
   const toolName = event.toolName ?? '工具';
   const detail = event.detail ?? '';
 
+  if (event.type === 'sandbox_progress') return { label: detail, tone: 'pending' };
   if (event.type === 'tool_started') {
     return { label: `调用 ${toolName}`, tone: 'pending' };
   }

@@ -58,6 +58,7 @@ const EXPECTED = {
   'BrowserCoreTest.kt': 11,
   // R25.6 免 Root 本地 Linux 沙箱：扩展包清单/SHA-256/Zip-Slip/HTTP/SAF/卸载/PRoot/隔离护栏/超时/产出追踪。
   'LinuxSandboxTest.kt': 16,
+  'SandboxBridgeTest.kt': 2,
   // C2 安全门与 R11 微信单收件人审批、文档出站审批。
   // AgentLoopTest +2（在途取消写 INTERRUPTED / hard-deny 不问批）；
   // SensitiveWordMatch/ApprovalTtl/RunDeadline 各 +2。

@@ -154,6 +154,9 @@
         <intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter>
         <meta-data android:name="android.speech" android:resource="@xml/rurea_recognition" />
       </service>
+      <activity android:name="com.dshpocket.agent.SandboxTerminalActivity" android:exported="false"
+          android:configChanges="orientation|keyboardHidden|screenLayout|screenSize|smallestScreenSize"
+          android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
       <activity android:name="com.dshpocket.agent.RureaAssistActivity"
         android:taskAffinity="" android:excludeFromRecents="true" android:exported="true" android:theme="@android:style/Theme.NoDisplay">
         <intent-filter>

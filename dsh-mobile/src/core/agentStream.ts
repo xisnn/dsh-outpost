@@ -120,13 +120,14 @@ export function applyStreamEvent(
       compactionNotice: event.compactionNotice ?? null,
       retryNotice: event.retryNotice ?? null,
       deliverables: event.deliverables,
-      events: event.batchEvent ? [event.batchEvent] : [],
+      events: event.progressEvent ? [event.progressEvent] : event.batchEvent ? [event.batchEvent] : [],
     };
   }
   if (sameRun && isTerminalAgentPhase(prev.phase) && !isTerminalAgentPhase(event.phase)) {
     return prev;
   }
   const keepWaiting = Boolean(prev.pendingApproval || prev.pendingHandoff);
+  const progress = event.progressEvent ?? event.batchEvent;
   const nextPhase: AgentPhase = keepWaiting && !isTerminalAgentPhase(event.phase)
     ? 'waiting_user'
     : event.phase;
@@ -134,8 +135,8 @@ export function applyStreamEvent(
     ...prev,
     runId: event.runId ?? prev.runId,
     phase: nextPhase,
-    ...(event.batchEvent && !prev.events?.some(e => e.seq >= event.batchEvent!.seq && e.type === 'batch_progress')
-      ? {events: [...(prev.events ?? []), event.batchEvent].slice(-40)} : {}),
+    ...(progress && !prev.events?.some(e => e.seq >= progress.seq && e.type === progress.type)
+      ? {events: [...(prev.events ?? []), progress].slice(-40)} : {}),
     step: sameRun ? Math.max(prev.step, event.step) : event.step,
     streamText: event.streamText,
     ...(event.thinkingText !== undefined ? { thinkingText: event.thinkingText } : {}),

@@ -443,6 +443,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val immediate: Boolean,
         val threadChanged: Boolean = false,
         val batchEvent: JSONObject? = null,
+        val progressEvent: JSONObject? = null,
         val deliverables: List<OfficeDeliverable> = emptyList(),
     )
 
@@ -1101,7 +1102,23 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
                 SandboxStatusTool(sandbox.manager, sandbox::isNetworkAllowed, sandbox::timeoutProfile, sandbox::executionAvailable),
                 SandboxExecTool(
-                    executor = sandbox.executor(sessionId = targetSessionId ?: id, additionalPaused = ::isRunStopped),
+                    executor = sandbox.executor(sessionId = targetSessionId ?: id, additionalPaused = ::isRunStopped,
+                        onProgress = { message ->
+                            appendEvent(id, "sandbox_progress", "sandbox_exec", null, message)
+                            emitStream(lock.withLock { buildStreamUpdateLocked(immediate = true).copy(
+                                progressEvent = liveEvents.lastOrNull { it.optString("type") == "sandbox_progress" }) })
+                        },
+                        onArtifact = { path ->
+                            val document = outputs.recordSandboxFile(path)
+                            runs.recordDeliverable(id, document)
+                            val documents = runs.snapshot(id)?.deliverables.orEmpty()
+                            val update = lock.withLock {
+                                check(active && runId == id)
+                                liveDeliverables = documents
+                                buildStreamUpdateLocked(immediate = true)
+                            }
+                            emitStream(update)
+                        }),
                     networkAllowed = sandbox::isNetworkAllowed,
                     timeoutLimitMs = sandbox::timeoutLimitMs,
                     unattended = unattended,

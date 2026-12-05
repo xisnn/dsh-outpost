@@ -57,6 +57,7 @@ export interface SandboxDownloadProgress {
 }
 
 type SandboxBridge = {
+  sandboxOpenTerminal?: (palette: Record<string, string>, dark: boolean) => Promise<boolean>;
   sandboxStatus?: () => Promise<string>;
   sandboxConfigurePack?: (manifest: string) => Promise<string>;
   sandboxDownloadPack?: (manifest?: string) => Promise<string>;
@@ -84,6 +85,11 @@ function parse<T>(raw: string | T): T {
 }
 
 export const sandboxClient = {
+  openTerminal: async (palette: Record<string, string>, dark: boolean) => {
+    const fn = bridge().sandboxOpenTerminal;
+    if (!fn) throw new Error('SANDBOX_UNSUPPORTED');
+    return fn(palette, dark);
+  },
   status: async (): Promise<SandboxPackStatus> => {
     const fn = bridge().sandboxStatus;
     if (!fn) throw new Error('SANDBOX_UNSUPPORTED');

@@ -12,6 +12,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import java.net.URI
@@ -42,6 +43,23 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
 
     /** Stable aliases used by the settings surface. */
     @ReactMethod fun sandboxStatus(promise: Promise) = status(promise)
+
+    @ReactMethod fun sandboxOpenTerminal(palette: ReadableMap, dark: Boolean, promise: Promise) = worker.execute {
+        runCatching {
+            check(!sandbox.isPaused()) { "RUREA_PAUSED" }
+            check(sandbox.manager.installedManifest() != null) { "SANDBOX_NOT_INSTALLED" }
+            check(sandbox.executionAvailable()) { "SANDBOX_ISOLATION_UNAVAILABLE" }
+            val activity = requireNotNull(react.currentActivity)
+            val intent = Intent(activity, SandboxTerminalActivity::class.java).putExtra("dark", dark).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            for (name in listOf("bg", "card", "ink", "secondary", "brand")) {
+                val value = palette.getString(name) ?: continue
+                if (value.matches(Regex("#[0-9a-fA-F]{6}"))) intent.putExtra(name, value)
+            }
+            activity.runOnUiThread { runCatching { activity.startActivity(intent) }.onSuccess { promise.resolve(true) }
+                .onFailure { promise.reject("SANDBOX_TERMINAL", it.message, it) } }
+        }.onFailure { promise.reject("SANDBOX_TERMINAL", it.message, it) }
+        Unit
+    }
 
     @ReactMethod
     fun sandboxCancelDownload(promise: Promise) {

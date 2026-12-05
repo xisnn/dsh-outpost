@@ -277,6 +277,11 @@ class LinuxSandboxPackManager(
     }
 
     @Synchronized internal fun releaseExecution() { running = false }
+
+    fun <T> withExecution(action: () -> T): T {
+        check(acquireExecution()) { "SANDBOX_BUSY" }
+        return try { action() } finally { releaseExecution() }
+    }
     @Volatile private var activeConnection: HttpURLConnection? = null
 
     init {
@@ -617,6 +622,7 @@ class LinuxSandboxExecutor(
     private val outputPrefix: String = "",
     private val backendReady: () -> Boolean = { true },
     private val onProcessLifecycle: (Process?) -> Unit = {},
+    private val openBridge: ((Path, SandboxExecRequest) -> SandboxRunBridge)? = null,
     private val processFactory: ((SandboxLaunchSpec, SandboxExecRequest, Path) -> Process)? = null,
 ) {
     fun execute(request: SandboxExecRequest): SandboxExecResult {
@@ -653,14 +659,16 @@ class LinuxSandboxExecutor(
         Files.createDirectories(parent)
         val tmpDir = Files.createTempDirectory(parent, "run-")
         try {
-            return executeProcess(request, started, launch, manifest, root, tmpDir)
+            return openBridge?.invoke(workspace, request).use { bridge ->
+                executeProcess(request, started, launch, manifest, root, tmpDir, bridge)
+            }
         } finally {
             SandboxPackPolicy.removeTree(tmpDir)
         }
     }
 
     private fun executeProcess(request: SandboxExecRequest, started: Long, launch: (SandboxLaunchSpec, SandboxExecRequest, Path) -> Process,
-                               manifest: SandboxPackManifest, root: Path, tmpDir: Path): SandboxExecResult {
+                               manifest: SandboxPackManifest, root: Path, tmpDir: Path, bridge: SandboxRunBridge?): SandboxExecResult {
         val spec = SandboxPackPolicy.launchSpec(
             manifest = manifest,
             root = root,
@@ -670,7 +678,7 @@ class LinuxSandboxExecutor(
             tempDir = tmpDir,
         )
         val beforeSnapshot = snapshotWorkspace(workspace)
-        val process = launch(spec, request, workspace)
+        val process = launch(if (bridge == null) spec else spec.copy(env = spec.env + bridge.environment), request, workspace)
         onProcessLifecycle(process)
         val maxTimeout = request.timeoutMs.coerceIn(1L, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS)
         val stdout = BoundedReader(process.inputStream, SandboxPackPolicy.MAX_OUTPUT_BYTES)
@@ -694,6 +702,7 @@ class LinuxSandboxExecutor(
                     break
                 }
             }
+            bridge?.close()
             if (!finished) {
                 destroyTree(process)
                 outThread.join(1_000)
@@ -712,7 +721,7 @@ class LinuxSandboxExecutor(
             outThread.join(1_000)
             errThread.join(1_000)
             val exit = process.exitValue()
-            val produced = if (exit == 0) diffWorkspace(beforeSnapshot, snapshotWorkspace(workspace)).map { outputPrefix + it } else emptyList()
+            val produced = if (exit == 0) diffWorkspace(beforeSnapshot, snapshotWorkspace(workspace)).map { bridge?.registered(it) ?: (outputPrefix + it) } else emptyList()
             if (produced.isNotEmpty()) runCatching { onOutputs(produced) }
             return SandboxExecResult(
                 status = if (exit == 0) ToolStatus.OK else ToolStatus.ERROR,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useDialog } from '../components/RureaDialog';
@@ -140,10 +140,12 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
   }, [run]);
 
   const installed = status?.installed === true;
-  const blocked = status?.executionAvailable === false;
+  const blocked = installed && status?.executionAvailable === false;
   const size = status?.usedBytes ?? status?.sizeBytes ?? 0;
   const sizeLabel = formatSandboxBytes(size);
   const timeout = status?.timeoutProfile ?? 'standard';
+  const networkEnabled = status?.networkAllowed === true;
+  const networkSwitch = switchColors(tv.colors, networkEnabled);
   const progressRatio = progress && progress.total > 0 ? Math.min(1, Math.max(0, progress.bytes / progress.total)) : null;
 
   return (
@@ -188,6 +190,15 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
           </View>
         ) : null}
 
+        <Pressable accessibilityRole="button" accessibilityLabel="打开沙箱终端" style={[styles.primaryButton, styles.terminalButton]}
+          onPress={() => {
+            setError(null);
+            if (status?.paused) { setError('Rurea 已暂停。恢复运行后即可打开终端。'); return; }
+            if (!installed) { setError('请先在下方下载或导入扩展包，再打开终端。'); return; }
+            if (blocked) { setError('请先运行下方的沙箱自检。'); return; }
+            void sandboxClient.openTerminal({ bg: tv.colors.bg, card: tv.colors.bgCard, ink: tv.colors.text,
+              secondary: tv.colors.textSecondary, brand: tv.colors.brand }, tv.isDark).catch(e => setError(readableError(e)));
+          }}><Text style={styles.primaryText}>打开沙箱终端</Text></Pressable>
         <SectionLabel text="扩展包" />
         <View style={styles.card}>
           <View style={styles.row}>
@@ -288,22 +299,22 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         </View>
 
         <SectionLabel text="执行护栏" />
-        <Text style={styles.hint}>执行器与主应用共用 Android UID，PRoot 负责路径隔离。请只运行来源可信的脚本与扩展包，恶意原生程序可能突破这层隔离。</Text>
+        <Text style={[styles.hint, styles.guardHint]}>执行器与主应用共用 Android UID，PRoot 负责路径隔离。请只运行来源可信的脚本与扩展包，恶意原生程序可能突破这层隔离。</Text>
         <View style={styles.card}>
           <View style={styles.row}>
             <View style={styles.grow}>
               <Text style={styles.label}>允许沙箱联网</Text>
               <Text style={styles.hint}>默认关闭；关闭时移除外联配置，无人模式始终禁止联网</Text>
             </View>
-            <Switch
+            <Pressable accessibilityRole="switch" accessibilityState={{ checked: networkEnabled }}
               accessibilityLabel="允许沙箱联网"
-              value={status?.networkAllowed === true}
-              {...switchColors(tv.colors, status?.networkAllowed === true)}
-              onValueChange={(value) =>
-                void run(value ? '开启联网' : '关闭联网', () => sandboxClient.setNetworkAllowed(value))
-              }
-              disabled={busy !== null}
-            />
+              style={styles.switchTarget} disabled={busy !== null}
+              onPress={() => void run(networkEnabled ? '关闭联网' : '开启联网', () => sandboxClient.setNetworkAllowed(!networkEnabled))}>
+              <View style={[styles.switchTrack, { backgroundColor: networkEnabled ? networkSwitch.trackColor.true : networkSwitch.trackColor.false,
+                alignItems: networkEnabled ? 'flex-end' : 'flex-start' }]}>
+                <View style={[styles.switchThumb, { backgroundColor: networkSwitch.thumbColor }]} />
+              </View>
+            </Pressable>
           </View>
           <Text style={[styles.label, styles.timeoutTitle]}>超时档位</Text>
           <View style={styles.timeoutList}>
@@ -392,6 +403,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingTop: space.md, paddingBottom: space.xxxl },
+    terminalButton: { marginHorizontal: layout.screenPadding, marginTop: space.sm, flexGrow: 0 },
+    guardHint: { marginHorizontal: layout.screenPadding, marginBottom: space.sm },
+    switchTarget: { minWidth: 50, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+    switchTrack: { width: 40, height: 24, padding: 3, borderRadius: radius.pill },
+    switchThumb: { width: 18, height: 18, borderRadius: radius.pill },
     heroCard: {
       marginHorizontal: layout.screenPadding,
       padding: space.lg,

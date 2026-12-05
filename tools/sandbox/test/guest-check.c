@@ -6,6 +6,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef FIXTURE_PACKAGE
+#define FIXTURE_PACKAGE "com.dshoutpost.p1.r265"
+#endif
+
 static int network(void) {
     const int types[] = {SOCK_STREAM, SOCK_DGRAM};
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(443)};
@@ -24,8 +28,8 @@ static int network(void) {
 }
 
 static int private_files(void) {
-    const char *paths[] = {"/data/user/0/com.dshoutpost.p1.r265/files/r265-private",
-        "/data/data/com.dshoutpost.p1.r265/no_backup/persona/SOUL.md", "/data/user/0/com.dshoutpost.p1.r265/shared_prefs",
+    const char *paths[] = {"/data/user/0/" FIXTURE_PACKAGE "/files/r265-private",
+        "/data/data/" FIXTURE_PACKAGE "/no_backup/persona/SOUL.md", "/data/user/0/" FIXTURE_PACKAGE "/shared_prefs",
         "/dev/binder", "/dev/socket"};
     for (size_t i = 0; i < sizeof(paths)/sizeof(paths[0]); ++i) {
         int fd = open(paths[i], O_RDONLY);

@@ -100,14 +100,28 @@ async function renderSandboxScreen(initialStatus, initialLogs = []) {
 }
 
 test('AgentSandboxScreen renders uninstalled state and runs self-test without crashing', async () => {
-  const { screen, calls } = await renderSandboxScreen({ installed: false, abi: 'x86_64', usedBytes: 0 });
+  const { screen, calls } = await renderSandboxScreen({ installed: false, executionAvailable: false, abi: 'x86_64', usedBytes: 0 });
   const text = screen.text();
   assert.match(text, /尚未安装扩展包/);
+  assert.match(text, /按需下载或导入 Linux 扩展包/);
+  assert.doesNotMatch(text, /原生自检或扩展包检查未通过/);
   assert.match(text, /x86_64/);
   assert.match(text, /0 B/);
   screen.button('一键自检').props.onPress();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls.at(-1), ['selfTest']);
+});
+
+test('terminal entry explains missing packs and a paused sandbox', async () => {
+  for (const [status, message] of [
+    [{ installed: false }, /请先在下方下载或导入扩展包/],
+    [{ installed: true, paused: true }, /恢复运行后即可打开终端/],
+  ]) {
+    const { screen } = await renderSandboxScreen({ abi: 'x86_64', usedBytes: 0, ...status });
+    screen.button('打开沙箱终端').props.onPress();
+    screen.render();
+    assert.match(screen.text(), message);
+  }
 });
 
 test('AgentSandboxScreen renders installed state, logs, and requires destructive RureaDialog confirmation to uninstall', async () => {

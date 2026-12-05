@@ -2435,6 +2435,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             .put("deliverables", deliverablesJson(update.deliverables))
             .apply {
                 update.batchEvent?.let { put("batchEvent", it) }
+                update.progressEvent?.let { put("progressEvent", it) }
                 if (update.threadChanged) put("threadChanged", true)
             }
             .toString()

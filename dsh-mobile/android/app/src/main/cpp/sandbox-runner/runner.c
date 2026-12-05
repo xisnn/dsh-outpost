@@ -4,6 +4,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
+#include <pty.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -16,7 +18,13 @@
 
 enum { SETUP_FAILED = 125, TIMEOUT = 124 };
 static volatile sig_atomic_t stopped;
-struct options { long timeout, nice, procs, file_mb; bool online, test; char **command; };
+struct options {
+    long timeout, nice, procs, file_mb;
+    bool online, test, pty;
+    struct winsize size;
+    const char *size_path;
+    char **command;
+};
 
 static int failure(const char *what) {
     fprintf(stderr, "sandbox setup: %s (%s)\n", what, strerror(errno));
@@ -32,16 +40,23 @@ static long number(const char *value, long minimum, long maximum) {
 }
 
 static bool parse(int argc, char **argv, struct options *o) {
-    if (argc == 2 && !strcmp(argv[1], "--self-test")) { o->test = true; return true; }
+    if (argc == 2 && !strcmp(argv[1], "--self-test")) { o->test = o->pty = true; return true; }
     for (int i = 1; i < argc; i++) {
         const char *key = argv[i];
+        if (!strcmp(key, "--pty")) { o->pty = true; continue; }
         if (++i == argc) return false;
         const char *v = argv[i];
         if (!strcmp(key, "--")) { o->command = argv + i; return true; }
         if (!strcmp(key, "--net")) {
             if (strcmp(v, "on") && strcmp(v, "off")) return false;
             o->online = !strcmp(v, "on");
-        } else if (!strcmp(key, "--timeout")) { if ((o->timeout = number(v, 1, 600)) < 0) return false; }
+        } else if (!strcmp(key, "--pty-cols") || !strcmp(key, "--pty-rows")) {
+            long n = number(v, 1, 512);
+            if (n < 0) return false;
+            if (!strcmp(key, "--pty-cols")) o->size.ws_col = (unsigned short)n;
+            else o->size.ws_row = (unsigned short)n;
+        } else if (!strcmp(key, "--pty-size")) { o->size_path = v; }
+        else if (!strcmp(key, "--timeout")) { if ((o->timeout = number(v, 1, 600)) < 0) return false; }
         else if (!strcmp(key, "--nice")) { if ((o->nice = number(v, 0, 19)) < 0) return false; }
         else if (!strcmp(key, "--max-procs")) { if ((o->procs = number(v, 1, 1024)) < 0) return false; }
         else if (!strcmp(key, "--max-file-mb")) { if ((o->file_mb = number(v, 1, 1024)) < 0) return false; }
@@ -135,6 +150,75 @@ static long long milliseconds(void) {
 static void pause_briefly(void) { struct timespec delay = {0, 20000000}; nanosleep(&delay, NULL); }
 static void stop(int sig) { stopped = sig; }
 
+static void resize_terminal(int master, int size_fd, struct winsize *current) {
+    char buf[32], extra;
+    ssize_t n = pread(size_fd, buf, sizeof(buf) - 1, 0);
+    if (n <= 0 || (size_t)n >= sizeof(buf) - 1) return;
+    buf[n] = 0;
+    unsigned cols, rows;
+    if (sscanf(buf, "%u %u %c", &cols, &rows, &extra) != 2 || !cols || cols > 512 || !rows || rows > 512) return;
+    if (current->ws_col == cols && current->ws_row == rows) return;
+    struct winsize next = {.ws_col = cols, .ws_row = rows};
+    if (ioctl(master, TIOCSWINSZ, &next) == 0) *current = next;
+}
+
+struct buffer { char bytes[8192]; size_t used, offset; };
+
+static void read_buffer(int fd, struct buffer *buf, bool *open) {
+    ssize_t n = read(fd, buf->bytes, sizeof(buf->bytes));
+    if (n > 0) { buf->used = (size_t)n; buf->offset = 0; }
+    else if (n == 0 || (errno != EINTR && errno != EAGAIN)) *open = false;
+}
+
+static bool write_buffer(int fd, struct buffer *buf) {
+    ssize_t n = write(fd, buf->bytes + buf->offset, buf->used);
+    if (n < 0) return errno == EINTR || errno == EAGAIN;
+    buf->used -= (size_t)n;
+    buf->offset += (size_t)n;
+    return true;
+}
+
+/* Keep both directions bounded. A stalled UI must not block the deadline or child reaper. */
+static int supervise(pid_t child, const struct options *o, int master, int size_fd) {
+    struct buffer input = {0}, output = {0};
+    struct winsize size = o->size;
+    long long deadline = milliseconds() + o->timeout * 1000, next_resize = 0;
+    bool stdin_open = !o->test, master_open = master >= 0, eof_sent = false, exited = false;
+    int result = SETUP_FAILED;
+    for (;;) {
+        if (!exited) {
+            int status;
+            pid_t p = waitpid(child, &status, WNOHANG);
+            if (p == child) { result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status); exited = true; }
+            if (p < 0 && errno != EINTR) return SETUP_FAILED;
+        }
+        if (exited && (!master_open && !output.used)) return result;
+        if (stopped) return 128 + stopped;
+        long long now = milliseconds();
+        if (now >= deadline) return TIMEOUT;
+        if (master < 0) { pause_briefly(); continue; }
+        if (size_fd >= 0 && now >= next_resize) { resize_terminal(master, size_fd, &size); next_resize = now + 200; }
+        if (!stdin_open && !eof_sent && !input.used && !o->test) {
+            input.bytes[0] = 4; input.used = 1; input.offset = 0; eof_sent = true;
+        }
+        struct pollfd fds[] = {
+            {stdin_open && !input.used ? STDIN_FILENO : -1, POLLIN, 0},
+            {master_open ? master : -1, (short)((output.used ? 0 : POLLIN) | (input.used ? POLLOUT : 0)), 0},
+            {output.used ? STDOUT_FILENO : -1, POLLOUT, 0},
+        };
+        if (poll(fds, 3, 20) < 0) { if (errno == EINTR) continue; return SETUP_FAILED; }
+        if (fds[0].revents) read_buffer(STDIN_FILENO, &input, &stdin_open);
+        if (!output.used && (fds[1].revents & (POLLIN | POLLERR | POLLHUP))) read_buffer(master, &output, &master_open);
+        if ((fds[1].revents & POLLOUT) && !write_buffer(master, &input)) master_open = false;
+        if (fds[2].revents && !write_buffer(STDOUT_FILENO, &output)) return SETUP_FAILED;
+        /* Descendants can hold the slave after the shell exits. Drain queued bytes and reap them. */
+        if (exited && !output.used) {
+            if (master_open) read_buffer(master, &output, &master_open);
+            if (!output.used) return result;
+        }
+    }
+}
+
 /* Only signal our own unreaped children. The single-threaded supervisor owns
  * waitpid, so their PIDs remain reserved throughout each scan. A subreaper
  * adopts the next generation as soon as the previous generation exits. */
@@ -173,13 +257,18 @@ static int run_child(const struct options *o, pid_t owner, int api) {
     if (setpriority(PRIO_PROCESS, 0, o->nice)) return failure("priority");
     if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L)) return failure("no_new_privs");
     if (!o->online && (install_offline_filter() || check_offline())) return failure("offline sockets");
-    if (o->test) { puts("seccomp ok"); fflush(stdout); return 0; }
+    if (o->test) {
+        struct winsize actual;
+        if (!isatty(0) || !isatty(1) || tcgetpgrp(0) != getpgrp() || ioctl(0, TIOCGWINSZ, &actual) ||
+            actual.ws_col != o->size.ws_col || actual.ws_row != o->size.ws_row) return failure("pty self-test");
+        puts("seccomp ok\npty ok"); fflush(stdout); return 0;
+    }
     execv(o->command[0], o->command);
     return failure("exec");
 }
 
 int main(int argc, char **argv) {
-    struct options o = {.timeout = 30, .nice = 10, .procs = 32, .file_mb = 64};
+    struct options o = {.timeout = 30, .nice = 10, .procs = 32, .file_mb = 64, .size = {.ws_col = 80, .ws_row = 24}};
     if (!parse(argc, argv, &o)) return 64;
     if (!o.test && !trusted_command(o.command[0])) return failure("native executable or loader");
     pid_t parent = getppid(), owner = getpid();
@@ -191,20 +280,22 @@ int main(int argc, char **argv) {
     if (oom_adjust("900")) return failure("supervisor oom_score_adj");
     int api = android_get_device_api_level();
     if (close_inherited_fds(api)) return failure("supervisor descriptors");
-    long long deadline = milliseconds() + o.timeout * 1000;
-    pid_t child = fork();
+    int master = -1, size_fd = -1;
+    if (o.size_path) {
+        struct stat st;
+        size_fd = open(o.size_path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+        if (!o.pty || size_fd < 0 || fstat(size_fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != getuid()) return failure("pty-size");
+    }
+    pid_t child = o.pty ? forkpty(&master, NULL, NULL, &o.size) : fork();
     if (child < 0) return failure("fork");
     if (!child) _exit(run_child(&o, owner, api));
-    int result = SETUP_FAILED;
-    for (;;) {
-        int status;
-        pid_t p = waitpid(child, &status, WNOHANG);
-        if (p == child) { result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status); break; }
-        if (p < 0 && errno != EINTR) break;
-        if (stopped) { result = 128 + stopped; break; }
-        if (milliseconds() >= deadline) { result = TIMEOUT; break; }
-        pause_briefly();
-    }
+    int result;
+    if (master >= 0 && (fcntl(master, F_SETFL, O_NONBLOCK) ||
+        fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK) || signal(SIGPIPE, SIG_IGN) == SIG_ERR))
+        result = failure("pty relay");
+    else result = supervise(child, &o, master, size_fd);
+    if (master >= 0) close(master);
+    if (size_fd >= 0) close(size_fd);
     long long grace = milliseconds() + 400;
     for (;;) {
         pid_t p = waitpid(-1, NULL, WNOHANG);

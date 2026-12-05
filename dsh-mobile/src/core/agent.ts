@@ -96,6 +96,7 @@ export interface AgentStreamEvent {
   step: number;
   threadChanged?: boolean;
   batchEvent?: AgentRunEvent;
+  progressEvent?: AgentRunEvent;
   deliverables?: AgentDeliverable[];
   streamText: string | null;
   thinkingText?: string | null;

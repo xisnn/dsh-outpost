@@ -1,0 +1,27 @@
+#!/usr/bin/python3
+import hashlib
+import hmac
+import json
+import os
+import socket
+import sys
+
+if len(sys.argv) != 3 or sys.argv[1] not in ('progress', 'artifact'):
+    sys.exit('usage: rurea-bridge progress TEXT | rurea-bridge artifact /workspace/FILE')
+action, value = sys.argv[1:]
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(8)
+        client.connect('\0' + os.environ['RUREA_BRIDGE_SOCKET'])
+        with client.makefile('rwb') as stream:
+            challenge = stream.readline(80).decode('ascii').strip()
+            data = (challenge + '\n' + action + '\n' + value).encode()
+            signature = hmac.new(bytes.fromhex(os.environ['RUREA_BRIDGE_TOKEN']), data, hashlib.sha256).hexdigest()
+            request = json.dumps([action, value, signature], ensure_ascii=False).encode() + b'\n'
+            if len(request) > 4096: sys.exit('bridge request too long')
+            stream.write(request)
+            stream.flush()
+            answer = stream.readline(64).decode('ascii').strip()
+            if answer != 'OK': sys.exit(answer or 'bridge closed')
+except (OSError, KeyError, ValueError):
+    sys.exit('bridge unavailable')
