@@ -1,0 +1,12 @@
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -308,7 +308,8 @@
+ 			name++;
+ 
+ 		/* Check if it is a link */
+-		status = lstat(original, &statl);
++		if (lstat(original, &statl) < 0)
++			return 0;
+ 
+ 		if (strncmp(name, PREFIX, strlen(PREFIX)) == 0) {
+ 			if (S_ISLNK(statl.st_mode)) {

@@ -3,7 +3,6 @@ package com.dshpocket.agent
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import com.dshpocket.agent.core.SandboxExecRequest
 import com.dshpocket.agent.core.SandboxPackManifest
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
@@ -18,8 +17,6 @@ import com.facebook.react.uimanager.ViewManager
 import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import org.json.JSONArray
-import org.json.JSONObject
 
 /** React Native bridge for the optional app-private Linux sandbox pack. */
 class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
@@ -130,7 +127,7 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
                     onProgress = { bytes, total -> emitProgress(bytes, total) },
                     cancelled = { cancelled.get() },
                 )
-                sandbox.statusJson().toString()
+                sandbox.verifyInstalled().toString()
             }.onSuccess(promise::resolve)
                 .onFailure { promise.reject("SANDBOX_INSTALL", it.message, it) }
         }
@@ -163,7 +160,7 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
             val uri = Uri.parse(uriString)
             val input = requireNotNull(react.contentResolver.openInputStream(react.externalDocument(uri))) { "无法读取所选文件" }
             sandbox.manager.importSaf(input, parsed) { bytes, total -> emitProgress(bytes, total) }
-            sandbox.statusJson().toString()
+            sandbox.verifyInstalled().toString()
         }.onSuccess(promise::resolve)
             .onFailure { promise.reject("SANDBOX_IMPORT", it.message, it) }
     }
@@ -176,36 +173,8 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
     }
 
     @ReactMethod
-    fun exec(command: String, timeoutMs: Double, networkAllowed: Boolean, unattended: Boolean, promise: Promise) = worker.execute {
-        runCatching {
-            val effectiveNetwork = if (unattended) networkAllowed else (networkAllowed && sandbox.isNetworkAllowed())
-            val requestedTimeout = timeoutMs.toLong().coerceAtLeast(1L)
-            val result = sandbox.executor().execute(
-                SandboxExecRequest(
-                    command = command,
-                    timeoutMs = minOf(requestedTimeout, sandbox.timeoutLimitMs()),
-                    networkAllowed = effectiveNetwork,
-                    unattended = unattended,
-                ),
-            )
-            sandbox.recordExecution(result)
-            if (result.producedFiles.isNotEmpty()) {
-                val outputs = AgentRuntime.get(react).outputs
-                result.producedFiles.forEach { rel -> runCatching { outputs.record(rel) } }
-            }
-            JSONObject().apply {
-                put("code", result.code)
-                put("status", result.status.name)
-                put("exitCode", result.exitCode ?: JSONObject.NULL)
-                put("stdout", result.stdout)
-                put("stderr", result.stderr)
-                put("durationMs", result.durationMs)
-                put("truncated", result.truncated)
-                put("producedFiles", JSONArray(result.producedFiles))
-            }.toString()
-        }.onSuccess(promise::resolve)
-            .onFailure { promise.reject("SANDBOX_EXEC", it.message, it) }
-    }
+    fun exec(command: String, timeoutMs: Double, networkAllowed: Boolean, unattended: Boolean, promise: Promise) =
+        promise.reject("SANDBOX_EXEC_APPROVAL_REQUIRED", "请通过当前对话的沙箱工具提交命令，以应用审批设置。")
 
     @ReactMethod
     fun sandboxExec(command: String, timeoutMs: Double, networkAllowed: Boolean, unattended: Boolean, promise: Promise) =
@@ -238,7 +207,7 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
                 runCatching {
                     val input = requireNotNull(react.contentResolver.openInputStream(react.externalDocument(uri))) { "无法读取所选文件" }
                     sandbox.manager.importSaf(input, selected.first) { bytes, total -> emitProgress(bytes, total) }
-                    sandbox.statusJson().toString()
+                    sandbox.verifyInstalled().toString()
                 }.onSuccess(selected.second::resolve)
                     .onFailure { selected.second.reject("SANDBOX_IMPORT", it.message, it) }
             }

@@ -23,6 +23,26 @@ class OutputLibrary(private val workspace: Workspace, private val index: Path, p
         val row = document ?: OfficeDeliverable(relative, file.fileName.toString(), "file", Files.size(file), "工作区文件")
         save(saved().apply { put(relative, row) }); return row
     }
+    @Synchronized fun recordSandboxFile(path: String): OfficeDeliverable {
+        val file = source(path)
+        val name = file.fileName.toString()
+        val kind = name.substringAfterLast('.', "").lowercase()
+        val entry = when (kind) {
+            "docx" -> "word/document.xml"
+            "xlsx" -> "xl/workbook.xml"
+            "pptx" -> "ppt/presentation.xml"
+            else -> null
+        }
+        val recognized = when {
+            entry != null -> runCatching { java.util.zip.ZipFile(file.toFile()).use {
+                it.getEntry("[Content_Types].xml") != null && it.getEntry(entry) != null
+            } }.getOrDefault(false)
+            kind == "pdf" -> Files.newInputStream(file).use { input -> "%PDF-".all { input.read() == it.code } }
+            else -> false
+        }
+        val document = if (recognized) OfficeDeliverable(path, name, kind, Files.size(file), "沙箱产出") else null
+        return record(path, document)
+    }
     @Synchronized fun list(): List<OfficeDeliverable> = saved().values.mapNotNull { row ->
         runCatching { row.copy(sizeBytes = Files.size(source(row.relativePath))) }.getOrNull()
     }.asReversed()

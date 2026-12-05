@@ -149,8 +149,10 @@ test('R25.6 registers native package, shared AndroidLinuxSandbox, model tools, p
   assert.match(runtime, /"sandbox_exec"/);
   assert.match(runtime, /outputs\.record\(relPath/);
   assert.match(host, /agent-workspace/);
-  assert.doesNotMatch(host, /ProcessBuilder|startAndroidProcess/);
-  assert.match(host, /put\("executionAvailable", false\)/);
+  assert.match(host, /ProcessBuilder\(argv\)/);
+  assert.match(host, /environment\(\)\.clear\(\)/);
+  assert.doesNotMatch(host, /\/system\/bin\/sh/);
+  assert.match(host, /put\("executionAvailable", available\)/);
   assert.match(module, /class LinuxSandboxPackage/);
   assert.match(module, /ACTION_OPEN_DOCUMENT/);
   assert.match(runtime, /setSchedulesPaused[\s\S]*?stopInternalLocked\("rurea-paused"\)/);

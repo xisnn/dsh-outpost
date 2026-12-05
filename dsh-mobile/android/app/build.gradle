@@ -113,13 +113,21 @@ android {
     if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r258') {
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r258-instrumentation')
     }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r265') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r265-instrumentation')
+    }
     if (project.hasProperty('DSH_R19_FIXTURE')) {
         if (project.findProperty('DSH_TEST_APPLICATION_ID') != 'com.dshoutpost.p1.r19') throw new GradleException('R19 requires its isolated application id')
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r19-instrumentation')
     }
     sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/runtimeJniLibs'))
     if (project.hasProperty('DSH_RUNTIME_NATIVE_DIR')) {
-        sourceSets.main.jniLibs.srcDir(project.property('DSH_RUNTIME_NATIVE_DIR'))
+        def legacyNative = tasks.register('stageLegacyRuntimeNative', Sync) {
+            from project.property('DSH_RUNTIME_NATIVE_DIR')
+            rename { name -> name == 'libproot.so' ? 'libdsh-runtime-proot.so' : name }
+            into layout.buildDirectory.dir('generated/legacyRuntimeJniLibs')
+        }
+        sourceSets.main.jniLibs.srcDir(legacyNative)
     }
     if (project.hasProperty('DSH_RUNTIME_ASSETS_DIR')) {
         sourceSets.main.assets.srcDir(project.property('DSH_RUNTIME_ASSETS_DIR'))

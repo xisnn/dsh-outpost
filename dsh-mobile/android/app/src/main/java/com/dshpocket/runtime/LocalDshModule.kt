@@ -31,7 +31,7 @@ class LocalDshModule(private val react: ReactApplicationContext) : ReactContextB
       false
     }
     val libDir = react.applicationInfo.nativeLibraryDir
-    val hasProot = File(libDir, "libproot.so").isFile && File(libDir, "libproot-loader.so").isFile
+    val hasProot = File(libDir, "libdsh-runtime-proot.so").isFile && File(libDir, "libproot-loader.so").isFile
     return mapOf("hasBundledRuntime" to (hasManifest && hasProot))
   }
   private var attached: RuntimeSupervisor? = null

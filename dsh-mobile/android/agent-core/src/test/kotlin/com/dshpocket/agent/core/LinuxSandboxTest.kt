@@ -206,13 +206,13 @@ class LinuxSandboxTest {
             command = listOf("/bin/sh", "-c", "echo hi"),
             networkAllowed = false,
         )
-        assertEquals("/usr/bin/proot", offline.argv.first())
+        assertFalse(offline.argv.contains(manifest.entrypoint))
         assertTrue(offline.argv.contains("-w") && offline.argv.contains("/workspace"))
         assertTrue(offline.mounts.any { it.endsWith(":/workspace") })
         assertTrue(offline.mounts.any { it.endsWith(":/tmp") })
-        assertTrue(offline.mounts.any { it.endsWith(":/etc/resolv.conf") })
-        assertEquals("offline", offline.env["RUREA_SANDBOX_NET"])
-        assertEquals("attempts:0 timeout:0", offline.env["RES_OPTIONS"])
+        assertFalse(offline.mounts.any { it.endsWith(":/etc/resolv.conf") || it.endsWith(":/dev") })
+        assertEquals(false, offline.networkAllowed)
+        assertNull(offline.env["RES_OPTIONS"])
         assertNull(offline.env["http_proxy"])
 
         val online = SandboxPackPolicy.launchSpec(
@@ -223,7 +223,7 @@ class LinuxSandboxTest {
             networkAllowed = true,
         )
         assertFalse(online.mounts.any { it.endsWith(":/etc/resolv.conf") })
-        assertEquals("online", online.env["RUREA_SANDBOX_NET"])
+        assertEquals(true, online.networkAllowed)
     }
 
     @Test
@@ -362,6 +362,20 @@ class LinuxSandboxTest {
         assertEquals(ToolStatus.OK, result.status)
         assertTrue(result.truncated)
         assertEquals(SandboxPackPolicy.MAX_OUTPUT_BYTES, result.stdout.toByteArray(Charsets.UTF_8).size)
+    }
+
+    @Test
+    fun keepsTheVerifiedPackInstalledUntilExecutionReleasesIt() {
+        val base = Files.createTempDirectory("rurea-sandbox-verify-")
+        val manager = LinuxSandboxPackManager(base.resolve("packs"), "x86_64")
+        val zip = validPackZip()
+        manager.importSaf(ByteArrayInputStream(zip), manifestFor(zip))
+        val executor = LinuxSandboxExecutor(manager, base.resolve("workspace"), backendReady = {
+            assertEquals("SANDBOX_BUSY", runCatching { manager.uninstall() }.exceptionOrNull()?.message)
+            false
+        }, processFactory = { _, _, _ -> error("unverified pack executed") })
+        assertEquals(SandboxPackPolicy.ISOLATION_UNAVAILABLE, executor.execute(SandboxExecRequest("pwd")).code)
+        assertTrue(manager.uninstall() > 0)
     }
 
     @Test

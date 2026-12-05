@@ -126,7 +126,7 @@ public final class RuntimeSupervisor {
       if(stopping)throw new IOException("RUNTIME_STOPPING");
       requireNoOtherAppProcess();
       String nativeDir=context.getApplicationInfo().nativeLibraryDir;
-      File runner=new File(nativeDir,"libdsh-runtime-runner.so"),proot=new File(nativeDir,"libproot.so");
+      File runner=new File(nativeDir,"libdsh-runtime-runner.so"),proot=new File(nativeDir,"libdsh-runtime-proot.so");
       if(!runner.isFile() || !proot.isFile()) throw new IOException("RUNTIME_NATIVE_COMPONENT_MISSING");
       String guest=installation.getString("path"),entry="/"+installation.getString("entrypointRelative");
       String data=installation.getString("dataPath");

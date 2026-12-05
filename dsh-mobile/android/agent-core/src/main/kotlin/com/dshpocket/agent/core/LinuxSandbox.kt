@@ -169,6 +169,21 @@ object SandboxPackPolicy {
 
     fun requireSupportedAbi(abi: String): String = abi.trim().also { require(it in SUPPORTED_ABIS) { "unsupported ABI: $it" } }
 
+    fun removeTree(path: Path): Long {
+        var bytes = 0L
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            val dir = path.toFile()
+            if (!dir.canRead()) check(dir.setReadable(true, true))
+            if (!dir.canWrite()) check(dir.setWritable(true, true))
+            if (!dir.canExecute()) check(dir.setExecutable(true, true))
+            Files.newDirectoryStream(path).use { entries -> entries.forEach { bytes += removeTree(it) } }
+        } else if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            bytes = Files.size(path)
+        }
+        Files.deleteIfExists(path)
+        return bytes
+    }
+
     fun checkArchivePath(name: String, isDirectory: Boolean = false): String {
         require(name.isNotBlank() && name.length <= 512 && !name.contains('\u0000')) { "invalid archive path" }
         val raw = name.replace('\\', '/')
@@ -227,46 +242,22 @@ object SandboxPackPolicy {
             "$workspace:/workspace",
             "$tempDir:/tmp",
         )
-        val args = mutableListOf(
-            manifest.entrypoint,
-            "--kill-on-exit",
-            "-r", rootfs.toString(),
-            "-b", "$workspace:/workspace",
-            "-b", "$tempDir:/tmp",
-            "-w", "/workspace",
-        )
-        if (!networkAllowed) {
-            val emptyResolv = tempDir.resolve("resolv.conf.offline")
-            if (Files.notExists(emptyResolv)) Files.write(emptyResolv, "# offline sandbox\n".toByteArray(Charsets.UTF_8))
-            mounts += "$emptyResolv:/etc/resolv.conf"
-            args += listOf("-b", "$emptyResolv:/etc/resolv.conf")
+        for (name in listOf("null", "zero", "random", "urandom", "tty", "ptmx", "pts")) {
+            val device = "/dev/$name"
+            if (Files.exists(Paths.get(device))) mounts += "$device:$device"
         }
-        args += "--"
+        val args = mutableListOf("--kill-on-exit", "-r", rootfs.toString(), "-w", "/workspace")
+        mounts.forEach { args += listOf("-b", it) }
         args += command
-        val env = linkedMapOf(
+        val env = mapOf(
             "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "HOME" to "/workspace",
-            "PWD" to "/workspace",
-            "TMPDIR" to "/tmp",
+            "HOME" to "/workspace", "TMPDIR" to "/tmp", "LANG" to "C.UTF-8", "TZ" to "UTC",
             "PROOT_TMP_DIR" to tempDir.toString(),
-            "LANG" to "C.UTF-8",
-            "RUREA_WORKSPACE" to "/workspace",
-            "RUREA_SANDBOX_NET" to if (networkAllowed) "online" else "offline",
         )
-        if (!networkAllowed) {
-            env["RES_OPTIONS"] = "attempts:0 timeout:0"
-        }
         return SandboxLaunchSpec(args, env, mounts, "/workspace", tempDir, rootfs, networkAllowed)
     }
 
-    fun launchCommand(
-        manifest: SandboxPackManifest,
-        root: Path,
-        workspace: Path,
-        command: List<String>,
-        networkAllowed: Boolean,
-        tempDir: Path = root.resolve("tmp"),
-    ): List<String> = launchSpec(manifest, root, workspace, command, networkAllowed, tempDir).argv
+
 }
 
 /** Installs optional packs into an app-private directory and never mutates the source. */
@@ -274,8 +265,18 @@ class LinuxSandboxPackManager(
     private val installRoot: Path,
     private val deviceAbi: String,
     private val maxBytes: Long = SandboxPackPolicy.MAX_PACK_BYTES,
+    private val createDeviceLinks: Boolean = false,
 ) {
     private var manifest: SandboxPackManifest? = null
+    private var running = false
+
+    @Synchronized internal fun acquireExecution(): Boolean {
+        if (running) return false
+        running = true
+        return true
+    }
+
+    @Synchronized internal fun releaseExecution() { running = false }
     @Volatile private var activeConnection: HttpURLConnection? = null
 
     init {
@@ -306,6 +307,7 @@ class LinuxSandboxPackManager(
         expected: SandboxPackManifest,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ): SandboxPackStatus {
+        check(!running) { "SANDBOX_BUSY" }
         require(expected.abi == deviceAbi) { "PACK_ABI_MISMATCH: expected ${expected.abi}, device $deviceAbi" }
         require(Files.isRegularFile(zip)) { "PACK_NOT_FOUND" }
         val stagingParent = installRoot.parent ?: installRoot
@@ -319,6 +321,16 @@ class LinuxSandboxPackManager(
             extractZip(zip, staged, expected.sizeBytes, onProgress)
             val rootfsDir = staged.resolve(expected.rootfs).normalize()
             require(rootfsDir.startsWith(staged) && Files.isDirectory(rootfsDir)) { "PACK_ROOTFS_MISSING" }
+            val modes = staged.resolve("rootfs-executables.json")
+            if (Files.exists(modes)) {
+                require(Files.size(modes) <= 2L * 1024 * 1024) { "PACK_MODE_LIMIT" }
+                Json.parseToJsonElement(Files.readAllBytes(modes).toString(Charsets.UTF_8)).jsonArray.forEach { value ->
+                    val file = rootfsDir.resolve(SandboxPackPolicy.checkArchivePath(value.jsonPrimitive.content))
+                    require(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && file.toFile().setExecutable(true, true)) { "PACK_MODE_INVALID" }
+                }
+                Files.delete(modes)
+            }
+            if (createDeviceLinks || Files.exists(staged.resolve("rootfs-links.json"))) installRootfsLinks(staged, rootfsDir)
             val target = installRoot.resolve(expected.id).normalize()
             require(target.parent == installRoot) { SandboxPackPolicy.SANDBOX_POLICY_DENIED }
             Files.write(staged.resolve(".manifest"), manifestText(expected).toByteArray(Charsets.UTF_8))
@@ -415,18 +427,13 @@ class LinuxSandboxPackManager(
     }
 
     @Synchronized fun uninstall(): Long {
-        val bytes = directorySize(installRoot)
-        uninstallInternal()
+        check(!running) { "SANDBOX_BUSY" }
+        val bytes = Files.newDirectoryStream(installRoot).use { entries -> entries.sumOf(SandboxPackPolicy::removeTree) }
+        manifest = null
         cleanupStagingLeftovers()
         return bytes
     }
 
-    private fun uninstallInternal() {
-        if (Files.isDirectory(installRoot)) {
-            Files.list(installRoot).use { stream -> stream.toList().forEach { deleteRecursively(it) } }
-        }
-        manifest = null
-    }
 
     private fun cleanupStagingLeftovers() {
         val parent = installRoot.parent ?: return
@@ -505,6 +512,40 @@ class LinuxSandboxPackManager(
         }
     }
 
+    private fun installRootfsLinks(staged: Path, rootfs: Path) {
+        val metadata = staged.resolve("rootfs-links.json")
+        val links = linkedMapOf<String, String>()
+        if (Files.exists(metadata)) {
+            require(Files.size(metadata) <= 2L * 1024 * 1024) { "PACK_LINK_LIMIT" }
+            Json.parseToJsonElement(Files.readAllBytes(metadata).toString(Charsets.UTF_8)).jsonObject.forEach { (name, target) ->
+                links[name] = target.jsonPrimitive.content
+            }
+            Files.delete(metadata)
+        }
+        val devices = mapOf("fd" to "/proc/self/fd", "stdin" to "/proc/self/fd/0", "stdout" to "/proc/self/fd/1", "stderr" to "/proc/self/fd/2")
+        devices.forEach { (name, target) -> links["dev/$name"] = target }
+        for (name in listOf("dev/pts", "tmp", "workspace")) Files.createDirectories(rootfs.resolve(name))
+        for (name in listOf("null", "zero", "random", "urandom", "tty", "ptmx")) {
+            val path = rootfs.resolve("dev/$name")
+            if (Files.notExists(path)) Files.createFile(path)
+            require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "PACK_DEVICE_INVALID" }
+        }
+        require(links.size <= 65536) { "PACK_LINK_LIMIT" }
+        // All parent directories must be real directories created during extraction.
+        // Install links last. Relative targets keep host-side lookups within this root.
+        val entries = links.map { (name, target) ->
+            val link = rootfs.resolve(SandboxPackPolicy.checkArchivePath(name))
+            require(target.isNotBlank() && target.length <= 512 && !target.contains('\\') && !target.contains(':')) { "PACK_LINK_TARGET" }
+            val destination = if (target.startsWith('/')) rootfs.resolve(target.trimStart('/')) else link.parent.resolve(target)
+            val normalized = destination.normalize()
+            require(normalized.startsWith(rootfs) && normalized != link) { "PACK_LINK_TARGET" }
+            link to (link.parent.relativize(normalized).takeIf { it.toString().isNotEmpty() } ?: Paths.get("."))
+        }
+        // A path occupied by a parent directory cannot subsequently become a link.
+        entries.forEach { (link, _) -> Files.createDirectories(link.parent) }
+        entries.forEach { (link, target) -> Files.createSymbolicLink(link, target) }
+    }
+
     private fun moveDirectory(source: Path, target: Path) {
         try {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE)
@@ -544,10 +585,7 @@ class LinuxSandboxPackManager(
         }
 
     private fun deleteRecursively(path: Path) {
-        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return
-        Files.walk(path).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-        }
+        SandboxPackPolicy.removeTree(path)
     }
 }
 
@@ -576,6 +614,8 @@ class LinuxSandboxExecutor(
     private val tempRoot: Path? = null,
     private val paused: () -> Boolean = { false },
     private val onOutputs: (List<String>) -> Unit = {},
+    private val outputPrefix: String = "",
+    private val backendReady: () -> Boolean = { true },
     private val onProcessLifecycle: (Process?) -> Unit = {},
     private val processFactory: ((SandboxLaunchSpec, SandboxExecRequest, Path) -> Process)? = null,
 ) {
@@ -593,11 +633,34 @@ class LinuxSandboxExecutor(
             return SandboxExecResult(ToolStatus.ERROR, SandboxPackPolicy.SANDBOX_NOT_INSTALLED, durationMs = elapsed(started))
         }
         val launch = processFactory ?: return SandboxExecResult(ToolStatus.DENIED, SandboxPackPolicy.ISOLATION_UNAVAILABLE)
+        if (!manager.acquireExecution()) return SandboxExecResult(ToolStatus.DENIED, "SANDBOX_BUSY")
+        try {
+            // Verify the installed pack while replacement and uninstall are excluded.
+            if (!backendReady()) return SandboxExecResult(ToolStatus.DENIED, SandboxPackPolicy.ISOLATION_UNAVAILABLE)
+            return executeInstalled(request, started, launch)
+        } catch (e: Exception) {
+            return SandboxExecResult(ToolStatus.ERROR, SandboxPackPolicy.ISOLATION_UNAVAILABLE, stderr = e.message.orEmpty())
+        } finally { manager.releaseExecution() }
+    }
+
+    private fun executeInstalled(request: SandboxExecRequest, started: Long, launch: (SandboxLaunchSpec, SandboxExecRequest, Path) -> Process): SandboxExecResult {
+        val status = manager.status()
         val manifest = manager.installedManifest()
             ?: return SandboxExecResult(ToolStatus.ERROR, SandboxPackPolicy.SANDBOX_NOT_INSTALLED, durationMs = elapsed(started))
         val root = Paths.get(status.root!!)
         Files.createDirectories(workspace)
-        val tmpDir = tempRoot ?: root.resolve("tmp")
+        val parent = tempRoot ?: root.resolve("tmp")
+        Files.createDirectories(parent)
+        val tmpDir = Files.createTempDirectory(parent, "run-")
+        try {
+            return executeProcess(request, started, launch, manifest, root, tmpDir)
+        } finally {
+            SandboxPackPolicy.removeTree(tmpDir)
+        }
+    }
+
+    private fun executeProcess(request: SandboxExecRequest, started: Long, launch: (SandboxLaunchSpec, SandboxExecRequest, Path) -> Process,
+                               manifest: SandboxPackManifest, root: Path, tmpDir: Path): SandboxExecResult {
         val spec = SandboxPackPolicy.launchSpec(
             manifest = manifest,
             root = root,
@@ -649,11 +712,11 @@ class LinuxSandboxExecutor(
             outThread.join(1_000)
             errThread.join(1_000)
             val exit = process.exitValue()
-            val produced = if (exit == 0) diffWorkspace(beforeSnapshot, snapshotWorkspace(workspace)) else emptyList()
+            val produced = if (exit == 0) diffWorkspace(beforeSnapshot, snapshotWorkspace(workspace)).map { outputPrefix + it } else emptyList()
             if (produced.isNotEmpty()) runCatching { onOutputs(produced) }
             return SandboxExecResult(
                 status = if (exit == 0) ToolStatus.OK else ToolStatus.ERROR,
-                code = if (exit == 0) "SANDBOX_OK" else "SANDBOX_EXIT_$exit",
+                code = when (exit) { 0 -> "SANDBOX_OK"; 124 -> SandboxPackPolicy.SANDBOX_TIMEOUT; 125 -> SandboxPackPolicy.ISOLATION_UNAVAILABLE; else -> "SANDBOX_EXIT_$exit" },
                 exitCode = exit,
                 stdout = stdout.text(),
                 stderr = stderr.text(),
@@ -671,14 +734,9 @@ class LinuxSandboxExecutor(
     }
 
     private fun destroyTree(process: Process) {
-        // Closing stdin notifies subreaper wrappers (libdsh-runtime-runner.so) to reap the full group.
-        runCatching { process.outputStream.close() }
-        runCatching { process.descendants().forEach { it.destroyForcibly() } }
-        runCatching { process.destroy() }
-        if (!runCatching { process.waitFor(400, TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
-            runCatching { process.destroyForcibly() }
-            runCatching { process.waitFor(2, TimeUnit.SECONDS) }
-        }
+        // The native supervisor owns all descendants and exits after reaping them.
+        process.destroy()
+        process.waitFor()
     }
 
     private fun snapshotWorkspace(root: Path): Map<String, Pair<Long, Long>> {
@@ -735,12 +793,12 @@ class SandboxStatusTool(
     private val manager: LinuxSandboxPackManager,
     private val networkAllowed: () -> Boolean = { false },
     private val timeoutProfile: () -> String = { "standard" },
-    private val executionAvailable: Boolean = false,
+    private val executionAvailable: () -> Boolean = { false },
 ) : AgentTool {
     override val risk = ToolRisk.READ
     override val spec = ToolSpec("sandbox_status", "Show optional local Linux sandbox installation state, ABI, disk usage and guardrails.")
     override fun execute(call: ToolCall): ToolOutput =
-        ToolOutput(ToolStatus.OK, sandboxStatusJson(manager.status(), networkAllowed(), timeoutProfile(), executionAvailable))
+        ToolOutput(ToolStatus.OK, sandboxStatusJson(manager.status(), networkAllowed(), timeoutProfile(), executionAvailable()))
 }
 
 class SandboxExecTool(
@@ -785,7 +843,7 @@ fun sandboxStatusJson(
 ): String = buildString {
     append('{')
     append("\"code\":").append(jsonQuote(if (status.installed && !executionAvailable) SandboxPackPolicy.ISOLATION_UNAVAILABLE else status.code))
-    append(",\"executionAvailable\":").append(executionAvailable)
+    append(",\"executionAvailable\":").append(status.installed && executionAvailable)
     append(",\"installed\":").append(status.installed)
     append(",\"abi\":").append(jsonQuote(status.abi))
     append(",\"usedBytes\":").append(status.usedBytes)

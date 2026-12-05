@@ -133,7 +133,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         const testResult = res as SandboxSelfTestResult;
         if (testResult?.ok) return `自检通过（${testResult.abi ?? '沙箱'} · ${testResult.durationMs ?? 0} ms）`;
         if (testResult?.code === 'SANDBOX_NOT_INSTALLED') return '扩展包尚未安装（SANDBOX_NOT_INSTALLED）';
-        if (testResult?.code === 'SANDBOX_ISOLATION_UNAVAILABLE') return '当前版本缺少系统级隔离后端，无法执行命令。';
+        if (testResult?.code === 'SANDBOX_ISOLATION_UNAVAILABLE') return '原生自检或扩展包检查未通过，命令执行已关闭。';
         return `自检未通过（${testResult?.code ?? 'ERROR'}）`;
       },
     );
@@ -165,7 +165,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             ) : null}
           </View>
           <Text style={styles.subtitle}>
-            {blocked ? '当前版本缺少系统级隔离后端，无法执行命令。' : installed ? '命令仅能看到受控的 /workspace，默认断网隔离，超时自动回收进程树' : '基础 APK 零内置 rootfs，按需下载或导入即可在隔离沙箱中运行脚本'}
+            {blocked ? '原生自检或扩展包检查未通过，命令执行已关闭。' : installed ? '脚本在当前会话的 /workspace 处理数据。默认由内核阻止 IP 联网，超时回收子进程。' : '按需下载或导入 Linux 扩展包即可运行受控脚本。'}
           </Text>
           <View style={styles.heroMetrics}>
             <View style={styles.metricPill}>
@@ -288,6 +288,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         </View>
 
         <SectionLabel text="执行护栏" />
+        <Text style={styles.hint}>执行器与主应用共用 Android UID，PRoot 负责路径隔离。请只运行来源可信的脚本与扩展包，恶意原生程序可能突破这层隔离。</Text>
         <View style={styles.card}>
           <View style={styles.row}>
             <View style={styles.grow}>

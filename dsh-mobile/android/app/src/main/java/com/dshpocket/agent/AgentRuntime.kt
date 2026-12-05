@@ -1099,9 +1099,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 DocEditExcelTool(workspace),
                 DocEditPptTool(workspace),
                 DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
-                SandboxStatusTool(sandbox.manager, sandbox::isNetworkAllowed, sandbox::timeoutProfile),
+                SandboxStatusTool(sandbox.manager, sandbox::isNetworkAllowed, sandbox::timeoutProfile, sandbox::executionAvailable),
                 SandboxExecTool(
-                    executor = sandbox.executor(additionalPaused = ::isRunStopped),
+                    executor = sandbox.executor(sessionId = targetSessionId ?: id, additionalPaused = ::isRunStopped),
                     networkAllowed = sandbox::isNetworkAllowed,
                     timeoutLimitMs = sandbox::timeoutLimitMs,
                     unattended = unattended,
@@ -1506,7 +1506,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     if (producedPaths.isNotEmpty()) {
                         producedPaths.forEachIndexed { idx, relPath ->
                             val doc = if (idx == 0) result.deliverable else null
-                            runCatching { outputs.record(relPath, doc) }.onSuccess { runs.recordDeliverable(id, it) }
+                            runCatching {
+                                if (call.name == "sandbox_exec") outputs.recordSandboxFile(relPath) else outputs.record(relPath, doc)
+                            }.onSuccess { runs.recordDeliverable(id, it) }
                                 .onFailure { Log.w("Rurea", "Could not index output", it) }
                         }
                         val documents = runs.snapshot(id)?.deliverables.orEmpty()
@@ -1542,7 +1544,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                                     sandboxExecJson(SandboxExecResult(ToolStatus.ERROR, SandboxPackPolicy.SANDBOX_NOT_INSTALLED)),
                                 )
                             }
-                            return@preApproval ToolOutput(ToolStatus.DENIED, SandboxPackPolicy.ISOLATION_UNAVAILABLE)
+                            if (!sandbox.executionAvailable()) return@preApproval ToolOutput(ToolStatus.DENIED, SandboxPackPolicy.ISOLATION_UNAVAILABLE)
                         }
                         if (unattended && com.dshpocket.agent.core.browserAction(call.name) == null) {
                             val early = evaluateActionSafety(tool, call)
