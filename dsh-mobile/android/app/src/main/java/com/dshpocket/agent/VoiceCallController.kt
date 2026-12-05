@@ -32,6 +32,13 @@ internal class VoiceCallController private constructor(private val app: Context)
     private var idle = VoiceCallIdlePolicy(0)
     private var route: CallAudioRoute? = null
     private var voice: CallVoice? = null
+    private val profiles = VoiceProfileStore(app)
+    private var realtime: RealtimeCallSession? = null
+    private var realtimeSelection: VoiceProfileStore.Selection? = null
+    private var replayPcm: ByteArray? = null
+    private var playbackText = ""
+    private val output get() = realtime ?: voice
+    private var freeNotice = ""
     private var fixture: VoiceCallFixture? = null
     private var origin = ""
     private var started = 0L
@@ -60,11 +67,13 @@ internal class VoiceCallController private constructor(private val app: Context)
     val active get() = machine.state !in setOf(Idle, Ended, Error)
 
     fun snapshot() = JSONObject().put("id", id).put("state", machine.state.name).put("muted", muted)
-        .put("speaker", speaker).put("level", (if (machine.state == Speaking) voice?.playbackLevel ?: 0f else level).toDouble())
-        .put("partial", partial).put("status", status)
+        .put("speaker", speaker).put("level", meter.toDouble())
+        .put("partial", partial).put("status", status.ifEmpty { freeNotice })
         .put("spokenLine", if (machine.state == Speaking) spokenLine else "")
         .put("captions", JSONArray(captions.toList())).put("elapsed", if (active) now - started else duration)
         .put("sessionId", origin).toString()
+
+    val meter: Float get() = if (machine.state == Speaking) output?.playbackLevel ?: 0f else realtime?.inputLevel ?: level
 
     fun start() {
         val owner = machine.begin() ?: return
@@ -72,6 +81,7 @@ internal class VoiceCallController private constructor(private val app: Context)
         idle = VoiceCallIdlePolicy(started); echo = VoiceCallEchoGuard()
         spokenTurns = 0; heardSpeech = false; muted = false; speaker = true; connected = false; partial = ""; status = ""; attention = ""
         captions.clear(); level = 0f; nextListen = 0L
+        mic.localOnly = false; freeNotice = ""; replayPcm = null; playbackText = ""; spokenLine = ""
         try {
             origin = AgentRuntime.get(app).voiceOrigin()
             startedLabel = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
@@ -79,40 +89,76 @@ internal class VoiceCallController private constructor(private val app: Context)
             if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 finish("需要麦克风权限，请在设置中允许后重试。"); return
             }
-            if (fixture == null && !mic.available()) { finish(VoiceRecognitionRouter.INSTALL_MESSAGE); return }
+            val wantsRealtime = profiles.realtimeSelected()
+            val selection = if (wantsRealtime) profiles.active() else null
+            if (!wantsRealtime && fixture == null && !mic.available()) { finish(VoiceRecognitionRouter.INSTALL_MESSAGE); return }
             val intent = Intent(app, VoiceCallService::class.java).putExtra("owner", owner)
             if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
             route = CallAudioRoute(app) {
                 if (owner == id && active) finish("通话被其他音频打断，可在回到应用后重新拨打。")
             }
             route?.open()
-            val ready: (String?) -> Unit = { error ->
-                if (owner == id && machine.state == Connecting) {
-                    if (error != null) finish(error) else {
-                        connected = true; machine.move(owner, Listening); listen()
-                    }
-                }
-            }
+            val ready: (String?) -> Unit = { error -> if (owner == id && machine.state == Connecting && !wantsRealtime) {
+                if (error != null) finish(error) else connected(owner)
+            } }
             voice = if (fixture?.fakeVoice == true) fixture!!.voice().also { main.postDelayed({ ready(null) }, 2200) }
                 else ProfileCallVoice(app, ready) { message -> status = message }
+            if (wantsRealtime) {
+                mic.localOnly = true; (voice as? ProfileCallVoice)?.localOnly = true
+                if (selection == null) fallback("此档案未配置密钥，已切换本机语音。", null)
+                else {
+                    realtimeSelection = selection
+                    val channel = RealtimeCallSession(selection, fixture, ::authorized,
+                        { if (id == owner && active) { status = "实时语音已连接"; connected(owner) } },
+                        ::startUtterance, ::recognized, { delta -> if (machine.state == Speaking) spokenLine = delta },
+                        { retained -> if (id == owner && active) fallback("实时连接暂不可用，已切换本机语音。", retained) })
+                    realtime = channel
+                    try { channel.open() } catch (_: Exception) { fallback("实时连接未就绪，已切换本机语音。", null) }
+                }
+            }
             main.post(tick)
         } catch (failure: Exception) { finish("无法启动通话：" + (failure.localizedMessage ?: "音频服务暂不可用")) }
     }
 
+    private fun connected(owner: Long) {
+        connected = true; machine.move(owner, Listening); listen()
+    }
+    private fun authorized() = realtimeSelection?.let(profiles::permitsRealtime) == true
+    private fun startUtterance(): Long? {
+        if (VoiceTurnPolicy.interruptOnly(machine.state)) { idle.content(now); interrupt(); return null }
+        if (muted || machine.state != Listening || recognitionTurn != null) return null
+        idle.content(now); return gate.listen().also { recognitionTurn = it }
+    }
+    private fun fallback(message: String, retained: ByteArray?) {
+        realtime?.close(); realtime = null; realtimeSelection = null; stopListening()
+        // Convert a fully delimited 24 kHz utterance for the existing 16 kHz local routes.
+        replayPcm = retained?.let { pcm -> ByteArray(pcm.size / 6 * 4) { i -> pcm[(i / 2 * 3 / 2) * 2 + i % 2] } }
+        freeNotice = message; status = ""; caption(message); fixture?.trace("fallback", message)
+        if (machine.state == Connecting) connected(id)
+        else if (machine.state == Speaking && playbackText.isNotEmpty()) {
+            queue.addFirst(playbackText); playNext(++batch)
+        }
+        listen()
+    }
     private fun listen() {
-        if (muted || recognitionTurn != null || now < nextListen || machine.state !in setOf(Listening, Thinking, Speaking)) return
+        if (realtime != null || muted || recognitionTurn != null || now < nextListen || machine.state !in setOf(Listening, Thinking, Speaking)) return
         val turn = gate.listen(); recognitionTurn = turn
-        val recorded = fixture?.takePcm()
-        if (fixture != null && recorded == null) return
+        val recorded = replayPcm ?: fixture?.takePcm(); replayPcm = null
+        if (fixture?.holdsRecognizer == true && recorded == null) return
         try {
             mic.listen({ level = it }, { text, final -> recognized(turn, text, final) }, { code ->
                 if (recognitionTurn == turn) {
                     stopListening()
                     if (code in setOf(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) nextListen = now + 400
+                    else if (mic.localOnly && code != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        status = freeNotice + if (code == VoiceRecognitionRouter.NEEDS_PACK) VoiceRecognitionRouter.INSTALL_MESSAGE else " 本机识别正在重试，可安装离线语音包。"
+                        nextListen = now + if (code == VoiceRecognitionRouter.NEEDS_PACK) 5000 else 1500
+                    }
                     else if (code == VoiceRecognitionRouter.NEEDS_PACK) finish(VoiceRecognitionRouter.INSTALL_MESSAGE)
                     else finish("语音识别中断（$code），请检查麦克风和识别服务后重试。")
                 }
             }, recorded)
+            if (mic.localOnly) fixture?.route(mic.lastRoute.name)
         } catch (failure: Exception) { finish("无法连接语音识别服务，请检查系统服务后重试。") }
     }
     private fun stopListening() {
@@ -158,7 +204,7 @@ internal class VoiceCallController private constructor(private val app: Context)
                 else -> ""
             }
             status = prompt.ifEmpty { "第 " + snap.optInt("step").coerceAtLeast(1) + " 步 · " + snap.optString("actionLabel") }
-            if (prompt.isNotEmpty() && prompt != attention) { caption(prompt); echo.remember(prompt, now); voice?.speak(prompt) { echo.stopped(now) } }
+            if (prompt.isNotEmpty() && prompt != attention) { caption(prompt); echo.remember(prompt, now); output?.speak(prompt) { echo.stopped(now) } }
             attention = prompt
             return
         }
@@ -174,17 +220,18 @@ internal class VoiceCallController private constructor(private val app: Context)
         if (batch != token || machine.state != Speaking) return
         val line = queue.removeFirstOrNull()
         if (line == null) { endPlayback(); return }
-        spokenLine = line
+        playbackText = line; spokenLine = if (realtime == null) line else ""
         echo.remember(line, now)
-        voice?.speak(line) { ok -> if (batch == token) {
+        output?.speak(line) { ok -> if (batch == token) {
+            if (mic.localOnly && realtime == null) fixture?.trace("local.playback", "completed=" + ok)
             if (ok) playNext(token) else { endPlayback(); status = "本句已保留在字幕中，可以继续说话。" }
         } }
     }
     private fun endPlayback() {
         if (!machine.move(id, Listening)) return
         stopListening()
-        batch++; queue.clear(); voice?.stop(); echo.stopped(now)
-        nextListen = now + 1800
+        batch++; queue.clear(); output?.stop(); echo.stopped(now); playbackText = ""; spokenLine = ""
+        nextListen = now + if (realtime == null) 1800 else 0
     }
     fun interrupt() {
         if (!VoiceTurnPolicy.interruptOnly(machine.state)) return
@@ -194,18 +241,22 @@ internal class VoiceCallController private constructor(private val app: Context)
         endPlayback()
         attention = ""; status = "已打断，请说下一句。"
     }
-    fun mute() { if (active) { muted = !muted; if (muted) stopListening() else listen() } }
+    fun mute() { if (active) { muted = !muted; realtime?.mute(muted); if (muted) stopListening() else listen() } }
     fun speaker() { if (active) { speaker = !speaker; route?.speaker(speaker) } }
 
     private val tick = object : Runnable {
         override fun run() {
             if (!active) return
             try {
+                if (realtime != null && !authorized()) fallback("已按当前设置切换本机语音。", null)
                 fixture?.takeInput()?.let { (kind, value) -> when (kind) {
                     "partial", "final" -> recognitionTurn?.let { recognized(it, value, kind == "final") }
                     "advance" -> offset += value.toLongOrNull()?.coerceIn(0, 300_000) ?: 0
                 } }
-                if (machine.state == Connecting && now - started > 15000) finish("系统朗读服务连接超时，请重试。")
+                if (machine.state == Connecting && now - started > 15000) {
+                    if (realtime != null) fallback("实时连接超时，已切换本机语音。", null)
+                    else finish("系统朗读服务连接超时，请重试。")
+                }
                 run?.let(::updateBrain)
                 when (idle.check(now)) {
                     VoiceCallIdlePolicy.Decision.End -> finish()
@@ -220,10 +271,13 @@ internal class VoiceCallController private constructor(private val app: Context)
     fun finish(error: String? = null) {
         if (!machine.move(id, if (error == null) Ended else Error)) return
         duration = (now - started).coerceAtLeast(0); status = error.orEmpty()
-        main.removeCallbacksAndMessages(null); batch++; queue.clear(); stopListening()
-        runCatching { voice?.close() }; voice = null
-        runCatching { route?.close() }; route = null
-        VoiceCallService.end(id)
+        main.removeCallbacksAndMessages(null); batch++; queue.clear(); replayPcm = null
+        try { runCatching { stopListening() }; runCatching { realtime?.close() }; runCatching { voice?.close() } }
+        finally {
+            realtime = null; realtimeSelection = null; voice = null
+            try { runCatching { route?.close() } } finally { route = null; VoiceCallService.end(id) }
+        }
+        fixture?.trace("call.closed", "state=" + machine.state.name)
         val task = run; run = null
         task?.let { runtime.stopNotificationRun(it, "voice-turn-ended") }
         if (connected) {

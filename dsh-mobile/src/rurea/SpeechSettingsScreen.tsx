@@ -7,7 +7,7 @@ import {SlideSegmented} from '../components/SlideSegmented';
 import {ThemedTextInput} from '../components/ThemedTextInput';
 import {useTheme} from '../design/theme';
 
-type Profile = {id: string; name: string; mode: string; voice: string; speed: number; hasKey: boolean; speech: string; transcription: string; realtime: string; speechModel: string; asrModel: string};
+type Profile = {id: string; name: string; mode: string; voice: string; speed: number; hasKey: boolean; speech: string; transcription: string; realtime: string; realtimeModel: string; speechModel: string; asrModel: string};
 type Snapshot = {selected: string; policy: string; profiles: Profile[]; preset: string;
   pack: {busy: boolean; installed: string; bytes: number; progress: number; total: number}};
 const api = NativeModules.RureaSpeechSettings as {
@@ -27,7 +27,7 @@ const modeOptions = [
   {value: 'realtime', label: '实时语音'},
 ];
 const defaults = {name: '', base: 'https://api.openai.com/v1', speech: '', transcription: '', realtime: '', voice: 'alloy',
-  speed: '1', speechModel: 'tts-1', asrModel: 'whisper-1', key: '', headers: ''};
+  speed: '1', speechModel: 'tts-1', asrModel: 'whisper-1', realtimeModel: 'gpt-realtime', key: '', headers: ''};
 const size = (bytes: number) => bytes ? (bytes / 1048576).toFixed(1) + ' MiB' : '0 B';
 
 export function SpeechSettingsScreen({active}: {active: boolean}) {
@@ -74,13 +74,13 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   function edit(p: Profile) {
     setEditId(p.id); setMode(p.mode); setEditing(true);
     setForm({...defaults, name: p.name, base: p.speech.replace(/\/audio\/speech$/, ''), speech: p.speech, transcription: p.transcription, realtime: p.realtime,
-      voice: p.voice, speed: String(p.speed), speechModel: p.speechModel, asrModel: p.asrModel});
+      voice: p.voice, speed: String(p.speed), speechModel: p.speechModel, asrModel: p.asrModel, realtimeModel: p.realtimeModel});
   }
   function save() {
     const base = form.base.trim().replace(/\/+$/, ''); const id = editId ?? ('voice-' + Date.now().toString(36));
     const payload = {id, name: form.name, mode, voice: form.voice, speed: Number(form.speed), speechModel: form.speechModel,
       asrModel: form.asrModel, speech: mode === 'compatible' ? base + '/audio/speech' : form.speech,
-      transcription: mode === 'compatible' ? base + '/audio/transcriptions' : form.transcription, realtime: form.realtime};
+      transcription: mode === 'compatible' ? base + '/audio/transcriptions' : form.transcription, realtime: form.realtime, realtimeModel: form.realtimeModel};
     void perform(async () => { await api.save(JSON.stringify(payload), form.key, form.headers); setForm(defaults); setEditing(false); setEditId(undefined); return '档案已保存，选择后可试听'; });
   }
   function install(local: boolean) {
@@ -92,7 +92,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   const packRatio = pack && pack.total > 0 ? Math.min(100, Math.max(4, Math.round(pack.progress * 100 / pack.total))) : 18;
   const section = [s.section, {backgroundColor: colors.surfaceElevated, borderColor: colors.border}];
   return <View style={{flex: 1, backgroundColor: colors.bg}}>
-    <Header title="语音与音色" subtitle="通话音色 · 离线识别包" />
+    <Header title="语音与通话" subtitle="实时语音 · 音色 · 离线识别" />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
       {!!status && <View style={[s.statusBanner, {backgroundColor: colors.brandWash, borderColor: colors.accentDim}]}>
         <Text accessibilityLiveRegion="polite" style={[s.statusText, {color: colors.brand}]}>{status}</Text>
@@ -115,7 +115,11 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
           {field('name', '档案名称')}
           <SlideSegmented options={modeOptions} value={mode} onChange={setMode} compact accessibilityLabel="语音接口模式" />
           {mode === 'compatible' ? field('base', '服务地址（含 /v1）') : mode === 'realtime' ? field('realtime', '实时 WebSocket 端点') : <>{field('speech', '朗读端点')}{field('transcription', '转写端点（可选）')}</>}
-          {field('voice', '音色 ID')}{field('speed', '语速（0.25–4）')}{field('speechModel', '朗读模型')}{field('asrModel', '转写模型')}
+          {mode === 'realtime' ? <>
+            <Text style={[s.hint, {color: colors.textSecondary}]}>自动识别模式会在本次通话中连接该端点。缺少密钥或连接中断时，会切回本机识别与系统朗读。</Text>
+            {field('realtimeModel', '实时模型')}{field('voice', '音色 ID')}
+          </> : <>{field('voice', '音色 ID')}{field('speed', '语速（0.25–4）')}{field('speechModel', '朗读模型')}</>}
+          {field('asrModel', '转写模型')}
           {editId && <Text style={[s.hint, {color: colors.textSecondary}]}>同一端点留空可保留凭据；更换端点时请重新输入。</Text>}
           {field('key', 'API Key', true)}{field('headers', '自定义请求头（JSON，可选）', true)}
           {button('保存音色档案', save, {tone: 'primary'})}

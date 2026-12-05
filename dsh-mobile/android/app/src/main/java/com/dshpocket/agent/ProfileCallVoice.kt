@@ -23,6 +23,7 @@ internal class ProfileCallVoice(private val app: Context, ready: (String?) -> Un
     private var audio: File? = null
     private val cloudRetry = VoiceRetryWindow()
     private var playing = false
+    var localOnly = false
     private val system = SystemCallVoice(app) { error ->
         systemReady = error == null
         val callback = onSystemReady; onSystemReady = null; callback?.invoke()
@@ -32,7 +33,7 @@ internal class ProfileCallVoice(private val app: Context, ready: (String?) -> Un
     override fun speak(text: String, done: (Boolean) -> Unit) {
         stop()
         val turn = generation
-        val selection = profiles.active()
+        val selection = if (localOnly) null else profiles.active()
         fun fallback(message: String) {
             releasePlayer(); job = null
             if (message.isNotEmpty()) notice(message)
@@ -54,7 +55,7 @@ internal class ProfileCallVoice(private val app: Context, ready: (String?) -> Un
             }
         }
         if (!VoicePlaybackPolicy.cloud(selection?.profile, selection != null, selection != null) || !cloudRetry.available(android.os.SystemClock.elapsedRealtime())) {
-            fallback(if (profiles.selected == "system") "" else "此句使用系统朗读"); return
+            fallback(if (localOnly || profiles.selected == "system") "" else "此句使用系统朗读"); return
         }
         val request = CloudSpeech(requireNotNull(selection)); job = request
         fun failed() { cloudRetry.failed(android.os.SystemClock.elapsedRealtime()); fallback("云端音色暂不可用，已切换系统朗读") }

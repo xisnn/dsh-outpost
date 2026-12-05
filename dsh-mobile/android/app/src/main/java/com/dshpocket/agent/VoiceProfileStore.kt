@@ -10,16 +10,20 @@ internal class VoiceProfileStore(private val context: Context) {
     private val cipher = AgentSettingsStore(context)
     val policy get() = prefs.getString("policy", "auto") ?: "auto"
     val selected get() = prefs.getString("selected", "system") ?: "system"
+    fun realtimeSelected() = policy == "auto" && meta(selected)?.mode == "realtime"
     fun setPolicy(value: String) { require(value in setOf("auto", "system", "offline_pack")); check(prefs.edit().putString("policy", value).commit()) }
     private fun meta(id: String) = prefs.getString("meta.$id", null)?.let(VoiceProfile::parse)
-    class Selection(val profile: VoiceProfile, val key: String, val headers: Map<String, String>)
+    class Selection(val profile: VoiceProfile, val key: String, val headers: Map<String, String>, val ciphertext: String)
+    fun permitsRealtime(s: Selection) = policy == "auto" && selected == s.profile.id && prefs.getBoolean("consent." + s.profile.id, false) &&
+        prefs.getString("secret." + s.profile.id, null) == s.ciphertext
     fun active(): Selection? = synchronized(lock) {
         val id = selected
         val profile = meta(id) ?: return null
         if (!prefs.getBoolean("consent.$id", false)) return null
-        val secret = prefs.getString("secret.$id", null)?.let { runCatching { JSONObject(cipher.decrypt(it)) }.getOrNull() } ?: return null
+        val ciphertext = prefs.getString("secret.$id", null) ?: return null
+        val secret = runCatching { JSONObject(cipher.decrypt(ciphertext)) }.getOrNull() ?: return null
         val key = secret.optString("key"); if (key.isEmpty()) return null
-        return Selection(profile, key, VoiceProfile.headers(secret.optString("headers")))
+        return Selection(profile, key, VoiceProfile.headers(secret.optString("headers")), ciphertext)
     }
     fun snapshot() = synchronized(lock) {
         val rows = JSONArray()

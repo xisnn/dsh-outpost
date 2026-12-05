@@ -154,6 +154,7 @@ const EXPECTED = {
   'CapsuleTransitionTest.kt': 3,
   'CaptureTrayTest.kt': 10,
   'VoiceCallTest.kt': 8,
+  'DuplexVoiceTest.kt': 9,
   'SpeechExtensionTest.kt': 12,
   'FileTransferRegressionTest.kt': 8,
   // R26.4：后台虚拟屏需核实页面身份，缺失或敏感页 fail closed（7）。

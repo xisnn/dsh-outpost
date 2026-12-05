@@ -1,8 +1,8 @@
 import {useSyncExternalStore} from 'react';
-import {NativeModules, PermissionsAndroid} from 'react-native';
+import {DeviceEventEmitter, NativeModules, PermissionsAndroid} from 'react-native';
 import {callActive, type VoiceSnapshot} from '../core/voiceCall';
 
-const bridge = NativeModules.RureaVoiceCall as {command(action: string, id: number): Promise<string>} | undefined;
+const bridge = NativeModules.RureaVoiceCall as {command(action: string, id: number): Promise<string>; meter(id: number, enabled: boolean): void} | undefined;
 const initial: VoiceSnapshot = {id: 0, state: 'Idle', muted: false, speaker: true, elapsed: 0, level: 0, partial: '', captions: [], status: '', sessionId: ''};
 let current = initial;
 let request = 0;
@@ -13,6 +13,13 @@ function publish(next: VoiceSnapshot) { current = next; listeners.forEach(listen
 function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export function useCall() { return useSyncExternalStore(subscribe, () => current); }
 export const supportsCall = !!bridge;
+export function observeCallLevel(id: number, update: (level: number) => void) {
+  const subscription = DeviceEventEmitter.addListener('RureaCallLevel', (sample: {id: number; level: number}) => {
+    if (sample.id === id) update(sample.level);
+  });
+  bridge?.meter(id, true);
+  return () => { subscription.remove(); bridge?.meter(id, false); };
+}
 export async function callCommand(action: string) {
   if (!bridge) return;
   if (action === 'end') ++startToken;

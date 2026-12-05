@@ -4,10 +4,11 @@ import java.net.URI
 import kotlinx.serialization.json.*
 
 class VoiceProfile private constructor(val id: String, val name: String, val mode: String, val speech: String,
-    val transcription: String, val realtime: String, val voice: String, val speed: Double, val speechModel: String, val asrModel: String) {
+    val transcription: String, val realtime: String, val voice: String, val speed: Double, val speechModel: String, val asrModel: String,
+    val realtimeModel: String) {
     fun metadata() = buildJsonObject {
         put("id", id); put("name", name); put("mode", mode); put("speech", speech); put("transcription", transcription)
-        put("realtime", realtime); put("voice", voice); put("speed", speed); put("speechModel", speechModel); put("asrModel", asrModel)
+        put("realtime", realtime); put("voice", voice); put("speed", speed); put("speechModel", speechModel); put("asrModel", asrModel); put("realtimeModel", realtimeModel)
     }
     fun speechRequest(text: String) = buildJsonObject {
         put("model", speechModel); put("input", text); put("voice", voice); put("speed", speed); put("response_format", "wav")
@@ -30,7 +31,10 @@ class VoiceProfile private constructor(val id: String, val name: String, val mod
             val tts = endpoint("speech"); val asr = endpoint("transcription"); val rt = endpoint("realtime")
             require(if (mode == "realtime") rt.isNotEmpty() else tts.isNotEmpty() || asr.isNotEmpty())
             val rate = field("speed", "1").toDouble(); require(rate in 0.25..4.0)
-            return VoiceProfile(id, name, mode, tts, asr, rt, field("voice", "alloy"), rate, field("speechModel", "tts-1"), field("asrModel", "whisper-1"))
+            val legacyModel = URI(rt).rawQuery?.removePrefix("model=") ?: "gpt-realtime"
+            val model = field("realtimeModel").ifEmpty { legacyModel }
+            require(model.matches(Regex("[A-Za-z0-9_.-]{1,100}")))
+            return VoiceProfile(id, name, mode, tts, asr, rt, field("voice", "alloy"), rate, field("speechModel", "tts-1"), field("asrModel", "whisper-1"), model)
         }
         fun headers(raw: String): Map<String,String> {
             val values = Json.parseToJsonElement(raw.ifBlank { "{}" }).jsonObject

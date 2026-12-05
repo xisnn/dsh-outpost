@@ -114,7 +114,8 @@ private class SpeechEnvelope {
 internal class CallAudioRoute(context: Context, private val interrupted: () -> Unit) {
     private val manager = context.getSystemService(AudioManager::class.java)
     private val modern = Build.VERSION.SDK_INT >= 31
-    private val saved = VoiceCallAudioRoute.Saved(manager.mode, if (modern) manager.communicationDevice else null, manager.isSpeakerphoneOn)
+    private val previousMode = manager.mode
+    private val previousSpeaker = !modern && manager.isSpeakerphoneOn
     private val previousSco = !modern && manager.isBluetoothScoOn
     private var acquiredSco = false
     private var requestSpeaker = true
@@ -176,14 +177,14 @@ internal class CallAudioRoute(context: Context, private val interrupted: () -> U
         registered = false
         try {
             if (Build.VERSION.SDK_INT >= 31) {
-                val previous = saved.device
-                if (previous == null || !manager.setCommunicationDevice(previous)) manager.clearCommunicationDevice()
+                // Removing our route request lets Android restore the previous owner's preference.
+                manager.clearCommunicationDevice()
             } else {
                 if (acquiredSco) releaseSco()
-                manager.isSpeakerphoneOn = saved.speaker
+                manager.isSpeakerphoneOn = previousSpeaker
             }
         } finally {
-            try { manager.mode = saved.mode } finally {
+            try { manager.mode = previousMode } finally {
                 if (hasFocus) {
                     hasFocus = false
                     if (Build.VERSION.SDK_INT >= 26) manager.abandonAudioFocusRequest(requireNotNull(focus))

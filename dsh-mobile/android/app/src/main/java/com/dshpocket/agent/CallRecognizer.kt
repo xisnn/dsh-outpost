@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
 internal class CallRecognizer(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
+    private var source: Array<ParcelFileDescriptor>? = null
     private fun provider(): android.content.ComponentName? {
         val configured = android.provider.Settings.Secure.getString(context.contentResolver, "voice_recognition_service")
         val preferred = configured?.let(android.content.ComponentName::unflattenFromString)
@@ -21,7 +23,7 @@ internal class CallRecognizer(private val context: Context) {
     }
     fun available() = onDevice() || provider() != null
     private fun onDevice() = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-    fun listen(level: (Float) -> Unit, transcript: (String, Boolean) -> Unit, error: (Int) -> Unit) {
+    fun listen(level: (Float) -> Unit, transcript: (String, Boolean) -> Unit, error: (Int) -> Unit, pcm: ByteArray? = null) {
         close()
         val current = if (Build.VERSION.SDK_INT >= 31 && onDevice()) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             else SpeechRecognizer.createSpeechRecognizer(context, requireNotNull(provider()))
@@ -44,10 +46,19 @@ internal class CallRecognizer(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            if (pcm != null && Build.VERSION.SDK_INT >= 33) {
+                val pipe = ParcelFileDescriptor.createPipe(); source = pipe
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                Thread({ runCatching { ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(pcm) } } }, "call-asr-replay").start()
+            }
         })
     }
     fun stop() { recognizer?.stopListening() }
     fun close() {
+        source?.forEach { runCatching { it.close() } }; source = null
         val old = recognizer ?: return
         recognizer = null
         runCatching { old.cancel() }

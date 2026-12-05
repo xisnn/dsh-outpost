@@ -10,7 +10,7 @@ import {haptic} from '../design/haptics';
 import {useTheme} from '../design/theme';
 import {continuity, MOTION, useMotionPreference} from '../design/motion';
 import {useNav} from '../nav/NavHost';
-import {useCall, callCommand, startCall} from './voiceCallStore';
+import {useCall, callCommand, observeCallLevel, startCall} from './voiceCallStore';
 import {CallPortrait} from './CallPortrait';
 import {useBrandIdentity, useDisplayName} from '../core/useBrand';
 
@@ -81,9 +81,11 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
   const energy = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!animate || call.muted) { energy.setValue(0); return; }
-    const ramp = Animated.timing(energy, {toValue: call.level, duration: 140, useNativeDriver: true, isInteraction: false});
-    ramp.start(); return () => ramp.stop();
-  }, [energy, call.level, call.muted, animate]);
+    const stop = observeCallLevel(call.id, level => Animated.timing(energy, {
+      toValue: level, duration: 80, useNativeDriver: true, isInteraction: false,
+    }).start());
+    return () => { stop(); energy.stopAnimation(); };
+  }, [energy, call.id, call.muted, animate]);
 
   // 立绘区 1:1 向下轻拉微缩并收起回顶部通话横条（严格区分单点打断与顶/底按钮点击）
   const pullY = useRef(new Animated.Value(0)).current;
@@ -234,8 +236,11 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
     style={[styles.page, {backgroundColor: colors.bg}, pullMotionStyle]}>
     <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} brand={identity.brand} />
     <View style={[styles.header, {paddingTop: insets.top + 4}]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="收起通话" feedback="icon" onPress={nav.pop} style={styles.topButton}>
-        <View style={[styles.topDisc, {backgroundColor: paper, borderColor: paperBorder}]}><View style={[styles.chevron, {borderColor: ink}]} /></View>
+      <Pressable accessibilityRole="button" accessibilityLabel="更多通话选项" feedback="icon" style={styles.topButton} onPress={() => dialog('通话字幕',
+        [...call.captions.map(entry => entry.replace(/^Rurea · /, () => displayName + ' · ')), call.partial, call.status]
+          .filter(Boolean).join('\n\n') || '说话后，可以在这里回看本次通话的字幕。',
+        [{text: '关闭', style: 'cancel'}, {text: '语音与通话', onPress: () => nav.push('SpeechSettings')}, {text: '回到聊天', onPress: nav.pop}])}>
+        <View style={[styles.topDisc, styles.dots, {backgroundColor: paper, borderColor: paperBorder}]}>{[0, 1, 2].map(i => <View key={i} style={[styles.dot, {backgroundColor: ink}]} />)}</View>
       </Pressable>
       <View style={styles.titleBlock}>
         <View style={styles.wordmark}><Text style={[styles.title, {color: ink}]} numberOfLines={1}>{displayName}</Text><Text accessible={false} style={[styles.star, {color: violet}]}>✧</Text></View>
@@ -243,10 +248,8 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
         <View style={styles.stateRow}><Text accessibilityLiveRegion="polite" style={[styles.state, {color: ink}]}>{label}</Text>
           <Text style={[styles.time, {color: ink}]}>{callTime(call.elapsed)}</Text></View>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="更多通话选项" feedback="icon" style={styles.topButton} onPress={() => dialog('通话字幕',
-        [...call.captions, call.partial, call.status].filter(Boolean).join('\n\n') || '说话后，可以在这里回看本次通话的字幕。',
-        [{text: '关闭', style: 'cancel'}, {text: '语音与音色', onPress: () => nav.push('SpeechSettings')}, {text: '回到聊天', onPress: nav.pop}])}>
-        <View style={[styles.topDisc, styles.dots, {backgroundColor: paper, borderColor: paperBorder}]}>{[0, 1, 2].map(i => <View key={i} style={[styles.dot, {backgroundColor: ink}]} />)}</View>
+      <Pressable accessibilityRole="button" accessibilityLabel="收起通话" feedback="icon" onPress={nav.pop} style={styles.topButton}>
+        <View style={[styles.topDisc, {backgroundColor: paper, borderColor: paperBorder}]}><View style={[styles.chevron, {borderColor: ink}]} /></View>
       </Pressable>
     </View>
     <Pressable accessibilityRole="button" accessible={call.state === 'Speaking' || call.state === 'Thinking'} accessibilityLabel="打断播报" disabled={call.state !== 'Speaking' && call.state !== 'Thinking'}
@@ -267,6 +270,8 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
           <Text style={[styles.statusPillText, {color: violet}]}>{call.status}</Text>
         </View>}
         {!!line && <Text numberOfLines={3} ellipsizeMode="tail" style={[styles.subtitle, {color: ink}]}>{line}</Text>}
+        {call.status?.includes('离线语音包') && call.state === 'Listening' && <Pressable accessibilityRole="button" feedback="button"
+          onPress={() => nav.push('SpeechSettings')} style={styles.packLink}><Text style={{color: violet}}>安装离线语音包  ›</Text></Pressable>}
       </View>}
       <View style={styles.buttons}>{control('静音', 'mute', call.muted)}{control('挂断', 'end')}{control('扬声器', 'speaker', call.speaker)}</View>
     </View>
@@ -290,6 +295,7 @@ const styles = StyleSheet.create({
   statusPillText: {fontSize: 12, fontWeight: '600'},
   subtitle: {fontSize: 15, lineHeight: 23},
   recovery: {flexDirection: 'row', gap: 10, marginTop: 6},
+  packLink: {minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center'},
   recoveryBtn: {flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12},
   banner: {alignSelf: 'center', borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, marginVertical: 4},
 });

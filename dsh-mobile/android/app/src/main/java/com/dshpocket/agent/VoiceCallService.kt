@@ -47,4 +47,9 @@ class VoiceCallService : Service() {
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val call = VoiceCallController.get(this)
+        if (call.id == owner && call.active) call.finish()
+        super.onTaskRemoved(rootIntent)
+    }
 }

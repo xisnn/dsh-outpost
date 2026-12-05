@@ -772,9 +772,9 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         ))}
       </View>
       <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
-        {showDshEntry && <Pressable onPress={() => nav.push('SpeechSettings')} accessibilityRole="button" feedback="row" accessibilityLabel="语音与音色" style={styles.groupRow}>
+        {showDshEntry && <Pressable onPress={() => nav.push('SpeechSettings')} accessibilityRole="button" feedback="row" accessibilityLabel="语音与通话" style={styles.groupRow}>
           <Text style={styles.groupIcon}>♪</Text>
-          <Text style={[styles.capTitle, {flex: 1}]}>语音与音色</Text>
+          <Text style={[styles.capTitle, {flex: 1}]}>语音与通话</Text>
           <Text style={[styles.hint, { marginTop: 0 }]}>通话与离线包  ›</Text>
         </Pressable>}
         {(Object.keys(settingsGroups) as SettingsPage[]).map((key, idx) => groupLink(key, idx))}

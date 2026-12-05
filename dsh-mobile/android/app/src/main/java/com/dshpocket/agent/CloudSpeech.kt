@@ -8,7 +8,6 @@ import com.dshpocket.agent.core.VoiceProfile
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -48,12 +47,11 @@ internal class CloudSpeech(private val selection: VoiceProfileStore.Selection) {
     }
     private fun realtime(text: String?, pcm: ByteArray?): ByteArray {
         val done = CountDownLatch(1); val collector = RealtimeSpeechResponse(pcm != null)
-        val ws = client.newWebSocket(request(p.realtime).header("OpenAI-Beta", "realtime=v1").build(), object : WebSocketListener() {
+        val ws = client.newWebSocket(request(p.socketEndpoint).build(), object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                val session = JSONObject().put("voice", p.voice).put("turn_detection", JSONObject.NULL)
-                    .put("input_audio_format", "pcm16").put("output_audio_format", "pcm16")
-                    .put("input_audio_transcription", JSONObject().put("model", p.asrModel))
-                ws.send(JSONObject().put("type", "session.update").put("session", session).toString())
+                ws.send(p.sessionUpdate().toString())
+            }
+            private fun submit(ws: WebSocket) {
                 if (pcm != null) {
                     val samples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                     val up = ByteBuffer.allocate(samples.limit() * 3 / 2 * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -61,14 +59,13 @@ internal class CloudSpeech(private val selection: VoiceProfileStore.Selection) {
                     ws.send(JSONObject().put("type", "input_audio_buffer.append").put("audio", Base64.encodeToString(up.array(), Base64.NO_WRAP)).toString())
                     ws.send(JSONObject().put("type", "input_audio_buffer.commit").toString())
                 } else {
-                    val item = JSONObject().put("type", "message").put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", text)))
-                    ws.send(JSONObject().put("type", "conversation.item.create").put("item", item).toString())
-                    ws.send(JSONObject().put("type", "response.create").put("response", JSONObject().put("instructions", "逐字朗读用户提供的文本。").put("modalities", JSONArray(listOf("audio", "text")))).toString())
+                    ws.send(readingResponse(requireNotNull(text)).toString())
                 }
             }
             override fun onMessage(ws: WebSocket, text: String) {
                 try {
-                    if (collector.accept(text) { Base64.decode(it, Base64.DEFAULT) }) done.countDown()
+                    if (JSONObject(text).optString("type") == "session.updated") submit(ws)
+                    else if (collector.accept(text) { Base64.decode(it, Base64.DEFAULT) }) done.countDown()
                 } catch (_: Exception) { done.countDown() }
             }
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { done.countDown() }
