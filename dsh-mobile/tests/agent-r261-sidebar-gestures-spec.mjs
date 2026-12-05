@@ -6,6 +6,7 @@
  * - 全量系统设置收编可达性 + 零外部竞品标识 + 零 Alert.alert / 零拖拽每帧重渲染防线
  */
 import assert from 'node:assert/strict';
+import { containsExternalReference } from './support/reference-check.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import { componentHarness, loadSource } from './support/component-harness.mjs';
@@ -267,5 +268,5 @@ test('AgentButlerScreen enforces minimalist top bar (zero top-right buttons), st
     taskSheet,
     pip,
   ].join('\n');
-  assert.doesNotMatch(newAndUpdated, /\b(mika|autoglm|openclaw|manus)\b/i);
+  assert.ok(!containsExternalReference(newAndUpdated));
 });

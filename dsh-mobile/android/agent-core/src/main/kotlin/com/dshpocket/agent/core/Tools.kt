@@ -222,8 +222,22 @@ class ActionExecutor(
 }
 
 /** Confines tools to one workspace. Resolution is lexical first, then checks existing symlinks. */
-class Workspace(root: Path, val officeRenderer: OfficeRenderer? = null) {
+class Workspace(root: Path, val officeRenderer: OfficeRenderer? = null, private val published: Workspace? = null) {
     val root: Path = root.toAbsolutePath().normalize().also { Files.createDirectories(it) }
+
+    fun storageForRead(relative: String): Workspace {
+        val storage = published ?: return this
+        val parts = java.nio.file.Paths.get(relative.replace('\\', '/')).normalize()
+        return if (parts.firstOrNull()?.toString() == "sandbox-outputs") storage else this
+    }
+
+    fun list(relative: String): List<Path> {
+        val directory = storageForRead(relative).resolve(relative)
+        require(Files.isDirectory(directory)) { "not a directory: $relative" }
+        val entries = Files.list(directory).use { it.collect(java.util.stream.Collectors.toList()) }
+        return if (published != null && directory == root)
+            entries.filter { it.fileName.toString() != "sandbox-outputs" } + listOf(published.resolve("sandbox-outputs")) else entries
+    }
 
     fun resolve(relative: String): Path {
         SoulPersonaPolicy.checkPath(relative)
@@ -232,7 +246,8 @@ class Workspace(root: Path, val officeRenderer: OfficeRenderer? = null) {
             "absolute path is not allowed"
         }
         require(!Files.isSymbolicLink(root)) { "symlink is not allowed" }
-        val candidate = root.resolve(relative).normalize()
+        require(storageForRead(relative) === this) { "published outputs are read-only" }
+        val candidate = root.resolve(relative.replace('\\', '/')).normalize()
         require(candidate.startsWith(root)) { "path escapes workspace" }
         var current = root
         for (part in root.relativize(candidate)) {
@@ -268,11 +283,12 @@ class WorkspaceReadTool(
 
     override fun execute(call: ToolCall): ToolOutput {
         val relative = stringArgument(call, "path")
-        val path = workspace.resolve(relative)
+        val storage = workspace.storageForRead(relative)
+        val path = storage.resolve(relative)
         require(Files.isRegularFile(path)) { "file not found: ${call.arguments["path"]}" }
         val pagesSpec = (call.arguments["pages"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
         if (path.fileName.toString().endsWith(".pptx", ignoreCase = true)) {
-            val presentation = OfficeFiles.existing(workspace, relative, setOf("pptx"), OfficeFiles.MAX_FILE_BYTES)
+            val presentation = OfficeFiles.existing(storage, relative, setOf("pptx"), OfficeFiles.MAX_FILE_BYTES)
             return ToolOutput(ToolStatus.OK, PptOutlineExtractor.readWorkspace(presentation, pagesSpec))
         }
         richReader?.readIfSupported(path, relative, pagesSpec)?.let { return it }
@@ -368,11 +384,7 @@ class WorkspaceListTool(private val workspace: Workspace) : AgentTool {
 
     override fun execute(call: ToolCall): ToolOutput {
         val relative = (call.arguments["path"] as? String)?.takeIf { it.isNotBlank() } ?: "."
-        val directory = workspace.resolve(relative)
-        require(Files.isDirectory(directory)) { "not a directory: $relative" }
-        val names = Files.list(directory).use { stream ->
-            stream.map { it.fileName.toString() }.sorted().collect(java.util.stream.Collectors.toList())
-        }
+        val names = workspace.list(relative).map { it.fileName.toString() }.sorted()
         return ToolOutput(ToolStatus.OK, names.joinToString("\n"))
     }
 }

@@ -26,7 +26,7 @@ export interface SandboxExecutionLog {
   exitCode?: number | null;
   durationMs?: number;
   createdAt?: number;
-  outputs?: string[];
+  outputCount?: number;
   errorCode?: string | null;
 }
 

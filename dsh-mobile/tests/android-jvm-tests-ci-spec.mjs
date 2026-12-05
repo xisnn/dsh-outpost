@@ -68,11 +68,12 @@ const EXPECTED = {
   // CloudModelClientTest 新增 5 条 Responses/Anthropic/Gemini 流式增量与失败闭环契约（13 -> 18）。
   'AgentLoopTest.kt': 20,
   'CloudModelClientTest.kt': 18,
-  'PromptCacheTest.kt': 10,
+  'PromptCacheTest.kt': 11,
   'ModelCapabilityProbeTest.kt': 5,
   'FixedPhoneLocatorTest.kt': 1,
   // C3 记忆与持久化深度，及 R9 Office 交付物持久化。
-  'FileRunStoreTest.kt': 13,
+  'FileRunStoreTest.kt': 19,
+  'PublishedWorkspaceTest.kt': 1,
   'RunRecoveryTest.kt': 7,
   'StorageMigratorTest.kt': 8,
   // P4-0.1 P0-3 设备控制安全：屏幕生成绑定 + phone_open 预发射拒绝。
@@ -161,7 +162,7 @@ const EXPECTED = {
   'SpeechExtensionTest.kt': 12,
   'FileTransferRegressionTest.kt': 8,
   // R26.4：后台虚拟屏需核实页面身份，缺失或敏感页 fail closed（7）。
-  'BackgroundDirectInputPolicyTest.kt': 7,
+  'BackgroundDirectInputPolicyTest.kt': 8,
   'VerifiedPhoneStepsTest.kt': 8,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);

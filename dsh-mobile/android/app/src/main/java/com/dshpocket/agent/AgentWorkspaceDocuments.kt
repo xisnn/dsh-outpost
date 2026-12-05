@@ -30,7 +30,6 @@ import com.dshpocket.agent.core.OfficeFiles
 import com.dshpocket.agent.core.MediaPipeline
 import com.dshpocket.agent.core.AgentTool
 import com.dshpocket.agent.core.PptOutlineExtractor
-import com.dshpocket.agent.core.Workspace
 import com.dshpocket.agent.core.ToolCall
 import com.dshpocket.agent.core.ToolOutput
 import com.dshpocket.agent.core.ToolRisk
@@ -65,9 +64,11 @@ import java.util.zip.ZipFile
 /** Workspace document preview, public export and sharing. */
 internal class AgentWorkspaceDocuments(
     private val context: Context,
-    workspace: Workspace? = null,
+    private val attachments: AgentAttachmentStore,
+    private val library: com.dshpocket.agent.core.OutputLibrary,
+    private val cacheRoot: File = documentCache(context),
 ) {
-    private val workspace by lazy { workspace ?: Workspace(File(context.filesDir, "agent-workspace").toPath()) }
+
     private val main = Handler(Looper.getMainLooper())
     private val inFlight = AtomicBoolean()
     private data class PendingWeChatFile(val name: String, val displayId: Int, val expiresAt: Long)
@@ -83,7 +84,7 @@ internal class AgentWorkspaceDocuments(
             else -> throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请使用 PowerPoint 或 PDF 专用预览")
         }
         // Inspect and encode the same bytes even if the workspace document is replaced.
-        val snapshot = Files.createTempFile(context.cacheDir.toPath(), "rurea-preview-", ".tmp")
+        val snapshot = Files.createTempFile(cacheRoot.toPath(), "rurea-preview-", ".tmp")
         val encoded = try {
             Files.newOutputStream(snapshot).use { copy(document.source, it) }
             validatePreview(snapshot, primaryPart)
@@ -99,7 +100,7 @@ internal class AgentWorkspaceDocuments(
 
     fun readPptOutline(path: String, promise: Promise) = submit(path, promise) { document ->
         if (document.extension != "pptx") throw invalidPackage()
-        val snapshot = Files.createTempFile(context.cacheDir.toPath(), "rurea-ppt-outline-", ".tmp")
+        val snapshot = Files.createTempFile(cacheRoot.toPath(), "rurea-ppt-outline-", ".tmp")
         val outline = try {
             Files.newOutputStream(snapshot).use { copy(document.source, it) }
             PptOutlineExtractor.extract(snapshot)
@@ -113,7 +114,7 @@ internal class AgentWorkspaceDocuments(
 
     fun renderPdf(path: String, maxPages: Int, startPage: Int, promise: Promise) = submit(path, promise) { document ->
         if (document.extension != "pdf") throw DocumentError("WORKSPACE_DOCUMENT_UNAVAILABLE", "请选择 PDF 文件")
-        val result = AgentRuntime.get(context).renderWorkspacePdf(document.source.toFile(), maxPages, startPage)
+        val result = attachments.renderPdfFile(document.source.toFile(), maxPages, startPage)
         resolve(promise, result.toString())
     }
 
@@ -171,9 +172,9 @@ internal class AgentWorkspaceDocuments(
         }
     }
 
-    fun close() {
-        executor.shutdown()
-    }
+    private val lifecycle = Any()
+
+    fun close() = synchronized(lifecycle) { executor.shutdown() }
 
     @Synchronized
     fun pendingWeChatDocument(displayId: Int): String? = pendingWeChatFile
@@ -204,7 +205,10 @@ internal class AgentWorkspaceDocuments(
         try {
             executor.execute {
                 try {
-                    operation(resolveDocument(path, allowMedia = media))
+                    synchronized(lifecycle) {
+                        if (executor.isShutdown) throw noActivity()
+                        operation(resolveDocument(path, allowMedia = media))
+                    }
                 } catch (error: Exception) {
                     reject(promise, error)
                 }
@@ -215,6 +219,7 @@ internal class AgentWorkspaceDocuments(
     }
 
     private fun resolveDocument(relativePath: String, outbound: Boolean = false, allowMedia: Boolean = false): Document {
+        val workspace = library.storageFor(relativePath)
         val mediaMime = MediaPipeline.mime(relativePath).takeIf { allowMedia }
         val source = try {
             when {
@@ -368,7 +373,7 @@ internal class AgentWorkspaceDocuments(
         val file = stage(document)
         try {
             val intent = documentIntent(document, file, action)
-            if (!main.post { launchChooser(intent, file, promise) }) throw noActivity()
+            if (!main.post { synchronized(lifecycle) { launchChooser(intent, file, promise) } }) throw noActivity()
         } catch (error: Exception) {
             discard(file)
             throw error
@@ -496,7 +501,7 @@ internal class AgentWorkspaceDocuments(
     }
 
     private fun stage(document: Document): File {
-        val root = File(context.cacheDir, STAGING_DIRECTORY)
+        val root = File(File(context.cacheDir, STAGING_DIRECTORY), cacheRoot.name)
         Files.createDirectories(root.toPath())
         val expiresBefore = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
         root.listFiles()?.forEach { directory ->
@@ -575,7 +580,7 @@ internal class AgentWorkspaceDocuments(
 
     private class DocumentError(val code: String, message: String, cause: Throwable? = null) : IOException(message, cause)
 
-    private companion object {
+    companion object {
         const val DOWNLOAD_LOCATION = "Download/Rurea"
         const val STAGING_DIRECTORY = "rurea-office-exports"
         const val FILE_PROVIDER_ROOT = "rurea-office"

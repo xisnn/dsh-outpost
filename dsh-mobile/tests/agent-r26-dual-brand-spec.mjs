@@ -10,6 +10,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { containsExternalReference } from './support/reference-check.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -138,7 +139,7 @@ test('R26 brand palettes resolve per brand without disturbing the Rurea default'
   assert.equal(brandNames.rurea, 'Rurea');
   assert.equal(brandNames.hotaru, 'Hotaru');
   assert.ok(isBrandId('rurea') && isBrandId('hotaru'));
-  assert.ok(!isBrandId('miku') && !isBrandId('') && !isBrandId(null) && !isBrandId('toString'));
+  assert.ok(!isBrandId('unknown-brand') && !isBrandId('') && !isBrandId(null) && !isBrandId('toString'));
 
   // 旧调用点不带品牌参数时仍是 Rurea
   assert.equal(paletteOf('warm', 'light'), palettes.warm);
@@ -425,7 +426,6 @@ test('R26 Hotaru ships its own avatar, splash and 9:16 voice-call wallpaper and 
 
 test('R26 only the sanctioned built-in brand identifier appears; no other external brand identifiers', () => {
   // 除官方内置品牌外，仍严禁任何无关外部竞品标识
-  const forbidden = /(miku|hatsune|初音|chatgpt|openai-?app|claude-?app|\bgemini-?app|copilot|character\.ai|replika)/i;
   const allowedHotaru = /(brand|Brand|tokens|design\/theme|AgentSettingsScreen|useBrand|VoiceCall|CallPortrait|RureaApp|RureaSplash|AgentModule|AgentService|AndroidManifest|strings\.xml|colors\.xml|mipmap)/;
   const dirs = ['src', 'android/app/src/main/java', 'android/app/src/main/res'];
   const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
@@ -438,7 +438,7 @@ test('R26 only the sanctioned built-in brand identifier appears; no other extern
       const source = read(rel);
       // R26 新增/修改的文件不得引入任何无关外部竞品标识
       if (!gitChanged.has(rel)) continue;
-      assert.doesNotMatch(source, forbidden, `${rel} must not reference an unrelated external brand`);
+      assert.ok(!containsExternalReference(source), `${rel} must not reference an unrelated external brand`);
       // hotaru 只允许出现在品牌系统、白名单校验与内置资源里
       if (/hotaru/i.test(source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''))) {
         assert.match(rel, allowedHotaru, `${rel} must not use the built-in brand identifier outside the brand system`);

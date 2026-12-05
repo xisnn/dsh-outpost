@@ -20,7 +20,7 @@ enum { SETUP_FAILED = 125, TIMEOUT = 124 };
 static volatile sig_atomic_t stopped;
 struct options {
     long timeout, nice, procs, file_mb;
-    bool online, test, pty;
+    bool test, pty;
     struct winsize size;
     const char *size_path;
     char **command;
@@ -48,8 +48,7 @@ static bool parse(int argc, char **argv, struct options *o) {
         const char *v = argv[i];
         if (!strcmp(key, "--")) { o->command = argv + i; return true; }
         if (!strcmp(key, "--net")) {
-            if (strcmp(v, "on") && strcmp(v, "off")) return false;
-            o->online = !strcmp(v, "on");
+            if (strcmp(v, "off")) return false;
         } else if (!strcmp(key, "--pty-cols") || !strcmp(key, "--pty-rows")) {
             long n = number(v, 1, 512);
             if (n < 0) return false;
@@ -256,7 +255,7 @@ static int run_child(const struct options *o, pid_t owner, int api) {
     if (tasks < 0 || limit(RLIMIT_NPROC, tasks + o->procs) || limit(RLIMIT_FSIZE, (rlim_t)o->file_mb << 20)) return failure("resource limits");
     if (setpriority(PRIO_PROCESS, 0, o->nice)) return failure("priority");
     if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L)) return failure("no_new_privs");
-    if (!o->online && (install_offline_filter() || check_offline())) return failure("offline sockets");
+    if (install_offline_filter() || check_offline()) return failure("sandbox policy");
     if (o->test) {
         struct winsize actual;
         if (!isatty(0) || !isatty(1) || tcgetpgrp(0) != getpgrp() || ioctl(0, TIOCGWINSZ, &actual) ||

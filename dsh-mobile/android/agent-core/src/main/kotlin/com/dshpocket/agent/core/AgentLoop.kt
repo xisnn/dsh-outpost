@@ -15,6 +15,7 @@ class AgentLoop(
     private val retryConfig: RetryConfig = RetryConfig(),
     private val collectionScreen: (() -> CollectionBudgetGuard.Screen?)? = null,
     private val isCollectionApplication: (String) -> Boolean = { true },
+    private val summaryEligible: (String) -> Boolean = ChatSearchText::safeQuote,
 ) {
     fun run(spec: RunSpec, navigationBudget: CollectionBudgetGuard? = null): RunResult {
         require(spec.id.isNotBlank()) { "run id required" }
@@ -48,7 +49,7 @@ class AgentLoop(
         var anchorEnd = 0
         fun requestHistory(): List<AgentMessage> {
             val history = if (anchorEnd == 0) messages else anchor + messages.subList(anchorEnd, messages.size)
-            val (projection, report) = ContextCompactor.compactForRequest(history, contextBudget)
+            val (projection, report) = ContextCompactor.compactForRequest(history, contextBudget, summaryEligible)
             if (report.applied) {
                 anchor = projection
                 anchorEnd = messages.size

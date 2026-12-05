@@ -11,14 +11,59 @@ import org.json.JSONObject
 import java.io.File
 
 /** Each owner has a separate SQLite file. The Markdown and its search index commit together. */
-internal class BuddyTopics(app: Context, directory: File) : SQLiteOpenHelper(app, File(directory, "topics.db").absolutePath, null, 1) {
+internal class BuddyTopics(app: Context, directory: File, private val policy: () -> Pair<String, (String) -> Boolean>) :
+    SQLiteOpenHelper(app, File(directory, "topics.db").absolutePath, null, 2) {
+    override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() } }
     override fun onCreate(db: SQLiteDatabase) {
+        createPrivacyTables(db)
         db.execSQL("CREATE TABLE card(title TEXT NOT NULL UNIQUE,body TEXT NOT NULL,pin TEXT NOT NULL)")
         db.execSQL("CREATE VIRTUAL TABLE card_search USING fts4(words,tokenize=simple)")
         db.execSQL("CREATE TABLE journal(id INTEGER PRIMARY KEY CHECK(id=1),cursor INTEGER,anchors TEXT,snapshot TEXT,summary TEXT)")
         db.execSQL("INSERT INTO journal VALUES(1,0,'[]',NULL,'')")
     }
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = error("未知的主题卡版本")
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
+        require(from == 1 && to == 2)
+        createPrivacyTables(db)
+    }
+    private fun createPrivacyTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE privacy(revision TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE private_card(id INTEGER PRIMARY KEY)")
+    }
+    private fun withheldTitles(db: SQLiteDatabase): Set<String> = db.rawQuery(
+        "SELECT title FROM card WHERE rowid IN (SELECT id FROM private_card)", null).use { c ->
+        buildSet { while (c.moveToNext()) add(c.getString(0)) }
+    }
+    private fun eligible(card: JSONObject, safe: (String) -> Boolean) = listOf("title", "body", "pin").all {
+        val value = card.getString(it); value.isBlank() || safe(value)
+    }
+    fun refreshPrivacy() = transaction { db -> refreshPrivacy(db, policy()) }
+
+    private fun refreshPrivacy(db: SQLiteDatabase, privacy: Pair<String, (String) -> Boolean>) {
+        val (revision, safe) = privacy
+        val current = db.rawQuery("SELECT revision FROM privacy", null).use { it.moveToFirst() && it.getString(0) == revision }
+        if (current) return
+        db.execSQL("DELETE FROM card_search")
+        val withheld = withheldTitles(db)
+        for (row in cards(db)) {
+            val title = row.getString("title")
+            if (!eligible(row, safe)) {
+                db.execSQL("INSERT OR IGNORE INTO private_card SELECT rowid FROM card WHERE title=?", arrayOf(title))
+                continue
+            }
+            if (title in withheld) continue
+            db.execSQL("INSERT INTO card_search(docid,words) SELECT rowid,? FROM card WHERE title=?",
+                arrayOf(ChatSearchText.tokens(title + "\n" + row.getString("body")), title))
+        }
+        val invalidUndo = db.rawQuery("SELECT snapshot,summary FROM journal", null).use { c ->
+            c.moveToFirst()
+            val rows = c.getString(0)?.let { JSONObject(it).getJSONArray("cards") }
+            (rows != null && (0 until rows.length()).any { !eligible(rows.getJSONObject(it), safe) }) ||
+                c.getString(1).let { it.isNotBlank() && !safe(it) }
+        }
+        if (invalidUndo) db.execSQL("UPDATE journal SET snapshot=NULL,summary=''")
+        db.execSQL("DELETE FROM privacy")
+        db.execSQL("INSERT INTO privacy VALUES (?)", arrayOf(revision))
+    }
     private inline fun <T> transaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
         db.beginTransaction()
@@ -27,19 +72,26 @@ internal class BuddyTopics(app: Context, directory: File) : SQLiteOpenHelper(app
     private fun cards(db: SQLiteDatabase): List<JSONObject> = db.rawQuery("SELECT title,body,pin FROM card ORDER BY title", null).use { c ->
         buildList { while (c.moveToNext()) add(JSONObject().put("title", c.getString(0)).put("body", c.getString(1)).put("pin", c.getString(2))) }
     }
-    fun state(): JSONObject = readableDatabase.rawQuery("SELECT summary,snapshot IS NOT NULL FROM journal", null).use { c ->
-        check(c.moveToFirst()); JSONObject().put("cards", JSONArray(cards(readableDatabase))).put("summary", c.getString(0)).put("canUndo", c.getInt(1) == 1)
+    fun state(): JSONObject {
+        refreshPrivacy()
+        return state(readableDatabase)
+    }
+    private fun state(db: SQLiteDatabase): JSONObject = db.rawQuery("SELECT summary,snapshot IS NOT NULL FROM journal", null).use { c ->
+        check(c.moveToFirst())
+        JSONObject().put("cards", JSONArray(cards(db))).put("summary", c.getString(0)).put("canUndo", c.getInt(1) == 1)
     }
     fun index(extraPins: List<String>, safe: (String) -> Boolean): String {
+        refreshPrivacy()
         val pins = extraPins.filter(safe).toMutableList()
         val titles = mutableListOf<String>()
-        readableDatabase.rawQuery("SELECT title,pin FROM card ORDER BY title", null).use { c -> while (c.moveToNext()) {
+        readableDatabase.rawQuery("SELECT title,pin FROM card WHERE rowid NOT IN (SELECT id FROM private_card) ORDER BY title", null).use { c -> while (c.moveToNext()) {
             c.getString(0).takeIf(safe)?.let(titles::add); c.getString(1).takeIf(safe)?.let(pins::add)
         } }
         return BuddyMemory.index(pins, titles)
     }
     fun recall(query: String, safe: (String) -> Boolean): String {
         val db = readableDatabase
+        refreshPrivacy()
         val scores = mutableMapOf<Long, Int>()
         if (!safe(query)) return ""
         for (term in BuddyMemory.terms(query)) {
@@ -54,7 +106,8 @@ internal class BuddyTopics(app: Context, directory: File) : SQLiteOpenHelper(app
         }
         return texts.joinToString("\n").take(BuddyMemory.RECALL_LIMIT)
     }
-    private fun write(db: SQLiteDatabase, title: String, body: String, pin: String) {
+    private fun write(db: SQLiteDatabase, title: String, body: String, pin: String, safe: (String) -> Boolean) {
+        require(listOf(title, body, pin).all { it.isBlank() || safe(it) }) { "主题卡包含敏感内容" }
         require(title.isNotBlank() && title.length <= 48 && title.none(Char::isISOControl) && body.length <= 12000 && pin.length <= 80)
         require(!SoulPersonaPolicy.reserved(title) && !SoulPersonaPolicy.reserved(body))
         db.execSQL("INSERT OR IGNORE INTO card VALUES(?,?,?)", arrayOf(title, body, pin))
@@ -64,19 +117,27 @@ internal class BuddyTopics(app: Context, directory: File) : SQLiteOpenHelper(app
         db.execSQL("INSERT INTO card_search(docid,words) VALUES(?,?)", arrayOf(id, ChatSearchText.tokens("$title\n$body")))
     }
     fun edit(title: String, body: String, pin: String) = transaction { db ->
-        write(db, title.trim(), body, pin)
+        val privacy = policy()
+        refreshPrivacy(db, privacy)
+        write(db, title.trim(), body, pin, privacy.second)
+        db.execSQL("DELETE FROM private_card WHERE id IN (SELECT rowid FROM card WHERE title=?)", arrayOf(title.trim()))
         db.execSQL("UPDATE journal SET snapshot=NULL,summary='已手动保存主题卡'")
     }
     fun dream(turns: (Long, Set<String>) -> List<AgentThreadMessage>): JSONObject = transaction { db ->
-        val before = cards(db)
+        val privacy = policy()
+        refreshPrivacy(db, privacy)
+        val safe = privacy.second
+        val protectedTitles = withheldTitles(db)
+        val before = cards(db).filter { it.getString("title") !in protectedTitles && eligible(it, safe) }
         val previous = db.rawQuery("SELECT cursor,anchors FROM journal", null).use { c -> c.moveToFirst(); c.getLong(0) to JSONArray(c.getString(1)) }
         val seen = (0 until previous.second.length()).map(previous.second::getString).toSet()
         val recent = turns(previous.first, seen)
-        if (recent.isEmpty()) return@transaction state().put("notice", "没有新的可整理对话")
+        if (recent.isEmpty()) return@transaction state(db).put("notice", "没有新的可整理对话")
         val changes = mutableListOf<String>()
         val draft = before.associateBy { it.getString("title") }.mapValues { JSONObject(it.value.toString()) }.toMutableMap()
         var duplicates = 0
-        for (turn in recent.filter { it.role == "user" }) for (fact in BuddyMemory.facts(turn.text)) {
+        for (turn in recent.filter { it.role == "user" && !it.excludeFromMemory && safe(it.text) }) for (fact in BuddyMemory.facts(turn.text)) {
+            if (fact.topic in protectedTitles) continue
             val card = draft.getOrPut(fact.topic) { JSONObject().put("title", fact.topic).put("body", "").put("pin", "") }
             val original = card.getString("body")
             val lines = if (original.isEmpty()) mutableListOf() else original.lines().toMutableList()
@@ -98,19 +159,28 @@ internal class BuddyTopics(app: Context, directory: File) : SQLiteOpenHelper(app
         val anchors = (if (lastAt == previous.first) seen else emptySet()) + recent.filter { it.at == lastAt }.map { it.anchor }
         if (changes.isNotEmpty()) {
             val snapshot = JSONObject().put("cards", JSONArray(before)).put("cursor", previous.first).put("anchors", previous.second)
-            for (card in draft.values) write(db, card.getString("title"), card.getString("body"), card.getString("pin"))
+            for (card in draft.values) write(db, card.getString("title"), card.getString("body"), card.getString("pin"), safe)
             db.execSQL("UPDATE journal SET snapshot=?", arrayOf(snapshot.toString()))
         }
         val summary = (changes.distinct() + "合并重复 $duplicates 条").joinToString(" · ")
         db.execSQL("UPDATE journal SET cursor=?,anchors=?,summary=?", arrayOf(lastAt, JSONArray(anchors).toString(), summary))
-        state()
+        state(db)
     }
     fun undo(): JSONObject = transaction { db ->
+        val privacy = policy()
+        refreshPrivacy(db, privacy)
+        val safe = privacy.second
         val snapshot = db.rawQuery("SELECT snapshot FROM journal", null).use { c -> c.moveToFirst(); requireNotNull(c.getString(0)) { "没有可恢复的快照" } }.let(::JSONObject)
-        db.execSQL("DELETE FROM card_search"); db.execSQL("DELETE FROM card")
+        db.execSQL("DELETE FROM card_search")
+        val withheld = withheldTitles(db)
+        for (row in cards(db).filter { it.getString("title") !in withheld && eligible(it, safe) }) db.delete("card", "title=?", arrayOf(row.getString("title")))
         val rows = snapshot.getJSONArray("cards")
-        for (i in 0 until rows.length()) rows.getJSONObject(i).let { write(db, it.getString("title"), it.getString("body"), it.getString("pin")) }
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val title = row.getString("title")
+            if (title !in withheld) write(db, title, row.getString("body"), row.getString("pin"), safe)
+        }
         db.execSQL("UPDATE journal SET snapshot=NULL,summary='已恢复整理前的主题卡',cursor=?,anchors=?", arrayOf(snapshot.getLong("cursor"), snapshot.getJSONArray("anchors").toString()))
-        state()
+        state(db)
     }
 }

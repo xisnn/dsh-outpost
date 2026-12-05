@@ -196,8 +196,8 @@ class MemoryRunStore : RunStore {
 }
 
 /** Small crash-safe state file for one local run; full history/DB comes with the Android store. */
-class FileRunStore(root: Path) : RunStore {
-    private val directory = root.toAbsolutePath().normalize().also { Files.createDirectories(it) }
+class FileRunStore(root: Path, private val writable: Boolean = true, private val historyPolicy: (() -> (String) -> Boolean)? = null) : RunStore {
+    private val directory = root.toAbsolutePath().normalize().also { if (writable) Files.createDirectories(it) }
 
     @Synchronized
     override fun begin(spec: RunSpec) {
@@ -207,7 +207,7 @@ class FileRunStore(root: Path) : RunStore {
                 id = spec.id,
                 phase = RunPhase.QUEUED,
                 updatedAt = now,
-                goal = spec.goal,
+                goal = spec.historyGoal,
                 sessionId = spec.sessionId,
                 createdAt = now,
             ),
@@ -234,9 +234,7 @@ class FileRunStore(root: Path) : RunStore {
         val candidates = list().filter { it.phase in TERMINAL_PHASES && !it.requiresReconciliation }
         if (candidates.size <= MAX_RUN_FILES) return
         // list() is sorted ascending by updatedAt, so the overflow is the oldest.
-        candidates.take(candidates.size - MAX_RUN_FILES).forEach { run ->
-            runCatching { Files.deleteIfExists(fileFor(run.id)) }
-        }
+        removeRuns(candidates.take(candidates.size - MAX_RUN_FILES).map { it.id }.toSet())
     }
 
     @Synchronized
@@ -357,6 +355,7 @@ class FileRunStore(root: Path) : RunStore {
 
     @Synchronized
     override fun acknowledgeReconciliation(runId: String, at: Long): Boolean {
+        if (!writable) return false
         val file = runCatching { fileFor(runId) }.getOrNull() ?: return false
         if (!Files.isRegularFile(file)) return false
         val properties = Properties()
@@ -381,7 +380,15 @@ class FileRunStore(root: Path) : RunStore {
     }
 
     @Synchronized
-    override fun snapshot(runId: String): RunSnapshot? {
+    override fun snapshot(runId: String): RunSnapshot? = readSnapshot(runId, historyPolicy?.invoke())
+
+    @Synchronized fun withhold(runId: String) {
+        check(writable) { "STORAGE_DOWNGRADE_BLOCKED" }
+        CheckpointLedger(directory.resolve("items"), runId).withhold()
+        snapshot(runId)
+    }
+
+    private fun readSnapshot(runId: String, eligible: ((String) -> Boolean)?): RunSnapshot? {
         val file = fileFor(runId)
         if (!Files.isRegularFile(file)) return null
         return try {
@@ -417,7 +424,10 @@ class FileRunStore(root: Path) : RunStore {
                 reconciledAt = reconciledAt,
                 checkpoint = checkpoint,
                 deliverables = decodeDeliverables(properties.getProperty("deliverablesJson")),
-            )
+            ).let { original ->
+                val canRewrite = writable && (properties.getProperty("schemaVersion")?.toIntOrNull() ?: 0) <= StorageMigrator.CURRENT_SCHEMA_VERSION
+                protected(original, eligible, canRewrite).also { if (canRewrite && it != original) write(it, eligible) }
+            }
         } catch (error: Exception) {
             corrupt(runId)
         }
@@ -530,6 +540,8 @@ class FileRunStore(root: Path) : RunStore {
 
     @Synchronized
     override fun list(): List<RunSnapshot> {
+        if (!Files.isDirectory(directory)) return emptyList()
+        val eligible = historyPolicy?.invoke()
         val files = Files.list(directory).use { stream ->
             stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".properties") }
                 .collect(java.util.stream.Collectors.toList())
@@ -538,15 +550,47 @@ class FileRunStore(root: Path) : RunStore {
             val name = file.fileName.toString().removeSuffix(".properties")
             // A stray or oddly named file in the directory is not a reason to
             // abandon recovery for the runs that are still readable.
-            runCatching { snapshot(name) }.getOrNull()
+            runCatching { readSnapshot(name, eligible) }.getOrNull()
         }.sortedBy { it.updatedAt }
     }
 
     @Synchronized fun forgetSessions(sessions: Set<String>) {
-        for (run in list().filter { it.sessionId in sessions }) Files.deleteIfExists(fileFor(run.id))
+        check(writable) { "STORAGE_DOWNGRADE_BLOCKED" }
+        removeRuns(list().filter { it.sessionId in sessions }.map { it.id }.toSet())
     }
 
-    private fun write(snapshot: RunSnapshot) {
+    private fun removeRuns(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val kept = list().mapTo(mutableSetOf()) { it.id } - ids
+        CheckpointLedger.collect(directory.resolve("items"), kept, ids)
+        ids.forEach { Files.deleteIfExists(fileFor(it)) }
+    }
+
+    @Synchronized fun reconcileJournalsAtStartup() {
+        check(writable) { "STORAGE_DOWNGRADE_BLOCKED" }
+        CheckpointLedger.collect(directory.resolve("items"), list().mapTo(mutableSetOf()) { it.id }, null)
+    }
+
+    private fun protected(row: RunSnapshot, eligible: ((String) -> Boolean)?, canRewrite: Boolean = writable): RunSnapshot {
+        if (eligible == null) return row
+        val goal = row.goal
+        val ledger = CheckpointLedger(directory.resolve("items"), row.id)
+        val privateGoal = goal == PRIVATE_TURN || (goal != null && !eligible(goal))
+        val privateLedger = ledger.isPrivateRun()
+        if (privateGoal && canRewrite && !privateLedger) ledger.withhold()
+        val withheld = privateGoal || privateLedger
+        fun detail(value: String): String = if (value.isEmpty() || !withheld && eligible(value)) value else PRIVATE_TURN
+        val historyGoal = goal?.substringBefore("\n\n[ATTACHED_")?.substringBefore("\n\n[已附图片:")?.substringBefore("\n\n本轮相关主题卡")?.substringBefore("\n\nCurrent local time:")
+        return row.copy(goal = if (withheld) PRIVATE_TURN else historyGoal, resultText = row.resultText?.let(::detail),
+            reason = row.reason?.let(::detail),
+            events = row.events.map { it.copy(detail = detail(it.detail)) },
+            checkpoint = row.checkpoint?.let { it.copy(summaryLines = it.summaryLines.map(::detail)) },
+            deliverables = row.deliverables.filter { !withheld && eligible(it.name) && eligible(ChatSearchText.visiblePath(it.relativePath)) && eligible(it.summary) })
+    }
+
+    private fun write(value: RunSnapshot, eligible: ((String) -> Boolean)? = historyPolicy?.invoke()) {
+        check(writable) { "STORAGE_DOWNGRADE_BLOCKED" }
+        val snapshot = protected(value, eligible)
         val properties = Properties().apply {
             setProperty("schemaVersion", StorageMigrator.CURRENT_SCHEMA_VERSION.toString())
             setProperty("id", snapshot.id)
@@ -589,6 +633,7 @@ class FileRunStore(root: Path) : RunStore {
 
     companion object {
         /** The run history screen only ever shows the most recent 30. */
+        const val PRIVATE_TURN = "［私密对话已省略］"
         const val MAX_RUN_FILES = 60
         const val MAX_EVENTS = 20
         const val MAX_DELIVERABLES = 32

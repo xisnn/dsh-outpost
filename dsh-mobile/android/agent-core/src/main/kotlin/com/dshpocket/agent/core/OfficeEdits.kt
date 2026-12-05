@@ -110,6 +110,8 @@ internal class EditableOfficePackage private constructor(private val zip: ZipFil
         "Expected one Office document relationship"
     }.part
 
+    val partNames: Set<String> get() = entries.keys
+
     fun hasPart(part: String): Boolean = part !in removed && (part in changed || part in added || part in entries)
 
     fun xml(part: String): Document = changed[part] ?: parsed.getOrPut(part) {
@@ -298,6 +300,16 @@ internal class EditableOfficePackage private constructor(private val zip: ZipFil
                 throw error
             }
         }
+    }
+}
+
+/** Read-only access for attachment previews, using the same ZIP limits and integrity checks as edits. */
+class OfficePreviewParts private constructor(private val parts: EditableOfficePackage) : Closeable {
+    val names: Set<String> get() = parts.partNames
+    fun read(name: String, limit: Int): ByteArray? = if (parts.hasPart(name)) parts.bytes(name, limit.toLong()) else null
+    override fun close() = parts.close()
+    companion object {
+        fun open(path: Path) = OfficePreviewParts(EditableOfficePackage.open(path))
     }
 }
 

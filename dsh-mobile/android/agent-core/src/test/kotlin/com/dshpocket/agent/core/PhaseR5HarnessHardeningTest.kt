@@ -114,12 +114,15 @@ class PhaseR5HarnessHardeningTest {
         val summary = ContextCompactor.summarizeConversationTurns(
             turns = listOf(
                 "user" to "使用 key sk-secret1234567890 检查 workspace",
+                "assistant" to "私密回复",
+                "user" to "查看笔记目录",
                 "assistant" to "已确认目录 E:/notes.md",
             ),
             existingSummary = "- [用户] 先前已创建待办",
         )
         assertFalse(summary.contains("sk-secret1234567890"))
         assertTrue(summary.contains("[REDACTED]"))
+        assertFalse(summary.contains("私密回复"))
         assertTrue(summary.contains("notes.md"))
 
         val req = ContextCompactor.buildManualCompactionRequest(summary, listOf("user" to "继续写周报"))

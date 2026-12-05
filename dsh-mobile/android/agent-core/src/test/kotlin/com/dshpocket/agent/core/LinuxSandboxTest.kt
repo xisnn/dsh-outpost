@@ -215,15 +215,9 @@ class LinuxSandboxTest {
         assertNull(offline.env["RES_OPTIONS"])
         assertNull(offline.env["http_proxy"])
 
-        val online = SandboxPackPolicy.launchSpec(
-            manifest = manifest,
-            root = Path.of(installed.root!!),
-            workspace = workspace,
-            command = listOf("/bin/sh", "-c", "echo hi"),
-            networkAllowed = true,
-        )
-        assertFalse(online.mounts.any { it.endsWith(":/etc/resolv.conf") })
-        assertEquals(true, online.networkAllowed)
+        val optIn = runCatching { SandboxPackPolicy.launchSpec(manifest, Path.of(installed.root!!), workspace,
+            listOf("/bin/sh", "-c", "echo hi"), networkAllowed = true) }
+        assertEquals(SandboxPackPolicy.SANDBOX_NETWORK_DENIED, optIn.exceptionOrNull()?.message)
     }
 
     @Test
@@ -261,7 +255,7 @@ class LinuxSandboxTest {
         assertEquals(SandboxPackPolicy.SANDBOX_NETWORK_DENIED, SandboxPackPolicy.validateCommand("curl https://example.com", false, false))
         assertEquals(SandboxPackPolicy.SANDBOX_NETWORK_DENIED, SandboxPackPolicy.validateCommand("wget http://example.com", false, false))
         assertEquals(SandboxPackPolicy.SANDBOX_NETWORK_DENIED, SandboxPackPolicy.validateCommand("ping -c 1 1.1.1.1", false, false))
-        assertNull(SandboxPackPolicy.validateCommand("curl https://example.com", networkAllowed = true, unattended = false))
+        assertEquals(SandboxPackPolicy.SANDBOX_NETWORK_DENIED, SandboxPackPolicy.validateCommand("echo ok", networkAllowed = true, unattended = false))
         assertEquals(SandboxPackPolicy.UNATTENDED_NETWORK_DENIED, SandboxPackPolicy.validateCommand("curl https://example.com", networkAllowed = true, unattended = true))
     }
 

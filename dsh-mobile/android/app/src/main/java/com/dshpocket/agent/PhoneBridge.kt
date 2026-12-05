@@ -77,6 +77,9 @@ object PhoneBridge {
     @Volatile
     private var runBackground = false
 
+    @Volatile private var selectedMain = false
+    fun runSelectedMain() = runActive && selectedMain
+
     @Volatile
     private var lastShotDisplayId = -1
 
@@ -148,14 +151,21 @@ object PhoneBridge {
      * between tasks pauses the Run instead of silently running on the main
      * screen.
      */
-    fun beginRun(backgroundExpected: Boolean = hasBackgroundDisplay()) {
+    @Synchronized fun beginRun(backgroundExpected: Boolean = hasBackgroundDisplay()) {
+        selectedMain = false
         runActive = true
         runBackground = backgroundExpected
     }
 
     fun hasBackgroundDisplay(): Boolean = activeDisplayId != Display.DEFAULT_DISPLAY
 
-    fun endRun() {
+    @Synchronized fun bindRunToBackground(): Boolean {
+        if (!runActive || selectedMain) return false
+        runBackground = true
+        return true
+    }
+
+    @Synchronized fun endRun() {
         runActive = false
         runBackground = false
         takeoverHandedOver = false
@@ -168,16 +178,19 @@ object PhoneBridge {
     fun runUsesBackground(): Boolean = runActive && runBackground
 
     /** R17 degrade: continue this run on the main display after pausing the secondary. */
-    fun switchRunToMain() {
+    @Synchronized fun switchRunToMain() {
+        selectedMain = true
         runBackground = false
         clearSpillWindow()
     }
 
-    fun runDisplayId(): Int = if (runUsesBackground()) activeDisplayId else Display.DEFAULT_DISPLAY
+    fun runDisplayId(): Int = if (runUsesBackground()) backgroundTarget(activeDisplayId) else Display.DEFAULT_DISPLAY
 
     fun runBackgroundLost(): Boolean = runUsesBackground() && activeDisplayId == Display.DEFAULT_DISPLAY
 
-    fun shareDisplayId(): Int = if (runBackgroundLost()) -1 else activeDisplayId
+    fun shareDisplayId(): Int = if (runSelectedMain()) Display.DEFAULT_DISPLAY else activeDisplayId.let { id -> if (runUsesBackground()) backgroundTarget(id) else id }
+
+    private fun backgroundTarget(id: Int) = if (id > Display.DEFAULT_DISPLAY) id else -1
 
     /**
      * Virtual display key injection supports back/home/recents via Shizuku
@@ -214,7 +227,7 @@ object PhoneBridge {
                 // snapshot guard and its action. -1 cannot resolve to a window
                 // or key target, so tap/type/scroll/key never fall back to the
                 // main display mid-run.
-                if (activeDisplayId == Display.DEFAULT_DISPLAY) -1 else activeDisplayId
+                backgroundTarget(activeDisplayId)
             } else {
                 Display.DEFAULT_DISPLAY
             }

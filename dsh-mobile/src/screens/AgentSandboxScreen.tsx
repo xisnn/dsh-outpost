@@ -6,7 +6,6 @@ import { useDialog } from '../components/RureaDialog';
 import { ThemedTextInput } from '../components/ThemedTextInput';
 import { SectionLabel } from '../components/ui';
 import { useTheme } from '../design/theme';
-import { switchColors } from '../design/switchColors';
 import {
   sandboxClient,
   type SandboxDownloadProgress,
@@ -144,8 +143,6 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
   const size = status?.usedBytes ?? status?.sizeBytes ?? 0;
   const sizeLabel = formatSandboxBytes(size);
   const timeout = status?.timeoutProfile ?? 'standard';
-  const networkEnabled = status?.networkAllowed === true;
-  const networkSwitch = switchColors(tv.colors, networkEnabled);
   const progressRatio = progress && progress.total > 0 ? Math.min(1, Math.max(0, progress.bytes / progress.total)) : null;
 
   return (
@@ -167,7 +164,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             ) : null}
           </View>
           <Text style={styles.subtitle}>
-            {blocked ? '原生自检或扩展包检查未通过，命令执行已关闭。' : installed ? '脚本在当前会话的 /workspace 处理数据。默认由内核阻止 IP 联网，超时回收子进程。' : '按需下载或导入 Linux 扩展包即可运行受控脚本。'}
+            {blocked ? '原生自检或扩展包检查未通过，命令执行已关闭。' : installed ? '脚本在当前会话的 /workspace 处理数据。由内核阻止 IP 联网，超时回收子进程。' : '按需下载或导入 Linux 扩展包即可运行受控脚本。'}
           </Text>
           <View style={styles.heroMetrics}>
             <View style={styles.metricPill}>
@@ -301,21 +298,8 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         <SectionLabel text="执行护栏" />
         <Text style={[styles.hint, styles.guardHint]}>执行器与主应用共用 Android UID，PRoot 负责路径隔离。请只运行来源可信的脚本与扩展包，恶意原生程序可能突破这层隔离。</Text>
         <View style={styles.card}>
-          <View style={styles.row}>
-            <View style={styles.grow}>
-              <Text style={styles.label}>允许沙箱联网</Text>
-              <Text style={styles.hint}>默认关闭；关闭时移除外联配置，无人模式始终禁止联网</Text>
-            </View>
-            <Pressable accessibilityRole="switch" accessibilityState={{ checked: networkEnabled }}
-              accessibilityLabel="允许沙箱联网"
-              style={styles.switchTarget} disabled={busy !== null}
-              onPress={() => void run(networkEnabled ? '关闭联网' : '开启联网', () => sandboxClient.setNetworkAllowed(!networkEnabled))}>
-              <View style={[styles.switchTrack, { backgroundColor: networkEnabled ? networkSwitch.trackColor.true : networkSwitch.trackColor.false,
-                alignItems: networkEnabled ? 'flex-end' : 'flex-start' }]}>
-                <View style={[styles.switchThumb, { backgroundColor: networkSwitch.thumbColor }]} />
-              </View>
-            </Pressable>
-          </View>
+          <Text style={styles.label}>网络隔离</Text>
+          <Text style={styles.hint}>沙箱仅支持离线运行，内核会阻止 IPv4 和 IPv6 连接。</Text>
           <Text style={[styles.label, styles.timeoutTitle]}>超时档位</Text>
           <View style={styles.timeoutList}>
             {TIMEOUTS.map((item) => {
@@ -383,9 +367,9 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
                       <Text style={styles.metricText}>{item.durationMs ?? 0} ms</Text>
                     </View>
                   </View>
-                  {item.outputs?.length ? (
+                  {(item.outputCount ?? 0) > 0 ? (
                     <Text style={styles.output} numberOfLines={2}>
-                      产出：{item.outputs.join('、')}
+                      产出 {item.outputCount} 个文件
                     </Text>
                   ) : null}
                 </View>
@@ -405,9 +389,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     content: { paddingTop: space.md, paddingBottom: space.xxxl },
     terminalButton: { marginHorizontal: layout.screenPadding, marginTop: space.sm, flexGrow: 0 },
     guardHint: { marginHorizontal: layout.screenPadding, marginBottom: space.sm },
-    switchTarget: { minWidth: 50, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-    switchTrack: { width: 40, height: 24, padding: 3, borderRadius: radius.pill },
-    switchThumb: { width: 18, height: 18, borderRadius: radius.pill },
     heroCard: {
       marginHorizontal: layout.screenPadding,
       padding: space.lg,

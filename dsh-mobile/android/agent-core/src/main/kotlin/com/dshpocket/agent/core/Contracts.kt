@@ -29,6 +29,7 @@ data class RunSpec(
     val modelName: String? = null,
     val synthesizeOnStepLimit: Boolean = false,
     val sessionId: String? = null,
+    val historyGoal: String = goal,
 )
 
 data class RunCheckpoint(

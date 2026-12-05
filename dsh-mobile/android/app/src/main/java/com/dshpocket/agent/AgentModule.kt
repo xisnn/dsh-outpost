@@ -222,15 +222,21 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         }
     }
 
-    private val workspaceDocuments = AgentWorkspaceDocuments(react)
+    private val workspaceDocuments by lazy {
+        val lane = AgentRuntime.get(react, "library-public")
+        AgentWorkspaceDocuments(react, lane.attachmentStore, lane.outputs)
+    }
     private val ownerDocuments = java.util.concurrent.ConcurrentHashMap<String, AgentWorkspaceDocuments>()
     private val treePicker = BuddyTreePicker(react)
 
     @ReactMethod fun buddyAction(session: String?, action: String, input: String, promise: Promise) = (if (action == "beat") heartbeatExecutor else packageExecutor).execute {
         try {
             val runtime = AgentRuntime.get(react, session)
-            promise.resolve(runtime.buddyAction(action, JSONObject(input)).toString())
-            if (action == "delete" && session != null) ownerDocuments.remove(session)?.close()
+            val result = if (action == "delete" && session != null) synchronized(ownerDocuments) {
+                ownerDocuments.remove(session)?.close()
+                runtime.buddyAction(action, JSONObject(input))
+            } else runtime.buddyAction(action, JSONObject(input))
+            promise.resolve(result.toString())
         } catch (e: Exception) { fail(promise, e) }
     }
     @ReactMethod fun chooseBuddyTree(id: String, promise: Promise) = treePicker.open(id, promise)
@@ -252,9 +258,9 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         val ref = path.split('/', limit = 3); require(ref.size == 3)
         return libraryRuntime(ref[1]) to ref[2]
     }
-    private fun withDocument(path: String, promise: Promise, open: (AgentWorkspaceDocuments, String) -> Unit) {
+    private fun withDocument(path: String, promise: Promise, open: (AgentWorkspaceDocuments, String) -> Unit) = synchronized(ownerDocuments) {
         try { val (lane, relative) = source(path)
-            val docs = lane.buddyId?.let { ownerDocuments.computeIfAbsent(it) { AgentWorkspaceDocuments(react, lane.workspace) } } ?: workspaceDocuments
+            val docs = lane.buddyId?.let { ownerDocuments.computeIfAbsent(it) { AgentWorkspaceDocuments(react, lane.attachmentStore, lane.outputs, documentCache(react, it)) } } ?: workspaceDocuments
             open(docs, relative)
         } catch (e: Exception) { fail(promise, e) }
     }

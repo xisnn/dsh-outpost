@@ -1827,6 +1827,7 @@ class BackgroundDisplayController private constructor(
                 (a11yScreen.pixelsVerified || (back && a11yScreen.elements.any { it.isPassword })) && !a11yScreen.truncated && a11yScreen.elements.isNotEmpty(),
             screenPackage = a11yScreen?.packageName,
             hasPasswordField = a11yScreen?.elements?.any { it.isPassword } == true,
+            hasPaymentTarget = a11yScreen?.elements?.any { it.actionablePayment } == true,
             screenSensitive = a11yScreen?.sensitive == true,
             screenSensitiveReason = a11yScreen?.sensitiveReason,
             blockedPackages = blocked.orEmpty(),

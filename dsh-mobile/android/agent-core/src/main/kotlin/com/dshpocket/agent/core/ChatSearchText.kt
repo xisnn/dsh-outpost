@@ -18,6 +18,13 @@ object ChatSearchText {
     fun safe(value: String): Boolean = value.isNotBlank() && !sensitive.containsMatchIn(value) &&
         !masked.containsMatchIn(value) && redactRunCredentials(value) == value && !mixedSecret.containsMatchIn(value)
 
+    // The first two directories of a published snapshot are generated UUIDs.
+    private val publishedPrefix = Regex("^sandbox-outputs/(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/){2}")
+    fun visiblePath(path: String): String = path.replaceFirst(publishedPrefix, "sandbox-outputs/")
+
+    fun safeJournalLabel(value: String): Boolean = !sensitive.containsMatchIn(value) &&
+        !masked.containsMatchIn(value) && redactRunCredentials(value) == value
+
     fun safeQuote(value: String): Boolean = safe(value) || safetyDirective.matches(value.trim())
 
     // Each Unicode scalar is one FTS4 token. Phrase matching then includes infixes,

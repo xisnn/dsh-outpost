@@ -20,6 +20,18 @@ class PromptCacheTest {
     }
     private val success = HttpResponse(200, """{"choices":[{"message":{"content":"ok"}}]}""")
 
+    @Test fun summaryWithholdsWholeSensitiveTurnsAndTheirReplies() {
+        val turns = listOf("user" to "请保留这句话。\n密码信息", "assistant" to "仅供本次查看",
+            "user" to "请保留散步计划。", "assistant" to "明天出发")
+        val summary = ContextCompactor.summarizeConversationTurns(turns)
+        val request = ContextCompactor.buildManualCompactionRequest(null, turns).messages.last() as AgentMessage.User
+        for (result in listOf(summary, request.text)) {
+            assertFalse(result.contains("请保留这句话"))
+            assertFalse(result.contains("仅供本次查看"))
+            assertTrue(result.contains("请保留散步计划"))
+        }
+    }
+
     @Test fun priorTurnGetsOneBreakpointAndRemindersDoNotMoveIt() {
         val transport = Capture { success }
         val model = CloudModelClient(config(ModelProtocol.ANTHROPIC), transport)

@@ -140,9 +140,11 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             val shared = instance ?: synchronized(this) {
                 instance ?: Process(context.applicationContext).also { instance = it }
             }
-            val id = threadId ?: shared.thread.activeSessionId()
-            if (id.startsWith("buddy-") || id.startsWith("task-")) check(shared.thread.hasSession(id)) { "SESSION_DELETED" }
-            return shared.lanes.computeIfAbsent(id) { AgentRuntime(shared, it) }
+            return synchronized(shared.attachmentLifecycle) {
+                val id = threadId ?: shared.thread.activeSessionId()
+                if (id.startsWith("buddy-") || id.startsWith("task-")) check(shared.thread.hasSession(id)) { "SESSION_DELETED" }
+                shared.lanes.computeIfAbsent(id) { AgentRuntime(shared, it) }
+            }
         }
 
         private val pendingSkillLock = Any()
@@ -178,6 +180,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             "phone_tap",
             "phone_tap_xy",
             "phone_gesture",
+            "phone_share_file",
             "phone_wait_for",
             "phone_do_steps",
             "phone_type",
@@ -237,16 +240,17 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val soul = com.dshpocket.agent.core.SoulPersonaStore(File(app.noBackupFilesDir, "persona").toPath())
         val workspace = Workspace(File(app.filesDir, "agent-workspace").toPath(), AndroidOfficeRenderer(app))
         val sandbox by lazy { AndroidLinuxSandbox.get(app) }
-        val workspaceDocuments = AgentWorkspaceDocuments(app, workspace)
         val attachmentStore = AgentAttachmentStore(app, workspace)
         val attachmentLifecycle = Any()
-        val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath())
+        private val storageWritable = migrationReport.status != StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED
+        val thread = AgentThreadStore(app, storageWritable)
+        val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath(), storageWritable) { thread.memoryPolicy().second }
         val outputs = com.dshpocket.agent.core.OutputLibrary(workspace, File(app.filesDir, "generated-files.json").toPath()) { runs.list().filterNot { it.sessionId?.startsWith("buddy-") == true || it.sessionId?.startsWith("task-") == true }.flatMap { it.deliverables } }
+        val workspaceDocuments = AgentWorkspaceDocuments(app, attachmentStore, outputs)
         val packs = ToolPackStore(app)
         val memory = AgentMemoryStore(app)
-        val topics = BuddyTopics(app, File(app.filesDir, "ordinary-memory").apply { mkdirs() })
+        val topics = BuddyTopics(app, File(app.filesDir, "ordinary-memory").apply { mkdirs() }, thread::memoryPolicy)
         val buddyFiles = ConcurrentHashMap<String, BuddyFiles>()
-        val thread = AgentThreadStore(app)
         val mcpStore = AgentMcpStore(app)
         val skills = AgentSkillStore(app)
         val reminders = AgentReminderStore(app)
@@ -260,8 +264,14 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         } else {
             runCatching { thread.repairSearchIndex() }.onFailure { Log.w("ChatIndex", "Startup reconciliation deferred") }
             attachmentStore.reapCollectedScreens(thread.attachmentIdsBySession().values.flatten().toSet())
+            runs.reconcileJournalsAtStartup()
+            val privateRuns = thread.privateRunIds()
+            runs.list().filter { it.id in privateRuns }.forEach { runs.withhold(it.id) }
             val recovered = RunRecovery.recover(runs) ?: RunRecovery.pendingReconciliation(runs)
             for (run in runs.list()) {
+                runCatching {
+                    CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), run.id, privacy = thread::journalFilter).refreshPrivacy()
+                }.onFailure { Log.w("Rurea", "Checkpoint reconciliation deferred") }
                 val note = BackgroundKeepAlivePolicy.interruption(run) ?: continue
                 runCatching {
                     thread.appendToSession(requireNotNull(run.sessionId), "assistant", note, runId = run.id)
@@ -285,13 +295,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private val app = process.app
     private val migrationReport = process.migrationReport
     internal val buddyId = process.thread.buddyOf(threadId)
-    private val files = buddyId?.let { id -> process.buddyFiles.computeIfAbsent(id) { BuddyFiles(app, it) } }
+    private val files = buddyId?.let { id -> process.buddyFiles.computeIfAbsent(id) { BuddyFiles(app, it, process.thread::memoryPolicy) } }
     internal val soul = files?.soul ?: process.soul
     internal val workspace = files?.workspace ?: process.workspace
     private val topics = files?.topics ?: process.topics
     private val sandbox = process.sandbox
     private val workspaceDocuments = files?.documents ?: process.workspaceDocuments
-    private val attachmentStore = files?.attachments ?: process.attachmentStore
+    internal val attachmentStore = files?.attachments ?: process.attachmentStore
     private val attachmentLifecycle = process.attachmentLifecycle
     private val runs = process.runs
     internal fun exportEncryptedConfiguration(style: JSONObject, passphrase: CharArray): ByteArray {
@@ -417,7 +427,6 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private var decision: ApprovalDecision? = null
     private var pendingHandoff: String? = null
     private var handoffResume: Boolean? = null
-    private var holdCheckpointHandoff = false
     private var handoffTakeover: VirtualDisplayTakeover? = null
     private var handoffOutcomeNote: String? = null
     private var paused = false
@@ -761,11 +770,10 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         attachmentStore.removeAttachment(id)
     }
 
-    fun renderPdfPages(localPath: String, maxPages: Int = 15): JSONObject =
+    fun renderPdfPages(localPath: String, maxPages: Int = 15): JSONObject = synchronized(attachmentLifecycle) {
+        if (buddyId != null) check(thread.hasSession(threadId)) { "SESSION_DELETED" }
         attachmentStore.renderPdfPages(localPath, maxPages)
-
-    internal fun renderWorkspacePdf(file: File, maxPages: Int, startPage: Int): JSONObject =
-        attachmentStore.renderPdfFile(file, maxPages, startPage)
+    }
 
     /**
      * P6-1 cloud run. The provider/model is fixed before the run starts; a
@@ -776,8 +784,27 @@ class AgentRuntime private constructor(private val process: Process, val threadI
 
     internal fun updateSelectedProfile(bind: Boolean, change: (AgentSettingsStore) -> JSONObject): JSONObject = synchronized(attachmentLifecycle) {
         val result = change(AgentSettingsStore(app))
+        refreshPrivateIndexes()
         if (bind) thread.setPreferredProfile(thread.activeSessionId(), result.getString("activeProfileId"))
         result
+    }
+
+    internal fun refreshPrivateIndexes() = synchronized(attachmentLifecycle) {
+        thread.repairSearchIndex()
+        process.topics.refreshPrivacy()
+        for (id in thread.mainlines()) {
+            val folder = BuddyFiles.directory(app, id)
+            if (File(folder, "topics.db").isFile) {
+                val active = process.buddyFiles[id]
+                if (active != null) active.topics.refreshPrivacy()
+                else BuddyTopics(app, folder, thread::memoryPolicy).use { it.refreshPrivacy() }
+            }
+        }
+        val privateRuns = thread.privateRunIds()
+        for (run in runs.list()) {
+            if (run.id in privateRuns) runs.withhold(run.id)
+            CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), run.id, privacy = thread::journalFilter).refreshPrivacy()
+        }
     }
 
     internal fun voiceOrigin(): String = synchronized(attachmentLifecycle) {
@@ -1039,7 +1066,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     ) {
         val unattended = scheduled != null
         val stopSummary = com.dshpocket.agent.core.StopSummaryBuilder()
-        val ledger by lazy { CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), id, resumedFrom) }
+        val ledger by lazy { CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), id, resumedFrom, thread::journalFilter) }
         var checkBeforeResume = resumedFrom != null
         var batchSummary: String? = null
         val miniAppCards = linkedMapOf<String, JSONObject>()
@@ -1085,7 +1112,10 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             } else {
                 targetSessionId = voiceOrigin ?: if (recordThread) threadId else null
             }
-            if (targetSessionId != null) runs.begin(RunSpec(id, goal, sessionId = targetSessionId))
+            synchronized(runs) {
+                if (resumedFrom != null) ledger
+                if (targetSessionId != null) runs.begin(RunSpec(id, goal, sessionId = targetSessionId))
+            }
             if (targetSessionId != null && DataBriefTask.matches(goal)) {
                 val localTemplate = unattended && goal in DataBriefTask.templates
                 val task = DataBriefTask(id, targetSessionId, app, goal, briefConfig, attachments, attachmentStore,
@@ -1123,6 +1153,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 "" to emptyList()
             }
             val cleanGoal = goal.trim()
+            fun protectInput(text: String, appendix: String, inputs: List<AgentAttachmentMeta>): Boolean {
+                val eligible = thread.memoryPolicy().second
+                val fields = listOf(text, appendix) + inputs.flatMap { listOfNotNull(it.name, it.screenSummary) }
+                if (fields.any { it.isNotBlank() && !eligible(it) }) runs.withhold(id)
+                return ledger.isPrivateRun()
+            }
+            val privateInput = protectInput(cleanGoal, attachmentAppendix, attachments)
             val recalled = topics.recall(cleanGoal, thread::safeText)
             val clockLabel = localTimeLabel()
             val effectiveGoal = buildString {
@@ -1155,7 +1192,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             if (recordThread) {
                 val shownGoal = if (unattended) "定时任务 · ${scheduledStarted?.title}\n$cleanGoal" else cleanGoal
-                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id.takeIf { voiceOrigin != null }, steerStatus = if (forwarded) "forwarded" else null, clockLabel = clockLabel)
+                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id, steerStatus = if (forwarded) "forwarded" else null, clockLabel = clockLabel, excludeFromMemory = privateInput)
                 emitThreadChanged()
             }
             val toolList = mutableListOf<AgentTool>(
@@ -1173,7 +1210,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
                 SandboxStatusTool(sandbox.manager, sandbox::isNetworkAllowed, sandbox::timeoutProfile, sandbox::executionAvailable),
                 SandboxExecTool(
-                    executor = sandbox.executor(sessionId = targetSessionId ?: id, buddyWorkspace = files?.workspace?.root, additionalPaused = ::isRunStopped,
+                    executor = sandbox.executor(sessionId = targetSessionId ?: id, buddyWorkspace = files?.workspace?.root, publishedRoot = files?.published?.root ?: workspace.root, additionalPaused = ::isRunStopped,
                         onProgress = { message ->
                             appendEvent(id, "sandbox_progress", "sandbox_exec", null, message)
                             emitStream(lock.withLock { buildStreamUpdateLocked(immediate = true).copy(
@@ -1190,7 +1227,6 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                             }
                             emitStream(update)
                         }),
-                    networkAllowed = sandbox::isNetworkAllowed,
                     timeoutLimitMs = sandbox::timeoutLimitMs,
                     unattended = unattended,
                     onExecuted = { _, res ->
@@ -1295,7 +1331,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     override fun await(reason: String): Boolean {
                         if (executingBatchChild) return false
                         val tracked = ledger.active()
-                        val resumed = awaitHandoff(if (tracked) reason + "\n" + ledger.summary() else reason, checkpoint = tracked)
+                        val resumed = awaitHandoff(if (tracked) reason + "\n" + ledger.summary() else reason)
                         if (tracked) checkBeforeResume = true
                         return resumed
                     }
@@ -1311,7 +1347,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 }
                 toolList += PhoneBatchTool(app, ::batchInterrupt, ledger,
                     { pkg, name -> appPlaybooks.get(pkg)?.steps?.singleOrNull { it.name == name } },
-                    { reason -> awaitHandoff(reason, checkpoint = true).also { checkBeforeResume = true } }) { child, guard ->
+                    { reason -> awaitHandoff(reason).also { checkBeforeResume = true } }) { child, guard ->
                     val track = navigationBudget.needsScreen(child)
                     val before = if (track) navigationScreen() else null
                     val block = navigationBudget.before(child, currentStep, before)
@@ -1649,13 +1685,16 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     ToolRegistry(toolList, packs),
                     gate,
                     preApproval = preApproval@{ tool, call ->
+                        if (BackgroundKeepAlivePolicy.needsPhoneSeat(call.name, tool.risk) && !scheduler.owns(id)) {
+                            return@preApproval ToolOutput(ToolStatus.DENIED, "PHONE_SEAT_REQUIRED")
+                        }
                         if (unattended && isRunStopped()) return@preApproval ToolOutput(ToolStatus.DENIED, "RUREA_PAUSED")
                         if (call.name == "sandbox_exec") {
                             if (sandbox.isPaused()) {
                                 return@preApproval ToolOutput(ToolStatus.DENIED, "${SandboxPackPolicy.RUREA_PAUSED}: Rurea 已暂停")
                             }
-                            if (call.arguments["networkAllowed"] == true && !unattended && !sandbox.isNetworkAllowed()) {
-                                return@preApproval ToolOutput(ToolStatus.DENIED, "${SandboxPackPolicy.SANDBOX_NETWORK_DENIED}: 沙箱默认断网隔离，请先在设置中开启联网")
+                            if (call.arguments["networkAllowed"] == true && !unattended) {
+                                return@preApproval ToolOutput(ToolStatus.DENIED, "${SandboxPackPolicy.SANDBOX_NETWORK_DENIED}: 沙箱仅支持离线运行")
                             }
                             val sandboxVerdict = evaluateActionSafety(tool, call)
                             if (sandboxVerdict.tier == ActionSafetyPolicy.Tier.HARD_DENY) {
@@ -1693,13 +1732,12 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                             return@preApproval ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST")
                         }
                         val onDemandError = if (call.name in ON_DEMAND_DISPLAY_TOOLS &&
-                            (backgroundExpected || BackgroundModeStore(app).enabled()) &&
+                            !PhoneBridge.runSelectedMain() && (backgroundExpected || BackgroundModeStore(app).enabled()) &&
                             !PhoneBridge.hasBackgroundDisplay()
                         ) {
                             val status = BackgroundDisplayController.get(app)
                                 .startAndWait(8_000, requestPermission = false)
-                            PhoneBridge.beginRun(true)
-                            bindQuickPassRun(true)
+                            if (PhoneBridge.bindRunToBackground()) bindQuickPassRun(true)
                             var wakeUpdate: StreamUpdate? = null
                             lock.lock()
                             try {
@@ -1711,15 +1749,14 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                             val ready = status.optBoolean("connected") &&
                                 status.optBoolean("permissionGranted") &&
                                 status.optInt("displayId", -1) > 0
-                            if (!ready) {
+                            if (!ready && !PhoneBridge.runSelectedMain()) {
                                 val reason = status.optString("error").ifBlank { "后台副屏未就绪" }
                                 ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST: $reason")
                             } else {
                                 null
                             }
                         } else {
-                            if (call.name in ON_DEMAND_DISPLAY_TOOLS && PhoneBridge.hasBackgroundDisplay()) {
-                                PhoneBridge.beginRun(true)
+                            if (call.name in ON_DEMAND_DISPLAY_TOOLS && PhoneBridge.hasBackgroundDisplay() && PhoneBridge.bindRunToBackground()) {
                                 bindQuickPassRun(true)
                             }
                             null
@@ -1743,6 +1780,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         }
                     },
                     preExecute = preExecute@{ tool, call ->
+                        if (BackgroundKeepAlivePolicy.needsPhoneSeat(call.name, tool.risk) && !scheduler.owns(id)) {
+                            return@preExecute ToolOutput(ToolStatus.DENIED, "PHONE_SEAT_REQUIRED")
+                        }
                         if (lock.withLock { pendingHandoff != null || handoffMoving } ||
                             scheduler.owns(id) && PhoneBridge.takeoverHandedOver()) return@preExecute ToolOutput(ToolStatus.DENIED, "HANDOFF_ACTIVE")
                         if (ledger.active() && !executingBatchChild) {
@@ -1830,6 +1870,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 )
             val runResult = AgentLoop(
                 trackedModel, executor, runs,
+                summaryEligible = thread.summaryFilter(),
                 systemPrompt = AgentLoop.DEFAULT_SYSTEM_PROMPT +
                     WORKSPACE_GUIDE + residentGuides + packs.catalog() +
                     (if (unattended) "\nThis is an UNATTENDED scheduled run. Collect information and keep changes in the local workspace. No approval or handoff is available. Report any refused actions accurately and finish promptly." else "") +
@@ -1854,30 +1895,33 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                             fragment to items
                         }
                         val steerClock = if (claimed.second.isEmpty()) null else localTimeLabel()
-                        if (recordThread) {
-                            claimed.first?.let { thread.appendToSession(targetSessionId, "assistant", redactRunText(it) + "\n（被插话打断）") }
-                            claimed.second.forEach { thread.appendToSession(targetSessionId, "user", it.goal, it.attachments, steerStatus = "applied", clockLabel = steerClock) }
-                            if (claimed.first != null || claimed.second.isNotEmpty()) emitThreadChanged()
+                        if (recordThread) claimed.first?.let {
+                            thread.appendToSession(targetSessionId, "assistant", redactRunText(it) + "\n（被插话打断）", excludeFromMemory = ledger.isPrivateRun())
                         }
-                        val checkpoint = if (claimed.second.isNotEmpty() && ledger.active()) {
+                        val messages = claimed.second.map { task ->
+                            val (appendix, images) = attachmentStore.buildModelPayload(task.attachments)
+                            val privateTurn = protectInput(task.goal, appendix, task.attachments)
+                            if (recordThread) thread.appendToSession(targetSessionId, "user", task.goal, task.attachments,
+                                runId = id, steerStatus = "applied", clockLabel = steerClock, excludeFromMemory = privateTurn)
+                            AgentMessage.User(listOf(task.goal, appendix).filter { it.isNotBlank() }.joinToString("\n\n"), images)
+                        }
+                        if (recordThread && (claimed.first != null || messages.isNotEmpty())) emitThreadChanged()
+                        val checkpoint = if (messages.isNotEmpty() && ledger.active()) {
                             checkBeforeResume = true
                             if (scheduler.owns(id)) ScreenGuard.reset()
-                            ledger.summary()
+                            "\n\n" + ledger.summary()
                         } else ""
-                        return claimed.second.map { task ->
-                            val (appendix, images) = attachmentStore.buildModelPayload(task.attachments)
-                            AgentMessage.User(listOf(task.goal, appendix, checkpoint).filter { it.isNotBlank() }.joinToString("\n\n") + modelTimeSuffix(steerClock), images)
-                        }
+                        return messages.map { it.copy(text = it.text + checkpoint + modelTimeSuffix(steerClock)) }
                     }
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
                     override fun beforeTool(call: ToolCall): Boolean {
                         if (executor.registry.rejection(call.name) != null) return !isRunStopped()
                         val tool = executor.registry.find(call.name)
                         if (checkBeforeResume && tool?.risk != ToolRisk.READ && ledger.phoneDisplay() != null && !scheduler.owns(id)) {
-                            if (!acquirePhone(id, call, backgroundExpected || (ledger.phoneDisplay() ?: 0) > 0)) return false
+                            if (!acquirePhone(id, call, backgroundExpected || (ledger.phoneDisplay() ?: 0) > 0)) return directionChanged() && !isRunStopped()
                         }
                         if (tool != null && BackgroundKeepAlivePolicy.needsPhoneSeat(call.name, tool.risk)) {
-                            if (!acquirePhone(id, call, backgroundExpected)) return false
+                            if (!acquirePhone(id, call, backgroundExpected)) return directionChanged() && !isRunStopped()
                         }
                         return this@AgentRuntime.beforeStep(reportBackgroundLoss = call.name in ON_DEMAND_DISPLAY_TOOLS)
                     }
@@ -1900,6 +1944,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 RunSpec(
                     id = id,
                     goal = effectiveGoal,
+                    historyGoal = if (privateInput) FileRunStore.PRIVATE_TURN else cleanGoal,
                     sessionId = targetSessionId,
                     maxSteps = maxSteps,
                     priorMessages = prior,
@@ -2003,13 +2048,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     val documents = runCatching { runs.snapshot(id)?.deliverables }.getOrNull().orEmpty()
                     val progress = if (ledger.stopReason() != null) ledger.summary() else ledger.itemSummary() ?: batchSummary
                     val safeAnswer = redactRunText(listOfNotNull(answer, progress).joinToString("\n\n"))
-                    thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id, miniApps = miniAppCards.values.toList())
+                    thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id, miniApps = miniAppCards.values.toList(), excludeFromMemory = ledger.isPrivateRun())
                     emitThreadChanged()
                     thread.parentOf(targetSessionId)?.let { parent ->
                         thread.appendToSession(parent, "assistant", "后台任务 · " + safeAnswer.take(520), deliverables = documents, runId = id, childId = targetSessionId)
                         process.lanes[parent]?.emitThreadChanged()
                     }
-                    writtenScheduleSummary = safeAnswer
+                    writtenScheduleSummary = runs.snapshot(id)?.resultText ?: FileRunStore.PRIVATE_TURN
                 }
             } catch (failure: Exception) {
                 Log.e("DshAgentRuntime", "Run cleanup or history write failed", failure)
@@ -2353,7 +2398,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         ensureSessionMutable()
         val input = thread.compactionContext(threadId)
         val existingSummary = input.summary
-        val turns = input.messages.filter { it.role != "voice_marker" }.map { it.role to it.text }
+        val turns = input.messages.filter { it.role != "voice_marker" }
         val totalMessages = turns.size
         val keepRecent = 6
         if (totalMessages <= keepRecent) {
@@ -2364,17 +2409,17 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 .put("summaryChars", existingSummary?.length ?: 0)
                 .put("sessions", thread.sessionsStateJson())
         }
-        val toSummarize = turns.dropLast(keepRecent)
+        val toSummarize = turns.dropLast(keepRecent).filterNot { it.excludeFromMemory }.map { it.role to it.text }
         var usedModel = false
         var summaryText: String? = null
         val cfg = modelForThread().second
-        if (cfg != null) {
+        if (cfg != null && toSummarize.isNotEmpty()) {
             val reply = runCatching {
                 sessionModel(cfg).complete(
                     ContextCompactor.buildManualCompactionRequest(existingSummary, toSummarize),
                 )
             }.getOrNull()
-            if (reply is ModelReply.Text && reply.text.isNotBlank()) {
+            if (reply is ModelReply.Text && thread.summaryFilter()(reply.text)) {
                 summaryText = ContextCompactor.withUserQuotes(reply.text, existingSummary, toSummarize, 3_200)
                 usedModel = true
             }
@@ -2384,7 +2429,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 turns = toSummarize,
                 existingSummary = existingSummary,
                 maxSummaryChars = 2_800,
-            )
+            ).ifBlank { "已归档此前对话。" }
         }
         val dropped = thread.applyCompactionSummary(
             input = input,
@@ -2405,6 +2450,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         if (cleanId.isEmpty()) return error("INVALID_RUN_ID")
         val target = runCatching { runs.snapshot(cleanId) }.getOrNull()
             ?: return error("RUN_NOT_FOUND")
+        if (!ownsHistory(target)) return error("RUN_NOT_FOUND")
         if (target.requiresReconciliation) return error("RECONCILIATION_REQUIRED")
         if (!RunRecovery.isResumable(target)) return error("RUN_NOT_RESUMABLE")
         lock.lock()
@@ -2418,7 +2464,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             if (!thread.hasSession(origin)) return error("SESSION_NOT_FOUND")
             if (origin != thread.activeSessionId()) thread.switchSession(origin)
         }
-        val prior = CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), cleanId)
+        val prior = CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), cleanId, privacy = thread::journalFilter)
         val context = listOfNotNull(RunRecovery.buildResumeContext(target), prior.takeIf { it.active() }?.summary()).joinToString("\n")
         get(app, target.sessionId).startCloudWithAttachments(context, null, resumedFrom = cleanId, startService = startService)
     }
@@ -2446,11 +2492,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         lane.ensureSessionMutable()
         lane.browser.dispose()
         val attachmentIds = thread.attachmentIdsBySession()
+        require(lane.buddyId != sessionId) { "请在伙伴设置中选择产出文件的去向" }
+        runs.forgetSessions(setOf(sessionId))
         val result = thread.deleteSession(sessionId)
         process.packs.forget(sessionId)
         DataBriefTask.forgetSession(app, sessionId)
         process.lanes.remove(sessionId)
-        cleanSessionAttachments(sessionId, attachmentIds)
+        lane.cleanSessionAttachments(sessionId, attachmentIds)
         result
     }
 
@@ -2507,8 +2555,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         return attachDataReceipts(session, thread.anchorWindow(session, anchor))
     }
     fun officePreview(path: String, page: Int): JSONObject {
-        val file = com.dshpocket.agent.core.OfficeFiles.resolve(workspace, path)
-        val result = requireNotNull(workspace.officeRenderer).check(workspace, file, path.substringAfterLast('.').lowercase(), page)
+        val storage = workspace.storageForRead(path)
+        val file = com.dshpocket.agent.core.OfficeFiles.resolve(storage, path)
+        val result = requireNotNull(storage.officeRenderer).check(storage, file, path.substringAfterLast('.').lowercase(), page)
         return JSONObject().put("pages", result.pages).put("ink", result.pixels[page - 1])
             .put("image", "data:image/jpeg;base64," + result.images.first().base64Data)
     }
@@ -2542,7 +2591,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 "create" -> {
                     val name = input.getString("name").trim(); require(name.length in 1..40) { "请输入 1 至 40 字的名称" }
                     val id = "buddy-" + UUID.randomUUID()
-                    val storage = BuddyFiles(app, id)
+                    val storage = BuddyFiles(app, id, thread::memoryPolicy)
                     try {
                         val persona = com.dshpocket.agent.core.SoulPersonaStore.default(); storage.soul.save(persona.enabled, persona.text)
                         thread.createSession(name, buddyId = id, id = id, avatar = builtInAvatar(input.optString("avatar", "leaf")))
@@ -2613,6 +2662,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val result = thread.deleteSession(threadId, cascade = true)
         for (id in threads) process.lanes.remove(id)
         process.buddyFiles.remove(threadId)?.close()
+        SandboxPackPolicy.removeTree(File(File(app.cacheDir, AgentWorkspaceDocuments.STAGING_DIRECTORY), storage.id).toPath())
+        SandboxPackPolicy.removeTree(storage.cache.toPath())
         SandboxPackPolicy.removeTree(storage.directory.toPath())
         schedules.rearm()
         return result
@@ -2752,7 +2803,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             enabled = enabled,
             allowLanHttp = allowLanHttp,
             allowAutonomousRead = allowAutonomousRead,
-        )
+        ).also { refreshPrivateIndexes() }
     }
 
     fun setMcpNodeEnabled(id: String, enabled: Boolean): JSONObject {
@@ -2793,11 +2844,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
 
     fun listWorkspaceFiles(relativePath: String? = null): JSONArray {
         val cleanRel = relativePath?.trim()?.takeIf { it.isNotEmpty() } ?: "."
-        val dir = workspace.resolve(cleanRel)
-        require(Files.isDirectory(dir)) { "not a directory: $cleanRel" }
-        val entries = Files.list(dir).use { stream ->
-            stream.collect(java.util.stream.Collectors.toList())
-        }.filter { entry ->
+        val root = workspace.storageForRead(cleanRel).root
+        val entries = workspace.list(cleanRel).filter { entry ->
             val name = entry.fileName.toString()
             !name.startsWith(".agent-") && !name.endsWith(".tmp")
         }.sortedWith(
@@ -2807,7 +2855,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         return JSONArray().apply {
             for (entry in entries) {
                 val isDir = Files.isDirectory(entry)
-                val rel = workspace.root.relativize(entry).toString().replace('\\', '/')
+                val rel = (if (entry.startsWith(root)) root.relativize(entry) else entry.fileName).toString().replace('\\', '/')
                 val size = if (isDir) 0L else runCatching { Files.size(entry) }.getOrDefault(0L)
                 val updatedAt = runCatching { Files.getLastModifiedTime(entry).toMillis() }.getOrDefault(0L)
                 put(
@@ -2823,11 +2871,12 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
 
     fun readWorkspaceFile(relativePath: String): JSONObject {
-        val target = workspace.resolve(relativePath)
+        val storage = workspace.storageForRead(relativePath)
+        val target = storage.resolve(relativePath)
         require(Files.isRegularFile(target)) { "file not found: $relativePath" }
         val size = Files.size(target)
         require(size <= 256 * 1024) { "file exceeds 256 KB preview limit" }
-        val rel = workspace.root.relativize(target).toString().replace('\\', '/')
+        val rel = storage.root.relativize(target).toString().replace('\\', '/')
         val updatedAt = runCatching { Files.getLastModifiedTime(target).toMillis() }.getOrDefault(0L)
         return JSONObject()
             .put("path", rel)
@@ -2857,7 +2906,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
 
     fun deleteWorkspaceFile(relativePath: String): Boolean = synchronized(workspace) {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        val target = workspace.resolve(relativePath)
+        val target = workspace.storageForRead(relativePath).resolve(relativePath)
         if (!Files.isRegularFile(target)) return@synchronized false
         Files.deleteIfExists(target)
     }
@@ -3202,6 +3251,11 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         return LocalUtilityTools(app, memory, reminders, thread.projectOf(threadId)).runDirect(cleanName, args)
     }
 
+    private fun ownsHistory(run: RunSnapshot): Boolean {
+        val session = run.sessionId ?: return buddyId == null
+        return thread.hasSession(session) && thread.buddyOf(session) == buddyId
+    }
+
     fun history(): JSONArray {
         val rows = try {
             val owned = thread.ownerSessions(buddyId).toSet()
@@ -3252,6 +3306,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         lock.lock()
         try {
             current = recovery
+            if (current != null && !ownsHistory(current)) return error("RUN_NOT_FOUND")
             recovery = null
         } finally {
             lock.unlock()
@@ -3277,6 +3332,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     fun acknowledgeRun(runId: String): JSONObject {
         if (isStorageDowngradeBlocked()) return error("STORAGE_DOWNGRADE_BLOCKED")
         if (runId.isBlank()) return error("INVALID_RUN_ID")
+        if (runs.snapshot(runId)?.let(::ownsHistory) != true) return error("RUN_NOT_FOUND")
         runCatching { runs.acknowledgeReconciliation(runId) }
         var dismissedId: String? = null
         lock.lock()
@@ -3418,7 +3474,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         try {
             val resume = move(takeover)
             lock.withLock {
-                if (!stopped && handoffTakeover === takeover && (holdCheckpointHandoff || !steerInbox.hasPending())) {
+                if (!stopped && handoffTakeover === takeover) {
                     if (resume) {
                         ScreenGuard.reset()
                         handoffResume = true
@@ -3661,7 +3717,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         result.put("queue", JSONArray(steerInbox.queued().map { it.toQueueJson() }))
         result.put(
             "recovery",
-            recovery?.takeIf { it.sessionId == null || it.sessionId == threadId }?.let {
+            recovery?.takeIf { (it.sessionId == null && buddyId == null) || it.sessionId == threadId }?.let {
                 JSONObject()
                     .put("runId", it.id)
                     .put("phase", it.phase.name.lowercase())
@@ -3772,8 +3828,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val target = (call.arguments["package"] ?: call.arguments["targetPackage"]) as? String
         if (!scheduler.acquire(id, pkg = target, timeoutMs = RunDeadline.remainingMs(runStartedAt, System.currentTimeMillis()),
                 superseded = ::directionChanged)) {
-            if (directionChanged() && !isRunStopped()) return true
-            if (!isRunStopped()) stop("run-deadline-exceeded")
+            if (!directionChanged() && !isRunStopped()) stop("run-deadline-exceeded")
             return false
         }
         if (Build.VERSION.SDK_INT >= 31 && !OutpostAccessibilityService.hasResponsiveBinding()) {
@@ -3838,7 +3893,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         true
     }
 
-    private fun awaitHandoff(reason: String, browserTab: String? = null, checkpoint: Boolean = false): Boolean {
+    private fun awaitHandoff(reason: String, browserTab: String? = null): Boolean {
         if (activeUnattended) return false
         var update: StreamUpdate? = null
         lock.lock()
@@ -3846,7 +3901,6 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             browserHandoffTab = browserTab
             pendingHandoff = reason
             notifyParent()
-            holdCheckpointHandoff = checkpoint
             updateQuickPassRunLocked()
             handoffResume = null
             handoffOutcomeNote = null
@@ -3869,7 +3923,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             fallbackPhase = RunPhase.WAITING_USER.name.lowercase()
             approvalChanged.signalAll()
-            while (handoffResume == null && !stopped && (holdCheckpointHandoff || !steerInbox.hasPending())) {
+            while (handoffResume == null && !stopped) {
                 if (browserTab == null && scheduler.owns(runId) && PhoneBridge.runBackgroundLost()) {
                     update = stopInternalLocked("BACKGROUND_DISPLAY_LOST")
                     break
@@ -3890,7 +3944,6 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             if (browserTab == null) PhoneBridge.setTakeoverHandedOver(false)
             browserHandoffTab = null
             pendingHandoff = null
-            holdCheckpointHandoff = false
             updateQuickPassRunLocked()
             handoffResume = null
             fallbackPhase = if (stopped) RunPhase.STOPPING.name.lowercase() else RunPhase.RUNNING.name.lowercase()

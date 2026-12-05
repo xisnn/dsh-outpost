@@ -591,7 +591,7 @@ class RureaBrowserManager(
     }
 
     private fun uploadBytes(relative: String): ByteArray {
-        val path = workspace.resolve(relative)
+        val path = workspace.storageForRead(relative).resolve(relative)
         if (!Files.isRegularFile(path) || Files.size(path) !in 1..4_194_304)
             fail("BROWSER_UPLOAD_FILE_DENIED")
         return ByteArrayOutputStream().use { out ->

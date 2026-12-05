@@ -10,15 +10,55 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
-internal class BuddyFiles(app: Context, val id: String) : AutoCloseable {
+private val cacheMigrationLock = Any()
+private var oldCachesCleared = false
+
+/** Cached previews and outgoing copies are disposable. Older versions mixed owners in these folders. */
+internal fun documentCache(app: Context, owner: String? = null): File = synchronized(cacheMigrationLock) {
+    if (!oldCachesCleared) {
+        for (name in listOf("office-layout", "agent-pdf-pages")) {
+            com.dshpocket.agent.core.SandboxPackPolicy.removeTree(File(app.cacheDir, name).toPath())
+        }
+        File(app.cacheDir, AgentWorkspaceDocuments.STAGING_DIRECTORY).listFiles()?.filter { it.name.startsWith("document-") }?.forEach {
+            com.dshpocket.agent.core.SandboxPackPolicy.removeTree(it.toPath())
+        }
+        oldCachesCleared = true
+    }
+    if (owner != null) BuddyFiles.directory(app, owner)
+    File(File(app.cacheDir, "document-scopes"), owner ?: "public").also { check(it.isDirectory || it.mkdirs()) }
+}
+
+internal class BuddyFiles(app: Context, val id: String, policy: () -> Pair<String, (String) -> Boolean>) : AutoCloseable {
     val directory = directory(app, id)
-    val workspace = Workspace(File(directory, "workspace").toPath(), AndroidOfficeRenderer(app))
+    val cache = documentCache(app, id)
+    private val renderer = AndroidOfficeRenderer(app, cache)
+    val published = Workspace(File(directory, "published").toPath(), renderer).also { storage ->
+        val target = storage.resolve("sandbox-outputs")
+        if (Files.notExists(target, NOFOLLOW_LINKS)) {
+            val legacy = Workspace(File(directory, "workspace").toPath()).resolve(".").resolve("sandbox-outputs")
+            val staging = storage.resolve(".legacy-output")
+            when {
+                Files.isDirectory(legacy, NOFOLLOW_LINKS) -> Files.move(legacy, target, StandardCopyOption.ATOMIC_MOVE)
+                Files.isRegularFile(legacy, NOFOLLOW_LINKS) || Files.isDirectory(staging, NOFOLLOW_LINKS) -> {
+                    Files.createDirectories(staging)
+                    if (Files.isRegularFile(legacy, NOFOLLOW_LINKS)) {
+                        Files.move(legacy, staging.resolve(OutputLibrary.LEGACY_OUTPUT_FILE.substringAfterLast('/')), StandardCopyOption.ATOMIC_MOVE)
+                    }
+                    Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE)
+                }
+                else -> Files.createDirectory(target)
+            }
+        }
+    }
+    val workspace = Workspace(File(directory, "workspace").toPath(), renderer, published)
     val soul = SoulPersonaStore(File(directory, "persona").toPath())
     val memory = AgentMemoryStore(app, directory)
-    val topics = BuddyTopics(app, directory)
-    val attachments = AgentAttachmentStore(app, workspace, File(directory, "attachments"))
-    val documents = AgentWorkspaceDocuments(app, workspace)
-    val outputs = OutputLibrary(workspace, File(directory, "outputs.json").toPath())
+    val topics = BuddyTopics(app, directory, policy)
+    val attachments = AgentAttachmentStore(app, workspace, File(directory, "attachments"), cache)
+    val outputs = OutputLibrary(workspace, File(directory, "outputs.json").toPath()).also {
+        if (Files.isRegularFile(published.resolve(OutputLibrary.LEGACY_OUTPUT_FILE), NOFOLLOW_LINKS)) it.migrateLegacyOutput()
+    }
+    val documents = AgentWorkspaceDocuments(app, attachments, outputs, cache)
 
     fun preserve(public: Workspace, library: OutputLibrary) {
         for (item in outputs.list()) {

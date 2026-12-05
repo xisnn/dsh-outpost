@@ -22,7 +22,7 @@ class SpeechSettingsModule(private val react: ReactApplicationContext) : ReactCo
     private fun action(p: Promise, block: () -> Any?) { try { p.resolve(block()) } catch (_: Exception) { p.reject("VOICE_SETTINGS", "请检查档案、端点、请求头与输入格式") } }
     @ReactMethod fun snapshot(p: Promise) = action(p) { profiles.snapshot().put("pack", packs.state()).put("preset", SpeechPacks.preset.json()).toString() }
     @ReactMethod fun policy(value: String, p: Promise) = action(p) { profiles.setPolicy(value); true }
-    @ReactMethod fun save(raw: String, key: String, headers: String, p: Promise) = action(p) { profiles.save(raw, key, headers); true }
+    @ReactMethod fun save(raw: String, key: String, headers: String, p: Promise) = action(p) { profiles.save(raw, key, headers); AgentRuntime.get(react).refreshPrivateIndexes(); true }
     @ReactMethod fun select(id: String, confirmed: Boolean, p: Promise) = action(p) { profiles.select(id, confirmed); true }
     @ReactMethod fun remove(id: String, p: Promise) = action(p) { profiles.delete(id); true }
     @ReactMethod fun cancelPack() { Thread { packs.cancel() }.start() }

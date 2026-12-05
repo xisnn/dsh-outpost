@@ -20,7 +20,8 @@ class OfficePreviewTool(private val workspace: Workspace) : AgentTool {
         mapOf("type" to "object", "properties" to mapOf("path" to mapOf("type" to "string"), "page" to mapOf("type" to "integer")), "required" to listOf("path")))
     override fun execute(call: ToolCall): ToolOutput {
         val path = requireNotNull(call.arguments["path"] as? String)
-        val result = requireNotNull(workspace.officeRenderer).check(workspace, OfficeFiles.resolve(workspace, path),
+        val storage = workspace.storageForRead(path)
+        val result = requireNotNull(storage.officeRenderer).check(storage, OfficeFiles.resolve(storage, path),
             path.substringAfterLast('.').lowercase(), (call.arguments["page"] as? Number)?.toInt() ?: 1)
         return ToolOutput(ToolStatus.OK, result.detail(), result.images)
     }

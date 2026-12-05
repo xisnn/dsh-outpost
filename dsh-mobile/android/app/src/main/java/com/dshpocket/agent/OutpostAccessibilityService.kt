@@ -56,6 +56,7 @@ data class PhoneElement(
     val textIsHint: Boolean = false,
     val browsingContent: Boolean = false,
     val paymentTarget: Boolean = false,
+    val actionablePayment: Boolean = false,
 ) {
     val masked get() = ScreenSensitivity.MASK in listOf(text, description, hintText)
 }
@@ -370,7 +371,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         var truncated = false
         var pixelsVerified = true
         var visited = 0
-        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+        fun visit(node: AccessibilityNodeInfo?, depth: Int, clickableParent: Boolean = false) {
             if (node == null || ++visited > MAX_ELEMENTS * 4 || elements.size >= MAX_ELEMENTS) {
                 truncated = true
                 return
@@ -393,6 +394,8 @@ class OutpostAccessibilityService : AccessibilityService() {
             val interesting = text.isNotEmpty() || description.isNotEmpty() ||
                 node.isClickable || node.isEditable || node.isScrollable || node.isPassword || sensitiveData
             if (interesting && node.isVisibleToUser && bounds.width() > 0 && bounds.height() > 0) {
+                val payment = listOf(text, description, hintTextOf(node), resourceIdOf(node).substringAfterLast('/'))
+                    .any(ActionSafetyPolicy::isPaymentText)
                 elements += PhoneElement(
                     id = "n${elements.size + 1}",
                     text = if (node.isPassword || sensitiveData) "" else text.take(MAX_TEXT),
@@ -408,14 +411,14 @@ class OutpostAccessibilityService : AccessibilityService() {
                     resourceId = resourceIdOf(node),
                     textIsHint = textIsHint(node),
                     browsingContent = isBrowsingContent(node),
-                    paymentTarget = listOf(text, description, hintTextOf(node), resourceIdOf(node).substringAfterLast('/'))
-                        .any(ActionSafetyPolicy::isPaymentText),
+                    paymentTarget = payment,
+                    actionablePayment = payment && (node.isClickable || clickableParent),
                 )
             }
             for (index in 0 until node.childCount) {
                 if (truncated) break
                 val child = node.getChild(index)
-                try { visit(child, depth + 1) } finally { if (Build.VERSION.SDK_INT < 33) child?.recycle() }
+                try { visit(child, depth + 1, node.isClickable || clickableParent) } finally { if (Build.VERSION.SDK_INT < 33) child?.recycle() }
             }
         }
         visit(root, 0)

@@ -80,10 +80,11 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
 
     fun isPaused(): Boolean = AgentSettingsStore(app).paused()
 
-    fun isNetworkAllowed(): Boolean = prefs.getBoolean(KEY_NETWORK_ALLOWED, false)
+    fun isNetworkAllowed(): Boolean = false
 
     fun setNetworkAllowed(enabled: Boolean): JSONObject {
-        prefs.edit().putBoolean(KEY_NETWORK_ALLOWED, enabled).apply()
+        require(!enabled) { SandboxPackPolicy.SANDBOX_NETWORK_DENIED }
+        prefs.edit().remove(KEY_NETWORK_ALLOWED).apply()
         return statusJson()
     }
 
@@ -186,7 +187,11 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     @Synchronized fun logsJson(): String {
         val raw = prefs.getString(KEY_LOGS, "[]") ?: "[]"
         val rows = JSONArray(raw)
-        for (index in 0 until rows.length()) rows.getJSONObject(index).put("command", "沙箱任务")
+        for (index in 0 until rows.length()) {
+            val row = rows.getJSONObject(index)
+            row.put("command", "沙箱任务")
+            (row.remove("outputs") as? JSONArray)?.let { row.put("outputCount", it.length()) }
+        }
         val clean = rows.toString()
         if (raw != clean) check(prefs.edit().putString(KEY_LOGS, clean).commit())
         return clean
@@ -195,14 +200,13 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     @Synchronized
     fun recordExecution(result: SandboxExecResult) {
         val rows = runCatching { JSONArray(logsJson()) }.getOrElse { JSONArray() }
-        val outputsArray = JSONArray().apply { result.producedFiles.forEach { put(it) } }
         val row = JSONObject()
             .put("id", "${System.currentTimeMillis()}-${result.durationMs}")
             .put("command", "沙箱任务")
             .put("exitCode", result.exitCode ?: JSONObject.NULL)
             .put("durationMs", result.durationMs)
             .put("createdAt", System.currentTimeMillis())
-            .put("outputs", outputsArray)
+            .put("outputCount", result.producedFiles.size)
             .put("errorCode", result.code.takeIf { result.status != ToolStatus.OK } ?: JSONObject.NULL)
         val next = JSONArray().put(row)
         for (i in 0 until minOf(rows.length(), 31)) next.put(rows.get(i))
@@ -212,17 +216,19 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     fun executor(
         sessionId: String = "sandbox-management",
         buddyWorkspace: Path? = null,
+        publishedRoot: Path = workspaceRoot,
         additionalPaused: () -> Boolean = { false },
         onOutputs: (List<String>) -> Unit = {},
         onProgress: ((String) -> Unit)? = null,
         onArtifact: ((String) -> Unit)? = null,
-    ): LinuxSandboxExecutor = buildExecutor(sessionId, additionalPaused, onOutputs, ::executionAvailable, onProgress, onArtifact, buddyWorkspace)
+    ): LinuxSandboxExecutor = buildExecutor(sessionId, additionalPaused, onOutputs, ::executionAvailable, onProgress, onArtifact, buddyWorkspace, publishedRoot)
 
     private fun sessionKey(sessionId: String) = UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)).toString()
 
     private fun startNative(spec: SandboxLaunchSpec, timeout: Long, directory: Path, pty: List<String> = emptyList()): Process {
         val seconds = (timeout.coerceIn(1L, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS) + 999) / 1000
-        val argv = listOf(runner.absolutePath, "--timeout", seconds.toString(), "--net", if (spec.networkAllowed) "on" else "off") +
+        require(!spec.networkAllowed) { SandboxPackPolicy.SANDBOX_NETWORK_DENIED }
+        val argv = listOf(runner.absolutePath, "--timeout", seconds.toString(), "--net", "off") +
             pty + listOf("--", proot.absolutePath) + spec.argv
         return ProcessBuilder(argv).directory(directory.toFile()).apply {
             environment().clear()
@@ -239,6 +245,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         grant = SandboxBridgeGrant(active, progress, artifact?.let { publish -> { path ->
             val relative = delivery + path
             val destination = Workspace(libraryRoot).resolve(relative)
+            require(!destination.startsWith(dir.toAbsolutePath().normalize())) { "产出登记需要独立的存储目录" }
             snapshotSandboxFile(dir, path, destination, grant::available)
             try { check(grant.available()); publish(relative) } catch (e: Exception) { Files.deleteIfExists(destination); throw e }
             relative
@@ -248,7 +255,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
 
     private fun buildExecutor(sessionId: String, additionalPaused: () -> Boolean, onOutputs: (List<String>) -> Unit,
                               ready: () -> Boolean, progress: ((String) -> Unit)? = null,
-                              artifact: ((String) -> Unit)? = null, buddyWorkspace: Path? = null): LinuxSandboxExecutor {
+                              artifact: ((String) -> Unit)? = null, buddyWorkspace: Path? = null, publishedRoot: Path = workspaceRoot): LinuxSandboxExecutor {
         val prefix = if (buddyWorkspace == null) "sandbox/" + sessionKey(sessionId) + "/" else ""
         return LinuxSandboxExecutor(
             manager = manager,
@@ -260,7 +267,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
             backendReady = ready,
             openBridge = { dir, request ->
                 val deadline = android.os.SystemClock.elapsedRealtime() + request.timeoutMs.coerceIn(1, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS)
-                bridge(sessionId, dir, { !isPaused() && !additionalPaused() && android.os.SystemClock.elapsedRealtime() < deadline }, progress, artifact, buddyWorkspace ?: workspaceRoot)
+                bridge(sessionId, dir, { !isPaused() && !additionalPaused() && android.os.SystemClock.elapsedRealtime() < deadline }, progress, artifact, publishedRoot)
             },
             processFactory = { spec, request, dir -> startNative(spec, request.timeoutMs, dir) },
         )
@@ -284,7 +291,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
             val active = { !closed() && !isPaused() && android.os.SystemClock.elapsedRealtime() < deadline }
             val guestRoot = SandboxPackPolicy.privateRoot(root, pack, control.resolve("guest"))
             val base = SandboxPackPolicy.launchSpec(pack, guestRoot, dir, listOf("/bin/sh", "-i"), false, control.resolve("tmp"))
-            bridge(sessionId, dir, active, { output("\r\n$it\r\n") }, publish, lane.workspace.root).use { bridge ->
+            bridge(sessionId, dir, active, { output("\r\n$it\r\n") }, publish, lane.outputs.storageFor("sandbox-outputs/").root).use { bridge ->
                 val spec = base.copy(env = base.env + bridge.environment + mapOf("TERM" to "dumb", "PS1" to "$ ", "HISTFILE" to "/dev/null"))
                 val p = startNative(spec, timeout, dir, listOf("--pty", "--pty-cols", columns.toString(), "--pty-rows", rows.toString(), "--pty-size", size.path))
                 try {

@@ -14,21 +14,44 @@ import java.io.ByteArrayOutputStream
 /** One 16 kHz mono capture owner for pack and cloud turns. Stop finalizes, close discards. */
 internal class PcmVoiceTurn {
     @Volatile var stopping = false
+        private set
     @Volatile var closed = false
+        private set
+    private var activeRecorder: AudioRecord? = null
+
+    @Synchronized fun stop(discard: Boolean = false) {
+        stopping = true
+        if (discard) closed = true
+        activeRecorder?.let { runCatching { it.stop() } }
+        activeRecorder = null
+    }
     fun record(level: (Float) -> Unit): ByteArray {
-        val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        check(min > 0)
-        val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, maxOf(4096, min))
+        val recorder = synchronized(this) {
+            if (stopping) return byteArrayOf()
+            val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            check(min > 0)
+            val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(4096, min))
+            try {
+                input.startRecording()
+                check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                activeRecorder = input
+                input
+            } catch (error: Exception) {
+                input.release()
+                throw error
+            }
+        }
         val audio = ByteArrayOutputStream(); val vad = PcmVoiceDetector(16000)
         var frames = 0
         try {
-            recorder.startRecording(); check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             while (!closed && !stopping && frames < 1500) {
                 val bytes = ByteArray(vad.frameBytes)
                 var at = 0
                 while (at < bytes.size && !closed && !stopping) {
-                    val n = recorder.read(bytes, at, bytes.size - at); check(n > 0); at += n
+                    val n = recorder.read(bytes, at, bytes.size - at)
+                    if (stopping) break
+                    check(n > 0); at += n
                 }
                 if (at < bytes.size) break
                 val result = vad.push(bytes); frames++
@@ -36,7 +59,15 @@ internal class PcmVoiceTurn {
                 result.audio.forEach(audio::write)
                 if (result.ended || audio.size() == 0 && frames >= 360) break
             }
-        } finally { runCatching { recorder.stop() }; recorder.release() }
+        } finally {
+            synchronized(this) {
+                if (activeRecorder === recorder) {
+                    activeRecorder = null
+                    runCatching { recorder.stop() }
+                }
+                recorder.release()
+            }
+        }
         return if (closed) byteArrayOf() else audio.toByteArray()
     }
 }
@@ -98,7 +129,7 @@ internal class VoiceRecognitionRouter(private val context: Context) {
             } } }
         }, "voice-pcm").start()
     }
-    fun stop() { current?.let { it.stopping = true } ?: system.stop() }
-    fun close() { serial++; current?.closed = true; current = null; request?.cancel(); request = null; system.close() }
+    fun stop() { current?.let { it.stop() } ?: system.stop() }
+    fun close() { serial++; current?.stop(discard = true); current = null; request?.cancel(); request = null; system.close() }
     companion object { const val NEEDS_PACK = -25; const val INSTALL_MESSAGE = "请在语音与通话中安装离线语音包。" }
 }

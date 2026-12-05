@@ -66,6 +66,11 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
 
     fun clearUsage(session: String) { writableDatabase.delete("cache_usage", "session=?", arrayOf(session)) }
 
+    fun withheldAnchors(): Set<Pair<String, String>> = readableDatabase.rawQuery(
+        "SELECT session,anchor FROM message WHERE digest IS NULL", null).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1)) }
+    }
+
     fun current(revision: String) = readableDatabase.rawQuery("SELECT value FROM revision", null).use { it.moveToFirst() && it.getString(0) == revision }
 
     fun reconcile(revision: String, messages: () -> Sequence<SearchMessage>) {

@@ -26,6 +26,7 @@ object BackgroundDirectInputPolicy {
         val pageVerified: Boolean = false,
         val hasPasswordField: Boolean = false,
         val screenSensitive: Boolean = false,
+        val hasPaymentTarget: Boolean = false,
         val screenSensitiveReason: String? = null,
         val blockedPackages: Set<String> = emptySet(),
     )
@@ -72,6 +73,9 @@ object BackgroundDirectInputPolicy {
         }
         if (kind != ActionKind.KEY && snapshot.hasPasswordField) {
             return Decision(false, "PASSWORD_FIELD_BLOCKED", "安全护栏已拦截：当前页面包含密码输入框，请切回主屏亲自输入。")
+        }
+        if (kind != ActionKind.KEY && snapshot.hasPaymentTarget) {
+            return Decision(false, "PAYMENT_HARD_DENIED", "页面包含付款控件，请在主屏亲自操作。")
         }
         if (kind != ActionKind.KEY && snapshot.screenSensitive) {
             return Decision(false, "SENSITIVE_SCREEN_BLOCKED", "当前页面包含敏感信息，请在主屏亲自操作。")

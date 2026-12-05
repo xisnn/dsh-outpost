@@ -59,7 +59,7 @@ object MediaPipeline {
 
     fun source(workspace: Workspace, relative: String): Path {
         require(relative.split('/').none { it == ".." } && '\\' !in relative && ':' !in relative) { "invalid workspace path" }
-        val file = workspace.resolve(relative)
+        val file = workspace.storageForRead(relative).resolve(relative)
         require(mime(file.fileName.toString()) != null) { "unsupported media extension" }
         require(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "media file not found" }
         require(Files.size(file) in 1..MAX_BYTES) { "media file must be between 1 byte and 256 MiB" }

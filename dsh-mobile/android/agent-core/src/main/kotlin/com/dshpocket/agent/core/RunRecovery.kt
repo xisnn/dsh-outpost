@@ -67,7 +67,7 @@ object RunRecovery {
     fun isResumable(snapshot: RunSnapshot): Boolean {
         if (snapshot.phase != RunPhase.INTERRUPTED && snapshot.phase != RunPhase.FAILED) return false
         if (snapshot.requiresReconciliation) return false
-        if (snapshot.goal.isNullOrBlank()) return false
+        if (snapshot.goal.isNullOrBlank() || snapshot.goal == FileRunStore.PRIVATE_TURN) return false
         return (snapshot.checkpoint?.step ?: 0) > 0 || snapshot.events.isNotEmpty()
     }
 

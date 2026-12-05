@@ -80,28 +80,32 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     // ── 启动别名 ────────────────────────────────────────────────────────
 
     /** 当前启用的启动别名品牌；一个都没启用时返回 null。 */
-    fun activeBrand(): String? {
+    fun activeBrand(): String? = synchronized(aliasLock) { aliases.firstOrNull(::enabled)?.brand }
+
+    private fun enabled(alias: Alias): Boolean {
         val pm = react.packageManager
-        return aliases.firstOrNull { alias ->
-            pm.getComponentEnabledSetting(alias.component) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        }?.brand
+        return when (pm.getComponentEnabledSetting(alias.component)) {
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> pm.getActivityInfo(alias.component, PackageManager.MATCH_DISABLED_COMPONENTS).enabled
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            else -> false
+        }
     }
 
-    /**
-     * 切换桌面启动别名。
-     *
-     * 目标别名先启用、其余再停用，保证任意时刻系统桌面都能解析出一个启动入口。
-     */
-    fun switchBrand(brand: String): Boolean {
-        val target = aliases.firstOrNull { it.brand == brand } ?: error("未知的桌面品牌：$brand")
+    fun switchBrand(brand: String): Boolean = synchronized(aliasLock) {
+        val target = aliases.firstOrNull { it.brand == brand } ?: error("未知的桌面品牌")
+        val others = aliases.filter { it != target }
+        if (enabled(target) && others.none(::enabled)) return@synchronized true
         val pm = react.packageManager
-        val alreadyActive = pm.getComponentEnabledSetting(target.component) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        if (alreadyActive && activeBrand() == brand) return true
-        pm.setComponentEnabledSetting(target.component, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-        aliases.filter { it.brand != brand }.forEach { alias ->
-            pm.setComponentEnabledSetting(alias.component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+        val changes = listOf(target to PackageManager.COMPONENT_ENABLED_STATE_ENABLED) +
+            others.map { it to PackageManager.COMPONENT_ENABLED_STATE_DISABLED }
+        if (Build.VERSION.SDK_INT >= 33) {
+            pm.setComponentEnabledSettings(changes.map { (alias, state) ->
+                PackageManager.ComponentEnabledSetting(alias.component, state, PackageManager.DONT_KILL_APP)
+            })
+        } else {
+            for ((alias, state) in changes) pm.setComponentEnabledSetting(alias.component, state, PackageManager.DONT_KILL_APP)
         }
-        return true
+        true
     }
 
     // ── 自定义图片导入 ──────────────────────────────────────────────────
@@ -273,6 +277,7 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     }
 
     private companion object {
+        private val aliasLock = Any()
         const val REQUEST_PICK = 19261
         const val MAX_SOURCE_BYTES = 12L * 1024 * 1024
         const val MAX_SOURCE_PIXELS = 64L * 1024 * 1024

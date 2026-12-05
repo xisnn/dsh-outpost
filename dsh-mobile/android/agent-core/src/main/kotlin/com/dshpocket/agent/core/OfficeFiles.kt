@@ -90,7 +90,7 @@ object OfficeFiles {
     internal fun existing(workspace: Workspace, relativePath: String, extensions: Set<String>, maxBytes: Long): Path {
         val parts = officePathParts(relativePath)
         require(parts.last().substringAfterLast('.', "").lowercase() in extensions) { "unsupported file extension" }
-        val path = checkedPath(workspace, parts)
+        val path = checkedPath(workspace.storageForRead(relativePath), parts)
         val attributes = attributes(path)
         require(attributes?.isRegularFile == true) { "file not found: $relativePath" }
         require(attributes.size() in 1..maxBytes) { "file is empty or exceeds $maxBytes bytes" }
@@ -181,6 +181,7 @@ object OfficeFiles {
     }
 
     private fun checkedPath(workspace: Workspace, parts: List<String>, createParents: Boolean = false): Path {
+        require(workspace.storageForRead(parts.joinToString("/")) === workspace) { "published outputs are read-only" }
         require(attributes(workspace.root)?.isDirectory == true) { "workspace must be a directory" }
         var current = workspace.root.toRealPath()
         for ((index, part) in parts.withIndex()) {

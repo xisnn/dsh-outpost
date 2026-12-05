@@ -11,18 +11,24 @@ import com.dshpocket.MainActivity
 class VoiceCallService : Service() {
     companion object {
         private var promoted: VoiceCallService? = null
-        fun end(owner: Long) { promoted?.takeIf { it.owner == owner }?.stopSelf() }
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        fun end(owner: Long) {
+            val stop = Runnable { promoted?.takeIf { it.owner == owner }?.let { it.stopSelfResult(it.latestStart) } }
+            if (android.os.Looper.myLooper() == main.looper) stop.run() else main.post(stop)
+        }
     }
     private var owner = 0L
+    private var latestStart = 0
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStart = startId
         val call = VoiceCallController.get(this)
         val requested = intent?.getLongExtra("owner", 0) ?: 0
         if (intent?.action == "hangup") {
             if (requested == call.id) call.finish()
-            if (!call.active) stopSelf(startId)
+            if (!call.active) stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        owner = requested
+        owner = if (call.active) call.id else requested
         val channel = "rurea-voice-call"
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel, "语音通话", NotificationManager.IMPORTANCE_LOW))
@@ -37,7 +43,7 @@ class VoiceCallService : Service() {
         try { startForeground(4210, notification); promoted = this } catch (failure: RuntimeException) {
             if (owner == call.id) call.finish("麦克风前台服务未获授权，请回到应用重试。")
         }
-        if (!call.active) stopSelf(startId)
+        if (!call.active) stopSelfResult(startId)
         return START_NOT_STICKY
     }
     override fun onDestroy() {

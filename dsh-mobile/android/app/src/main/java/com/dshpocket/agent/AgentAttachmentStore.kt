@@ -31,7 +31,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.zip.ZipInputStream
+import com.dshpocket.agent.core.OfficePreviewParts
 
 data class AgentAttachmentMeta(
     val id: String,
@@ -117,11 +117,12 @@ class AgentAttachmentStore(
     private val app: Context,
     workspace: Workspace,
     directory: File = File(app.filesDir, "agent-attachments"),
+    cacheRoot: File = documentCache(app),
 ) {
     private val workspaceRoot = workspace.root.toFile()
     private val attachmentsRoot = directory.apply { mkdirs() }
     private val workspaceCopies = AttachmentWorkspaceCopies(workspace, attachmentsRoot)
-    private val pdfCache = PdfPreviewCache(File(app.cacheDir, "agent-pdf-pages"))
+    private val pdfCache = PdfPreviewCache(File(cacheRoot, "agent-pdf-pages"))
 
     @Synchronized
     fun stageItems(sessionId: String, items: JSONArray, screens: List<CollectedScreen> = emptyList(),
@@ -735,7 +736,7 @@ class AgentAttachmentStore(
     }
 
     private fun extractDocxText(file: File): String {
-        val docBytes = readZipEntry(file, "word/document.xml", MAX_XML_ENTRY_BYTES) ?: return ""
+        val docBytes = OfficePreviewParts.open(file.toPath()).use { it.read("word/document.xml", MAX_XML_ENTRY_BYTES) } ?: return ""
         val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }
         val parser = factory.newPullParser()
         parser.setInput(ByteArrayInputStream(docBytes), "UTF-8")
@@ -764,39 +765,20 @@ class AgentAttachmentStore(
         return sb.toString().replace(Regex("\\n{3,}"), "\n\n").trim()
     }
 
-    private fun extractXlsxTsv(file: File): String {
-        val entries = mutableMapOf<String, ByteArray>()
-        ZipInputStream(file.inputStream().buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val name = entry.name
-                if (!entry.isDirectory &&
-                    (name == "xl/sharedStrings.xml" || (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")))
-                ) {
-                    entries[name] = readBoundedStream(zip, MAX_XML_ENTRY_BYTES)
-                }
-                zip.closeEntry()
-            }
-        }
-        val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) } ?: emptyList()
-        val sheetNames = entries.keys
-            .filter { it.startsWith("xl/worksheets/sheet") }
-            .sortedBy { sheetOrderKey(it) }
-        if (sheetNames.isEmpty()) return ""
-
+    private fun extractXlsxTsv(file: File): String = OfficePreviewParts.open(file.toPath()).use { parts ->
+        val sharedStrings = parts.read("xl/sharedStrings.xml", MAX_XML_ENTRY_BYTES)?.let(::parseSharedStrings).orEmpty()
+        val sheets = parts.names.filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }.sortedBy(::sheetOrderKey)
         val out = StringBuilder()
-        for (sheetKey in sheetNames) {
-            val bytes = entries[sheetKey] ?: continue
-            val rows = parseWorksheetRows(bytes, sharedStrings, maxRows = 160)
+        for (sheet in sheets) {
+            if (out.length > MAX_SHEET_EXTRACT_CHARS) break
+            val remaining = MAX_SHEET_EXTRACT_CHARS + 1 - out.length
+            val rows = parseWorksheetRows(requireNotNull(parts.read(sheet, MAX_XML_ENTRY_BYTES)), sharedStrings, 160, remaining)
             if (rows.isEmpty()) continue
-            val shortName = sheetKey.substringAfterLast('/').removeSuffix(".xml")
-            out.append("=== ").append(shortName).append(" ===\n")
-            for (row in rows) {
-                out.append(row.joinToString("\t")).append('\n')
-            }
+            out.append("=== ").append(sheet.substringAfterLast('/').removeSuffix(".xml")).append(" ===\n")
+            for (row in rows) out.append(row.joinToString("\t")).append('\n')
             out.append('\n')
         }
-        return out.toString().trim()
+        out.toString().trim().take(MAX_SHEET_EXTRACT_CHARS + 1)
     }
 
     private fun parseSharedStrings(bytes: ByteArray): List<String> {
@@ -838,7 +820,10 @@ class AgentAttachmentStore(
         bytes: ByteArray,
         sharedStrings: List<String>,
         maxRows: Int,
+        charBudget: Int,
     ): List<List<String>> {
+        var remaining = charBudget
+        var rowChars = 0
         val rows = mutableListOf<List<String>>()
         val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }.newPullParser()
         parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
@@ -853,7 +838,7 @@ class AgentAttachmentStore(
                 XmlPullParser.START_TAG -> {
                     val local = parser.name.substringAfterLast(':')
                     when (local) {
-                        "row" -> currentRow = mutableListOf()
+                        "row" -> { currentRow = mutableListOf(); rowChars = 0 }
                         "c" -> {
                             cellType = parser.getAttributeValue(null, "t")
                             cellBuf.setLength(0)
@@ -875,13 +860,18 @@ class AgentAttachmentStore(
                             } else {
                                 raw
                             }
-                            currentRow += value.replace(Regex("[\\r\\n\\t]+"), " ").trim()
+                            if (currentRow.size < 16_384 && rowChars < remaining) {
+                                val excerpt = value.trim().replace(Regex("[\\r\\n\\t]+"), " ").take(remaining - rowChars)
+                                currentRow += excerpt
+                                rowChars += excerpt.length + 1
+                            }
                             cellType = null
                         }
                         "row" -> {
                             if (currentRow.any { it.isNotEmpty() }) {
                                 rows += currentRow.toList()
-                                if (rows.size >= maxRows) break
+                                remaining -= rowChars
+                                if (remaining <= 0 || rows.size >= maxRows) break
                             }
                         }
                     }
@@ -890,32 +880,6 @@ class AgentAttachmentStore(
             event = parser.next()
         }
         return rows
-    }
-
-    private fun readZipEntry(file: File, targetEntry: String, maxBytes: Int): ByteArray? {
-        ZipInputStream(file.inputStream().buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.name == targetEntry) {
-                    return readBoundedStream(zip, maxBytes)
-                }
-                zip.closeEntry()
-            }
-        }
-        return null
-    }
-
-    private fun readBoundedStream(stream: InputStream, maxBytes: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(8192)
-        var total = 0
-        while (total < maxBytes) {
-            val read = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
-            if (read <= 0) break
-            out.write(buf, 0, read)
-            total += read
-        }
-        return out.toByteArray()
     }
 
     private fun isLikelyTextFile(file: File, name: String, mimeType: String): Boolean {

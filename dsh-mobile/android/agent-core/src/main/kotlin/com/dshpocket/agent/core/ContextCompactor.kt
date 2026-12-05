@@ -115,6 +115,7 @@ object ContextCompactor {
     fun compactForRequest(
         messages: List<AgentMessage>,
         budget: ContextBudget = ContextBudget(),
+        summaryEligible: (String) -> Boolean = ChatSearchText::safeQuote,
     ): Pair<List<AgentMessage>, CompactionReport> {
         val tokensBefore = TokenEstimator.estimateMessagesTokens(messages)
         if (messages.isEmpty()) {
@@ -265,7 +266,7 @@ object ContextCompactor {
                 if (suffixStart > minIdx) {
                     val middle = current.subList(minIdx, suffixStart)
                     val suffix = current.subList(suffixStart, current.size)
-                    val turns = extractSummaryPairs(middle)
+                    val turns = safeSummaryTurns(extractSummaryPairs(middle), summaryEligible)
                     if (turns.isNotEmpty() || middle.size >= 2) {
                         val summary = summarizeConversationTurns(
                             turns = turns,
@@ -320,13 +321,21 @@ object ContextCompactor {
                     if (content.isNotBlank()) pairs += "assistant" to content
                 }
                 is AgentMessage.Tool -> {
-                    val preview = msg.content.replace(Regex("\\s+"), " ").trim().take(120)
-                    pairs += "tool(${msg.name})" to preview
+                    pairs += "tool(${msg.name})" to msg.content
                 }
                 is AgentMessage.System -> Unit
             }
         }
         return pairs
+    }
+
+    private fun safeSummaryTurns(turns: List<Pair<String, String>>, eligible: (String) -> Boolean): List<Pair<String, String>> {
+        var privatePrompt = false
+        return turns.map { (role, text) ->
+            val safe = eligible(text)
+            if (role == "user") privatePrompt = !safe
+            role to if (safe && !privatePrompt) text else "[REDACTED]"
+        }
     }
 
     private const val QUOTES = "\n【用户原话】\n"
@@ -342,6 +351,7 @@ object ContextCompactor {
         for ((role, text) in turns) {
             if (role != "user") continue
             if (text.startsWith("[Compacted Context Summary") || text.startsWith("[历史对话压缩摘要")) { inherit(text); continue }
+            if (!ChatSearchText.safeQuote(text)) continue
             text.lineSequence().flatMap { it.split(Regex("(?<=[。！？])")).asSequence() }
                 .filter { instruction.containsMatchIn(it) && ChatSearchText.safeQuote(it) }.forEach(candidates::add)
         }
@@ -369,7 +379,8 @@ object ContextCompactor {
         existingSummary?.substringBefore(QUOTES)?.trim()?.takeIf { it.isNotEmpty() }?.let { prev ->
             lines += prev.lines().take(12).joinToString("\n")
         }
-        for ((role, rawText) in turns) {
+        val safeTurns = safeSummaryTurns(turns, ChatSearchText::safeQuote)
+        for ((role, rawText) in safeTurns) {
             val singleLine = sanitizeRunEventDetail(
                 rawText.replace(Regex("\\s+"), " ").trim(),
                 maxLen = 180,
@@ -384,7 +395,7 @@ object ContextCompactor {
         }
         if (lines.isEmpty()) return ""
         val joined = lines.joinToString("\n")
-        if (joined.length <= maxSummaryChars) return withUserQuotes(joined, existingSummary, turns, maxSummaryChars)
+        if (joined.length <= maxSummaryChars) return withUserQuotes(joined, existingSummary, safeTurns, maxSummaryChars)
         // Keep oldest baseline heading + newest trajectory items inside character cap.
         val kept = mutableListOf<String>()
         var len = 0
@@ -395,7 +406,7 @@ object ContextCompactor {
             len = nextLen
         }
         kept.reverse()
-        return withUserQuotes("[早先记录已滚动压缩]\n" + kept.joinToString("\n"), existingSummary, turns, maxSummaryChars)
+        return withUserQuotes("[早先记录已滚动压缩]\n" + kept.joinToString("\n"), existingSummary, safeTurns, maxSummaryChars)
     }
 
     fun buildManualCompactionRequest(
@@ -411,7 +422,7 @@ object ContextCompactor {
                 append("已有历史摘要：\n").append(existingSummary.take(1_600)).append("\n\n")
             }
             append("待归档的历史对话：\n")
-            for ((role, text) in turns) {
+            for ((role, text) in safeSummaryTurns(turns, ChatSearchText::safeQuote)) {
                 val safe = sanitizeRunEventDetail(text.replace(Regex("\\s+"), " ").trim(), maxLen = 400)
                 if (safe.isNotEmpty()) {
                     append("- ").append(role).append(": ").append(safe).append('\n')

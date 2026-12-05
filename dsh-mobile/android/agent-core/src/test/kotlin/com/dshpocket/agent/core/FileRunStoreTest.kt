@@ -1,6 +1,7 @@
 package com.dshpocket.agent.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -39,6 +40,94 @@ class FileRunStoreTest {
             setProperty("updatedAt", updatedAt.toString())
         }
         FileOutputStream(root.resolve("$runId.properties").toFile()).use { properties.store(it, null) }
+    }
+
+    @Test fun privateSteerWithholdsHistoryAndSharedCheckpointAfterRestart() {
+        val root = runs()
+        val store = FileRunStore(root) { ChatSearchText::safe }
+        store.begin(RunSpec("sample", "普通开场"))
+        val journal = CheckpointLedger(root.resolve("items"), "sample")
+        val item = CheckpointLedger.Item("观察", "山野", "reader/open")
+        journal.confirm(item, "signature", "普通措辞的摘要")
+        store.withhold("sample")
+        store.setResult("sample", "普通措辞的回复")
+        val fresh = FileRunStore(root) { ChatSearchText::safe }
+        assertEquals(FileRunStore.PRIVATE_TURN, fresh.snapshot("sample")!!.resultText)
+        val resumed = CheckpointLedger(root.resolve("items"), "next", "sample")
+        assertTrue(resumed.isPrivateRun())
+        assertTrue(requireNotNull(resumed.get(item)).completed)
+        assertEquals(FileRunStore.PRIVATE_TURN, resumed.get(item)?.evidence)
+        assertFalse(Files.readString(root.resolve("items/sample/ledger.json")).contains("山野"))
+    }
+
+    @Test fun readOnlyHistoryReturnsFilteredDataAndPreservesFutureFields() {
+        val root = runs()
+        val future = root.resolve("later.properties")
+        val original = "id=later\nphase=COMPLETED\nschemaVersion=999\ngoal=private sample\nnewField=preserve\n"
+        Files.writeString(future, original)
+        val reader = FileRunStore(root, writable = false) { { it != "private sample" } }
+        assertEquals(FileRunStore.PRIVATE_TURN, reader.list().single().goal)
+        assertEquals(original, Files.readString(future))
+        assertFalse(Files.exists(root.resolve("items")))
+    }
+
+    @Test fun confidentialRunsRetainOnlyTheirStatusAndPrivateLabel() {
+        val path = java.nio.file.Files.createTempDirectory("private-run")
+        try {
+            val store = FileRunStore(path) { { text -> !text.contains("private sample") } }
+            store.begin(RunSpec("sample", "private sample", sessionId = "owner"))
+            store.setResult("sample", "ordinary-looking reply")
+            val row = requireNotNull(store.snapshot("sample"))
+            assertEquals(FileRunStore.PRIVATE_TURN, row.goal)
+            assertEquals(FileRunStore.PRIVATE_TURN, row.resultText)
+            assertEquals("owner", row.sessionId)
+        } finally { SandboxPackPolicy.removeTree(path) }
+    }
+
+    @Test fun checkpointPrivacyRefreshRetainsCompletionAndDocumentChecksums() {
+        val root = runs()
+        var privateMarker = "unconfigured"
+        val journal = CheckpointLedger(root, "samples", privacy = { { text -> !text.contains(privateMarker) } })
+        val item = CheckpointLedger.Item("巡检", "orchard", "app/check")
+        journal.confirm(item, "sig", "orchard")
+        journal.stop("已核实", "STOP_CONDITION", "orchard")
+        val checksum = "a".repeat(64)
+        val document = CheckpointLedger.Item("本地文件", "report.docx", "doc_create_word")
+        journal.confirm(document, "doc", checksum)
+        privateMarker = "orchard"
+        journal.refreshPrivacy()
+        assertTrue(requireNotNull(journal.get(item)).completed)
+        assertEquals(FileRunStore.PRIVATE_TURN, journal.get(item)?.evidence)
+        assertEquals(checksum, journal.get(document)?.evidence)
+        assertFalse(Files.readString(root.resolve("samples/ledger.json")).contains(privateMarker))
+    }
+
+    @Test fun historyProtectsDirectoryNamesAndOmitsLegacyImageDescriptions() {
+        val store = FileRunStore(runs()) { { value -> !value.contains("private sample") } }
+        store.begin(RunSpec("samples", "notes\n\n[已附图片: 1]\nscreen description"))
+        for (path in listOf("reports/note.txt", "private sample/note.txt")) {
+            store.recordDeliverable("samples", OfficeDeliverable(path, "note.txt", "file", 4, "notes"))
+        }
+        val row = requireNotNull(store.snapshot("samples"))
+        assertEquals("notes", row.goal)
+        assertEquals(listOf("reports/note.txt"), row.deliverables.map { it.relativePath })
+    }
+
+    @Test fun deletingSessionsKeepsOnlyJournalsReferencedBySurvivingRuns() {
+        val path = java.nio.file.Files.createTempDirectory("owned-journals")
+        try {
+            val store = FileRunStore(path)
+            val items = path.resolve("items")
+            store.begin(RunSpec("first", "plan", sessionId = "one"))
+            CheckpointLedger(items, "first").bindDisplay(0)
+            store.begin(RunSpec("second", "plan", sessionId = "two"))
+            CheckpointLedger(items, "second", "first")
+            store.forgetSessions(setOf("one"))
+            assertTrue(CheckpointLedger(items, "second").active())
+            store.forgetSessions(setOf("two"))
+            assertFalse(java.nio.file.Files.exists(items.resolve("first")))
+            assertFalse(java.nio.file.Files.exists(items.resolve("second")))
+        } finally { SandboxPackPolicy.removeTree(path) }
     }
 
     @Test

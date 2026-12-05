@@ -17,8 +17,8 @@ import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal class AndroidOfficeRenderer(context: Context) : OfficeRenderer {
-    private val cache = PdfPreviewCache(File(context.cacheDir, "office-layout"))
+internal class AndroidOfficeRenderer(context: Context, cacheRoot: File = documentCache(context)) : OfficeRenderer {
+    private val cache = PdfPreviewCache(File(cacheRoot, "office-layout"))
 
     override fun check(workspace: Workspace, path: Path, kind: String, page: Int): OfficeCheck {
         require(kind in setOf("docx", "pptx", "xlsx") && Files.size(path) in 1..OfficeFiles.MAX_FILE_BYTES) { "文档类型或大小无效" }

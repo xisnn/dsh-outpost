@@ -35,6 +35,15 @@ class BackgroundDirectInputPolicyTest {
     }
 
     @Test
+    fun directTouchRequiresAPageWithoutPaymentControls() {
+        val page = baseSnapshot().copy(hasPaymentTarget = true)
+        for (kind in listOf(BackgroundDirectInputPolicy.ActionKind.TAP, BackgroundDirectInputPolicy.ActionKind.SWIPE)) {
+            assertEquals("PAYMENT_HARD_DENIED", BackgroundDirectInputPolicy.evaluate(page, kind).code)
+        }
+        assertTrue(BackgroundDirectInputPolicy.evaluate(page, BackgroundDirectInputPolicy.ActionKind.KEY, "back").allowed)
+    }
+
+    @Test
     fun deniesMainDisplayAndInvalidIds() {
         val main = baseSnapshot().copy(displayId = 0)
         val d = BackgroundDirectInputPolicy.evaluate(main, BackgroundDirectInputPolicy.ActionKind.TAP)

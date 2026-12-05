@@ -127,13 +127,13 @@ test('terminal entry explains missing packs and a paused sandbox', async () => {
 test('AgentSandboxScreen renders installed state, logs, and requires destructive RureaDialog confirmation to uninstall', async () => {
   const { screen, calls, dialogs } = await renderSandboxScreen(
     { installed: true, abi: 'arm64-v8a', version: '3.21.0', sizeBytes: 12582912, usedBytes: 12582912 },
-    [{ id: '1', command: 'echo ok > report.csv', exitCode: 0, durationMs: 42, outputs: ['report.csv'] }],
+    [{ id: '1', command: '沙箱任务', exitCode: 0, durationMs: 42, outputCount: 1 }],
   );
   const text = screen.text();
   assert.match(text, /沙箱已就绪/);
   assert.match(text, /12\.00 MB/);
-  assert.match(text, /echo ok > report\.csv/);
-  assert.match(text, /report\.csv/);
+  assert.match(text, /沙箱任务/);
+  assert.match(text, /产出\s*1\s*个文件/);
 
   screen.button('一键彻底卸载').props.onPress();
   assert.equal(dialogs.length, 1);
@@ -203,7 +203,8 @@ test('R25.6 frontend follows themed UI rules, approval preview and preserves Dsh
   assert.match(screen, /useTheme/);
   assert.match(screen, /useDialog/);
   assert.match(screen, /ThemedTextInput/);
-  assert.match(screen, /switchColors/);
+  assert.match(screen, /沙箱仅支持离线运行/);
+  assert.doesNotMatch(screen, /sandboxClient[.]setNetworkAllowed/);
   assert.doesNotMatch(screen, /Alert\.alert/);
 
   const ui = read('src/core/agentUi.ts');

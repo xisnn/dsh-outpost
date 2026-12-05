@@ -32,6 +32,8 @@ static int install_offline_filter(void) {
         BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, __X32_SYSCALL_BIT, 0, 1), RETURN(SECCOMP_RET_KILL_PROCESS),
 #endif
         MATCH(__NR_io_uring_setup, 0, 1), RETURN(SECCOMP_RET_ERRNO | ENOSYS),
+        MATCH(__NR_io_uring_enter, 0, 1), RETURN(SECCOMP_RET_ERRNO | ENOSYS),
+        MATCH(__NR_io_uring_register, 0, 1), RETURN(SECCOMP_RET_ERRNO | ENOSYS),
         MATCH(__NR_ioctl, 0, 4), LOAD(args[1]), MATCH(BINDER_WRITE_READ, 0, 1),
         RETURN(SECCOMP_RET_ERRNO | EACCES), RETURN(SECCOMP_RET_ALLOW),
         MATCH(__NR_socket, 0, 4), LOAD(args[0]), MATCH(AF_UNIX, 2, 0), MATCH(AF_NETLINK, 1, 0),

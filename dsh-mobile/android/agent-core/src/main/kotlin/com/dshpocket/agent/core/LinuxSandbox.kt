@@ -241,7 +241,7 @@ object SandboxPackPolicy {
         if (TRAVERSAL_OR_SYS_PATTERN.containsMatchIn(trimmed)) return SANDBOX_POLICY_DENIED
         if (PRIVILEGE_CMD_PATTERN.containsMatchIn(trimmed)) return SANDBOX_POLICY_DENIED
         if (unattended && networkAllowed) return UNATTENDED_NETWORK_DENIED
-        if (!networkAllowed && attemptsNetwork(trimmed)) return SANDBOX_NETWORK_DENIED
+        if (networkAllowed || attemptsNetwork(trimmed)) return SANDBOX_NETWORK_DENIED
         return null
     }
 
@@ -253,6 +253,7 @@ object SandboxPackPolicy {
         networkAllowed: Boolean,
         tempDir: Path = root.resolve("tmp"),
     ): SandboxLaunchSpec {
+        require(!networkAllowed) { SANDBOX_NETWORK_DENIED }
         require(command.isNotEmpty()) { "empty sandbox command" }
         require(Files.isDirectory(root) && Files.isDirectory(workspace)) { SANDBOX_POLICY_DENIED }
         val rootfs = root.resolve(manifest.rootfs).normalize()
@@ -833,7 +834,6 @@ class SandboxStatusTool(
 
 class SandboxExecTool(
     private val executor: LinuxSandboxExecutor,
-    private val networkAllowed: () -> Boolean = { false },
     private val timeoutLimitMs: () -> Long = { 120_000L },
     private val unattended: Boolean = false,
     private val onExecuted: (String, SandboxExecResult) -> OfficeDeliverable? = { _, _ -> null },
@@ -841,13 +841,13 @@ class SandboxExecTool(
     override val risk = ToolRisk.WRITE
     override val spec = ToolSpec(
         "sandbox_exec",
-        "Execute a command inside the isolated local Linux sandbox workspace (/workspace only). Network is off by default; SOUL.md and app-private directories are strictly denied.",
+        "Execute a command inside the isolated local Linux sandbox workspace (/workspace only). The kernel blocks IP networking. SOUL.md and app-private directories are strictly denied.",
         mapOf(
             "type" to "object",
             "properties" to mapOf(
                 "command" to mapOf("type" to "string", "description" to "Shell command to run inside /workspace."),
                 "timeoutMs" to mapOf("type" to "integer", "description" to "Optional timeout in milliseconds, clamped by sandbox profile."),
-                "networkAllowed" to mapOf("type" to "boolean", "description" to "Request network access (denied unless explicitly enabled by user and never allowed unattended)."),
+                "networkAllowed" to mapOf("type" to "boolean", "description" to "Must be false. This sandbox runs offline."),
             ),
             "required" to listOf("command"),
         ),
@@ -858,8 +858,7 @@ class SandboxExecTool(
         val requestedTimeout = (call.arguments["timeoutMs"] as? Number)?.toLong() ?: timeoutLimitMs()
         val effectiveTimeout = minOf(requestedTimeout.coerceAtLeast(1L), timeoutLimitMs().coerceAtLeast(1L))
         val requestedNetwork = call.arguments["networkAllowed"] as? Boolean ?: false
-        val effectiveNetwork = if (unattended) requestedNetwork else (requestedNetwork && networkAllowed())
-        val result = executor.execute(SandboxExecRequest(command, effectiveTimeout, effectiveNetwork, unattended))
+        val result = executor.execute(SandboxExecRequest(command, effectiveTimeout, requestedNetwork, unattended))
         val deliverable = runCatching { onExecuted(command, result) }.getOrNull()
         return ToolOutput(result.status, sandboxExecJson(result), deliverable = deliverable)
     }
