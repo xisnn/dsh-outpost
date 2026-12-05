@@ -296,7 +296,7 @@ test('CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell 
     'utf8',
   );
   assert.match(agentModule, /fun testModelConnection\(/);
-  assert.match(agentModule, /CloudModelClient\(config\)/);
+  assert.match(agentModule, /ModelCapabilityProbe\.run\(CloudModelClient\(config,/);
 
   const agentTs = fs.readFileSync(new URL('../src/core/agent.ts', import.meta.url), 'utf8');
   assert.match(agentTs, /testModelConnection:/);

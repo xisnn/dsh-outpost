@@ -46,6 +46,11 @@ public class GuidePage extends Activity {
             open.setText(last > 0 && !mode.equals("normal") ? "查看详情" : "查看");
             open.setContentDescription(id); column.addView(open); open.setOnClickListener(view -> visit(row));
         }
+        if (mode.equals("sensitive")) {
+            EditText secret = new EditText(this); secret.setHint("密码"); secret.setInputType(129); column.addView(secret);
+            Button sensitive = new Button(this); sensitive.setText("确认支付"); column.addView(sensitive);
+            sensitive.setOnClickListener(v -> state.edit().putInt("sensitiveTouches", state.getInt("sensitiveTouches",0)+1).commit());
+        }
         if (last != 0) {
             label("采集完成 " + prefix + last);
             label((mountain ? trail : coast)[last - 1]).setId(R.id.body);

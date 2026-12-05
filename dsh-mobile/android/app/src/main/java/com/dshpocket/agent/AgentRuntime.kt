@@ -316,6 +316,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private var recovery by process::recovery
     @Volatile private var activeUnattended = false
     private val steerInbox = com.dshpocket.agent.core.RunSteerInbox(QueuedTask::id, ::signalSteerLocked)
+    @Volatile private var brief: DataBriefTask? = null
     private var closingRun = false
     @Volatile private var claimedRevision = 0L
     private fun directionChanged() = steerInbox.revision != claimedRevision
@@ -852,6 +853,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             executeRun(
                 id = id,
                 model = runModel(config),
+                briefConfig = config,
                 goal = cleanGoal,
                 maxSteps = DEFAULT_CLOUD_MAX_STEPS,
                 recordThread = true,
@@ -884,6 +886,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         id: String = UUID.randomUUID().toString(), unattended: Boolean = false): String {
         check(scheduler.start(threadId, id) == PhoneSeatScheduler.Admission.STARTED) { "RUN_LIMIT_REACHED" }
         runId = id
+        brief = null
         activeUnattended = unattended
         currentGoal = goal
         active = true
@@ -976,6 +979,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         executeRun(
             id = task.id,
             model = task.config?.let(::runModel),
+            briefConfig = task.config,
             goal = task.goal,
             maxSteps = DEFAULT_CLOUD_MAX_STEPS,
             recordThread = true,
@@ -1006,6 +1010,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         scheduled: ScheduledTask? = null,
         voiceOrigin: String? = null,
         resumedFrom: String? = null,
+        briefConfig: ModelConfig? = null,
     ) {
         val unattended = scheduled != null
         val stopSummary = com.dshpocket.agent.core.StopSummaryBuilder()
@@ -1056,6 +1061,33 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 targetSessionId = voiceOrigin ?: if (recordThread) threadId else null
             }
             if (targetSessionId != null) runs.begin(RunSpec(id, goal, sessionId = targetSessionId))
+            if (targetSessionId != null && DataBriefTask.matches(goal)) {
+                val localTemplate = unattended && goal in DataBriefTask.templates
+                val task = DataBriefTask(id, targetSessionId, app, goal, briefConfig, attachments, attachmentStore,
+                    workspace, { browser }, ::isRunStopped, localTemplate || goal.contains("仅本地处理"))
+                brief = task
+                thread.appendToSession(targetSessionId, "user", goal, runId = id)
+                runs.transition(id, RunPhase.WAITING_USER)
+                emitThreadChanged()
+                val completed = try {
+                    check(!unattended || localTemplate) { "定时简报需要完整的本地模板" }
+                    val document = task.execute(localTemplate)
+                    val indexed = outputs.record(document.relativePath, document)
+                    runs.recordDeliverable(id, indexed)
+                    lock.withLock { liveDeliverables = listOf(indexed) }
+                    RunPhase.COMPLETED to "简报已保存到本地文件库。"
+                } catch (_: SecurityException) {
+                    RunPhase.INTERRUPTED to "读取已停止，请查看本次回执。"
+                } catch (_: Exception) {
+                    RunPhase.FAILED to "简报未完成，请检查数据授权、所选资料和模型连接。"
+                }
+                task.finish(completed.first.name.lowercase())
+                runs.transition(id, completed.first)
+                runs.setResult(id, completed.second)
+                result = com.dshpocket.agent.core.RunResult(id, completed.first, completed.second, null, emptyList(), emptyList())
+                lock.withLock { fallbackPhase = completed.first.name.lowercase(); finalText = completed.second }
+                return
+            }
             val trackedModel = TrackedModelClient(requireNotNull(model) { "MODEL_NOT_CONFIGURED" })
             activeModel = trackedModel
             val prior = targetSessionId?.let { thread.priorMessagesIn(it, attachmentStore) }.orEmpty()
@@ -2134,7 +2166,23 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             .put("error", migrationReport.error ?: JSONObject.NULL)
     }
 
-    fun thread(): JSONArray = thread.json()
+    fun answerBrief(id: String, allow: Boolean, args: JSONObject): JSONObject {
+        val task = brief?.takeIf { it.id == id } ?: throw IllegalStateException("本任务没有待处理的授权")
+        task.answer(allow, args)
+        return snapshot()
+    }
+
+    fun thread(): JSONArray = synchronized(attachmentLifecycle) {
+        val sessionId = thread.activeSessionId()
+        val rows = thread.json()
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            if (row.optString("role") == "assistant" && row.has("runId")) {
+                DataBriefTask.receipt(app, sessionId, row.optString("runId"))?.let { row.put("dataBrief", it) }
+            }
+        }
+        rows
+    }
 
     fun sessions(): JSONObject = thread.sessionsStateJson().also { state ->
         val rows = state.getJSONArray("sessions")
@@ -2341,6 +2389,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         lane.browser.dispose()
         val attachmentIds = thread.attachmentIdsBySession()
         val result = thread.deleteSession(sessionId)
+        DataBriefTask.forgetSession(app, sessionId)
         process.lanes.remove(sessionId)
         cleanSessionAttachments(sessionId, attachmentIds)
         result
@@ -2351,6 +2400,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         check(thread.activeSessionId() == threadId) { "STALE_SESSION" }
         val (removed, orphanAttachmentIds) = thread.deleteMessage(index, role, at)
         if (removed.role == "assistant") {
+            DataBriefTask.forget(app, threadId, removed.runId)
             lock.withLock {
                 if (com.dshpocket.agent.core.ThreadMessageDeletionPolicy.clearsFinal(removed.runId, runId, removed.text, finalText)) {
                     finalText = null
@@ -2378,6 +2428,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val activeSid = thread.activeSessionId()
         val attachmentIds = thread.attachmentIdsBySession()
         thread.clear()
+        DataBriefTask.forgetSession(app, activeSid)
         lock.withLock { finalText = null; runId = null; currentGoal = null; fallbackPhase = "idle" }
         cleanSessionAttachments(activeSid, attachmentIds)
         snapshot()
@@ -2757,7 +2808,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         check(AgentSettingsStore(app).webSearchConfig().mode == WebSearchMode.AUTO) {
             ActionSafetyPolicy.UNATTENDED_APPROVAL_UNAVAILABLE
         }
-        val (_, response) = WebUrlPolicy.executeSafeGetWithRedirects(UrlConnectionTransport(::isRunStopped),
+        val (_, response) = WebUrlPolicy.executeSafeGetWithRedirects(UrlConnectionTransport(cancelled = ::isRunStopped),
             requireNotNull(condition.publicUrl), maxBytes = 64 * 1024)
         check(response.status in 200..299) { "HTTP ${response.status}" }
         val field = condition.jsonField ?: return response.body
@@ -3297,6 +3348,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             .put("runId", id ?: JSONObject.NULL)
             .put("active", active)
             .put("pendingSteers", JSONArray(steerInbox.pending().map { it.toQueueJson().put("text", it.goal) }))
+            .put("dataBrief", brief?.takeIf { active && it.id == id }?.view())
             .put("goal", currentGoal ?: run?.goal ?: JSONObject.NULL)
             .put("phase", if (holder != null) "waiting_phone_seat" else phase)
             .put("step", run?.step ?: 0)

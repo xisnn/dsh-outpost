@@ -31,6 +31,7 @@ import { BrowserTakeoverCard } from './BrowserScreen';
 import { PhoneSeatNotice } from '../components/AgentSessionsSheet';
 import { AgentStreamingReply } from '../components/AgentStreamingReply';
 import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
+import { DataBriefCard } from '../components/DataBriefCard';
 import { AgentThreadHistory, QueuedMessageRow } from '../components/AgentThreadMessageRow';
 import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
 import { BatchProgressCard } from '../components/BatchProgressCard';
@@ -1820,6 +1821,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             onPreviewDeliverable={previewDeliverableFromTap}
             onOpenMiniApp={app => nav.push('MiniAppRunner', {id: app.id, title: app.name})}
           />
+
+          {snapshot?.dataBrief && snapshot.threadId ? <DataBriefCard key={snapshot.dataBrief.taskId}
+            card={snapshot.dataBrief} styles={styles} threadId={snapshot.threadId} onDecision={setSnapshot} /> : null}
 
           {snapshot?.pendingSteers?.map(message => (
             <View key={message.id} style={styles.userRow}>

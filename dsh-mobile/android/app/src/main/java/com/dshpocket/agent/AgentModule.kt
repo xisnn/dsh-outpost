@@ -25,14 +25,13 @@ import com.facebook.react.uimanager.ViewManager
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.background.BackgroundModeStore
 import com.dshpocket.agent.background.MainScreenSpillMonitor
-import com.dshpocket.agent.core.AgentMessage
+import com.dshpocket.agent.core.ModelCapabilityProbe
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppPlaybook
 import com.dshpocket.agent.core.AppPlaybookPatch
 import com.dshpocket.agent.core.CloudModelClient
 import com.dshpocket.agent.core.DisplayDialogGuard
-import com.dshpocket.agent.core.ModelReply
-import com.dshpocket.agent.core.ModelRequest
+import com.dshpocket.agent.core.UrlConnectionTransport
 import com.dshpocket.agent.core.QuickPassRule
 import com.dshpocket.agent.core.QuickPassScope
 import com.dshpocket.agent.core.QuickPassStore
@@ -335,6 +334,12 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
         try { promise.resolve(AgentService.launchCloud(react, goal, attachments, steerId, threadId = threadId).toString()) }
         catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun answerDataBrief(threadId: String, taskId: String, allow: Boolean, args: String, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react, threadId).answerBrief(taskId, allow, JSONObject(args)).toString()) }
+        catch (e: Exception) { fail(promise, e) }
     }
 
     @ReactMethod
@@ -2330,30 +2335,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         probeExecutor.execute {
             val startedAt = System.currentTimeMillis()
             try {
-                val reply = CloudModelClient(config).complete(
-                    ModelRequest(
-                        messages = listOf(AgentMessage.User("Reply with OK.")),
-                        tools = emptyList(),
-                    ),
-                )
-                val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-                val payload = when (reply) {
-                    is ModelReply.Text -> JSONObject()
-                        .put("ok", true)
-                        .put("latencyMs", latencyMs)
-                        .put("replyPreview", reply.text.trim().take(80))
-
-                    is ModelReply.Calls -> JSONObject()
-                        .put("ok", true)
-                        .put("latencyMs", latencyMs)
-                        .put("replyPreview", reply.text?.trim()?.take(80).orEmpty())
-
-                    is ModelReply.Failure -> JSONObject()
-                        .put("ok", false)
-                        .put("latencyMs", latencyMs)
-                        .put("errorCode", reply.code)
-                        .put("message", reply.message)
-                }
+                val result = ModelCapabilityProbe.run(CloudModelClient(config, UrlConnectionTransport(timeoutCapMs = 12_000)))
+                val payload = JSONObject().put("ok", result.connected)
+                    .put("latencyMs", (System.currentTimeMillis() - startedAt).coerceAtLeast(1L))
+                    .put("vision", result.vision.name.lowercase()).put("tools", result.tools.name.lowercase())
+                result.error?.let { payload.put("errorCode", it).put("message", if (it == "timeout") "连接超时，请重试" else "模型连接失败，请检查配置") }
                 promise.resolve(payload.toString())
             } catch (error: Exception) {
                 val latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
@@ -2362,7 +2348,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                         .put("ok", false)
                         .put("latencyMs", latencyMs)
                         .put("errorCode", "model-transport")
-                        .put("message", error.message?.take(300) ?: error.javaClass.simpleName)
+                        .put("message", "模型连接暂时不可用")
                         .toString(),
                 )
             }

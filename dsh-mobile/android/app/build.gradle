@@ -119,7 +119,10 @@ android {
     if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r266') {
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r266-instrumentation')
     }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r271') {
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r272') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r272-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') in ['com.dshoutpost.p1.r271', 'com.dshoutpost.p1.r272']) {
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r271-instrumentation')
     }
     if (project.hasProperty('DSH_R19_FIXTURE')) {

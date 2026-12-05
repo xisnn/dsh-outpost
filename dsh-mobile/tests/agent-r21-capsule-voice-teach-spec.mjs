@@ -37,7 +37,7 @@ test('capsule uses accessibility overlay visibility, tap discrimination and fail
 
 test('capsule attachment stays private while staged and is rechecked before model use', () => {
   assert.match(native('AgentAttachmentStore'), /screenSourcePackage = screen\?\.source/);
-  assert.match(native('AgentAttachmentStore'), /if \(screenSourcePackage == null\) workspaceCopies\.upload/);
+  assert.match(native('AgentAttachmentStore'), /if \(publishToWorkspace && screenSourcePackage == null\) workspaceCopies\.upload/);
   assert.match(native('AgentAttachmentStore'), /require\(att\.screenSourcePackage !in AgentSettingsStore\(app\)\.blockedPackages\(\)\)/);
   assert.match(source('src/screens/AgentButlerScreen.tsx'), /mergeCapsuleAttachments\(previous, next\.attachments\)/);
 });

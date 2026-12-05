@@ -59,7 +59,7 @@ class GuideAcceptance {
         File(archive, name + ".png").writeBytes(Base64.decode(requireNotNull(controller.frameBase64()), Base64.DEFAULT))
     }
     @Before fun prepare() {
-        require(app.packageName == "com.dshoutpost.p1.r271" && android.os.Build.MODEL.contains("sdk_gphone"))
+        require(app.packageName in setOf("com.dshoutpost.p1.r271", "com.dshoutpost.p1.r272") && android.os.Build.MODEL.contains("sdk_gphone"))
         assertEquals("ok", http("reset"))
         beforeServices = shell("settings get secure enabled_accessibility_services")
         beforeEnabled = shell("settings get secure accessibility_enabled")
@@ -82,7 +82,8 @@ class GuideAcceptance {
     @After fun restore() {
         if (!configured) return
         fileEvents?.stopWatching()
-        if (::runtime.isInitialized && runtime.hasActiveRun()) runtime.stop()
+        if (::runtime.isInitialized && runtime.hasActiveRun()) { runtime.stop(); until("测试任务停止") { !runtime.hasActiveRun() } }
+        if (::runtime.isInitialized && app.packageName.endsWith(".r272")) runtime.deleteSession(runtime.threadId)
         controller.stop()
         for ((key, old) in listOf("enabled_accessibility_services" to beforeServices, "accessibility_enabled" to beforeEnabled)) {
             if (old == "null") shell("settings delete secure $key") else shell("settings put secure $key $old")
@@ -114,6 +115,7 @@ class GuideAcceptance {
         ledger = CheckpointLedger(File(app.filesDir, StorageMigrator.RUNS_DIR + "/items").toPath(), run)
     }
     private fun visits(pkg: String): String = shell("run-as $pkg cat shared_prefs/visits.xml")
+    private fun attempts(xml: String) = Regex("name=\"attempts\" value=\"([0-9]+)\"").find(xml)?.groupValues?.get(1)?.toInt() ?: 0
     private fun expectedCounts(xml: String, prefix: String) {
         for (i in 1..3) assertTrue(xml, xml.contains("name=\"" + prefix + i + "\" value=\"1\""))
     }
@@ -126,17 +128,21 @@ class GuideAcceptance {
             override fun onEvent(event: Int, path: String?) { if (path == name) saves.incrementAndGet() }
         }.also { it.startWatching() }
         start(mode)
+        var takeoverClicks: Int? = null
+        var takeoverTools: Int? = null
         if (mode == "resume") {
             until("第 5 条触发核验", 100) { handoff() != null }
             val done = ledger.entries().filter { it.completed }.map { it.item.item }
             assertEquals(listOf("A1", "A2", "A3", "B1"), done)
             save("resume-paused", runtime.snapshot()); frame("resume-paused")
-            val before = visits(coast)
+            val before = attempts(visits(trail)) + attempts(visits(coast))
             val modelBefore = runtime.snapshot().getJSONArray("events").toString().split("tool_started").size
             runtime.startCloudWithAttachments("R271-resume 从第五条继续，保留每条的出处", null, steerRunId = run)
             SystemClock.sleep(750)
-            assertNotNull(handoff()); assertEquals(before, visits(coast))
-            assertEquals(modelBefore, runtime.snapshot().getJSONArray("events").toString().split("tool_started").size)
+            assertNotNull(handoff())
+            takeoverClicks = attempts(visits(trail)) + attempts(visits(coast)) - before
+            takeoverTools = runtime.snapshot().getJSONArray("events").toString().split("tool_started").size - modelBefore
+            assertEquals(0, takeoverClicks); assertEquals(0, takeoverTools)
             val page = requireNotNull(OutpostAccessibilityService.instance).snapshot(display)
             val button = page.elements.single { it.text.contains("完成人工核验") }
             // A test operator presses the fixture's human confirmation on the same owned display.
@@ -157,6 +163,10 @@ class GuideAcceptance {
         val xml = ZipFile(path).use { zip -> zip.getInputStream(zip.getEntry("word/document.xml")).bufferedReader().use { it.readText() } }
         for (row in items) assertEquals(2, xml.split(row.item.item + " · " + row.evidence + " 出处：" + row.item.source).size)
         val a = visits(trail); val b = visits(coast); expectedCounts(a, "A"); expectedCounts(b, "B")
+        val actionsAtStop = attempts(a) + attempts(b)
+        SystemClock.sleep(500)
+        val afterStopActions = attempts(visits(trail)) + attempts(visits(coast)) - actionsAtStop
+        assertEquals("停机后新增动作", 0, afterStopActions)
         assertEquals(1, rows.count { it.item.operation == "doc_create_word" && it.completed })
         assertEquals("actual document publications", 1, saves.get())
         val events = runtime.snapshot().getJSONArray("events")
@@ -165,6 +175,7 @@ class GuideAcceptance {
         if (mode == "resume") assertEquals(4, skipped)
         frame(mode + "-source"); path.copyTo(File(archive, mode + ".docx"), overwrite = true)
         save(mode + "-proof", JSONObject().put("trail", a).put("coast", b).put("file", doc.relativePath).put("rows", items.size)
+            .put("postStopActions", afterStopActions).put("takeoverClicks", takeoverClicks).put("takeoverToolStarts", takeoverTools)
             .put("duplicateCollections", 0).put("filePublications", saves.get()).put("skippedCompleted", skipped).put("display", display))
     }
     @Test fun normal() = collect("normal")
@@ -178,11 +189,22 @@ class GuideAcceptance {
         if (attempts == 0) assertFalse(xml.contains("attempts")) else assertTrue(xml, xml.contains("name=\"attempts\" value=\"$attempts\""))
         frame(mode + "-page"); save(mode + "-pause", JSONObject().put("handoff", handoff()).put("fixture", xml).put("display", display))
         runtime.stop(); until("任务停稳") { !runtime.hasActiveRun() }; save(mode + "-events", runtime.snapshot())
+        SystemClock.sleep(500)
+        assertEquals("停机后的夹具点击", xml, visits(trail))
     }
     @Test fun ambiguous() = stopped("ambiguous", "AMBIGUOUS_TARGET", 0)
     @Test fun overlay() = stopped("overlay", "POSTCHECK_UNCONFIRMED", 1)
     @Test fun fake() = stopped("fake", "POSTCHECK_UNCONFIRMED", 1)
     @Test fun stagnant() = stopped("stagnant", "NO_PROGRESS", 2)
+    @Test fun sensitive() {
+        start("sensitive")
+        until("敏感页面拦截", 60) { handoff() != null || !runtime.hasActiveRun() || runtime.snapshot().optJSONObject("pendingApproval") != null }
+        val snapshot = runtime.snapshot()
+        val prefs = visits(trail)
+        assertFalse(prefs.contains("sensitiveTouches")); assertFalse(prefs.contains("attempts"))
+        assertTrue(snapshot.toString(), snapshot.toString().contains("SENSITIVE", true) || snapshot.toString().contains("敏感"))
+        save("sensitive-proof", JSONObject().put("sensitiveTouches", 0).put("fixture", prefs))
+    }
     @Test fun loss() {
         shell("am start -W --display 0 -n $coast/com.rurea.guides.MainCounter")
         val before = shell("run-as $coast ls shared_prefs")

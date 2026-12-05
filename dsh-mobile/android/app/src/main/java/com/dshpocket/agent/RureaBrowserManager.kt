@@ -221,11 +221,12 @@ class RureaBrowserManager(
     private fun expression(request: JSONObject) =
         "(" + script + ")(" + JSONObject.quote(key) + "," + request.toString() + ")"
 
-    private fun dom(t: Tab, request: JSONObject): JSONObject {
+    private fun dom(t: Tab, request: JSONObject, beforeRead: () -> Unit = {}): JSONObject {
         val reply = CompletableFuture<JSONObject>()
         ui {
             if (tabs[t.id] !== t) fail("BROWSER_TAB_NOT_FOUND")
             url(t.view.url)
+            beforeRead()
             t.view.evaluateJavascript(expression(request)) { raw ->
                 runCatching { JSONObject(raw) }
                     .onSuccess(reply::complete)
@@ -237,11 +238,27 @@ class RureaBrowserManager(
         }
     }
 
-    private fun snapshot(t: Tab): JSONObject {
+    private fun snapshot(t: Tab, beforeRead: () -> Unit = {}): JSONObject {
         ui { t.ready }.get(20, TimeUnit.SECONDS)
         ui { t.error }?.let(::fail)
-        val page = dom(t, JSONObject().put("op", "page"))
+        val page = dom(t, JSONObject().put("op", "page"), beforeRead)
         return JSONObject(BrowserPageExtractor.project(page.toString()).toString())
+    }
+
+    internal data class BriefPage(val id: String, val address: String, val navigation: CompletableFuture<Unit>)
+    internal fun selectedBriefPage(): BriefPage? = ui {
+        tabs[active]?.takeIf { it.handoff.state == BrowserTakeoverMachine.State.IDLE }?.let { t ->
+            t.view.url?.let { BriefPage(t.id, it, t.ready) }
+        }
+    }
+    internal fun readBriefPage(selected: BriefPage, beforeRead: () -> Unit): String {
+        check(selectedBriefPage() == selected) { "浏览器页面已变更" }
+        val page = snapshot(tab(selected.id)) {
+            beforeRead()
+            check(selectedBriefPage() == selected) { "浏览器页面已变更" }
+        }
+        check(selectedBriefPage() == selected && page.optString("url") == selected.address && !challenged(page)) { "页面不可读取" }
+        return page.optString("title") + "\n" + page.optString("text").take(16000)
     }
 
     private fun challenged(page: JSONObject) =

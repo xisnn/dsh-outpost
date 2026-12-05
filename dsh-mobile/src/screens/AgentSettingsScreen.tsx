@@ -8,7 +8,7 @@ import { switchColors } from '../design/switchColors';
  * Key 只以 Android Keystore 加密后的形式落盘；保存后 bridge 绝不把原文返回给 JS。
  * 这里仅在用户主动点击「测试连接」时发起一次只读探测请求。
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   Platform,
@@ -145,6 +145,13 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const [busy, setBusy] = useState(false);
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<AgentConnectionTestResult | null>(null);
+  const probeRevision = useRef(0);
+  useEffect(() => {
+    probeRevision.current++;
+    setProbeResult(null);
+    setProbing(false);
+    return () => { probeRevision.current++; };
+  }, [protocol, baseUrl, model, apiKey, editingProfileId]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
@@ -642,6 +649,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       setError('请先填写模型名后再测试连接');
       return;
     }
+    const revision = ++probeRevision.current;
     setProbing(true);
     setError(null);
     setProbeResult(null);
@@ -652,16 +660,17 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         name,
         apiKey.trim() || null,
       );
-      setProbeResult(result);
-    } catch (failure) {
+      if (revision === probeRevision.current) setProbeResult(result);
+    } catch {
+      if (revision !== probeRevision.current) return;
       setProbeResult({
         ok: false,
         latencyMs: 0,
         errorCode: 'probe-error',
-        message: String((failure as Error)?.message ?? failure),
+        message: '模型连接暂时不可用',
       });
     } finally {
-      setProbing(false);
+      if (revision === probeRevision.current) setProbing(false);
     }
   }, [apiKey, baseUrl, model, protocol]);
 
@@ -1092,14 +1101,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {saved ? <Text style={styles.saved}>✓ 设置已保存，返回主页即可开始对话。</Text> : null}
 
-        {probeResult?.ok ? (
-          <View style={styles.probeOkCard}>
-            <Text style={styles.probeOkTitle}>✓ 连接正常 · {probeResult.latencyMs} ms</Text>
-            {probeResult.replyPreview ? (
-              <Text style={styles.probeOkPreview} numberOfLines={2}>
-                模型返回：{probeResult.replyPreview}
-              </Text>
-            ) : null}
+        {probeResult ? (
+          <View style={styles.probeOkCard} accessibilityLiveRegion="polite">
+            <Text style={styles.probeOkTitle}>{probeResult.ok ? '连接正常 · ' + probeResult.latencyMs + ' ms' : probeResult.errorCode === 'timeout' ? '连接超时' : '连接失败'}</Text>
+            <Text style={styles.probeOkPreview}>{probeResult.vision === 'supported' ? '支持看图' : probeResult.vision === 'unsupported' ? '不支持看图' : '看图能力待确认'}</Text>
+            <Text style={styles.probeOkPreview}>{probeResult.tools === 'supported' ? '支持工具调用' : probeResult.tools === 'unsupported' ? '不支持工具调用' : '工具调用能力待确认'}</Text>
+            <Text style={styles.probeOkPreview}>{!probeResult.ok || probeResult.vision === 'unknown' || probeResult.tools === 'unknown' ? '请检查连接后重新测试。' : probeResult.tools === 'supported'
+              ? probeResult.vision === 'supported' ? '可用模式 · 图文与工具任务' : '可用模式 · 文字与结构化工具任务'
+              : probeResult.vision === 'supported' ? '可用模式 · 图片问答与文字对话' : '可用模式 · 文字对话'}</Text>
           </View>
         ) : null}
 

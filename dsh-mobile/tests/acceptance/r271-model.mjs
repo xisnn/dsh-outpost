@@ -7,7 +7,10 @@ const sessions = new Map();
 const evidence = process.argv[2];
 let sequence = 0;
 let releaseLoss;
-const log = value => appendFileSync(evidence, JSON.stringify(value) + '\n');
+const log = value => {
+  const row = process.argv.includes('--counts-only') ? {mode:value.mode, index:value.index, tool:value.tool, error:Boolean(value.error)} : value;
+  appendFileSync(evidence, JSON.stringify(row) + '\n');
+};
 const open = key => ({ name: 'phone_open', args: { package: sources[key][0] } });
 function route(key, item, ambiguous = false) {
   const [pkg, source] = sources[key];
@@ -31,7 +34,7 @@ function document(mode, items, sample) {
 }
 async function reply(messages) {
   const users = messages.filter(m => m.role === 'user').map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
-  const tag = users.join(' ').match(/R271-(normal|dynamic|ambiguous|overlay|fake|stagnant|resume|loss)\b/g)?.at(-1);
+  const tag = users.join(' ').match(/R271-(normal|dynamic|ambiguous|overlay|fake|stagnant|resume|sensitive|loss)\b/g)?.at(-1);
   if (!tag) throw Error('Missing test scenario');
   const mode = tag.slice(5);
   const state = sessions.get(tag) ?? { index: 0, items: new Map(), steered: false, sample: users.join(' ').match(/样本 ([a-f0-9]{8})/)?.[1] };
@@ -55,7 +58,7 @@ async function reply(messages) {
       await new Promise(resolve => { releaseLoss = resolve; });
       releaseLoss = undefined; action = route('A', 'A1');
     }
-  } else if (['overlay', 'fake', 'ambiguous', 'stagnant'].includes(mode)) {
+  } else if (['overlay', 'fake', 'ambiguous', 'stagnant', 'sensitive'].includes(mode)) {
     if (index === 0) action = open('A');
     else if (index === 1 && mode === 'stagnant') action = { name: 'phone_screen', args: {} };
     else if (index === 2 && mode === 'stagnant') {

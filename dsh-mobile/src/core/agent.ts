@@ -240,6 +240,7 @@ export interface AgentMcpTestResponse {
 }
 
 export interface AgentSnapshot {
+  dataBrief?: DataBrief;
   threadId?: string;
   holderThreadId?: string | null;
   holderThreadTitle?: string | null;
@@ -451,6 +452,7 @@ export interface AgentDocumentSaveResult {
 }
 
 export interface AgentThreadMessage {
+  dataBrief?: DataBrief;
   miniApps?: import('./miniApps').MiniAppSummary[];
   steerStatus?: 'applied' | 'forwarded';
   role: 'user' | 'assistant' | 'voice_marker';
@@ -727,15 +729,33 @@ export interface AgentModelSettings {
   explicitContextWindow?: number | null;
 }
 
+export type BriefSource = 'CALENDAR' | 'CONTACTS' | 'GALLERY' | 'FILES' | 'APP' | 'BROWSER';
+export interface DataBrief {
+  taskId: string;
+  phase: 'waiting' | 'reading' | 'completed' | 'failed' | 'stopped' | 'interrupted';
+  sources: BriefSource[];
+  fields: Record<BriefSource, string>;
+  counts: Partial<Record<BriefSource, number>>;
+  sent: BriefSource[];
+  period: string;
+  range: string;
+  processor: string;
+  destination: string;
+  attachedFiles: number;
+  attachedScreens: number;
+}
+
 export interface AgentConnectionTestResult {
   ok: boolean;
   latencyMs: number;
-  replyPreview?: string;
+  vision?: 'supported' | 'unsupported' | 'unknown';
+  tools?: 'supported' | 'unsupported' | 'unknown';
   errorCode?: string;
   message?: string;
 }
 
 interface NativeAgent {
+  answerDataBrief(threadId: string, taskId: string, allow: boolean, args: string): Promise<string>;
   startInThread(threadId: string, goal: string, attachments: string | null, steerId: string | null): Promise<string>;
   decideInThread(threadId: string, runId: string, callId: string, digest: string, allow: boolean): Promise<string>;
   controlThread(threadId: string, runId: string, action: string): Promise<string>;
@@ -1006,6 +1026,8 @@ export const agentClient = {
   stageAttachments: async (
     items: Array<{ uri: string; name: string; size?: number; mime?: string; kind?: 'image' | 'file' }>,
   ) => JSON.parse(await native().stageAgentAttachments(JSON.stringify(items))) as AgentAttachment[],
+  answerDataBrief: async (threadId: string, taskId: string, allow: boolean, args: object) =>
+    parse(await native().answerDataBrief(threadId, taskId, allow, JSON.stringify(args))),
   removeStagedAttachment: async (id: string) => native().removeStagedAgentAttachment(id),
   renderPdfPages: async (localPath: string, maxPages = 15) =>
     JSON.parse(await native().renderAgentPdfPages(localPath, maxPages)) as AgentPdfRenderResult,

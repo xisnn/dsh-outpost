@@ -256,6 +256,12 @@ function ScheduleEditor({ task, onClose, onSaved }: {
             {choice(kinds.task, kind === 'task', () => setKind('task'))}
             {choice(kinds.reminder, kind === 'reminder', () => setKind('reminder'))}
           </View>}
+          {!task && kind === 'task' && <View style={styles.options}>
+            {(['日程', '相册'] as const).map(source => choice(source + '本地简报', title === source + '本地简报', () => {
+              setTitle(source + '本地简报'); setType('daily');
+              setGoal(source === '日程' ? '汇总今天的日程，生成仅本地处理的简报' : '汇总今天新增的相册条目，生成仅本地处理的简报');
+            }))}
+          </View>}
           {input('标题', title, setTitle)}
           {input('目标或备注', goal, setGoal)}
           <View style={styles.options}>

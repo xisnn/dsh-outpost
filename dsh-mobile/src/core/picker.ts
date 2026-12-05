@@ -42,12 +42,12 @@ export async function pickRuntimePackage(): Promise<PickedFile | null> {
   }
 }
 
-export async function pickAttachments(mode: PickMode): Promise<PickedFile[]> {
+export async function pickAttachments(mode: PickMode, access: 'open' | 'import' = 'import'): Promise<PickedFile[]> {
   try {
     const res = await pick({
       type: mode === 'images' ? [types.images] : [types.allFiles],
       allowMultiSelection: true,
-      mode: 'import',
+      ...(access === 'open' ? {mode: 'open' as const} : {mode: 'import' as const}),
     });
     return res.map((r) => ({
       uri: r.uri,

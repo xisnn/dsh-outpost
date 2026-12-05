@@ -62,7 +62,7 @@ interface HttpTransport {
  * Authorization header is never replayed to a different host. Callers needing
  * validated redirects (such as web_fetch) must use [WebUrlPolicy].
  */
-class UrlConnectionTransport(private val cancelled: () -> Boolean = { false }) : HttpTransport {
+class UrlConnectionTransport(private val timeoutCapMs: Int = Int.MAX_VALUE, private val onBodySent: () -> Unit = {}, private val cancelled: () -> Boolean = { false }) : HttpTransport {
     // P6-next #25: connection currently in flight, for cooperative abort on stop.
     @Volatile private var active: HttpURLConnection? = null
 
@@ -83,8 +83,8 @@ class UrlConnectionTransport(private val cancelled: () -> Boolean = { false }) :
             checkActive()
             connection.requestMethod = "GET"
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = request.connectTimeoutMs
-            connection.readTimeout = request.readTimeoutMs
+            connection.connectTimeout = minOf(request.connectTimeoutMs, timeoutCapMs)
+            connection.readTimeout = minOf(request.readTimeoutMs, timeoutCapMs)
             connection.doInput = true
             connection.doOutput = false
             connection.setRequestProperty("Accept", "text/html, application/xhtml+xml, application/xml, application/json, text/plain;q=0.9, */*;q=0.8")
@@ -120,8 +120,8 @@ class UrlConnectionTransport(private val cancelled: () -> Boolean = { false }) :
             checkActive()
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = request.connectTimeoutMs
-            connection.readTimeout = request.readTimeoutMs
+            connection.connectTimeout = minOf(request.connectTimeoutMs, timeoutCapMs)
+            connection.readTimeout = minOf(request.readTimeoutMs, timeoutCapMs)
             connection.doInput = true
             connection.doOutput = true
             connection.setRequestProperty("Accept", "text/event-stream, application/json")
@@ -150,8 +150,8 @@ class UrlConnectionTransport(private val cancelled: () -> Boolean = { false }) :
             checkActive()
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = request.connectTimeoutMs
-            connection.readTimeout = request.readTimeoutMs
+            connection.connectTimeout = minOf(request.connectTimeoutMs, timeoutCapMs)
+            connection.readTimeout = minOf(request.readTimeoutMs, timeoutCapMs)
             connection.doInput = true
             connection.doOutput = true
             connection.setRequestProperty("Accept", "text/event-stream, application/json")
@@ -161,7 +161,8 @@ class UrlConnectionTransport(private val cancelled: () -> Boolean = { false }) :
             }
             val bytes = request.body.toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(bytes.size)
-            connection.outputStream.use { it.write(bytes) }
+            connection.outputStream.use { checkActive(); it.write(bytes) }
+            onBodySent()
             val status = connection.responseCode
             val headers = collectResponseHeaders(connection)
             if (status !in 200..299) {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 
 import type {MiniAppSummary} from '../core/miniApps';
+import { DataBriefCard } from './DataBriefCard';
 import { AgentDeliverableList } from './AgentDeliverableCard';
 import { AgentMessageAttachments } from './AgentMessageAttachments';
 import { MotionCollapse } from './MotionCollapse';
@@ -179,6 +180,7 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
           <Text style={styles.assistantLabel}>{displayName}</Text>
         </View>
         {hasText ? <MarkdownView text={text} inset={false} /> : null}
+        {message.dataBrief && <DataBriefCard card={message.dataBrief} styles={styles} />}
         {message.miniApps?.map(app => <View key={app.id} style={styles.miniAppCard}>
           <View style={styles.miniAppHead}>
             <View style={styles.miniAppIconBox}>

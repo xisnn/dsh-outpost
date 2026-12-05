@@ -7,7 +7,7 @@ include ':agent-core'
 include ':adb-pairing'
 includeBuild('../node_modules/@react-native/gradle-plugin')
 
-if (providers.gradleProperty('DSH_TEST_APPLICATION_ID').orNull == 'com.dshoutpost.p1.r271') {
+if (providers.gradleProperty('DSH_TEST_APPLICATION_ID').orNull in ['com.dshoutpost.p1.r271', 'com.dshoutpost.p1.r272']) {
     include ':r271-fixture'
     project(':r271-fixture').projectDir = file('../tests/acceptance/r271-fixture')
 }

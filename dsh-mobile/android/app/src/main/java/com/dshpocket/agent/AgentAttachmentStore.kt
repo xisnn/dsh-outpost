@@ -123,7 +123,8 @@ class AgentAttachmentStore(
     private val pdfCache = PdfPreviewCache(File(app.cacheDir, "agent-pdf-pages"))
 
     @Synchronized
-    fun stageItems(sessionId: String, items: JSONArray, screens: List<CollectedScreen> = emptyList()): JSONArray {
+    fun stageItems(sessionId: String, items: JSONArray, screens: List<CollectedScreen> = emptyList(),
+        beforeRead: () -> Unit = {}, opened: () -> Unit = {}, publishToWorkspace: Boolean = true): JSONArray {
         require(items.length() <= MAX_ATTACHMENTS_PER_MESSAGE) {
             "ATTACHMENTS_LIMIT_EXCEEDED: 单条消息最多上传 $MAX_ATTACHMENTS_PER_MESSAGE 个附件"
         }
@@ -143,7 +144,7 @@ class AgentAttachmentStore(
                 val id = newId()
                 if (screen != null) workspaceCopies.markCollectedScreen(sessionDir, id)
                 val destFile = File(sessionDir, "${id}_$safeName")
-                val sizeBytes = copySourceWithLimit(rawUri, destFile)
+                val sizeBytes = copySourceWithLimit(rawUri, destFile, beforeRead, opened)
                 val declaredMime = obj.optString("mime").trim().takeIf { it.isNotEmpty() }
                 val resolvedMime = resolveMimeType(safeName, declaredMime, rawUri)
                 val isImage = obj.optString("kind") == "image" || resolvedMime.startsWith("image/")
@@ -152,7 +153,7 @@ class AgentAttachmentStore(
                 } else null
                 val pageCount = if (!isImage && isPdf(safeName, resolvedMime)) readPdfPageCount(destFile) else null
                 // A captured summary belongs to the draft and must not appear in a running task's workspace.
-                val workspacePath = if (screenSourcePackage == null) workspaceCopies.upload(sessionDir, id, safeName, destFile) else null
+                val workspacePath = if (publishToWorkspace && screenSourcePackage == null) workspaceCopies.upload(sessionDir, id, safeName, destFile) else null
 
                 result.put(AgentAttachmentMeta(
                     id = id,
@@ -183,6 +184,11 @@ class AgentAttachmentStore(
     @Synchronized
     fun deleteSessionAttachments(sessionId: String, removedIds: Set<String>, retainedIds: Set<String>) =
         workspaceCopies.deleteSessionAttachments(sessionDirectory(sessionId), removedIds, retainedIds)
+
+    internal fun owns(sessionId: String, item: AgentAttachmentMeta): Boolean {
+        val file = File(item.localPath).canonicalFile
+        return file.parentFile == sessionDirectory(sessionId).canonicalFile && file.name.startsWith(item.id + "_") && file.isFile
+    }
 
     private fun sessionDirectory(id: String): File {
         val segment = sanitizeSegment(id)
@@ -619,7 +625,8 @@ class AgentAttachmentStore(
         }
     }.getOrNull()
 
-    private fun copySourceWithLimit(rawUri: String, destFile: File): Long {
+    private fun copySourceWithLimit(rawUri: String, destFile: File, beforeRead: () -> Unit, opened: () -> Unit): Long {
+        beforeRead()
         val uri = Uri.parse(rawUri)
         val input: InputStream = when (uri.scheme?.lowercase()) {
             "content" -> app.contentResolver.openInputStream(uri)
@@ -632,10 +639,12 @@ class AgentAttachmentStore(
             else -> throw IllegalArgumentException("UNSUPPORTED_ATTACHMENT_SCHEME")
         }
         input.use { stream ->
+            opened()
             FileOutputStream(destFile).use { out ->
                 val buf = ByteArray(16 * 1024)
                 var total = 0L
                 while (true) {
+                    beforeRead()
                     val read = stream.read(buf)
                     if (read <= 0) break
                     total += read
