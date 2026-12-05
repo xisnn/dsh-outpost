@@ -5,7 +5,7 @@
  */
 import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { useDialog } from '../components/RureaDialog';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   ScrollView,
@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import {BuddyFileLibrary} from '../components/BuddyFileLibrary';
 import { AgentDeliverableCard } from '../components/AgentDeliverableCard';
 import { AgentScheduledTasksPanel } from '../components/AgentScheduledTasksPanel';
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
@@ -90,6 +91,18 @@ export function AgentWorkspaceScreen({
   const [cwd, setCwd] = useState<string>('');
   const [files, setFiles] = useState<AgentWorkspaceFile[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
+  const [fileOwner, setFileOwner] = useState<string>();
+  const currentOwner = useRef<string | undefined>(undefined);
+  const scopePath = useCallback((path: string) => fileOwner ? '@library/' + fileOwner + '/' + path : path, [fileOwner]);
+  const selectOwner = useCallback((owner: string) => {
+    if (currentOwner.current === owner) return;
+    currentOwner.current = owner;
+    setFileOwner(owner);
+    setCwd('');
+    setFiles([]);
+    setFileModalOpen(false);
+    setError(null);
+  }, []);
   const [fileModalOpen, setFileModalOpen] = useState(false);
   const [filePathInput, setFilePathInput] = useState('');
   const [fileContentInput, setFileContentInput] = useState('');
@@ -140,16 +153,17 @@ export function AgentWorkspaceScreen({
   const loadFiles = useCallback(async (dir: string) => {
     setFileBusy(true);
     try {
-      const list = await agentClient.listWorkspaceFiles(dir || null);
+      const list = await agentClient.listWorkspaceFiles(scopePath(dir) || null);
+      if (currentOwner.current !== fileOwner) return;
       setFiles(list);
       setCwd(dir);
       setError(null);
     } catch (failure) {
       setError(String((failure as Error)?.message ?? failure));
     } finally {
-      setFileBusy(false);
+      if (currentOwner.current === fileOwner) setFileBusy(false);
     }
-  }, []);
+  }, [fileOwner, scopePath]);
 
   const loadSkills = useCallback(async () => {
     try {
@@ -205,7 +219,8 @@ export function AgentWorkspaceScreen({
     }
     setFileBusy(true);
     try {
-      const doc = await agentClient.readWorkspaceFile(item.path);
+      const doc = await agentClient.readWorkspaceFile(scopePath(item.path));
+      if (currentOwner.current !== fileOwner) return;
       setFilePathInput(doc.path);
       setFileContentInput(doc.content);
       setFileIsNew(false);
@@ -217,7 +232,7 @@ export function AgentWorkspaceScreen({
     } finally {
       setFileBusy(false);
     }
-  }, [loadFiles]);
+  }, [fileOwner, loadFiles, scopePath]);
 
   const openNewFile = useCallback(() => {
     const prefix = cwd ? `${cwd}/` : '';
@@ -236,7 +251,7 @@ export function AgentWorkspaceScreen({
     }
     setFileBusy(true);
     try {
-      await agentClient.writeWorkspaceFile(cleanPath, fileContentInput);
+      await agentClient.writeWorkspaceFile(scopePath(cleanPath), fileContentInput);
       setFileModalOpen(false);
       showToast(`已保存 ${cleanPath}`);
       await loadFiles(cwd);
@@ -245,7 +260,7 @@ export function AgentWorkspaceScreen({
     } finally {
       setFileBusy(false);
     }
-  }, [cwd, fileContentInput, filePathInput, loadFiles, showToast]);
+  }, [cwd, fileContentInput, filePathInput, loadFiles, scopePath, showToast]);
 
   const confirmDeleteFile = useCallback((target: string) => {
     if (!target) return;
@@ -258,7 +273,7 @@ export function AgentWorkspaceScreen({
           void (async () => {
             setFileBusy(true);
             try {
-              await agentClient.deleteWorkspaceFile(target);
+              await agentClient.deleteWorkspaceFile(scopePath(target));
               setFileModalOpen(false);
               showToast(`已删除 ${target}`);
               await loadFiles(cwd);
@@ -271,7 +286,7 @@ export function AgentWorkspaceScreen({
         },
       },
     ]);
-  }, [showDialog, cwd, loadFiles, showToast]);
+  }, [showDialog, cwd, loadFiles, scopePath, showToast]);
 
   const openSkillEditor = useCallback((skill?: AgentSkill) => {
     setEditingSkill(skill ?? null);
@@ -515,6 +530,7 @@ export function AgentWorkspaceScreen({
       >
         {tab === 'files' ? (
           <View style={styles.section}>
+            <BuddyFileLibrary onOwner={selectOwner} />
             <View style={styles.pathBar}>
               <Text style={styles.pathText} numberOfLines={1}>
                 目录：{cwd ? `/${cwd}` : '/（工作区根目录）'}
@@ -549,7 +565,7 @@ export function AgentWorkspaceScreen({
                     <AgentDeliverableCard
                       key={item.path}
                       deliverable={{
-                        relativePath: item.path,
+                        relativePath: scopePath(item.path),
                         name: item.name,
                         kind: extension,
                         sizeBytes: item.size,

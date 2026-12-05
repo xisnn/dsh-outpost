@@ -73,6 +73,7 @@ internal class DataBriefTask(
         android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED
     private var tab: RureaBrowserManager.BriefPage? = null
     @Volatile private var phase = "waiting"
+    val waitingForUser: Boolean get() = phase == "waiting"
     @Volatile private var revoked = false
     private val counts = mutableMapOf<BriefSource, Int>()
     private val sent = mutableSetOf<BriefSource>()

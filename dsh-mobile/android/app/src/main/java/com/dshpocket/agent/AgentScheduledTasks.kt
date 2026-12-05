@@ -29,7 +29,10 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
     val store = ScheduledTaskStore(File(app.filesDir, "agent-schedules").toPath())
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private val alarmCallback = Runnable { dispatch() }
+    private val maintenance = Executors.newFixedThreadPool(2)
+    private val maintenanceCount = java.util.concurrent.atomic.AtomicInteger()
+    fun maintaining() = maintenanceCount.get() != 0
+    private val alarmCallback = Runnable { startWakeJob() }
     private var initialized = false
 
     @Synchronized
@@ -45,6 +48,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
         if (value == settings.paused()) return
         if (!value) store.advancePastPause(System.currentTimeMillis())
         settings.setPaused(value)
+        if (value) BuddyTimers.get(app).cancelAll()
         rearm()
         OutpostAccessibilityService.instance?.refreshCapsule()
         if (!value) dispatch()
@@ -63,6 +67,15 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
             }
             val runtime = AgentRuntime.get(app)
             if (runtime.isStorageDowngradeBlocked()) return@runCatching
+            val clocks = BuddyTimers.get(app)
+            for (clock in clocks.deadlines()) if (clocks.claim(clock, now)) {
+                maintenanceCount.incrementAndGet()
+                maintenance.execute {
+                    try { runtime.maintenance(clock) }
+                    catch (e: Exception) { Log.w(TAG, "Local companion maintenance deferred", e) }
+                    finally { maintenanceCount.decrementAndGet() }
+                }
+            }
             store.list().filter { it.pending?.startedAt == null && it.pending != null }
                 .sortedBy { it.pending?.dueAt }.forEach { task ->
                     if (task.kind == ScheduledTaskKind.REMINDER) fireReminder(task)
@@ -75,7 +88,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
     @Synchronized
     fun rearm() {
         val now = System.currentTimeMillis()
-        val next = store.list().filter { it.enabled && it.pending == null }.mapNotNull { it.nextRunAt }.minOrNull()
+        val next = (store.list().filter { it.enabled && it.pending == null }.mapNotNull { it.nextRunAt } + BuddyTimers.get(app).deadlines().map { it.at }).minOrNull()
         val alarm = app.getSystemService(AlarmManager::class.java)
         val pending = PendingIntent.getBroadcast(app, JOB_ID,
             Intent(app, AgentReminderReceiver::class.java).setAction(AgentReminderReceiver.ACTION_WAKE),
@@ -123,6 +136,8 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
 
     private val quietPrefs = app.getSharedPreferences("scheduled-quiet-hours", Context.MODE_PRIVATE)
 
+    fun quietNow() = quietHours().silenceScheduledResult(LocalTime.now(), false)
+
     private fun quietHours() = com.dshpocket.agent.core.QuietHours(
         quietPrefs.getBoolean("enabled", false), LocalTime.parse(quietPrefs.getString("start", "23:00")),
         LocalTime.parse(quietPrefs.getString("end", "07:00")))
@@ -135,6 +150,7 @@ internal class AgentScheduledTasks private constructor(private val app: Context)
             check(quietPrefs.edit().putBoolean("enabled", input.getBoolean("enabled")).putString("start", start.toString())
                 .putString("end", end.toString()).commit()) { "无法保存安静时段" }
         }
+        if (input != null && quietNow()) BuddyTimers.get(app).cancelAll()
         val hours = quietHours()
         return JSONObject().put("enabled", hours.enabled).put("start", hours.start.toString()).put("end", hours.end.toString())
     }
@@ -223,7 +239,7 @@ class AgentScheduledWakeJob : JobService() {
         check = object : Runnable {
             override fun run() {
                 val pending = runCatching { tasks.store.list().any { it.pending != null } }.getOrDefault(false)
-                if (pending) main.postDelayed(this, 2_000L) else jobFinished(params, false)
+                if (pending || tasks.maintaining()) main.postDelayed(this, 2_000L) else jobFinished(params, false)
             }
         }.also { main.postDelayed(it, 2_000L) }
         return true
@@ -231,6 +247,7 @@ class AgentScheduledWakeJob : JobService() {
 
     override fun onStopJob(params: JobParameters): Boolean {
         if (params.jobId == AgentScheduledTasks.TIMER_JOB_ID) return false
+        BuddyTimers.get(this).cancelAll()
         check?.let(main::removeCallbacks)
         check = null
         return !AgentSettingsStore(this).paused()

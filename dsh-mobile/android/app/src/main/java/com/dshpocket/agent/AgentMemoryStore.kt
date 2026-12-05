@@ -14,8 +14,8 @@ import java.util.UUID
  * with pinning, enable/disable toggle, and deterministic prompt budget selection.
  * Never auto-extracted from chat transcripts, screens, or tool results.
  */
-class AgentMemoryStore(context: Context) {
-    private val file = File(context.applicationContext.filesDir, StorageMigrator.MEMORY_FILE)
+class AgentMemoryStore(context: Context, directory: File = context.applicationContext.filesDir) {
+    private val file = File(directory, StorageMigrator.MEMORY_FILE)
     private val quarantined = LinkedHashSet<String>()
 
     private data class PromptSelection(

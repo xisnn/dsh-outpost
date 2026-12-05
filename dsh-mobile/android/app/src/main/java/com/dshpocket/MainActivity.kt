@@ -60,6 +60,10 @@ class MainActivity : ReactActivity() {
       AgentRuntime.get(this).openAttention(it)
       incoming.data = null
     }
+    incoming?.getStringExtra("buddy_mainline")?.let { id ->
+      incoming.removeExtra("buddy_mainline")
+      if (id.startsWith("buddy-")) runCatching { AgentRuntime.get(this, id).switchSession(id) }
+    }
     val prompt = incoming?.getStringExtra(AgentReminderReceiver.EXTRA_SKILL_PROMPT)
       ?.takeIf { it.isNotBlank() } ?: return
     val slug = incoming.getStringExtra(AgentReminderReceiver.EXTRA_SKILL_SLUG)

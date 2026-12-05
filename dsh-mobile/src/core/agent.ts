@@ -458,6 +458,7 @@ export interface ToolPack {id: string; label: string; mode: PackMode}
 export interface ChatHit {sessionId: string; anchor: string; role: string; title: string; snippet: string; at: number}
 
 export interface AgentThreadMessage {
+  childId?: string;
   anchor?: string;
   dataBrief?: DataBrief;
   miniApps?: import('./miniApps').MiniAppSummary[];
@@ -572,6 +573,10 @@ export interface AgentAppPlaybookLearning {
 }
 
 export interface AgentSessionSummary {
+  buddyId?: string;
+  parentId?: string;
+  avatar?: string;
+  lastBeat?: number;
   runPhase?: AgentPhase;
   id: string;
   title: string;
@@ -978,6 +983,10 @@ interface NativeAgent {
     displayId: number,
   ): Promise<string>;
   backgroundInjectKey?(key: string, displayId: number): Promise<string>;
+  buddyAction(session: string | null, action: string, input: string): Promise<string>;
+  chooseBuddyTree(id: string): Promise<boolean>;
+  chooseBuddyAvatar(id: string): Promise<string | null>;
+  scopedOutputs(id: string): Promise<string>;
   getSoulPersona(): Promise<string>;
   saveSoulPersona(enabled: boolean, text: string): Promise<boolean>;
   chooseSoulDocument(text: string | null): Promise<string | boolean | null>;
@@ -1082,7 +1091,9 @@ export const agentClient = {
     JSON.parse(await native().deleteThreadMessage(index, role, at, sessionId)) as AgentThreadMessage[],
   clearThread: async () => parse(await native().clearThread()),
   bindMemoryProject: (id: string, name: string) => native().bindMemoryProject(id, name),
-  getMemory: async () => JSON.parse(await native().getMemory()) as AgentMemoryEntry[],
+  getMemory: async (session?: string) => session
+    ? (JSON.parse(await native().buddyAction(session, 'entries', '{}')).entries as AgentMemoryEntry[])
+    : JSON.parse(await native().getMemory()) as AgentMemoryEntry[],
   reviewMemory: async (id: string, action: string) => JSON.parse(await native().reviewMemory(id, action)) as MemoryReview,
   officePreview: async (path: string, page: number) => JSON.parse(await native().officePreview(path, page)) as {pages: number; ink: number; image: string},
   searchChat: async (query: string) => JSON.parse(await native().searchChat(query)) as ChatHit[],
@@ -1101,11 +1112,15 @@ export const agentClient = {
     enabled: boolean,
     scope?: AgentMemoryEntry['scope'],
     project?: string,
+    session?: string,
   ) =>
     JSON.parse(
+      session ? await native().buddyAction(session, 'saveEntry', JSON.stringify({id, key, value, kind, pinned, enabled, scope, project})) :
       scope ? await native().saveScopedMemory(id, key, value, kind, pinned, enabled, scope, project ?? null) : await native().saveMemoryEntry(id, key, value, kind, pinned, enabled),
     ) as AgentMemoryEntry,
-  deleteMemory: async (id: string) => native().deleteMemory(id),
+  deleteMemory: async (id: string, session?: string) => session
+    ? Boolean(JSON.parse(await native().buddyAction(session, 'removeEntry', JSON.stringify({id}))).deleted)
+    : native().deleteMemory(id),
   listAppCatalog: async (query: string | null = null) => native().listAppCatalog(query),
   listAppPlaybooks: async () => native().listAppPlaybooks(),
   getAppPlaybookIcon: async (packageName: string) => native().getAppPlaybookIcon(packageName),
@@ -1423,6 +1438,11 @@ export const agentClient = {
     if (!fn) return { ok: false, code: 'UNSUPPORTED', message: '当前版本不支持直接按键注入。' };
     return JSON.parse(await fn(key, displayId)) as BackgroundDirectInputResult;
   },
+  buddy: async <T,>(session: string | null, action: string, input: object = {}): Promise<T> =>
+    JSON.parse(await native().buddyAction(session, action, JSON.stringify(input))) as T,
+  chooseBuddyTree: (id: string) => native().chooseBuddyTree(id),
+  chooseBuddyAvatar: (id: string) => native().chooseBuddyAvatar(id),
+  scopedOutputs: async (id: string): Promise<AgentDeliverable[]> => JSON.parse(await native().scopedOutputs(id)),
   getSoulPersona: async (): Promise<SoulPersona> => JSON.parse(await native().getSoulPersona()),
   saveSoulPersona: (enabled: boolean, text: string) => native().saveSoulPersona(enabled, text),
   chooseSoulDocument: (text: string | null) => native().chooseSoulDocument(text),

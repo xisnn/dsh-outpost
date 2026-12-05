@@ -11,6 +11,7 @@
  * - 松手依据位移阈值或甩动速度临界阻尼弹簧落位；严格对齐 Reduce Motion。
  */
 import {ChatSearch} from './ChatSearch';
+import {BuddyAvatar} from './BuddyAvatar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -288,6 +289,8 @@ export interface AgentSidebarDrawerProps {
   modelLabel: string;
   backgroundConnected?: boolean;
   onClose: () => void;
+  onBuddy: (session?: AgentSessionSummary) => void;
+  onOrdinaryMemory: () => void;
   onChatHit: (hit: import('../core/agent').ChatHit) => void;
   onCreate: () => void;
   onSelect: (sessionId: string) => void;
@@ -305,7 +308,7 @@ export interface AgentSidebarDrawerProps {
 }
 
 export function AgentSidebarDrawer({
-  onChatHit,
+  onChatHit, onBuddy, onOrdinaryMemory,
   open,
   controller,
   sessions,
@@ -370,11 +373,11 @@ export function AgentSidebarDrawer({
     phase === 'waiting_phone_seat';
 
   const runningSessions = useMemo(
-    () => sessions.filter((item) => isActiveRunPhase(item.runPhase)),
+    () => sessions.filter((item) => !item.buddyId && isActiveRunPhase(item.runPhase)),
     [sessions],
   );
   const recentSessions = useMemo(
-    () => sessions.filter((item) => !isActiveRunPhase(item.runPhase)),
+    () => sessions.filter((item) => !item.buddyId && !isActiveRunPhase(item.runPhase)),
     [sessions],
   );
 
@@ -592,6 +595,23 @@ export function AgentSidebarDrawer({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          <View style={styles.sessionSection}>
+            <View style={styles.sectionHead}><Text style={styles.sectionTitle}>伙伴</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="新建伙伴" disabled={sessionControlsLocked} onPress={() => closeAnd(() => onBuddy())} style={styles.inlineActionBtn}><Text style={styles.inlineActionPrimary}>＋ 新建伙伴</Text></Pressable></View>
+            {sessions.filter(item => item.buddyId === item.id).map(item => {
+              const jobs = sessions.filter(child => child.parentId === item.id && isActiveRunPhase(child.runPhase));
+              return <View key={item.id} style={[styles.sessionRow, item.id === activeSessionId && styles.sessionRowActive]}><View style={styles.sessionItemRow}>
+                <Pressable accessibilityRole="button" accessibilityLabel={'进入伙伴 ' + item.title} onPress={() => onSelect(item.id)} style={[styles.sessionItemMain,{flexDirection:'row', alignItems:'center',gap:9}]}>
+                  <BuddyAvatar value={item.avatar}/><View style={{flex:1}}><Text style={styles.sessionTitle} numberOfLines={1}>{item.title}</Text>
+                    <Text style={styles.sessionMeta}>{jobs.some(j => j.runPhase === 'waiting_user') ? '等待你确认' : jobs.length ? jobs.length + ' 项后台任务' : item.lastBeat ? '最近有搭话' : '长期对话'}</Text></View>
+                </Pressable><Pressable accessibilityRole="button" accessibilityLabel={'编辑伙伴 ' + item.title} onPress={() => closeAnd(() => onBuddy(item))} style={styles.inlineActionBtn}><Text style={styles.inlineActionPrimary}>设置</Text></Pressable>
+              </View></View>;
+            })}
+          </View>
+          <View style={styles.sectionHead}><Text style={styles.sectionTitle}>普通对话</Text><View style={{flexDirection:'row'}}>
+            <Pressable accessibilityRole="button" onPress={() => closeAnd(onOrdinaryMemory)} style={styles.inlineActionBtn}><Text style={styles.inlineActionMuted}>记忆</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="新建普通对话" onPress={onCreate} disabled={sessionControlsLocked} style={styles.inlineActionBtn}><Text style={styles.inlineActionPrimary}>＋ 新建</Text></Pressable>
+          </View></View>
           {runningSessions.length > 0 || backgroundConnected ? (
             <View style={styles.sessionSection}>
               <View style={styles.sectionHead}>

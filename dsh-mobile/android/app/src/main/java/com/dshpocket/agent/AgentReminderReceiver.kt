@@ -42,6 +42,7 @@ class AgentReminderReceiver : BroadcastReceiver() {
             body: String,
             skillSlug: String? = null,
             skillPrompt: String? = null,
+            buddyThread: String? = null,
         ): Boolean {
             return runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java) ?: return false
@@ -55,6 +56,7 @@ class AgentReminderReceiver : BroadcastReceiver() {
                 val tapIntent = Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .apply {
+                        buddyThread?.let { putExtra("buddy_mainline", it) }
                         if (!skillPrompt.isNullOrBlank()) {
                             putExtra(EXTRA_SKILL_SLUG, skillSlug ?: "")
                             putExtra(EXTRA_SKILL_PROMPT, skillPrompt)

@@ -53,13 +53,18 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const loadedSession = useRef<string | undefined>(undefined);
   const load = useCallback(async () => {
     try {
-      const [nextEntries, nextBudget, nextStorage] = await Promise.all([
-        agentClient.getMemory(),
-        agentClient.getMemoryBudget(),
+      const nextBudget = await agentClient.getMemoryBudget();
+      const [nextEntries, nextStorage] = await Promise.all([
+        agentClient.getMemory(nextBudget.sessionId),
         agentClient.storageStatus().catch(() => null),
       ]);
+      if (loadedSession.current !== nextBudget.sessionId) {
+        setEditing(null); setKey(''); setValue(''); setKind('fact'); setScopeProject(undefined); setProjectName(''); setPinned(false); setEnabled(true); setReview(null);
+      }
+      loadedSession.current = nextBudget.sessionId;
       setEntries(nextEntries);
       setBudget(nextBudget);
       if (nextBudget.sessionId) setReview(await agentClient.reviewMemory(nextBudget.sessionId, 'review'));
@@ -108,6 +113,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
       setError('本机存储处于只读保护状态，无法修改记忆');
       return;
     }
+    if (!budget?.sessionId) return;
     if (!key.trim() || !value.trim()) {
       setError('名称和内容都不能为空');
       return;
@@ -122,7 +128,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
         kind,
         pinned,
         enabled,
-        scopeProject ? 'project' : 'global', scopeProject,
+        scopeProject ? 'project' : 'global', scopeProject, budget.sessionId,
       );
       reset();
       await load();
@@ -131,11 +137,11 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
     } finally {
       setBusy(false);
     }
-  }, [downgradeBlocked, editing, enabled, key, kind, load, pinned, scopeProject, value]);
+  }, [budget?.sessionId, downgradeBlocked, editing, enabled, key, kind, load, pinned, scopeProject, value]);
 
   const toggleFlag = useCallback(
     async (entry: AgentMemoryEntry, field: 'pinned' | 'enabled') => {
-      if (busy || downgradeBlocked) return;
+      if (busy || downgradeBlocked || !budget?.sessionId) return;
       setBusy(true);
       setError(null);
       try {
@@ -147,7 +153,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
           entry.value,
           entry.kind ?? 'fact',
           nextPinned,
-          nextEnabled,
+          nextEnabled, undefined, undefined, budget.sessionId,
         );
         await load();
       } catch (failure) {
@@ -156,11 +162,11 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
         setBusy(false);
       }
     },
-    [busy, downgradeBlocked, load],
+    [budget?.sessionId, busy, downgradeBlocked, load],
   );
 
   const remove = useCallback((entry: AgentMemoryEntry) => {
-    if (downgradeBlocked) return;
+    if (downgradeBlocked || !budget?.sessionId) return;
     showDialog('删除这条记忆？', `${entry.key} 只保存在本机。`, [
       { text: '取消', style: 'cancel' },
       {
@@ -170,7 +176,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
           void (async () => {
             setBusy(true);
             try {
-              await agentClient.deleteMemory(entry.id);
+              await agentClient.deleteMemory(entry.id, budget.sessionId);
               animateListEdit(!mayAnimate.current);
               setEntries(current => current.filter(item => item.id !== entry.id));
               if (editing?.id === entry.id) reset();
@@ -184,7 +190,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
         },
       },
     ]);
-  }, [showDialog, downgradeBlocked, editing?.id, load]);
+  }, [budget?.sessionId, showDialog, downgradeBlocked, editing?.id, load]);
 
   return (
     <View style={styles.root}>

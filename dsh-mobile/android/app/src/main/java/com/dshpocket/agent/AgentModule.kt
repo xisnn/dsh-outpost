@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** P6-0 thin bridge: the native runtime owns the run; RN reads snapshots and decides approvals. */
 class AgentModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
     private val packageExecutor = Executors.newSingleThreadExecutor()
+    private val heartbeatExecutor = Executors.newFixedThreadPool(2)
     private val miniDocuments = MiniAppDocuments(react, packageExecutor)
     @ReactMethod fun transferMiniApp(id: String?, promise: Promise) = miniDocuments.choose(id, promise)
     @ReactMethod fun manageMiniApp(op: String, id: String, promise: Promise) = packageExecutor.execute {
@@ -112,7 +113,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun getSoulPersona(promise: Promise) = packageExecutor.execute {
         try {
-            val persona = AgentRuntime.get(react).soul.read()
+            val persona = AgentRuntime.get(react, "library-public").soul.read()
             promise.resolve(JSONObject().put("enabled", persona.enabled).put("text", persona.text)
                 .put("limit", com.dshpocket.agent.core.SoulPersonaPolicy.LIMIT)
                 .put("templates", JSONObject(com.dshpocket.agent.core.SoulPersonaPolicy.templates)).toString())
@@ -121,7 +122,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod
     fun saveSoulPersona(enabled: Boolean, text: String, promise: Promise) = packageExecutor.execute {
-        try { AgentRuntime.get(react).soul.save(enabled, text); promise.resolve(true) }
+        try { AgentRuntime.get(react, "library-public").soul.save(enabled, text); promise.resolve(true) }
         catch (failure: Exception) { fail(promise, failure) }
     }
 
@@ -156,17 +157,17 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         try { promise.resolve(deliverablesJson(AgentRuntime.get(react).outputs.list()).toString()) } catch (e: Exception) { fail(promise, e) }
     }
     @ReactMethod fun deleteOutput(path: String, promise: Promise) = packageExecutor.execute {
-        try { AgentRuntime.get(react).outputs.remove(path); promise.resolve(true) } catch (e: Exception) { fail(promise, e) }
+        try { val (lane, relative) = source(path); lane.outputs.remove(relative); promise.resolve(true) } catch (e: Exception) { fail(promise, e) }
     }
     @ReactMethod fun previewOutput(path: String, promise: Promise) = packageExecutor.execute {
         try {
-            val runtime = AgentRuntime.get(react)
-            val file = runtime.outputs.resolve(path).toFile()
+            val (runtime, relative) = source(path)
+            val file = runtime.outputs.resolve(relative).toFile()
             val mediaType = com.dshpocket.agent.core.MediaPipeline.mime(file.name)
             val image = mediaType?.startsWith("image/") == true
             val result = if (image) JSONObject().put("image", android.net.Uri.fromFile(file).toString())
                 else if (mediaType != null) {
-                    workspaceDocuments.openMedia(path, promise); return@execute
+                    withDocument(path, promise) { docs, p -> docs.openMedia(p, promise) }; return@execute
                 } else JSONObject().put("text", file.bufferedReader().use { reader ->
                     val buffer = CharArray(32768); val count = reader.read(buffer); String(buffer, 0, count.coerceAtLeast(0))
                 })
@@ -222,6 +223,41 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     private val workspaceDocuments = AgentWorkspaceDocuments(react)
+    private val ownerDocuments = java.util.concurrent.ConcurrentHashMap<String, AgentWorkspaceDocuments>()
+    private val treePicker = BuddyTreePicker(react)
+
+    @ReactMethod fun buddyAction(session: String?, action: String, input: String, promise: Promise) = (if (action == "beat") heartbeatExecutor else packageExecutor).execute {
+        try {
+            val runtime = AgentRuntime.get(react, session)
+            promise.resolve(runtime.buddyAction(action, JSONObject(input)).toString())
+            if (action == "delete" && session != null) ownerDocuments.remove(session)?.close()
+        } catch (e: Exception) { fail(promise, e) }
+    }
+    @ReactMethod fun chooseBuddyTree(id: String, promise: Promise) = treePicker.open(id, promise)
+    @ReactMethod fun chooseBuddyAvatar(id: String, promise: Promise) = brandLauncher.pickIcon(promise, id)
+    @ReactMethod fun scopedOutputs(owner: String, promise: Promise) = packageExecutor.execute {
+        try {
+            val runtime = libraryRuntime(owner)
+            promise.resolve(deliverablesJson(runtime.outputs.list()).also { rows -> for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i); row.put("relativePath", "@library/$owner/" + row.getString("relativePath"))
+            } }.toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+    private fun libraryRuntime(owner: String): AgentRuntime {
+        if (owner == "public") return AgentRuntime.get(react, "library-public")
+        require(owner.startsWith("buddy-")); return AgentRuntime.get(react, owner).also { require(it.buddyId == owner) }
+    }
+    private fun source(path: String): Pair<AgentRuntime, String> {
+        if (!path.startsWith("@library/")) return AgentRuntime.get(react) to path
+        val ref = path.split('/', limit = 3); require(ref.size == 3)
+        return libraryRuntime(ref[1]) to ref[2]
+    }
+    private fun withDocument(path: String, promise: Promise, open: (AgentWorkspaceDocuments, String) -> Unit) {
+        try { val (lane, relative) = source(path)
+            val docs = lane.buddyId?.let { ownerDocuments.computeIfAbsent(it) { AgentWorkspaceDocuments(react, lane.workspace) } } ?: workspaceDocuments
+            open(docs, relative)
+        } catch (e: Exception) { fail(promise, e) }
+    }
     private val streamListeners = AtomicInteger(0)
     private val streamLock = Any()
     private val streamMain = Handler(Looper.getMainLooper())
@@ -604,7 +640,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         try { promise.resolve(AgentRuntime.get(react, session).reviewMemory(session, action).toString()) } catch (e: Exception) { fail(promise, e) }
     }
     @ReactMethod fun officePreview(path: String, page: Int, promise: Promise) = packageExecutor.execute {
-        try { promise.resolve(AgentRuntime.get(react).officePreview(path, page).toString()) } catch (e: Exception) { fail(promise, e) }
+        try { val (lane, relative) = source(path); promise.resolve(lane.officePreview(relative, page).toString()) } catch (e: Exception) { fail(promise, e) }
     }
     @ReactMethod fun searchChat(query: String, promise: Promise) = packageExecutor.execute {
         try { promise.resolve(AgentRuntime.get(react).searchChat(query).toString()) } catch (e: Exception) { fail(promise, e) }
@@ -775,7 +811,8 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun listWorkspaceFiles(relativePath: String?, promise: Promise) {
         try {
-            promise.resolve(AgentRuntime.get(react).listWorkspaceFiles(relativePath).toString())
+            val (lane, relative) = source(relativePath.orEmpty())
+            promise.resolve(lane.listWorkspaceFiles(relative).toString())
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -784,35 +821,37 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun readWorkspaceFile(relativePath: String, promise: Promise) {
         try {
-            promise.resolve(AgentRuntime.get(react).readWorkspaceFile(relativePath).toString())
+            val (lane, relative) = source(relativePath)
+            promise.resolve(lane.readWorkspaceFile(relative).toString())
         } catch (error: Exception) {
             fail(promise, error)
         }
     }
 
     @ReactMethod
-    fun readWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.read(path, promise)
+    fun readWorkspaceDocument(path: String, promise: Promise) = withDocument(path, promise) { docs, p -> docs.read(p, promise) }
 
     @ReactMethod
-    fun readWorkspacePptOutline(path: String, promise: Promise) = workspaceDocuments.readPptOutline(path, promise)
+    fun readWorkspacePptOutline(path: String, promise: Promise) = withDocument(path, promise) { docs, p -> docs.readPptOutline(p, promise) }
 
     @ReactMethod
     fun renderWorkspacePdfPages(path: String, maxPages: Int, startPage: Int, promise: Promise) =
-        workspaceDocuments.renderPdf(path, maxPages, startPage, promise)
+        withDocument(path, promise) { docs, p -> docs.renderPdf(p, maxPages, startPage, promise) }
 
     @ReactMethod
-    fun saveWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.save(path, promise)
+    fun saveWorkspaceDocument(path: String, promise: Promise) = withDocument(path, promise) { docs, p -> docs.save(p, promise) }
 
     @ReactMethod
-    fun shareWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.share(path, promise)
+    fun shareWorkspaceDocument(path: String, promise: Promise) = withDocument(path, promise) { docs, p -> docs.share(p, promise) }
 
     @ReactMethod
-    fun openWorkspaceDocument(path: String, promise: Promise) = workspaceDocuments.open(path, promise)
+    fun openWorkspaceDocument(path: String, promise: Promise) = withDocument(path, promise) { docs, p -> docs.open(p, promise) }
 
     @ReactMethod
     fun writeWorkspaceFile(relativePath: String, content: String, promise: Promise) {
         try {
-            promise.resolve(AgentRuntime.get(react).writeWorkspaceFile(relativePath, content).toString())
+            val (lane, relative) = source(relativePath)
+            promise.resolve(lane.writeWorkspaceFile(relative, content).toString())
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -821,7 +860,8 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun deleteWorkspaceFile(relativePath: String, promise: Promise) {
         try {
-            promise.resolve(AgentRuntime.get(react).deleteWorkspaceFile(relativePath))
+            val (lane, relative) = source(relativePath)
+            promise.resolve(lane.deleteWorkspaceFile(relative))
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -2405,8 +2445,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         backups.close()
         personaDocuments.close()
         brandLauncher.close()
+        heartbeatExecutor.shutdownNow()
         packageExecutor.shutdownNow()
         acceptanceExecutor.shutdownNow()
+        treePicker.close()
+        ownerDocuments.values.forEach { it.close() }
         workspaceDocuments.close()
         runCatching { BackgroundDisplayController.close(react) }
         super.invalidate()

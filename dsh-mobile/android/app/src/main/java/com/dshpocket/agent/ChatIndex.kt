@@ -7,17 +7,24 @@ import com.dshpocket.agent.core.ChatSearchText
 
 internal data class SearchExclusion(val ciphertext: String, val values: () -> List<String>)
 
-internal data class SearchMessage(val session: String, val anchor: String, val body: String?)
+internal data class SearchMessage(val session: String, val anchor: String, val body: String?, val owner: String,
+                                 val role: String, val at: Long, val text: String)
 
-internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-index.db", null, 2) {
+internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-index.db", null, 3) {
     override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() } }
 
     override fun onCreate(db: SQLiteDatabase) {
+        createTimeline(db)
         db.execSQL("CREATE TABLE revision(value TEXT NOT NULL)")
         db.execSQL("CREATE TABLE message(session TEXT NOT NULL, anchor TEXT NOT NULL, digest TEXT, UNIQUE(session,anchor))")
         db.execSQL("CREATE VIRTUAL TABLE words USING fts4(tokens, tokenize=simple)")
     }
+    private fun createTimeline(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE safe_turn(docid INTEGER PRIMARY KEY, owner TEXT NOT NULL, session TEXT NOT NULL, role TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)")
+        db.execSQL("CREATE INDEX safe_owner_time ON safe_turn(owner,at)")
+    }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 3) { createTimeline(db); db.execSQL("DELETE FROM revision") }
         if (old < 2) {
             db.execSQL("ALTER TABLE message ADD COLUMN digest TEXT DEFAULT ''")
             db.execSQL("DELETE FROM revision")
@@ -26,9 +33,11 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
 
     private data class Entry(val id: Long, val digest: String?)
 
+    fun current(revision: String) = readableDatabase.rawQuery("SELECT value FROM revision", null).use { it.moveToFirst() && it.getString(0) == revision }
+
     fun reconcile(revision: String, messages: () -> Sequence<SearchMessage>) {
         val db = writableDatabase
-        if (db.rawQuery("SELECT value FROM revision", null).use { it.moveToFirst() && it.getString(0) == revision }) return
+        if (current(revision)) return
         db.beginTransaction()
         try {
             val previous = mutableMapOf<Pair<String, String>, Entry>()
@@ -44,7 +53,10 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
                         if (old != null && old.digest == null) continue
                         val body = item.body
                         val digest = body?.let { android.util.Base64.encodeToString(sha.digest(it.toByteArray()), android.util.Base64.NO_WRAP) }
-                        if (old != null && old.digest == digest) continue
+                        if (old != null && old.digest == digest) {
+                            if (body != null) safeRow(db, old.id, item)
+                            continue
+                        }
                         val id = if (old == null) {
                             row.bindString(1, item.session)
                             row.bindString(2, item.anchor)
@@ -52,9 +64,11 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
                             row.executeInsert()
                         } else {
                             db.execSQL("DELETE FROM words WHERE docid=?", arrayOf(old.id))
+                            db.delete("safe_turn", "docid=?", arrayOf(old.id.toString()))
                             db.execSQL("UPDATE message SET digest=? WHERE rowid=?", arrayOf(digest, old.id))
                             old.id
                         }
+                        if (body != null) safeRow(db, id, item) else db.delete("safe_turn", "docid=?", arrayOf(id.toString()))
                         if (body != null) {
                             words.bindLong(1, id)
                             words.bindString(2, ChatSearchText.tokens(body))
@@ -65,6 +79,7 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
             }
             for ((id, _) in previous.values) {
                 db.execSQL("DELETE FROM words WHERE docid=?", arrayOf(id))
+                db.delete("safe_turn", "docid=?", arrayOf(id.toString()))
                 db.execSQL("DELETE FROM message WHERE rowid=?", arrayOf(id))
             }
             db.execSQL("DELETE FROM revision")
@@ -73,11 +88,31 @@ internal class ChatIndex(context: Context) : SQLiteOpenHelper(context, "chat-ind
         } finally { db.endTransaction() }
     }
 
-    fun search(query: String): List<Pair<String, String>> {
+    private fun safeRow(db: SQLiteDatabase, id: Long, item: SearchMessage) {
+        db.execSQL("INSERT OR IGNORE INTO safe_turn VALUES(?,?,?,?,?,?)", arrayOf(id, item.owner, item.session, item.role, item.at, item.text))
+    }
+
+    fun recent(owner: String, since: Long, limit: Int, expectedRevision: String, session: String? = null, alreadySeen: Set<String>? = null): List<AgentThreadMessage> {
+        val db = readableDatabase
+        if (!current(expectedRevision)) return emptyList()
+        val where = if (session == null) "" else " AND s.session=?"
+        val ascending = alreadySeen != null
+        val order = if (ascending) "s.at,s.docid" else "s.at DESC,s.docid DESC"
+        val args = listOfNotNull(owner, since.toString(), session, (limit + (alreadySeen?.size ?: 0)).toString()).toTypedArray()
+        return db.rawQuery("SELECT s.role,s.body,s.at,m.anchor FROM safe_turn s JOIN message m ON m.rowid=s.docid " +
+            "WHERE s.owner=? AND s.at>=? AND m.digest IS NOT NULL$where ORDER BY $order LIMIT ?", args).use { c ->
+            val turns = buildList { while (size < limit && c.moveToNext()) {
+                if (c.getLong(2) != since || alreadySeen?.contains(c.getString(3)) != true) add(AgentThreadMessage(c.getString(0), c.getString(1), c.getLong(2), anchor = c.getString(3)))
+            } }
+            if (ascending) turns else turns.asReversed()
+        }
+    }
+
+    fun search(query: String, owner: String): List<Pair<String, String>> {
         if (query.isBlank() || query.length > 160) return emptyList()
         val phrase = "\"" + ChatSearchText.tokens(query.trim()) + "\""
-        return readableDatabase.rawQuery("SELECT session,anchor FROM words JOIN message ON message.rowid=words.docid " +
-            "WHERE words MATCH ? ORDER BY message.rowid DESC LIMIT 80", arrayOf(phrase)).use { cursor ->
+        return readableDatabase.rawQuery("SELECT message.session,anchor FROM words JOIN message ON message.rowid=words.docid " +
+            "JOIN safe_turn s ON s.docid=words.docid WHERE words MATCH ? AND s.owner=? ORDER BY message.rowid DESC LIMIT 80", arrayOf(phrase, owner)).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1)) }
         }
     }

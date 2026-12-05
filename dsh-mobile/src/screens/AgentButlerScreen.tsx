@@ -26,6 +26,7 @@ import { AgentBackgroundRecoveryNotice } from '../components/AgentBackgroundReco
 import { AgentDeliverableList, AgentDeliverablePreview } from '../components/AgentDeliverableCard';
 import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
 import { AgentSessionInfoSheet } from '../components/AgentSessionInfoSheet';
+import { BuddyPanel, type BuddyTab } from '../components/BuddyPanel';
 import { AgentSidebarDrawer, useSidebarGesture } from '../components/AgentSidebarDrawer';
 import { BrowserTakeoverCard } from './BrowserScreen';
 import { PhoneSeatNotice } from '../components/AgentSessionsSheet';
@@ -210,6 +211,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     openDocument(workspaceDocument(deliverable.name, deliverable.relativePath));
   }, []);
   const [sessionsState, setSessionsState] = useState<AgentSessionsState | null>(null);
+  const [buddyPanel, setBuddyPanel] = useState<{session: AgentSessionSummary | null; creating?: boolean; tab: BuddyTab} | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -217,6 +219,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [sessionBusy, setSessionBusy] = useState(false);
   const [storageStatus, setStorageStatus] = useState<AgentStorageStatus | null>(null);
   const [memoryDraft, setMemoryDraft] = useState<{
+    session: string;
     key: string;
     value: string;
     kind: AgentMemoryKind;
@@ -413,6 +416,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       const saved = composers.current.get(next.activeSessionId) ?? {text: '', files: []};
       liveComposer.current = saved;
       setDraft(saved.text);
+      setMemoryDraft(null);
+      setMemoryToast(null);
       setStagedAttachments(saved.files);
       setThread([]);
       setSearchWindow(null);
@@ -517,7 +522,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     const unsubscribeStream = agentClient.subscribeStream((event) => {
       if (stopped || !isAppForeground()) return;
       if (event.threadId && selectedThread.current && event.threadId !== selectedThread.current) {
-        if (event.threadChanged || isTerminalAgentPhase(event.phase)) void refreshSessions();
+        if (event.threadChanged || event.phase === 'waiting_user' || isTerminalAgentPhase(event.phase)) void refreshSessions();
         return;
       }
       setSnapshot((prev) => applyStreamEvent(prev, event));
@@ -707,8 +712,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             attachmentsToSend.length > 0
               ? await agentClient.startCloudWithAttachments(text, attachmentsToSend)
               : await agentClient.startCloud(text);
-          setSnapshot(nextSnapshot);
           if (nextSnapshot.threadId && selectedThread.current !== nextSnapshot.threadId) return;
+          setSnapshot(nextSnapshot);
           if (clearMatchingDraft) {
             setDraft((current) => (current.trim() === text ? '' : current));
             if (attachmentsToSend.length > 0) {
@@ -1132,7 +1137,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             .map((a) => `${a.name}${a.workspacePath ? ` (${a.workspacePath})` : ''}`)
             .join('、')}`
         : '');
+    if (!selectedThread.current) return;
     setMemoryDraft({
+      session: selectedThread.current,
       ...buildMemoryDraftFromMessage({ ...message, text: normalizedText }),
       pinned: false,
     });
@@ -1155,8 +1162,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         cleanValue,
         memoryDraft.kind,
         memoryDraft.pinned,
-        true,
+        true, undefined, undefined, memoryDraft.session,
       );
+      if (selectedThread.current !== memoryDraft.session) return;
       setMemoryDraft(null);
       setMemoryToast(`${displayName} 已记住：${cleanKey}`);
     } catch (failure) {
@@ -1710,6 +1718,13 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         </View>
       ) : null}
 
+      {activeSession?.buddyId && <View style={{paddingHorizontal: 14, paddingVertical: 5, gap: 4}}>
+        {activeSession.parentId ? <Pressable accessibilityRole="button" onPress={() => void selectSession(activeSession.parentId!)}><Text style={{color:tv.colors.brand}}>‹ 返回伙伴主线</Text></Pressable> : <>
+          <View style={{flexDirection:'row',gap:18}}>{(['派活','主题记忆','档案'] as BuddyTab[]).map(tab => <Pressable key={tab} accessibilityRole="button" onPress={() => setBuddyPanel({session:activeSession,tab})} style={{paddingVertical:7}}><Text style={{color:tv.colors.brand}}>{tab}</Text></Pressable>)}</View>
+          {sessions.filter(item => item.parentId === activeSession.id).filter((job, i) => i < 4 || ['waiting_user', 'running', 'waiting_phone_seat'].includes(job.runPhase ?? '')).map(job => <Pressable key={job.id} accessibilityRole="button" accessibilityLabel={'后台任务详情 ' + job.title} onPress={() => void selectSession(job.id)} style={{padding:8,borderRadius:10,backgroundColor:tv.colors.fillControl}}>
+            <Text numberOfLines={1} style={{color:tv.colors.text}}>{job.runPhase === 'waiting_user' ? '需要你确认' : job.runPhase === 'running' ? '后台执行中' : job.runPhase === 'waiting_phone_seat' ? '等待手机座位' : '后台任务'} · {job.title} ›</Text></Pressable>)}
+        </>}
+      </View>}
       <PhoneSeatNotice snapshot={snapshot} styles={styles} onView={selectSession} onCancel={stop} />
 
       {/* 2. 主滚动容器（左内侧右滑 1:1 跟手拉出侧边抽屉） */}
@@ -1822,6 +1837,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             <Text style={styles.secondaryText}>返回最新消息</Text>
           </Pressable>}
           <AgentThreadHistory
+            onChild={selectSession}
+            buddy={activeSession?.buddyId ? sessions.find(item => item.id === activeSession.buddyId) : undefined}
             thread={searchWindow?.rows ?? thread}
             highlight={searchWindow?.anchor}
             onHighlightLayout={searchWindow ? y => scroll.current?.scrollTo({y: Math.max(0, y - 16), animated: false}) : undefined}
@@ -2333,7 +2350,11 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           top: Math.max(96, topBarHeight), bottom: Math.max(composerHeight, insets.bottom) }}
         avoidRect={pipModel.visible && pipModel.mode !== 'hidden' ? pipRect : null}
       />}
+      {buddyPanel && <BuddyPanel key={buddyPanel.session?.id ?? 'new'} session={buddyPanel.session} creating={buddyPanel.creating} initial={buddyPanel.tab}
+        onClose={() => setBuddyPanel(null)} onDispatch={() => void refreshSessions()} onSessions={state => {showSession(state); void Promise.all([refresh(),refreshThread(),refreshSessions()]);}} />}
       <AgentSidebarDrawer
+        onBuddy={item => setBuddyPanel({session:item ?? null, creating:!item, tab:'档案'})}
+        onOrdinaryMemory={() => {const item = sessions.find(s => !s.buddyId); if (item) setBuddyPanel({session:item,tab:'主题记忆'}); else void createNewSession();}}
         open={sidebarOpen}
         controller={sidebarGesture}
         sessions={sessions}

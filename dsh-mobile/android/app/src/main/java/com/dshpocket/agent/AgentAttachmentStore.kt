@@ -116,9 +116,10 @@ data class AgentAttachmentMeta(
 class AgentAttachmentStore(
     private val app: Context,
     workspace: Workspace,
+    directory: File = File(app.filesDir, "agent-attachments"),
 ) {
     private val workspaceRoot = workspace.root.toFile()
-    private val attachmentsRoot = File(app.filesDir, "agent-attachments").apply { mkdirs() }
+    private val attachmentsRoot = directory.apply { mkdirs() }
     private val workspaceCopies = AttachmentWorkspaceCopies(workspace, attachmentsRoot)
     private val pdfCache = PdfPreviewCache(File(app.cacheDir, "agent-pdf-pages"))
 

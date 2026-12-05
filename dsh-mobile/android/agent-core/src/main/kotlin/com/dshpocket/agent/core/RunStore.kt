@@ -542,6 +542,10 @@ class FileRunStore(root: Path) : RunStore {
         }.sortedBy { it.updatedAt }
     }
 
+    @Synchronized fun forgetSessions(sessions: Set<String>) {
+        for (run in list().filter { it.sessionId in sessions }) Files.deleteIfExists(fileFor(run.id))
+    }
+
     private fun write(snapshot: RunSnapshot) {
         val properties = Properties().apply {
             setProperty("schemaVersion", StorageMigrator.CURRENT_SCHEMA_VERSION.toString())

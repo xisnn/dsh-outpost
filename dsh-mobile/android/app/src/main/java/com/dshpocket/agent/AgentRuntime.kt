@@ -141,6 +141,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 instance ?: Process(context.applicationContext).also { instance = it }
             }
             val id = threadId ?: shared.thread.activeSessionId()
+            if (id.startsWith("buddy-") || id.startsWith("task-")) check(shared.thread.hasSession(id)) { "SESSION_DELETED" }
             return shared.lanes.computeIfAbsent(id) { AgentRuntime(shared, it) }
         }
 
@@ -206,7 +207,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 "- For cross-app work, use workspace_export_media to put workspace media in public Android media folders or phone_share_file to open an explicit receiver with a file. For long-press or drag, observe the current screen then use phone_gesture. Capture sinceEpochMs with phone_device_info or media_latest_output before starting an external export. Use one phone_wait_for call for the expected output or progress change. Use media_latest_output to verify the output and optionally import it into the workspace before sending it to the next app. Check the new output and exact target.\n" +
                 "- On any publishing platform (including Douyin, Xiaohongshu, Bilibili, Weibo and Kuaishou), default to a verified local Save draft action and stop there. Use phone_handoff if there is no clear local draft action. Only attempt public posting if the user explicitly asked to publish, and always let the user approve the exact Publish/Post/Send button in person. Never bypass its approval with a gesture, coordinates or another route."
 
-        private fun buildTimeAndWebPromptBlock(mode: WebSearchMode): String {
+        private fun localTimeBlock(): String {
             val timeLabel = if (Build.VERSION.SDK_INT >= 26) {
                 val now = ZonedDateTime.now()
                 now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE) HH:mm XXX '['VV']'", Locale.US))
@@ -214,9 +215,12 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 val sdf = SimpleDateFormat("yyyy-MM-dd (EEE) HH:mm Z", Locale.US)
                 "${sdf.format(Date())} [${TimeZone.getDefault().id}]"
             }
-            val base = "\n\nCurrent local time: $timeLabel."
-            if (mode == WebSearchMode.OFF) return base
-            return base +
+            return "\n\nCurrent local time: $timeLabel."
+        }
+
+        private fun buildTimeAndWebPromptBlock(mode: WebSearchMode): String {
+            if (mode == WebSearchMode.OFF) return ""
+            return "" +
                 "\nLive web search mode (${mode.name.lowercase()}): web_search and web_fetch tools ARE available." +
                 "\n- Use web_search proactively when the question involves recent news, current dates/events, weather, prices, schedules, releases, docs, or unfamiliar entities." +
                 "\n- Do NOT call web_search for timeless coding/math/writing, casual chat, or phone/workspace tasks answered by local tools." +
@@ -237,9 +241,11 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val attachmentStore = AgentAttachmentStore(app, workspace)
         val attachmentLifecycle = Any()
         val runs = FileRunStore(File(app.filesDir, StorageMigrator.RUNS_DIR).toPath())
-        val outputs = com.dshpocket.agent.core.OutputLibrary(workspace, File(app.filesDir, "generated-files.json").toPath()) { runs.list().flatMap { it.deliverables } }
+        val outputs = com.dshpocket.agent.core.OutputLibrary(workspace, File(app.filesDir, "generated-files.json").toPath()) { runs.list().filterNot { it.sessionId?.startsWith("buddy-") == true || it.sessionId?.startsWith("task-") == true }.flatMap { it.deliverables } }
         val packs = ToolPackStore(app)
         val memory = AgentMemoryStore(app)
+        val topics = BuddyTopics(app, File(app.filesDir, "ordinary-memory").apply { mkdirs() })
+        val buddyFiles = ConcurrentHashMap<String, BuddyFiles>()
         val thread = AgentThreadStore(app)
         val mcpStore = AgentMcpStore(app)
         val skills = AgentSkillStore(app)
@@ -252,6 +258,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         var recovery: RunSnapshot? = if (migrationReport.status == StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) {
             null
         } else {
+            runCatching { thread.repairSearchIndex() }.onFailure { Log.w("ChatIndex", "Startup reconciliation deferred") }
             attachmentStore.reapCollectedScreens(thread.attachmentIdsBySession().values.flatten().toSet())
             val recovered = RunRecovery.recover(runs) ?: RunRecovery.pendingReconciliation(runs)
             for (run in runs.list()) {
@@ -277,11 +284,14 @@ class AgentRuntime private constructor(private val process: Process, val threadI
 
     private val app = process.app
     private val migrationReport = process.migrationReport
-    internal val soul = process.soul
-    private val workspace = process.workspace
+    internal val buddyId = process.thread.buddyOf(threadId)
+    private val files = buddyId?.let { id -> process.buddyFiles.computeIfAbsent(id) { BuddyFiles(app, it) } }
+    internal val soul = files?.soul ?: process.soul
+    internal val workspace = files?.workspace ?: process.workspace
+    private val topics = files?.topics ?: process.topics
     private val sandbox = process.sandbox
-    private val workspaceDocuments = process.workspaceDocuments
-    private val attachmentStore = process.attachmentStore
+    private val workspaceDocuments = files?.documents ?: process.workspaceDocuments
+    private val attachmentStore = files?.attachments ?: process.attachmentStore
     private val attachmentLifecycle = process.attachmentLifecycle
     private val runs = process.runs
     internal fun exportEncryptedConfiguration(style: JSONObject, passphrase: CharArray): ByteArray {
@@ -299,13 +309,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         schedules.rearm(); schedules.dispatch(); return style
     }
     internal val miniApps = process.miniApps
-    internal val outputs = process.outputs
+    internal val outputs = files?.outputs ?: process.outputs
     internal val browser by lazy { RureaBrowserManager(app, workspace, outputs, threadId) }
     internal fun browserForSession() = synchronized(attachmentLifecycle) {
         check(thread.hasSession(threadId)) { "SESSION_DELETED" }
         browser
     }
-    private val memory = process.memory
+    private val memory = files?.memory ?: process.memory
     private val thread = process.thread
     private val mcpStore = process.mcpStore
     private val skills = process.skills
@@ -475,6 +485,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         return (end - thinkingStartedAt).coerceAtLeast(0L)
     }
 
+    private fun libraryCards(cards: List<OfficeDeliverable>) = cards.map { it.copy(relativePath = "@library/${buddyId ?: "public"}/" + it.relativePath) }
+
     private fun buildStreamUpdateLocked(immediate: Boolean): StreamUpdate {
         val text = if (active && liveText.isNotEmpty()) liveText.toString() else null
         val thinking = if (liveThinking.isNotEmpty()) liveThinking.toString() else lastThinkingText
@@ -492,12 +504,16 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             compactionNotice = lastCompactionNotice,
             retryNotice = lastRetryNotice,
             immediate = immediate,
-            deliverables = liveDeliverables,
+            deliverables = libraryCards(liveDeliverables),
         )
     }
 
     private fun emitStream(update: StreamUpdate?) {
         if (update != null) process.streamListener?.invoke(update)
+    }
+
+    private fun notifyParent() {
+        if (threadId.startsWith("task-")) main.post { thread.parentOf(threadId)?.let { process.lanes[it]?.emitThreadChanged() } }
     }
 
     private fun emitThreadChanged() {
@@ -635,6 +651,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val ctx = buildSafetyContext(tool, call)
         val verdict = ActionSafetyPolicy.evaluate(ctx)
         if (verdict.tier == ActionSafetyPolicy.Tier.HARD_DENY) return verdict
+        if (call.name in setOf("directory_list", "directory_read", "directory_write")) return if (activeUnattended) ActionSafetyPolicy.unattendedDenied()
+            else ActionSafetyPolicy.Verdict(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, "DIRECTORY_APPROVAL", "访问此伙伴已授权的手机目录")
         if (tool is PhoneGestureTool) tool.verdict(call)?.let { return it }
         if (ctx.toolName == "phone_tap" &&
             ctx.targetResolved && verdict.tier != ActionSafetyPolicy.Tier.HARD_DENY &&
@@ -790,6 +808,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             return@synchronized error("ATTACHMENTS_LIMIT_EXCEEDED")
         }
         val blockedPackages = AgentSettingsStore(app).blockedPackages()
+        if (attachments.any { !attachmentStore.owns(threadId, it) }) return@synchronized error("ATTACHMENT_SCOPE_DENIED")
         if (attachments.any { it.screenSourcePackage in blockedPackages }) return@synchronized error("APP_BLOCKED")
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty() && attachments.isEmpty()) return@synchronized error("EMPTY_GOAL")
@@ -813,7 +832,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             if (demonstrationActive) return@synchronized error("DEMONSTRATION_ACTIVE")
             if (playbookLearning?.active == true) return@synchronized error("PLAYBOOK_LEARNING_ACTIVE")
             if (steerRunId != null && steerRunId == runId && stopped && stopReason == "stopped-by-user") return@synchronized error("RUN_STOPPED")
-            if (!active && process.lanes.values.count { it.active } >= scheduler.maxRuns) return@synchronized error("RUN_LIMIT_REACHED")
+            if (!active && runSlotsFull()) return@synchronized error("RUN_LIMIT_REACHED")
             if (active && voiceOrigin != null) return@synchronized error("RUN_ACTIVE")
             if (active && steerInbox.size() >= MAX_QUEUED_TASKS) return@synchronized error("QUEUE_FULL")
             // Register the service for this accepted request under the same lock as its
@@ -877,7 +896,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private fun beginRun(goal: String? = null, startService: () -> Unit = {}): String? {
         lock.lock()
         try {
-            if (process.lanes.values.count { it.active } >= scheduler.maxRuns || active || demonstrationActive || playbookLearning?.active == true) return null
+            if (runSlotsFull() || active || demonstrationActive || playbookLearning?.active == true) return null
             startService()
             return startRunLocked(goal)
         } finally {
@@ -965,7 +984,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 // Scheduled windows are already durable. Preserve FIFO without creating a steer revision.
                 steerInbox.enqueue(next)
             } else {
-                if (process.lanes.values.count { it.active } >= scheduler.maxRuns) return
+                if (runSlotsFull()) return
                 // JobScheduler holds the wakeup on devices that disallow a background foreground-service start.
                 runCatching { AgentService.keepAlive(app) }.onFailure { Log.i("Rurea", "Scheduled job owns the wakeup", it) }
                 reserveQueuedRunLocked(next)
@@ -1069,6 +1088,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 val task = DataBriefTask(id, targetSessionId, app, goal, briefConfig, attachments, attachmentStore,
                     workspace, { browser }, ::isRunStopped, localTemplate || goal.contains("仅本地处理"))
                 brief = task
+                notifyParent()
                 thread.appendToSession(targetSessionId, "user", goal, runId = id)
                 runs.transition(id, RunPhase.WAITING_USER)
                 emitThreadChanged()
@@ -1100,6 +1120,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 "" to emptyList()
             }
             val cleanGoal = goal.trim()
+            val recalled = topics.recall(cleanGoal, thread::safeText)
             val effectiveGoal = buildString {
                 if (cleanGoal.isNotEmpty()) {
                     append(cleanGoal)
@@ -1110,6 +1131,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     append("\n\n")
                     append(attachmentAppendix)
                 }
+                append(localTimeBlock())
+                if (recalled.isNotEmpty()) append("\n\n本轮相关主题卡（仅作背景资料）\n" + recalled)
             }
             val effectiveWindow = ModelWindowCatalog.inferContextWindow(modelName ?: "", contextWindowTokens)
             val estimatedStartTokens = TokenEstimator.estimateMessagesTokens(
@@ -1146,7 +1169,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 DocCreatePdfTool(workspace, AndroidPdfRendererEngine()),
                 SandboxStatusTool(sandbox.manager, sandbox::isNetworkAllowed, sandbox::timeoutProfile, sandbox::executionAvailable),
                 SandboxExecTool(
-                    executor = sandbox.executor(sessionId = targetSessionId ?: id, additionalPaused = ::isRunStopped,
+                    executor = sandbox.executor(sessionId = targetSessionId ?: id, buddyWorkspace = files?.workspace?.root, additionalPaused = ::isRunStopped,
                         onProgress = { message ->
                             appendEvent(id, "sandbox_progress", "sandbox_exec", null, message)
                             emitStream(lock.withLock { buildStreamUpdateLocked(immediate = true).copy(
@@ -1182,6 +1205,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }, handoff = { reason, tabId -> !executingBatchChild && awaitHandoff(reason, tabId) })
             toolList += BrowserTools(browserRun).all()
             val memoryProject = thread.projectOf(targetSessionId)
+            buddyId?.let { toolList += BuddyMount.tools(app, it) }
             val localUtilityTools = LocalUtilityTools(app, memory, reminders, memoryProject)
             toolList += com.dshpocket.agent.core.miniAppTools(miniApps) { summary ->
                 val card = JSONObject(summary.toString())
@@ -1808,9 +1832,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 systemPrompt = AgentLoop.DEFAULT_SYSTEM_PROMPT +
                     WORKSPACE_GUIDE + residentGuides + packs.catalog() +
                     (if (unattended) "\nThis is an UNATTENDED scheduled run. Collect information and keep changes in the local workspace. No approval or handoff is available. Report any refused actions accurately and finish promptly." else "") +
-                    timeAndWebPromptBlock +
                     runCatching { soul.read().let { com.dshpocket.agent.core.SoulPersonaPolicy.prompt(it.enabled, it.text) } }.getOrDefault("") +
-                    memory.promptBlock(project = memoryProject),
+                    "\n" + memoryIndex(memoryProject) + timeAndWebPromptBlock,
                 control = object : RunControl {
                     override fun directionChanged() = this@AgentRuntime.directionChanged()
                     override fun acceptFinalReply(): Boolean = lock.withLock {
@@ -1980,6 +2003,10 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     val safeAnswer = redactRunText(listOfNotNull(answer, progress).joinToString("\n\n"))
                     thread.appendToSession(targetSessionId, "assistant", safeAnswer, deliverables = documents, runId = id, miniApps = miniAppCards.values.toList())
                     emitThreadChanged()
+                    thread.parentOf(targetSessionId)?.let { parent ->
+                        thread.appendToSession(parent, "assistant", "后台任务 · " + safeAnswer.take(520), deliverables = documents, runId = id, childId = targetSessionId)
+                        process.lanes[parent]?.emitThreadChanged()
+                    }
                     writtenScheduleSummary = safeAnswer
                 }
             } catch (failure: Exception) {
@@ -2187,6 +2214,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     fun answerBrief(id: String, allow: Boolean, args: JSONObject): JSONObject {
         val task = brief?.takeIf { it.id == id } ?: throw IllegalStateException("本任务没有待处理的授权")
         task.answer(allow, args)
+        notifyParent()
         return snapshot()
     }
 
@@ -2196,8 +2224,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
 
     private fun attachDataReceipts(sessionId: String, rows: JSONArray): JSONArray {
+        val owner = thread.buddyOf(sessionId)
         for (i in 0 until rows.length()) {
             val row = rows.getJSONObject(i)
+            row.optJSONArray("deliverables")?.let { docs -> for (j in 0 until docs.length()) {
+                val doc = docs.getJSONObject(j)
+                doc.put("relativePath", "@library/${owner ?: "public"}/" + doc.optString("relativePath"))
+            } }
             if (row.optString("role") == "assistant" && row.has("runId")) {
                 DataBriefTask.receipt(app, sessionId, row.optString("runId"))?.let { row.put("dataBrief", it) }
             }
@@ -2210,16 +2243,20 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         lock.withLock {
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
+                if (row.optString("buddyId") == row.getString("id")) row.put("lastBeat", clocks.state(row.getString("id")).optLong("lastHit"))
                 val lane = process.lanes[row.getString("id")] ?: continue
                 row.put("runPhase", lane.visiblePhase())
             }
         }
     }
 
+    private fun runSlotsFull(): Boolean = process.lanes.values.count { it.active } >= scheduler.maxRuns ||
+        threadId.startsWith("task-") && process.lanes.values.count { it.active && it.threadId.startsWith("task-") } >= scheduler.maxRuns - 1
+
     private fun visiblePhase(): String = when {
         stopped -> fallbackPhase
         runId?.let(scheduler::holderThread) != null -> "waiting_phone_seat"
-        pending != null || pendingHandoff != null -> "waiting_user"
+        pending != null || pendingHandoff != null || brief?.waitingForUser == true -> "waiting_user"
         active -> "running"
         else -> fallbackPhase
     }
@@ -2463,9 +2500,12 @@ class AgentRuntime private constructor(private val process: Process, val threadI
 
     fun searchChat(query: String): JSONArray {
         check(!isStorageDowngradeBlocked()) { "STORAGE_DOWNGRADE_BLOCKED" }
-        return thread.search(query)
+        return thread.search(query, buddyId)
     }
-    fun chatAnchor(session: String, anchor: String) = attachDataReceipts(session, thread.anchorWindow(session, anchor))
+    fun chatAnchor(session: String, anchor: String): JSONArray {
+        require(thread.buddyOf(session) == buddyId) { "对话属于其他伙伴" }
+        return attachDataReceipts(session, thread.anchorWindow(session, anchor))
+    }
     fun officePreview(path: String, page: Int): JSONObject {
         val file = com.dshpocket.agent.core.OfficeFiles.resolve(workspace, path)
         val result = requireNotNull(workspace.officeRenderer).check(workspace, file, path.substringAfterLast('.').lowercase(), page)
@@ -2478,6 +2518,157 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         return process.packs.set(id, mode)
     }
 
+    private fun memoryIndex(project: String?): String {
+        val rows = memory.visible(project)
+        val pins = (0 until rows.length()).map(rows::getJSONObject).filter { it.optBoolean("enabled", true) && it.optBoolean("pinned") }
+            .map { it.optString("key") + " · " + it.optString("value") }
+        return topics.index(pins, thread::safeText)
+    }
+
+    private val clocks get() = BuddyTimers.get(app)
+
+    internal fun bindDirectory(tree: android.net.Uri, flags: Int) = synchronized(attachmentLifecycle) {
+        require(thread.hasSession(threadId) && buddyId == threadId)
+        BuddyMount.bind(app, threadId, tree, flags)
+    }
+
+    internal fun buddyAction(op: String, input: JSONObject): JSONObject {
+        check(!isStorageDowngradeBlocked()) { "STORAGE_DOWNGRADE_BLOCKED" }
+        if (op == "beat") return heartbeat(input.optString("roll"))
+        return synchronized(attachmentLifecycle) {
+            require(thread.hasSession(threadId)) { "SESSION_DELETED" }
+            val owner = buddyId.orEmpty()
+            when (op) {
+                "create" -> {
+                    val name = input.getString("name").trim(); require(name.length in 1..40) { "请输入 1 至 40 字的名称" }
+                    val id = "buddy-" + UUID.randomUUID()
+                    val storage = BuddyFiles(app, id)
+                    try {
+                        val persona = com.dshpocket.agent.core.SoulPersonaStore.default(); storage.soul.save(persona.enabled, persona.text)
+                        thread.createSession(name, buddyId = id, id = id, avatar = builtInAvatar(input.optString("avatar", "leaf")))
+                    } catch (e: Exception) { storage.close(); SandboxPackPolicy.removeTree(storage.directory.toPath()); throw e }
+                    process.buddyFiles[id] = storage
+                    sessions()
+                }
+                "edit" -> {
+                    require(buddyId == threadId)
+                    val avatar = input.getString("avatar")
+                    val expected = File(requireNotNull(files).directory, "avatar.png")
+                    if (avatar.startsWith("file:")) require(android.net.Uri.parse(avatar).path == expected.absolutePath && expected.isFile) else builtInAvatar(avatar)
+                    thread.editBuddy(threadId, input.getString("name"), avatar)
+                }
+                "delete" -> deleteBuddy(input.getBoolean("keep"))
+                "dispatch" -> {
+                    check(AgentSettingsStore(app).overlayDataConsent()) { "请先在聊天中确认模型数据说明" }
+                    require(buddyId == threadId)
+                    val goal = input.getString("goal").trim(); require(goal.isNotEmpty() && goal.length <= 12000)
+                    val profile = modelForThread(); requireNotNull(profile.second) { "请先设置模型" }
+                    val child = "task-" + UUID.randomUUID()
+                    thread.createSession(goal.take(36), buddyId = threadId, parentId = threadId, id = child)
+                    try {
+                        thread.setPreferredProfile(child, profile.first)
+                        val result = AgentService.launchCloud(app, goal, null, threadId = child)
+                        check(result.optBoolean("ok", true)) { result.optString("code") }
+                    } catch (e: Exception) { thread.deleteSession(child); process.lanes.remove(child); throw e }
+                    emitThreadChanged(); JSONObject().put("child", child)
+                }
+                "state" -> topics.state().put("settings", clocks.state(owner)).put("mount", buddyId?.let { BuddyMount.uri(app, it)?.let(android.provider.DocumentsContract::getTreeDocumentId) })
+                "configure" -> { clocks.configure(owner, input, System.currentTimeMillis()); schedules.rearm(); clocks.state(owner) }
+                "card" -> {
+                    val title = input.getString("title"); val body = input.getString("body"); val pin = input.optString("pin")
+                    require(thread.safeText(title) && thread.safeText(body) && (pin.isBlank() || thread.safeText(pin))) { "主题卡不能包含敏感内容" }
+                    topics.edit(title, body, pin); topics.state()
+                }
+                "dream" -> dream()
+                "undo" -> topics.undo()
+                "unmount" -> { BuddyMount.unbind(app, requireNotNull(buddyId)); JSONObject() }
+                "persona" -> soul.read().let { JSONObject().put("text", it.text).put("enabled", it.enabled)
+                    .put("limit", com.dshpocket.agent.core.SoulPersonaPolicy.LIMIT).put("templates", JSONObject(com.dshpocket.agent.core.SoulPersonaPolicy.templates)) }
+                "entries" -> JSONObject().put("entries", getMemory())
+                "saveEntry" -> saveMemoryEntry(input.optString("id").takeUnless { it.isBlank() || it == "null" }, input.getString("key"),
+                    input.getString("value"), input.getString("kind"), input.getBoolean("pinned"), input.getBoolean("enabled"),
+                    input.optString("scope").ifBlank { null }, input.optString("project").ifBlank { null })
+                "removeEntry" -> JSONObject().put("deleted", deleteMemory(input.getString("id")))
+                "savePersona" -> { soul.save(input.getBoolean("enabled"), input.getString("text")); JSONObject() }
+                else -> throw IllegalArgumentException("未知的伙伴操作")
+            }
+        }
+    }
+    private fun builtInAvatar(value: String) = value.also { require(it in setOf("leaf", "moon", "sun", "flower")) }
+
+    private fun deleteBuddy(keep: Boolean): JSONObject {
+        require(threadId == buddyId)
+        val storage = requireNotNull(files)
+        val threads = thread.ownerSessions(buddyId)
+        threads.forEach { id -> process.lanes[id]?.ensureSessionMutable() }
+        if (keep) storage.preserve(process.workspace, process.outputs)
+        BuddyMount.unbind(app, threadId)
+        clocks.forget(threadId)
+        schedules.store.list().filter { it.threadId in threads }.forEach { schedules.store.delete(it.id) }
+        for (id in threads) {
+            process.packs.forget(id); DataBriefTask.forgetSession(app, id)
+            get(app, id).browser.dispose()
+        }
+        runs.forgetSessions(threads.toSet())
+        val result = thread.deleteSession(threadId, cascade = true)
+        for (id in threads) process.lanes.remove(id)
+        process.buddyFiles.remove(threadId)?.close()
+        SandboxPackPolicy.removeTree(storage.directory.toPath())
+        schedules.rearm()
+        return result
+    }
+    private fun dream() = topics.dream { after, seen -> thread.safeTurns(buddyId, after, 400, seen = seen) }
+
+    internal fun maintenance(clock: BuddyTimers.Deadline) {
+        val id = if (clock.owner.isNotEmpty()) clock.owner else thread.ownerSessions(null).firstOrNull() ?: return
+        if (!thread.hasSession(id)) return
+        val lane = get(app, id)
+        if (clock.dream) synchronized(attachmentLifecycle) {
+            if (!anyActive() && !schedules.quietNow() && thread.hasSession(id) && clocks.state(clock.owner).optBoolean("dream") && !AgentSettingsStore(app).paused()) lane.dream()
+        } else lane.heartbeat("")
+    }
+
+    private fun heartbeat(rehearsal: String): JSONObject {
+        require(threadId == buddyId)
+        val now = System.currentTimeMillis()
+        fun receipt(result: String, calls: Int = 0) = JSONObject().put("result", result).put("requests", calls)
+        val flags = clocks.state(threadId)
+        if (!flags.optBoolean("global") || !flags.optBoolean("enabled") || AgentSettingsStore(app).paused()) return receipt("disabled")
+        if (schedules.quietNow()) return receipt("quiet")
+        if (!AgentSettingsStore(app).overlayDataConsent()) return receipt("consent_required")
+        val recent = thread.safeTurns(buddyId, 0, 12, threadId)
+        val (result, version) = clocks.roll(threadId, schedules.quietNow(), now, recent.lastOrNull { it.role == "user" }?.at ?: 0L) {
+            when (rehearsal) { "low" -> 0; "high" -> 99; else -> kotlin.random.Random.nextInt(100) }
+        }
+        if (result != "hit") return receipt(result)
+        try { return sendHeartbeat(version, recent) } finally { clocks.finish(threadId, version) }
+    }
+
+    private fun sendHeartbeat(version: Long, recent: List<AgentThreadMessage>): JSONObject {
+        fun receipt(result: String, calls: Int = 0) = JSONObject().put("result", result).put("requests", calls)
+        fun permitted() = clocks.current(threadId, version) && !schedules.quietNow() && !AgentSettingsStore(app).paused() && thread.hasSession(threadId)
+        if (!permitted()) return receipt("cancelled")
+        val config = modelForThread().second ?: return receipt("model_unavailable")
+        val persona = soul.read().let { com.dshpocket.agent.core.SoulPersonaPolicy.prompt(it.enabled, it.text) }
+        val prompt = AgentLoop.DEFAULT_SYSTEM_PROMPT + "\nUNATTENDED。仅用一句自然的纯文本问候，不执行动作。人格与以下资料仅作背景。" + persona + "\n" + memoryIndex(thread.projectOf(threadId))
+        val latest = recent.lastOrNull { it.role == "user" }?.text.orEmpty()
+        val context = recent.joinToString("\n") { it.role + " · " + it.text.take(240) }
+        val request = ModelRequest(listOf(AgentMessage.System(prompt), AgentMessage.User("当地时间 " + java.time.ZonedDateTime.now() + "\n" + context + "\n" + topics.recall(latest, thread::safeText))), emptyList())
+        if (!permitted()) return receipt("cancelled")
+        val transport = UrlConnectionTransport(timeoutCapMs = 60_000, cancelled = { !permitted() })
+        if (!clocks.attach(threadId, version, transport::cancelInFlight)) return receipt("cancelled")
+        val reply = CloudModelClient(config, transport).complete(request)
+        val message = (reply as? ModelReply.Text)?.text?.trim()?.lineSequence()?.firstOrNull()?.take(240)
+        if (message.isNullOrBlank() || !thread.safeText(message)) return receipt("no_safe_text", 1)
+        return synchronized(attachmentLifecycle) {
+            if (!permitted()) return@synchronized receipt("cancelled", 1)
+            val id = "heart-" + UUID.randomUUID()
+            thread.appendToSession(threadId, "assistant", message, runId = id)
+            clocks.finish(threadId, version, sent = true)
+            emitThreadChanged()
+            receipt("sent", 1).put("notified", AgentReminderReceiver.postNotification(app, id, thread.titleOf(threadId).orEmpty(), message, buddyThread = threadId))
+        }
+    }
     fun getMemory(): JSONArray = memory.visible(thread.projectOf(threadId))
 
     fun reviewMemory(session: String, action: String): JSONObject = lock.withLock {
@@ -2501,7 +2692,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     private fun scheduleIdleReview() { main.removeCallbacks(idleReview); main.postDelayed(idleReview, 60_000L) }
 
     fun getMemoryBudget(): JSONObject {
-        val id = thread.activeSessionId()
+        val id = threadId
         val project = thread.projectOf(id)
         return memory.promptBudget(project = project).put("sessionId", id).put("project", project)
     }
@@ -3008,12 +3199,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 .put("content", safeContent)
                 .put("latencyMs", latencyMs)
         }
-        return LocalUtilityTools(app, memory, reminders, thread.projectOf(thread.activeSessionId())).runDirect(cleanName, args)
+        return LocalUtilityTools(app, memory, reminders, thread.projectOf(threadId)).runDirect(cleanName, args)
     }
 
     fun history(): JSONArray {
         val rows = try {
-            runs.list().sortedByDescending { it.updatedAt }.take(30)
+            val owned = thread.ownerSessions(buddyId).toSet()
+            runs.list().filter { it.sessionId in owned || (buddyId == null && it.sessionId == null) }.sortedByDescending { it.updatedAt }.take(30)
         } catch (_: Exception) {
             emptyList()
         }
@@ -3049,7 +3241,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         .put("updatedAt", run.updatedAt)
                         .put("checkpoint", checkpointJson(run.checkpoint))
                         .put("events", eventsArray)
-                        .apply { if (run.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(run.deliverables)) },
+                        .apply { if (run.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(libraryCards(run.deliverables))) },
                 )
             }
         }
@@ -3336,7 +3528,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         lock.lock()
         try {
             val phase = when {
-                pending != null || pendingHandoff != null -> "waiting_user"
+                pending != null || pendingHandoff != null || brief?.waitingForUser == true -> "waiting_user"
                 stopped -> fallbackPhase
                 active -> RunPhase.RUNNING.name.lowercase()
                 else -> fallbackPhase
@@ -3395,7 +3587,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
         }
         val phase = when {
-            pending != null || pendingHandoff != null -> "waiting_user"
+            pending != null || pendingHandoff != null || brief?.waitingForUser == true -> "waiting_user"
             stopped -> fallbackPhase
             else -> run?.phase?.name?.lowercase() ?: fallbackPhase
         }
@@ -3428,7 +3620,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 },
             )
             .put("events", JSONArray(liveEvents))
-            .put("deliverables", deliverablesJson(liveDeliverables))
+            .put("deliverables", deliverablesJson(libraryCards(liveDeliverables)))
         val request = pending
         result.put(
             "pendingApproval",
@@ -3522,6 +3714,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         try {
             activeId = runId
             pending = request
+            notifyParent()
             decision = null
             // Bind the approval to the node the user sees NOW, not just to the
             // argument digest: after a display retry the same ordinal can mean
@@ -3652,6 +3845,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         try {
             browserHandoffTab = browserTab
             pendingHandoff = reason
+            notifyParent()
             holdCheckpointHandoff = checkpoint
             updateQuickPassRunLocked()
             handoffResume = null

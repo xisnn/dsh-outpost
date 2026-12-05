@@ -14,7 +14,11 @@ import { type AgentDeliverable, type AgentQueuedTask, type AgentThreadMessage } 
 
 import { useBrandAvatar, useDisplayName } from '../core/useBrand';
 
+import {BuddyAvatar} from './BuddyAvatar';
+
 type HistoryRowProps = {
+  buddy?: {title: string; avatar?: string};
+  onChild?: (id: string) => void;
   index: number;
   message: AgentThreadMessage;
   styles: AgentButlerStyles;
@@ -25,7 +29,7 @@ type HistoryRowProps = {
 };
 
 export const AgentThreadHistory = React.memo(function AgentThreadHistory({
-  thread,
+  thread, buddy, onChild,
   highlight,
   onHighlightLayout,
   styles,
@@ -46,6 +50,7 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
           <Bubble
             key={`${message.at}-${index}`}
             index={index}
+            buddy={buddy} onChild={onChild}
             message={message}
             styles={styles}
             onSaveToMemory={onSaveToMemory}
@@ -147,7 +152,7 @@ export function QueuedMessageRow({task, styles, onAction}: {
 }
 
 export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
-  index,
+  index, buddy, onChild,
   message,
   styles,
   onSaveToMemory,
@@ -157,7 +162,8 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
 }: HistoryRowProps) {
   const { text, deliverables } = message;
   const avatar = useBrandAvatar();
-  const displayName = useDisplayName();
+  const brandName = useDisplayName();
+  const displayName = buddy?.title ?? brandName;
   const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
   const handleDelete = useCallback(() => onDeleteMessage?.(index, message), [index, message, onDeleteMessage]);
   const [copied, setCopied] = useState(false);
@@ -182,10 +188,11 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
     <View style={styles.assistantRow}>
       <View style={styles.assistantEditorial}>
         <View style={styles.assistantHeader}>
-          <Image source={avatar.source} style={styles.historyAvatar} resizeMode="cover" />
+          {buddy ? <BuddyAvatar value={buddy.avatar} size={28}/> : <Image source={avatar.source} style={styles.historyAvatar} resizeMode="cover" />}
           <Text style={styles.assistantLabel}>{displayName}</Text>
         </View>
         {hasText ? <MarkdownView text={text} inset={false} /> : null}
+        {message.childId && <Pressable accessibilityRole="button" accessibilityLabel="查看后台任务详情" onPress={() => onChild?.(message.childId!)} style={styles.bubbleSaveBtn}><Text style={styles.smallActionText}>查看任务详情 ›</Text></Pressable>}
         {message.dataBrief && <DataBriefCard card={message.dataBrief} styles={styles} />}
         {message.miniApps?.map(app => <View key={app.id} style={styles.miniAppCard}>
           <View style={styles.miniAppHead}>

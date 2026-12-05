@@ -169,6 +169,26 @@ object SandboxPackPolicy {
 
     fun requireSupportedAbi(abi: String): String = abi.trim().also { require(it in SUPPORTED_ABIS) { "unsupported ABI: $it" } }
 
+    /** A guest may edit its root. Only the workspace persists between invocations. */
+    fun privateRoot(install: Path, pack: SandboxPackManifest, target: Path): Path {
+        val source = install.resolve(pack.rootfs).normalize()
+        val copy = target.resolve(pack.rootfs).normalize()
+        require(copy.startsWith(target) && source.startsWith(install) && !Files.isSymbolicLink(source))
+        Files.walk(source).use { entries -> entries.forEach { path ->
+            val dest = copy.resolve(source.relativize(path))
+            when {
+                Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) -> Files.createDirectories(dest)
+                Files.isSymbolicLink(path) -> Files.createSymbolicLink(dest, Files.readSymbolicLink(path))
+                Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) -> {
+                    Files.copy(path, dest, LinkOption.NOFOLLOW_LINKS)
+                    if (Files.isExecutable(path)) check(dest.toFile().setExecutable(true, true))
+                }
+                else -> error(ISOLATION_UNAVAILABLE)
+            }
+        } }
+        return target
+    }
+
     fun removeTree(path: Path): Long {
         var bytes = 0L
         if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -660,7 +680,8 @@ class LinuxSandboxExecutor(
         val tmpDir = Files.createTempDirectory(parent, "run-")
         try {
             return openBridge?.invoke(workspace, request).use { bridge ->
-                executeProcess(request, started, launch, manifest, root, tmpDir, bridge)
+                val guest = SandboxPackPolicy.privateRoot(root, manifest, tmpDir.resolve("guest"))
+                executeProcess(request, started, launch, manifest, guest, tmpDir.resolve("tmp"), bridge)
             }
         } finally {
             SandboxPackPolicy.removeTree(tmpDir)

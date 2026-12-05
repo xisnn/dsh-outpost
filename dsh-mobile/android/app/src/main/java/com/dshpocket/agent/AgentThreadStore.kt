@@ -24,6 +24,7 @@ data class AgentThreadMessage(
     val steerStatus: String? = null,
     val miniApps: List<JSONObject> = emptyList(),
     val anchor: String = UUID.randomUUID().toString(),
+    val childId: String? = null,
 )
 
 internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONArray().apply {
@@ -47,11 +48,17 @@ class AgentThreadStore(context: Context) {
     private var credentialVersion = ""
     private var exclusions: List<String> = emptyList()
 
-    private fun updateExclusions() {
-        val entries = (AgentSettingsStore(app).searchExclusions() + mcpCredentials.searchExclusions() +
-            voiceCredentials.searchExclusions()).sortedBy { it.ciphertext }
+    private fun exclusionsMetadata() = (AgentSettingsStore(app).searchExclusions() + mcpCredentials.searchExclusions() +
+        voiceCredentials.searchExclusions()).sortedBy { it.ciphertext }
+
+    private fun stamp(entries: List<SearchExclusion>): String {
         val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(entries.joinToString(";") { it.ciphertext }.toByteArray())
-        val version = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    }
+
+    private fun updateExclusions() {
+        val entries = exclusionsMetadata()
+        val version = stamp(entries)
         if (version == credentialVersion) return
         exclusions = entries.flatMap { it.values() }.filter(String::isNotEmpty).distinct()
         credentialVersion = version
@@ -70,6 +77,9 @@ class AgentThreadStore(context: Context) {
         var compactedAt: Long? = null,
         var preferredProfileId: String? = null,
         var project: String? = null,
+        val buddyId: String? = null,
+        val parentId: String? = null,
+        var avatar: String = "leaf",
         val compactedAttachmentIds: MutableSet<String> = mutableSetOf(),
         val archived: MutableList<AgentThreadMessage> = mutableListOf(),
     )
@@ -81,6 +91,21 @@ class AgentThreadStore(context: Context) {
     )
 
     private var selectedId: String? = null
+    private val indexRetry = android.os.Handler(android.os.Looper.getMainLooper())
+    private val repair = Runnable { java.util.concurrent.ForkJoinPool.commonPool().execute { runCatching { repairSearchIndex() } } }
+    private var sourceRevision = ""
+    private data class Metadata(val owner: String?, val parent: String?, val title: String, val project: String?, val profile: String?)
+    private var sessionMetadata = emptyMap<String, Metadata>()
+    private fun metadata(): Map<String, Metadata> {
+        if (sourceRevision.isEmpty()) loadState()
+        return sessionMetadata
+    }
+    private fun remember(state: ThreadState) {
+        if (sourceRevision == state.revision) return
+        selectedId = state.activeSessionId
+        sourceRevision = state.revision
+        sessionMetadata = state.sessions.associate { it.id to Metadata(it.buddyId, it.parentId, it.title, it.project, it.preferredProfileId) }
+    }
 
     @Synchronized
     fun activeSessionId(): String = selectedId ?: loadState().activeSessionId.also { selectedId = it }
@@ -90,7 +115,7 @@ class AgentThreadStore(context: Context) {
         ?.messages?.lastOrNull { it.runId == id && it.role == "assistant" }?.text
 
     @Synchronized
-    fun projectOf(id: String?) = loadState().sessions.firstOrNull { it.id == id }?.project
+    fun projectOf(id: String?) = metadata()[id]?.project
 
     @Synchronized
     fun bindProject(id: String, name: String) {
@@ -103,10 +128,10 @@ class AgentThreadStore(context: Context) {
     }
 
     @Synchronized
-    fun titleOf(id: String): String? = loadState().sessions.firstOrNull { it.id == id }?.title
+    fun titleOf(id: String): String? = metadata()[id]?.title
 
     @Synchronized
-    fun hasSession(sessionId: String): Boolean = loadState().sessions.any { it.id == sessionId }
+    fun hasSession(sessionId: String): Boolean = metadata().containsKey(sessionId)
 
     @Synchronized
     fun priorMessagesIn(sessionId: String, attachmentStore: AgentAttachmentStore?): List<AgentMessage> =
@@ -133,6 +158,7 @@ class AgentThreadStore(context: Context) {
         runId: String? = null,
         steerStatus: String? = null,
         miniApps: List<JSONObject> = emptyList(),
+        childId: String? = null,
     ) {
         if (role !in setOf("user", "assistant", "voice_marker")) return
         val clean = text.trim()
@@ -157,7 +183,7 @@ class AgentThreadStore(context: Context) {
             it.role == "voice_marker" && it.runId == runId
         } else -1
         target.messages.add(if (end < 0) target.messages.size else end,
-            AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus, miniApps))
+            AgentThreadMessage(role, clean.take(12_000), now, attachments, files, runId, steerStatus, miniApps, childId = childId))
         trimSessionMessages(target, now)
         target.updatedAt = now
         saveState(state)
@@ -262,9 +288,7 @@ class AgentThreadStore(context: Context) {
 
     @Synchronized
     fun preferredProfileId(sessionId: String? = null): String? {
-        val state = loadState()
-        return if (sessionId == null) activeSession(state).preferredProfileId
-            else state.sessions.firstOrNull { it.id == sessionId }?.preferredProfileId
+        return metadata()[sessionId ?: activeSessionId()]?.profile
     }
 
     @Synchronized
@@ -290,24 +314,51 @@ class AgentThreadStore(context: Context) {
     fun sessionsStateJson(): JSONObject = buildSessionsStateJson(loadState())
 
     @Synchronized
-    fun createSession(title: String? = null): JSONObject {
+    fun createSession(title: String? = null, buddyId: String? = null, parentId: String? = null,
+                      id: String = "s-" + UUID.randomUUID().toString().take(8), avatar: String = "leaf"): JSONObject {
         val state = loadState()
-        if (state.sessions.size >= MAX_SESSIONS) {
+        if (buddyId == null && state.sessions.count { it.buddyId == null } >= MAX_SESSIONS) {
             throw IllegalArgumentException("SESSION_LIMIT_REACHED")
         }
+        require(state.sessions.none { it.id == id })
+        if (parentId != null) require(state.sessions.any { it.id == parentId && it.buddyId == buddyId && it.parentId == null })
         val cleanTitle = title?.trim()?.take(MAX_TITLE)?.ifEmpty { null } ?: NEW_SESSION_TITLE
         val now = System.currentTimeMillis()
         val created = SessionRecord(
-            id = "s-" + UUID.randomUUID().toString().take(8),
+            id = id, buddyId = buddyId, parentId = parentId, avatar = avatar,
             title = cleanTitle,
             createdAt = now,
             updatedAt = now,
             messages = mutableListOf(),
         )
         state.sessions += created
-        state.activeSessionId = created.id
+        if (parentId == null) state.activeSessionId = created.id
         saveState(state)
         return buildSessionsStateJson(state)
+    }
+
+    @Synchronized
+    fun buddyOf(id: String): String? = metadata()[id]?.owner
+
+    @Synchronized fun ownerSessions(owner: String?): List<String> = metadata().filterValues { it.owner == owner }.keys.toList()
+    @Synchronized fun mainlines(): List<String> = metadata().filterValues { it.owner != null && it.parent == null }.keys.toList()
+    @Synchronized fun parentOf(id: String): String? = metadata()[id]?.parent
+    @Synchronized fun editBuddy(id: String, name: String, avatar: String): JSONObject {
+        val state = loadState()
+        val row = state.sessions.single { it.id == id && it.buddyId == id && it.parentId == null }
+        require(name.trim().length in 1..MAX_TITLE) { "伙伴名称须为 1 至 40 个字符" }
+        row.title = name.trim()
+        row.avatar = avatar
+        saveState(state)
+        return buildSessionsStateJson(state)
+    }
+
+    @Synchronized fun safeText(text: String): Boolean { updateExclusions(); return searchable(text) }
+
+    @Synchronized fun safeTurns(owner: String?, after: Long, limit: Int, sessionId: String? = null, seen: Set<String>? = null): List<AgentThreadMessage> {
+        metadata()
+        val expected = sourceRevision + stamp(exclusionsMetadata())
+        return index.recent(owner.orEmpty(), after, limit, expected, sessionId, seen)
     }
 
     @Synchronized
@@ -336,9 +387,11 @@ class AgentThreadStore(context: Context) {
     }
 
     @Synchronized
-    fun deleteSession(sessionId: String): JSONObject {
+    fun deleteSession(sessionId: String, cascade: Boolean = false): JSONObject {
         val state = loadState()
-        val removed = state.sessions.removeAll { it.id == sessionId }
+        val target = state.sessions.firstOrNull { it.id == sessionId } ?: error("SESSION_NOT_FOUND")
+        require(cascade || target.buddyId != target.id) { "请在伙伴设置中选择产出文件的去向" }
+        val removed = state.sessions.removeAll { it.id == sessionId || (cascade && it.buddyId == sessionId) }
         if (!removed) throw IllegalArgumentException("SESSION_NOT_FOUND")
         val now = System.currentTimeMillis()
         if (state.sessions.isEmpty()) {
@@ -350,8 +403,9 @@ class AgentThreadStore(context: Context) {
                 messages = mutableListOf(),
             )
             state.activeSessionId = state.sessions.single().id
-        } else if (state.activeSessionId == sessionId) {
-            state.activeSessionId = state.sessions.maxByOrNull { it.updatedAt }!!.id
+        } else if (state.sessions.none { it.id == state.activeSessionId }) {
+            state.activeSessionId = (state.sessions.filter { it.buddyId == null }.maxByOrNull { it.updatedAt }
+                ?: state.sessions.first { it.parentId == null }).id
         }
         saveState(state)
         return buildSessionsStateJson(state)
@@ -426,17 +480,21 @@ class AgentThreadStore(context: Context) {
         }
     }
 
+    @Synchronized fun repairSearchIndex() { syncIndex(loadState()) }
+
     private fun syncIndex(state: ThreadState) {
         updateExclusions()
         index.reconcile(state.revision + credentialVersion) { sequence {
             for (session in state.sessions) {
                 var previousSensitive = false
                 for (message in session.archived.asSequence() + session.messages.asSequence()) {
+                    if (message.role == "voice_marker") continue
                     val parts = fields(session.id, message).filter { it.isNotBlank() }
+                    if (parts.isEmpty()) continue
                     val sensitive = parts.any { !searchable(it) }
                     if (parts.isNotEmpty() && message.role != "voice_marker") {
                         val body = if (sensitive || previousSensitive) null else parts.joinToString("\n")
-                        yield(SearchMessage(session.id, message.anchor, body))
+                        yield(SearchMessage(session.id, message.anchor, body, session.buddyId.orEmpty(), message.role, message.at, message.text))
                     }
                     previousSensitive = sensitive
                 }
@@ -444,12 +502,12 @@ class AgentThreadStore(context: Context) {
         } }
     }
 
-    @Synchronized fun search(query: String): JSONArray {
+    @Synchronized fun search(query: String, owner: String?): JSONArray {
         val state = loadState()
         syncIndex(state)
         if (exclusions.any(query::contains)) return JSONArray()
         val sessions = state.sessions.associateBy { it.id }
-        return JSONArray(index.search(query).mapNotNull { (id, anchor) ->
+        return JSONArray(index.search(query, owner.orEmpty()).mapNotNull { (id, anchor) ->
             val session = sessions[id] ?: return@mapNotNull null
             val message = (session.messages.asSequence() + session.archived.asSequence()).firstOrNull { it.anchor == anchor } ?: return@mapNotNull null
             val field = fields(id, message).firstOrNull { it.contains(query.trim(), ignoreCase = true) } ?: return@mapNotNull null
@@ -497,7 +555,7 @@ class AgentThreadStore(context: Context) {
                         val estimated = TokenEstimator.estimateMessagesTokens(priorMessagesForSession(session))
                         put(
                             JSONObject()
-                                .put("id", session.id)
+                                .put("id", session.id).put("buddyId", session.buddyId).put("parentId", session.parentId).put("avatar", session.avatar)
                                 .put("project", session.project)
                                 .put("title", session.title)
                                 .put("messageCount", session.messages.size)
@@ -520,7 +578,9 @@ class AgentThreadStore(context: Context) {
     private fun activeSession(state: ThreadState): SessionRecord =
         state.sessions.firstOrNull { it.id == state.activeSessionId } ?: state.sessions.first()
 
-    private fun loadState(): ThreadState {
+    private fun loadState(): ThreadState = readState().also(::remember)
+
+    private fun readState(): ThreadState {
         val now = System.currentTimeMillis()
         val defaultOnly = {
             ThreadState(
@@ -564,6 +624,8 @@ class AgentThreadStore(context: Context) {
                     compactedAt = compactedAt,
                     preferredProfileId = preferredProfile,
                     project = obj.optString("project").takeIf { it.isNotBlank() },
+                    buddyId = obj.optString("buddyId").takeIf { it.isNotBlank() },
+                    parentId = obj.optString("parentId").takeIf { it.isNotBlank() }, avatar = obj.optString("avatar", "leaf"),
                     archived = parseMessages(obj.optJSONArray("archived")),
                 )
                 obj.optJSONArray("compactedAttachmentIds")?.let { ids ->
@@ -599,6 +661,7 @@ class AgentThreadStore(context: Context) {
 
     private fun JSONObject.putDeliveryFields(item: AgentThreadMessage): JSONObject = apply {
         put("anchor", item.anchor)
+        item.childId?.let { put("childId", it) }
         if (item.miniApps.isNotEmpty()) put("miniApps", JSONArray(item.miniApps))
         if (item.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(item.deliverables))
         item.runId?.let { put("runId", it) }
@@ -628,7 +691,7 @@ class AgentThreadStore(context: Context) {
                 (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty() || miniApps.isNotEmpty())
             ) {
                 rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String, miniApps,
-                    row.optString("anchor").ifBlank { UUID.nameUUIDFromBytes("legacy:$index:$role:${row.optLong("at")}".toByteArray()).toString() })
+                    row.optString("anchor").ifBlank { UUID.nameUUIDFromBytes("legacy:$index:$role:${row.optLong("at")}".toByteArray()).toString() }, row.opt("childId") as? String)
             }
         }
         return rows
@@ -684,7 +747,7 @@ class AgentThreadStore(context: Context) {
                     for (session in state.sessions) {
                         put(
                             JSONObject()
-                                .put("id", session.id)
+                                .put("id", session.id).put("buddyId", session.buddyId).put("parentId", session.parentId).put("avatar", session.avatar)
                                 .put("project", session.project)
                                 .put("title", session.title)
                                 .put("createdAt", session.createdAt)
@@ -732,8 +795,12 @@ class AgentThreadStore(context: Context) {
             bytes = payload.toString().toByteArray(Charsets.UTF_8),
             tempPrefix = ".agent-thread-",
         )
-        selectedId = state.activeSessionId
-        runCatching { syncIndex(state) }.onFailure { android.util.Log.w("ChatIndex", "Index update deferred") }
+        remember(state)
+        runCatching { syncIndex(state) }.onFailure {
+            android.util.Log.w("ChatIndex", "Index update deferred")
+            indexRetry.removeCallbacks(repair)
+            indexRetry.postDelayed(repair, 3_000)
+        }
     }
 
     private companion object {

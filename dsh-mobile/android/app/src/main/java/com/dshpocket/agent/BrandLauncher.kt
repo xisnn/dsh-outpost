@@ -63,6 +63,7 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     }
 
     private var pendingPick: Promise? = null
+    private var pendingBuddy: String? = null
     @Volatile private var closed = false
 
     init { react.addActivityEventListener(this) }
@@ -105,12 +106,13 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
 
     // ── 自定义图片导入 ──────────────────────────────────────────────────
 
-    fun pickIcon(promise: Promise) = react.runOnUiQueueThread {
+    fun pickIcon(promise: Promise, buddy: String? = null) = react.runOnUiQueueThread {
         if (closed) { promise.reject("BRAND_PICKER_CLOSED", "图片选择已结束"); return@runOnUiQueueThread }
         if (pendingPick != null) { promise.reject("PICKER_BUSY", "图片选择器已打开"); return@runOnUiQueueThread }
         try {
             val activity = requireNotNull(react.currentActivity) { "请打开外观与品牌设置页" }
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+            pendingBuddy = buddy
             pendingPick = promise
             activity.startActivityForResult(intent, REQUEST_PICK)
         } catch (failure: Exception) {
@@ -122,11 +124,14 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != REQUEST_PICK) return
         val promise = pendingPick ?: return
+        val buddy = pendingBuddy
+        pendingBuddy = null
         pendingPick = null
         if (resultCode != Activity.RESULT_OK) { promise.resolve(null); return }
         val work = Runnable {
             try {
-                promise.resolve(importIcon(requireNotNull(data?.data)))
+                if (buddy != null) check(AgentRuntime.get(react, buddy).buddyId == buddy)
+                promise.resolve(importIcon(requireNotNull(data?.data), buddy))
             } catch (failure: Exception) {
                 promise.reject("BRAND_ICON", failure.message ?: "无法读取所选图片", failure)
             }
@@ -142,7 +147,7 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
      * 安全边界：只接受外部文档提供方（拒绝本应用私有文件），只接受位图 MIME，
      * 读取字节数有上限，解码后的像素总量也有上限，最终只落一张重新编码的 PNG。
      */
-    private fun importIcon(source: Uri): String {
+    private fun importIcon(source: Uri, buddy: String?): String {
         val uri = react.externalDocument(source)
         val resolver = react.contentResolver
         val declared = resolver.getType(uri)
@@ -173,11 +178,11 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
         }) ?: error("无法解码所选图片")
 
         val scaled = Bitmap.createScaledBitmap(decoded, ICON_PX, ICON_PX, true)
-        val target = File(react.filesDir, "brand")
+        val target = buddy?.let { BuddyFiles.directory(react, it) } ?: File(react.filesDir, "brand")
         target.mkdirs()
         // 单文件覆盖写：同名旧头像不会残留，且不会读到半张图。
-        val file = File(target, "custom-icon.png")
-        val temporary = File(target, "custom-icon.png.tmp")
+        val file = File(target, if (buddy == null) "custom-icon.png" else "avatar.png")
+        val temporary = File(target, file.name + ".tmp")
         FileOutputStream(temporary).use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
         check(temporary.renameTo(file) || (file.delete() && temporary.renameTo(file))) { "无法保存自定义头像" }
         if (scaled !== decoded) scaled.recycle()
