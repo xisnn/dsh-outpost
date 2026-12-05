@@ -41,6 +41,7 @@ export function DocumentViewerHost() {
         visible={viewer.open !== null}
         file={file}
         readBytes={viewer.open?.readBytes}
+        readLayout={viewer.open?.readLayout}
         originRect={viewer.originRect}
         shelved={viewer.shelved}
         onStow={viewer.stow}

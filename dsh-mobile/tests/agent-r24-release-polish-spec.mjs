@@ -95,7 +95,7 @@ test('native and UI wiring enforces active-run/downgrade guards and haptic inten
   assert.match(runtime, /fun deleteThreadMessage\(index: Int, role: String, at: Long\)[\s\S]{0,160}ensureSessionMutable\(\)/);
   assert.match(runtime, /fun deleteThreadMessage[\s\S]{0,900}finalText = null[\s\S]{0,120}resetVisualTelemetryLocked\(\)/);
   assert.match(moduleKt, /fun deleteThreadMessage\(index: Int, role: String, at: Double, sessionId: String, promise: Promise\)/);
-  assert.match(butler, /onDeleteMessage=\{downgradeBlocked \|\| running \? undefined : confirmDeleteMessage\}/);
+  assert.match(butler, /onDeleteMessage=\{searchWindow \|\| downgradeBlocked \|\| running \? undefined : confirmDeleteMessage\}/);
   assert.match(butler, /deleteThreadMessage\(index, message\.role, message\.at, origin\)[\s\S]{0,160}Promise\.all\(\[refresh\(\), refreshSessions\(\)\]\)/);
   assert.match(hapticKt, /fun performWithIntensity\(rawKind: String, rawIntensity: String\?\)/);
   assert.match(settings, /accessibilityLabel="选择触感反馈强度"/);
@@ -153,5 +153,5 @@ test('manual compaction commits the originating snapshot before dropping message
   const store = readRepo(native + 'AgentThreadStore.kt');
   assert.match(runtime, /val input = thread\.compactionContext\(threadId\)[\s\S]*?thread\.applyCompactionSummary\(\s*input = input,/);
   const commit = store.slice(store.indexOf('fun applyCompactionSummary'), store.indexOf('fun setPreferredProfile'));
-  assert.match(commit, /it\.id == input\.sessionId[\s\S]*?target\.compactedSummary == input\.summary && target\.messages == input\.messages[\s\S]*?"THREAD_CHANGED"[\s\S]*?target\.messages\.removeAt/);
+  assert.match(commit, /it\.id == input\.sessionId[\s\S]*?target\.compactedSummary == input\.summary && target\.messages\.size == input\.messages\.size[\s\S]*?messageJson\(target\.messages\[i\]\)\.toString\(\) == messageJson\(input\.messages\[i\]\)\.toString\(\)[\s\S]*?"THREAD_CHANGED"[\s\S]*?target\.messages\.removeAt/);
 });

@@ -317,13 +317,44 @@ object ContextCompactor {
         return pairs
     }
 
+    private const val QUOTES = "\n【用户原话】\n"
+    private val instruction = Regex("""(?i)请|必须|务必|禁止|不[要许得能]|只[能许用保]|保留|记住|改[成为]|纠正|更正|别|限制|至少|至多|恰好|不得|严格|\b(must|never|only|please|always|instead|keep|do not|don.t|exactly|correction|require)\b""")
+
+    fun withUserQuotes(summary: String, previous: String?, turns: List<Pair<String, String>>, maxChars: Int): String {
+        val candidates = linkedSetOf<String>()
+        fun inherit(source: String?) {
+            source?.substringAfter(QUOTES, "")?.lineSequence()?.filter { it.startsWith("› ") }
+                ?.map { it.removePrefix("› ") }?.filter(ChatSearchText::safeQuote)?.forEach(candidates::add)
+        }
+        inherit(previous)
+        for ((role, text) in turns) {
+            if (role != "user") continue
+            if (text.startsWith("[Compacted Context Summary") || text.startsWith("[历史对话压缩摘要")) { inherit(text); continue }
+            text.lineSequence().flatMap { it.split(Regex("(?<=[。！？])")).asSequence() }
+                .filter { instruction.containsMatchIn(it) && ChatSearchText.safeQuote(it) }.forEach(candidates::add)
+        }
+        val body = summary.substringBefore(QUOTES).trimEnd()
+        if (candidates.isEmpty()) return body.take(maxChars)
+        val limit = (maxChars * 2 / 3).coerceAtLeast(0)
+        val retained = mutableListOf<String>()
+        var length = QUOTES.length
+        for (quote in candidates.toList().asReversed()) {
+            if (quote.length + 3 + length > limit) continue
+            retained += "› $quote"
+            length += quote.length + 3
+        }
+        if (retained.isEmpty()) return body.take(maxChars)
+        val block = QUOTES + retained.asReversed().joinToString("\n")
+        return body.take((maxChars - block.length).coerceAtLeast(0)) + block
+    }
+
     fun summarizeConversationTurns(
         turns: List<Pair<String, String>>,
         existingSummary: String? = null,
         maxSummaryChars: Int = 3_200,
     ): String {
         val lines = mutableListOf<String>()
-        existingSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { prev ->
+        existingSummary?.substringBefore(QUOTES)?.trim()?.takeIf { it.isNotEmpty() }?.let { prev ->
             lines += prev.lines().take(12).joinToString("\n")
         }
         for ((role, rawText) in turns) {
@@ -341,7 +372,7 @@ object ContextCompactor {
         }
         if (lines.isEmpty()) return ""
         val joined = lines.joinToString("\n")
-        if (joined.length <= maxSummaryChars) return joined
+        if (joined.length <= maxSummaryChars) return withUserQuotes(joined, existingSummary, turns, maxSummaryChars)
         // Keep oldest baseline heading + newest trajectory items inside character cap.
         val kept = mutableListOf<String>()
         var len = 0
@@ -352,7 +383,7 @@ object ContextCompactor {
             len = nextLen
         }
         kept.reverse()
-        return "[早先记录已滚动压缩]\n" + kept.joinToString("\n")
+        return withUserQuotes("[早先记录已滚动压缩]\n" + kept.joinToString("\n"), existingSummary, turns, maxSummaryChars)
     }
 
     fun buildManualCompactionRequest(

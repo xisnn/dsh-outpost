@@ -20,7 +20,11 @@ class OutputLibrary(private val workspace: Workspace, private val index: Path, p
     @Synchronized fun record(path: String, document: OfficeDeliverable? = null): OfficeDeliverable {
         val file = source(path)
         val relative = workspace.root.relativize(file).joinToString("/")
-        val row = document ?: OfficeDeliverable(relative, file.fileName.toString(), "file", Files.size(file), "工作区文件")
+        val ext = file.fileName.toString().substringAfterLast('.', "").lowercase()
+        val checked = if (ext in setOf("docx", "pptx", "xlsx")) workspace.officeRenderer?.check(workspace, file, ext, 1) else null
+        val row = if (checked == null) document ?: OfficeDeliverable(relative, file.fileName.toString(), "file", Files.size(file), "工作区文件")
+        else OfficeDeliverable(relative, file.fileName.toString(), ext, Files.size(file),
+            document?.summary?.takeIf { it.contains("排版自检") } ?: checked.detail(), checked.pages)
         save(saved().apply { put(relative, row) }); return row
     }
     @Synchronized fun recordSandboxFile(path: String): OfficeDeliverable {

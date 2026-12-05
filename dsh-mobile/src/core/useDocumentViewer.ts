@@ -38,6 +38,7 @@ export interface DocumentEntry {
   uri: string;
   /** 可选的 Office 文件 base64 读取器；调用方需保持引用稳定 */
   readBytes?: () => Promise<string>;
+  readLayout?: (page: number) => ReturnType<typeof agentClient.officePreview>;
   /** 转发（系统分享面板） */
   onShare?: () => void | Promise<unknown>;
   /** 保存到手机 */
@@ -82,6 +83,7 @@ export function registerShelfLayout(locate: NonNullable<typeof locateBook>) {
 export function workspaceDocument(name: string, uri: string): DocumentEntry {
   return { name, uri,
     readBytes: () => agentClient.readWorkspaceDocument(uri),
+    readLayout: /\.(docx|xlsx|pptx)$/i.test(name) ? page => agentClient.officePreview(uri, page) : undefined,
     onShare: () => agentClient.shareWorkspaceDocument(uri),
     onSave: () => agentClient.saveWorkspaceDocument(uri),
   };

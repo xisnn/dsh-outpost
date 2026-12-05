@@ -269,6 +269,8 @@ private fun PdfMeasuredText.fit(start: Int, available: Float): Int {
 private fun wholeText(layout: PdfMeasuredText, x: Float, y: Float, width: Float) =
     PdfPlacement.Text(layout, x, y, width, 0, layout.lineCount)
 
+fun inspectWordContent(workspace: Workspace, path: Path): PdfContent = PdfInput(workspace).readWord(path)
+
 private class PdfInput(private val workspace: Workspace) {
     private val input = OfficeInput()
     private val blocks = mutableListOf<PdfBlock>()
@@ -277,6 +279,13 @@ private class PdfInput(private val workspace: Workspace) {
     private var cells = 0
     private var images = 0
     private var imageBytes = 0L
+
+    fun readWord(path: Path): PdfContent = EditableOfficePackage.open(path).use { pkg ->
+        pkg.xml("[Content_Types].xml")
+        val source = DocxSource(pkg)
+        source.read()
+        PdfContent(blocks, source.runningText("header"), source.runningText("footer"), pageNumbers = false)
+    }
 
     fun read(args: Map<String, Any?>): PdfContent {
         val source = args["sourcePath"]?.let { input.text(it, "sourcePath", 512) }

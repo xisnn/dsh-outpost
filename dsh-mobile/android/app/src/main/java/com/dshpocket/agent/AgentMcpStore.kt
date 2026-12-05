@@ -518,6 +518,16 @@ class AgentMcpStore(context: Context) {
         return headers
     }
 
+    internal fun searchExclusions(): List<SearchExclusion> = prefs.all.mapNotNull { (key, value) ->
+        if (value !is String || !(key.startsWith("token_") || key.startsWith("bundle_"))) return@mapNotNull null
+        SearchExclusion(value) {
+            val clear = decrypt(value)
+            if (key.startsWith("token_")) listOf(clear) else JSONObject(clear).let { obj ->
+                listOfNotNull(obj.optNullableString("token")) + parseHeaders(obj.getJSONObject("headers").toString()).values
+            }
+        }
+    }
+
     private fun credentials(node: StoredNode): Credentials {
         val ref = node.secretRef
         if (ref == null) {

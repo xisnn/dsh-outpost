@@ -21,6 +21,7 @@ import {
 
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { LocalConfigurationPanel } from '../components/LocalConfigurationPanel';
+import { ToolPackPanel } from '../components/ToolPackPanel';
 import { BrandSettingsPanel } from '../components/BrandSettingsPanel';
 import { AgentScreenOffNotice } from '../components/AgentScreenOffNotice';
 import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
@@ -725,7 +726,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const health = settingsHealth(modelReady, phone?.accessibilityConnected ?? null, backgroundReady, phone?.ignoringBatteryOptimizations ?? null);
   const summaries: Record<SettingsPage, string> = {
     model: modelReady ? model : '待配置', phone: phone?.accessibilityConnected ? '已开启' : '待设置',
-    persona: '称呼与口吻',
+    packs: '按需加载', persona: '称呼与口吻',
     safety: APPROVAL_MODE_OPTIONS.find(option => option.value === approvalMode)?.label ?? '', access: '管理名单',
     appearance: THEME_OPTIONS.find(option => option.value === tv.mode)?.label ?? '', advanced: '版本与自检',
   };
@@ -829,6 +830,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   return <View style={styles.root}>
     {!guided && <Header title={settingsGroups[page][1]} />}
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {page === 'packs' && <ToolPackPanel />}
       {page === 'persona' && <>
         <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
           <Pressable accessibilityRole="button" feedback="row" accessibilityLabel={`打开 ${displayName} 记忆`}

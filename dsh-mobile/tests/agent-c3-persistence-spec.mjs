@@ -257,7 +257,8 @@ test('C3 wiring spans StorageMigrator, RunStore/RunRecovery, native stores/runti
   assert.match(memStore, /StorageMigrator\.atomicWriteBytes\(/);
   assert.match(memStore, /StorageMigrator\.quarantineCorruptFile\(/);
   assert.match(memStore, /fun promptBudget\(/);
-  assert.match(memStore, /else if \(rowKey == cleanKey\)/);
+  assert.match(memStore, /rowKey == cleanKey && row\.optString\("scope", "global"\) == targetScope/);
+  assert.match(memStore, /targetScope != "project" \|\| row\.optString\("project"\) == targetProject/);
 
   const threadStore = fs.readFileSync(
     new URL('../android/app/src/main/java/com/dshpocket/agent/AgentThreadStore.kt', import.meta.url),

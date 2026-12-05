@@ -63,9 +63,10 @@ class DocCreateWordTool(private val workspace: Workspace, private val ledger: Ch
             if (prior != null) {
                 val file = runCatching { OfficeFiles.resolve(workspace, prior.item.item) }.getOrNull()
                 if (prior.signature == signature && file != null && hash(file) == prior.evidence) {
+                    val check = workspace.officeRenderer?.check(workspace, file, "docx", 1)
                     journal.confirm(prior.item, signature, prior.evidence)
-                    val saved = OfficeDeliverable(prior.item.item, file.fileName.toString(), "docx", java.nio.file.Files.size(file), summary)
-                    return ToolOutput(ToolStatus.OK, saved.toJsonString(), deliverable = saved)
+                    val saved = OfficeDeliverable(prior.item.item, file.fileName.toString(), "docx", java.nio.file.Files.size(file), listOfNotNull(summary, check?.detail()).joinToString(" · "), check?.pages)
+                    return ToolOutput(ToolStatus.OK, saved.toJsonString(), images = check?.images.orEmpty(), deliverable = saved)
                 }
                 return ToolOutput(ToolStatus.DENIED, "DOCUMENT_RECONCILIATION_REQUIRED: 请核对已登记的文件 "+prior.item.item)
             }

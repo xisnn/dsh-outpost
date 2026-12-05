@@ -572,6 +572,17 @@ class AgentSettingsStore private constructor(context: Context) {
         return rows
     }
 
+    @Synchronized internal fun searchExclusions(): List<SearchExclusion> {
+        val profiles = if (profilesFile.isFile) JSONObject(profilesFile.readText(Charsets.UTF_8)).optJSONArray("profiles") else null
+        val encrypted = buildSet<String> {
+            if (profiles != null) for (i in 0 until profiles.length()) add(profiles.getJSONObject(i).optString("keyCipher"))
+            for ((k, v) in prefs.all) {
+                if (v is String && (k == KEY_CIPHER || k == KEY_WEB_SEARCH_CIPHER || k.startsWith(PROFILE_CIPHER_PREFIX))) add(v)
+            }
+        }
+        return encrypted.filter(String::isNotBlank).map { cipher -> SearchExclusion(cipher) { listOf(decrypt(cipher)) } }
+    }
+
     private fun readProfilesRawLocked(): JSONObject {
         if (!profilesFile.isFile) return JSONObject()
         return try {

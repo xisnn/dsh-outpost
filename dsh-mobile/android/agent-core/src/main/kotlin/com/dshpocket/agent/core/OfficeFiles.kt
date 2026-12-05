@@ -60,7 +60,7 @@ data class OfficeDeliverable(
             val summary = text("summary", 512) ?: return null
             val parts = runCatching { officePathParts(path) }.getOrNull() ?: return null
             if (parts.last() != name || kind != "file" && !name.substringAfterLast('.', "").equals(kind, ignoreCase = true)) return null
-            val pages = if (kind == "pdf") (value["pageCount"] as? JsonPrimitive)
+            val pages = if (kind != "file") (value["pageCount"] as? JsonPrimitive)
                 ?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 } else null
             val paper = if (kind == "pdf") text("pageSize", 6)?.takeIf { it in setOf("A4", "Letter") } else null
             return OfficeDeliverable(path, name, kind, size, summary, pages, paper)
@@ -145,6 +145,7 @@ object OfficeFiles {
             val size = Files.size(temporary)
             require(size in 1..MAX_FILE_BYTES) { "document must contain 1–$MAX_FILE_BYTES bytes" }
             require(checkedPath(workspace, parts) == path) { "workspace changed while creating document" }
+            val check = if (extension in setOf("docx", "pptx", "xlsx")) workspace.officeRenderer?.check(workspace, temporary, extension, 1) else null
             beforePublish?.invoke(temporary)
             try {
                 // Publish complete bytes in one operation that fails if the destination exists.
@@ -160,9 +161,9 @@ object OfficeFiles {
                 throw IllegalArgumentException("destination already exists; choose another path")
             }
             val deliverable = OfficeDeliverable(
-                parts.joinToString("/"), parts.last(), extension, size, metadata.summary, metadata.pageCount, metadata.pageSize,
+                parts.joinToString("/"), parts.last(), extension, size, listOfNotNull(metadata.summary, check?.detail()).joinToString(" · "), check?.pages ?: metadata.pageCount, metadata.pageSize,
             )
-            ToolOutput(ToolStatus.OK, deliverable.toJsonString(), deliverable = deliverable)
+            ToolOutput(ToolStatus.OK, deliverable.toJsonString(), images = check?.images.orEmpty(), deliverable = deliverable)
         } finally {
             Files.deleteIfExists(temporary)
         }

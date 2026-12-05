@@ -34,7 +34,6 @@ class AgentLoop(
         var compactionCount = 0
         var visionFallbackApplied = false
         var emptyReplyNudgeApplied = false
-        val availableToolNames = executor.registry.specs.map { it.name }
         val collectionBudget = navigationBudget ?: collectionScreen?.let { CollectionBudgetGuard(spec.maxSteps, isCollectionApplication) }
         store.begin(spec)
         store.transition(spec.id, RunPhase.RUNNING)
@@ -73,6 +72,7 @@ class AgentLoop(
                 return ModelRequest(requestMessages, executor.registry.specs)
             }
             var request = buildRequest(compactedMessages)
+            val availableToolNames = request.tools.map { it.name }
 
             var reply: ModelReply
             var attempt = 0

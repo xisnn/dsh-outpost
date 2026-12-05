@@ -31,15 +31,17 @@ interface AgentTool {
     fun execute(call: ToolCall, verdict: ActionSafetyPolicy.Verdict): ToolOutput = execute(call)
 }
 
-class ToolRegistry(tools: List<AgentTool>) {
+class ToolRegistry(tools: List<AgentTool>, private val packs: SessionToolPacks? = null) {
     private val byName = tools.associateBy { it.spec.name }
-    val specs: List<ToolSpec> = tools.map { it.spec }
+    private val definitions = tools.map { it.spec }
+    val specs: List<ToolSpec> get() = packs?.ordered(definitions) ?: definitions
+    fun rejection(name: String) = packs?.rejection(name)
 
     init {
         require(byName.size == tools.size) { "duplicate tool name" }
     }
 
-    fun find(name: String): AgentTool? = byName[name]
+    fun find(name: String): AgentTool? = byName[name]?.takeIf { rejection(name) == null }
 }
 
 data class ApprovalRequest(
@@ -116,6 +118,10 @@ class ActionExecutor(
         executeFrozen(runId, call.copy(arguments = java.util.Collections.unmodifiableMap(call.arguments.mapValues { freezeArgument(it.value) })), batchGuard, onExecuting)
 
     private fun executeFrozen(runId: String, call: ToolCall, batchGuard: (() -> String?)?, onExecuting: (() -> Unit)?): ToolResult {
+        fun denied(): ToolResult? = registry.rejection(call.name)?.let {
+            ToolResult(call.id, call.name, ToolStatus.DENIED, it, digestArguments(call.arguments))
+        }
+        denied()?.let { return it }
         val tool = registry.find(call.name)
             ?: return ToolResult(call.id, call.name, ToolStatus.ERROR, "unknown tool: ${call.name}", digestArguments(call.arguments))
         var digest = digestArguments(call.arguments)
@@ -179,6 +185,7 @@ class ActionExecutor(
         var attempt = 0
         val maxAttempts = if (batchGuard == null && tool.risk == ToolRisk.READ) 1 + maxReadToolRetries.coerceAtLeast(0) else 1
         while (true) {
+            denied()?.let { return it }
             val attemptResult = try {
                 val output = prepared?.commit?.invoke() ?: tool.execute(call, verdict)
                 ToolResult(
@@ -215,7 +222,7 @@ class ActionExecutor(
 }
 
 /** Confines tools to one workspace. Resolution is lexical first, then checks existing symlinks. */
-class Workspace(root: Path) {
+class Workspace(root: Path, val officeRenderer: OfficeRenderer? = null) {
     val root: Path = root.toAbsolutePath().normalize().also { Files.createDirectories(it) }
 
     fun resolve(relative: String): Path {

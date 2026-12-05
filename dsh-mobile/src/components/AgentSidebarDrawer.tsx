@@ -10,6 +10,7 @@
  * - 打开态支持在抽屉或遮罩上向左滑 1:1 推回关闭，遮罩透明度随位移实时插值联动；
  * - 松手依据位移阈值或甩动速度临界阻尼弹簧落位；严格对齐 Reduce Motion。
  */
+import {ChatSearch} from './ChatSearch';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -287,6 +288,7 @@ export interface AgentSidebarDrawerProps {
   modelLabel: string;
   backgroundConnected?: boolean;
   onClose: () => void;
+  onChatHit: (hit: import('../core/agent').ChatHit) => void;
   onCreate: () => void;
   onSelect: (sessionId: string) => void;
   onBeginRename: (session: AgentSessionSummary) => void;
@@ -303,6 +305,7 @@ export interface AgentSidebarDrawerProps {
 }
 
 export function AgentSidebarDrawer({
+  onChatHit,
   open,
   controller,
   sessions,
@@ -562,6 +565,7 @@ export function AgentSidebarDrawer({
           </Pressable>
         </View>
 
+        {open && <ChatSearch onHit={onChatHit} />}
         {/* 2. 高频常用功能等宽圆角小卡区（图标在上、文字在下） */}
         <View style={styles.shortcutsRow}>
           {quickTools.map((tool) => (

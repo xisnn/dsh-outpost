@@ -1,0 +1,74 @@
+package com.dshpocket.agent.core
+
+object ToolPacks {
+    val labels = linkedMapOf("phone" to "手机控屏与副屏", "browser" to "内置浏览器", "sandbox" to "Linux 沙箱",
+        "miniapps" to "Mini Apps", "data" to "手机原生数据", "office" to "Office 文档", "mcp" to "远程 MCP", "schedule" to "定时任务")
+    val modes = setOf("always", "catalog", "off")
+    fun owner(name: String): String? = when {
+        name.startsWith("phone_calendar_") || name.startsWith("phone_gallery_") || name.startsWith("phone_contacts_") -> "data"
+        name == "phone_remind" || name == "schedule_task" -> "schedule"
+        name.startsWith("doc_") -> "office"
+        name.startsWith("sandbox_") -> "sandbox"
+        name.startsWith("browser_") -> "browser"
+        name.startsWith("miniapp_") -> "miniapps"
+        name.startsWith("mcp__") -> "mcp"
+        name.startsWith("phone_") || name.startsWith("app_") || name.startsWith("media_") ||
+            name in setOf("do_each", "workspace_export_media", "workspace_export_public") -> "phone"
+        else -> null
+    }
+}
+
+data class PackSelection(val modes: Map<String, String>, val mounted: List<String>) {
+    fun mode(pack: String) = modes[pack] ?: "catalog"
+    fun enabled(pack: String) = mode(pack) == "always" || mode(pack) == "catalog" && pack in mounted
+}
+
+class SessionToolPacks(
+    available: List<AgentTool>,
+    private val selection: () -> PackSelection,
+    private val change: (String, Boolean) -> PackSelection,
+    private val guide: (String) -> String = { "" },
+) {
+    private val groups = available.mapNotNull { ToolPacks.owner(it.spec.name) }.toSet()
+    fun rejection(name: String): String? {
+        val pack = ToolPacks.owner(name) ?: return null
+        val state = selection()
+        return when {
+            state.mode(pack) == "off" -> "PACK_OFF: $pack"
+            !state.enabled(pack) -> "PACK_NOT_MOUNTED: use_pack($pack)"
+            else -> null
+        }
+    }
+    fun ordered(specs: List<ToolSpec>): List<ToolSpec> {
+        val state = selection()
+        val sorted = specs.sortedBy { it.name }
+        val groups = sorted.groupBy { ToolPacks.owner(it.name) }
+        return buildList {
+            addAll(groups[null].orEmpty())
+            addAll(sorted.filter { spec -> ToolPacks.owner(spec.name)?.let { state.mode(it) == "always" } == true })
+            for (pack in state.mounted.distinct()) if (state.mode(pack) == "catalog") addAll(groups[pack].orEmpty())
+        }
+    }
+    fun catalog(): String {
+        val state = selection()
+        val ids = ToolPacks.labels.keys.filter { it in groups && state.mode(it) == "catalog" }
+        return if (ids.isEmpty()) "" else "\nuse_pack / drop_pack: " + ids.joinToString(",")
+    }
+    fun controls() = listOf(control(true), control(false))
+    private fun control(mount: Boolean) = object : AgentTool {
+        override val spec = ToolSpec(if (mount) "use_pack" else "drop_pack",
+            if (mount) "Load a catalog pack for this conversation." else "Unload a catalog pack from this conversation.",
+            mapOf("type" to "object", "properties" to mapOf("pack" to mapOf("type" to "string")), "required" to listOf("pack")))
+        override val risk = ToolRisk.READ
+        override fun execute(call: ToolCall): ToolOutput {
+            val pack = call.arguments["pack"] as? String ?: return ToolOutput(ToolStatus.ERROR, "PACK_REQUIRED")
+            if (pack !in ToolPacks.labels) return ToolOutput(ToolStatus.ERROR, "PACK_UNKNOWN")
+            if (selection().mode(pack) == "off") return ToolOutput(ToolStatus.DENIED, "PACK_OFF: $pack")
+            if (pack !in groups) return ToolOutput(ToolStatus.ERROR, "PACK_UNAVAILABLE: $pack")
+            val state = change(pack, mount)
+            if (state.mode(pack) == "off") return ToolOutput(ToolStatus.DENIED, "PACK_OFF: $pack")
+            if (!mount && state.mode(pack) == "always") return ToolOutput(ToolStatus.DENIED, "PACK_ALWAYS: $pack")
+            return ToolOutput(ToolStatus.OK, if (mount) "Mounted $pack. " + guide(pack) else "Dropped $pack.")
+        }
+    }
+}

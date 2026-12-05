@@ -15,6 +15,7 @@ import { useDialog } from './RureaDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Animated,
   Dimensions,
   Easing,
@@ -47,6 +48,7 @@ type PreviewSheet = { name: string; rows: string[][]; truncated?: boolean };
 
 type LoadState =
   | { phase: 'loading' }
+  | { phase: 'layout'; pages: number; ink: number; image: string }
   | { phase: 'md'; text: string }
   | { phase: 'text'; text: string }
   | { phase: 'docx'; blocks: DocxBlock[] }
@@ -61,6 +63,7 @@ export interface FloatingDocumentViewerProps {
   file: { uri: string; name: string } | null;
   /** 可选的 Office 文件 base64 读取器，调用方需保持引用稳定。 */
   readBytes?: () => Promise<string>;
+  readLayout?: (page: number) => Promise<{pages: number; ink: number; image: string}>;
   /** ✕：从查看器与书架彻底移除该引用，源文件保留。 */
   onDismiss: () => void;
   /** 折页收纳进小书架（点卡片外空白处触发）。 */
@@ -83,6 +86,7 @@ export function FloatingDocumentViewer({
   visible,
   file,
   readBytes,
+  readLayout,
   onDismiss,
   onStow,
   onShare,
@@ -99,6 +103,9 @@ export function FloatingDocumentViewer({
   const styles = useMemo(() => makeStyles(tv), [tv]);
 
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
+  const [page, setPage] = useState(1);
+  const [showText, setShowText] = useState(false);
+  useEffect(() => { setPage(1); setShowText(false); }, [file?.uri, visible]);
   const [sheetIndex, setSheetIndex] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -115,6 +122,11 @@ export function FloatingDocumentViewer({
 
     void (async () => {
       try {
+        if (readLayout && !showText) {
+          const image = await readLayout(page);
+          if (alive) setState({phase: 'layout', ...image});
+          return;
+        }
         if (!readBytes && (kind === 'md' || kind === 'text')) {
           const text = await ReactNativeBlobUtil.fs.readFile(fsPath, 'utf8');
           if (alive) setState({ phase: kind, text: String(text) });
@@ -198,7 +210,7 @@ export function FloatingDocumentViewer({
     return () => {
       alive = false;
     };
-  }, [visible, fsPath, kind, readBytes]);
+  }, [visible, fsPath, kind, readBytes, readLayout, page, showText]);
 
   // ── 展开 / 折叠动画：从点击位置拓开到屏幕正中 ──
   const windowDims = Dimensions.get('window');
@@ -430,6 +442,9 @@ export function FloatingDocumentViewer({
             </Pressable>
           </View>
 
+          {readLayout && (kind === 'docx' || kind === 'sheet') && <Pressable accessibilityRole="button" onPress={() => setShowText(!showText)} style={{padding: 8}}>
+            <Text style={styles.hint}>{showText ? '查看排版' : '查看正文'}</Text>
+          </Pressable>}
           {/* 内容 */}
           {state.phase === 'loading' ? (
             <View style={styles.center}>
@@ -450,6 +465,16 @@ export function FloatingDocumentViewer({
                   <Text style={styles.retryText}>重新下载并打开</Text>
                 </Pressable>
               ) : null}
+            </View>
+          ) : state.phase === 'layout' ? (
+            <View style={{flex: 1, padding: 12}}>
+              <Image resizeMode="contain" accessibilityLabel={`第${page}页排版预览`} source={{uri: state.image}} style={{width: '100%', flex: 1}} />
+              <Text style={styles.hint}>排版自检通过 · {state.ink} 个非空白像素</Text>
+              <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}}>
+                <Pressable accessibilityRole="button" disabled={page <= 1} onPress={() => setPage(page - 1)} style={{padding: 10}}><Text style={styles.hint}>上一页</Text></Pressable>
+                <Text style={styles.hint}>{page} / {state.pages}</Text>
+                <Pressable accessibilityRole="button" disabled={page >= state.pages} onPress={() => setPage(page + 1)} style={{padding: 10}}><Text style={styles.hint}>下一页</Text></Pressable>
+              </View>
             </View>
           ) : state.phase === 'md' ? (
             <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>

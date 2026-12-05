@@ -75,6 +75,9 @@ class AgentMemoryStore(context: Context) {
         val now = System.currentTimeMillis()
         val entries = sortedNormalizedEntries()
         val editId = id?.takeIf { it.isNotBlank() }
+        val original = entries.firstOrNull { it.optString("id") == editId }
+        val targetScope = scope ?: original?.optString("scope", "global") ?: "global"
+        val targetProject = project ?: original?.optString("project")
         val rows = mutableListOf<JSONObject>()
         var saved: JSONObject? = null
 
@@ -91,9 +94,11 @@ class AgentMemoryStore(context: Context) {
                     .put("revision", row.optInt("revision", 1).coerceAtLeast(1) + 1)
                     .put("updatedAt", now)
                 if (scope != null) updated.put("scope", scope).put("project", project.takeIf { scope == "project" })
+                updated.remove("reviewFlag")
                 rows += updated
                 saved = updated
-            } else if (rowKey == cleanKey) {
+            } else if (rowKey == cleanKey && row.optString("scope", "global") == targetScope &&
+                (targetScope != "project" || row.optString("project") == targetProject)) {
                 throw IllegalArgumentException("memory key already exists")
             } else {
                 rows += row
@@ -262,6 +267,7 @@ class AgentMemoryStore(context: Context) {
             .put("revision", revision)
             .put("createdAt", createdAt)
             .put("updatedAt", updatedAt)
+            .apply { if (row.has("reviewFlag")) put("reviewFlag", row.optString("reviewFlag")) }
     }
 
     private fun normalizeKind(raw: String?): String =
@@ -273,8 +279,72 @@ class AgentMemoryStore(context: Context) {
         else -> "事实"
     }
 
-    @Synchronized internal fun restoreNotes(rows: List<JSONObject>) = write(JSONObject().put("version", StorageMigrator.CURRENT_SCHEMA_VERSION)
+    @Synchronized internal fun restoreNotes(rows: List<JSONObject>) = write(JSONObject().put("reviews", JSONObject()).put("version", StorageMigrator.CURRENT_SCHEMA_VERSION)
         .put("entries", JSONArray(rows.map { requireNotNull(normalizeEntry(it)) })))
+
+    @Synchronized fun review(project: String?, action: String): JSONObject {
+        require(action in setOf("review", "tidy", "undo", "enable", "disable", "idle"))
+        val key = project?.let { "project:$it" } ?: "global"
+        val root = read()
+        val reviews = root.optJSONObject("reviews") ?: JSONObject()
+        val scope = reviews.optJSONObject(key) ?: JSONObject()
+        val originalEntries = root.optJSONArray("entries") ?: JSONArray()
+        fun inScope(row: JSONObject) = if (project == null) row.optString("scope", "global") == "global"
+            else row.optString("scope") == "project" && row.optString("project") == project
+        val rows = linkedMapOf<String, JSONObject>()
+        for (i in 0 until originalEntries.length()) {
+            val raw = originalEntries.optJSONObject(i) ?: continue
+            if (inScope(raw) && raw.optString("id").isNotBlank()) normalizeEntry(raw)?.let { rows[it.getString("id")] = it }
+        }
+        val known = rows.keys.toSet()
+        val notes = rows.values.map { r -> com.dshpocket.agent.core.ReviewNote(r.getString("id"),
+            r.getString("key"), r.getString("value"), r.getString("kind"), r.getBoolean("pinned"),
+            r.getBoolean("enabled"), r.getLong("updatedAt"), r.optString("reviewFlag")) }
+        val changes = com.dshpocket.agent.core.MemoryReview.plan(notes, System.currentTimeMillis())
+        val summary = JSONArray(changes.map { "${it.key} · ${it.reason.ifEmpty { "已解除标记" }}" })
+        fun commit() {
+            reviews.put(key, scope)
+            val entries = JSONArray()
+            for (i in 0 until originalEntries.length()) {
+                val raw = originalEntries.opt(i)
+                val id = (raw as? JSONObject)?.optString("id")
+                if (raw is JSONObject && inScope(raw) && id in known) rows[id]?.let(entries::put) else entries.put(raw)
+            }
+            for ((id, row) in rows) if (id !in known) entries.put(row)
+            root.put("reviews", reviews).put("entries", entries).put("version", StorageMigrator.CURRENT_SCHEMA_VERSION)
+            write(root)
+        }
+        when (action) {
+            "enable", "disable" -> { scope.put("idle", action == "enable"); commit() }
+            "undo" -> {
+                val saved = scope.optJSONArray("before") ?: error("没有可恢复的快照")
+                val after = scope.getJSONObject("after")
+                for (i in 0 until saved.length()) {
+                    val row = saved.getJSONObject(i)
+                    val id = row.getString("id")
+                    check(inScope(row) && rows[id]?.toString() == (after.opt(id) as? String)) { "整理后条目已有修改，请先核对" }
+                    rows[id] = row
+                }
+                scope.remove("before"); scope.remove("after"); scope.put("last", JSONArray().put("已从快照恢复 ${saved.length()} 条")); commit()
+            }
+            "tidy", "idle" -> if (changes.isNotEmpty() && (action == "tidy" || scope.optBoolean("idle"))) {
+                val before = JSONArray()
+                val after = JSONObject()
+                for (change in changes) {
+                    val row = rows.getValue(change.id)
+                    before.put(cloneJson(row))
+                    if (change.remove) rows.remove(change.id) else {
+                        if (change.reason.isBlank()) row.remove("reviewFlag") else row.put("reviewFlag", change.reason)
+                        after.put(change.id, row.toString())
+                    }
+                }
+                scope.put("before", before).put("after", after).put("last", summary); commit()
+            }
+        }
+        return JSONObject().put("scope", project ?: "全局").put("idle", scope.optBoolean("idle"))
+            .put("pending", if (action == "tidy" || action == "idle") JSONArray() else summary)
+            .put("last", scope.optJSONArray("last") ?: JSONArray()).put("canUndo", scope.has("before"))
+    }
 
     private fun cloneJson(source: JSONObject): JSONObject = JSONObject(source.toString())
 
@@ -301,6 +371,7 @@ class AgentMemoryStore(context: Context) {
     }
 
     private fun write(value: JSONObject) {
+        if (!value.has("reviews")) read().optJSONObject("reviews")?.let { value.put("reviews", it) }
         StorageMigrator.atomicWriteBytes(
             target = file.toPath(),
             bytes = value.toString().toByteArray(Charsets.UTF_8),

@@ -16,6 +16,13 @@ internal class VoiceProfileStore(private val context: Context) {
     class Selection(val profile: VoiceProfile, val key: String, val headers: Map<String, String>, val ciphertext: String)
     fun permitsRealtime(s: Selection) = policy == "auto" && selected == s.profile.id && prefs.getBoolean("consent." + s.profile.id, false) &&
         prefs.getString("secret." + s.profile.id, null) == s.ciphertext
+    internal fun searchExclusions(): List<SearchExclusion> = prefs.all.mapNotNull { (key, value) ->
+        if (!key.startsWith("secret.") || value !is String) return@mapNotNull null
+        SearchExclusion(value) {
+            val obj = JSONObject(cipher.decrypt(value))
+            listOf(obj.optString("key")) + VoiceProfile.headers(obj.optString("headers")).values
+        }
+    }
     fun active(): Selection? = synchronized(lock) {
         val id = selected
         val profile = meta(id) ?: return null

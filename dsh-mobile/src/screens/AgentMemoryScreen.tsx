@@ -37,6 +37,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [entries, setEntries] = useState<AgentMemoryEntry[]>([]);
+  const [review, setReview] = useState<import('../core/agent').MemoryReview | null>(null);
   const [budget, setBudget] = useState<AgentMemoryBudget | null>(null);
   const [storage, setStorage] = useState<AgentStorageStatus | null>(null);
   const [editing, setEditing] = useState<AgentMemoryEntry | null>(null);
@@ -61,6 +62,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
       ]);
       setEntries(nextEntries);
       setBudget(nextBudget);
+      if (nextBudget.sessionId) setReview(await agentClient.reviewMemory(nextBudget.sessionId, 'review'));
       if (nextStorage) setStorage(nextStorage);
       setError(null);
     } catch (failure) {
@@ -71,6 +73,14 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (active) void load();
   }, [active, load]);
+
+  const tidy = async (action: string) => {
+    if (!budget?.sessionId || busy) return;
+    setBusy(true);
+    try { await agentClient.reviewMemory(budget.sessionId, action); await load(); }
+    catch (failure) { setError(String((failure as Error).message)); }
+    finally { setBusy(false); }
+  };
 
   const reset = () => {
     setScopeProject(undefined);
@@ -192,6 +202,17 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
               } catch (e) { setError(String(e)); } finally { setBusy(false); } }}><Text style={styles.smallBtnText}>绑定项目</Text></Pressable>
           </>}
         </View>
+        {review && <View style={styles.card}>
+          <Text style={styles.cardTitle}>记忆整理 · {review.scope}</Text>
+          <Text style={styles.hint}>{review.pending.length ? review.pending.join('\n') : '当前没有待整理条目'}</Text>
+          {review.last.length > 0 && <Text style={styles.budgetHint}>上次变更{'\n'}{review.last.join('\n')}</Text>}
+          <View style={styles.chipRow}>{[
+            ['tidy', '一键整理'], ...(review.canUndo ? [['undo', '恢复快照']] : []),
+            [review.idle ? 'disable' : 'enable', review.idle ? '关闭闲时整理' : '开启闲时整理'],
+          ].map(([action, label]) => <Pressable key={action} accessibilityRole="button" disabled={busy || downgradeBlocked} onPress={() => void tidy(action)} style={styles.secondaryBtn}>
+            <Text style={styles.secondaryText}>{label}</Text>
+          </Pressable>)}</View>
+        </View>}
         <View style={styles.noticeBox}>
           <View style={styles.noticeDot} />
           <Text style={styles.notice}>

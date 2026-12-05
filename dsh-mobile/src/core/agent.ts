@@ -451,7 +451,14 @@ export interface AgentDocumentSaveResult {
   uri: string;
 }
 
+export interface MemoryReview {scope: string; idle: boolean; pending: string[]; last: string[]; canUndo: boolean}
+export type PackMode = 'always' | 'catalog' | 'off';
+export interface ToolPack {id: string; label: string; mode: PackMode}
+
+export interface ChatHit {sessionId: string; anchor: string; role: string; title: string; snippet: string; at: number}
+
 export interface AgentThreadMessage {
+  anchor?: string;
   dataBrief?: DataBrief;
   miniApps?: import('./miniApps').MiniAppSummary[];
   steerStatus?: 'applied' | 'forwarded';
@@ -801,6 +808,12 @@ interface NativeAgent {
   saveScopedMemory(id: string | null, key: string, value: string, kind: AgentMemoryKind, pinned: boolean, enabled: boolean,
     scope: string, project: string | null): Promise<string>;
   getMemory(): Promise<string>;
+  reviewMemory(session: string, action: string): Promise<string>;
+  officePreview(path: string, page: number): Promise<string>;
+  searchChat(query: string): Promise<string>;
+  chatAnchor(session: string, anchor: string): Promise<string>;
+  toolPacks(): Promise<string>;
+  setToolPack(id: string, mode: PackMode): Promise<string>;
   getMemoryBudget(): Promise<string>;
   saveMemory(id: string | null, key: string, value: string): Promise<string>;
   saveMemoryEntry(
@@ -1070,6 +1083,12 @@ export const agentClient = {
   clearThread: async () => parse(await native().clearThread()),
   bindMemoryProject: (id: string, name: string) => native().bindMemoryProject(id, name),
   getMemory: async () => JSON.parse(await native().getMemory()) as AgentMemoryEntry[],
+  reviewMemory: async (id: string, action: string) => JSON.parse(await native().reviewMemory(id, action)) as MemoryReview,
+  officePreview: async (path: string, page: number) => JSON.parse(await native().officePreview(path, page)) as {pages: number; ink: number; image: string},
+  searchChat: async (query: string) => JSON.parse(await native().searchChat(query)) as ChatHit[],
+  chatAnchor: async (id: string, anchor: string) => JSON.parse(await native().chatAnchor(id, anchor)) as AgentThreadMessage[],
+  toolPacks: async () => JSON.parse(await native().toolPacks()) as ToolPack[],
+  setToolPack: async (id: string, mode: PackMode) => JSON.parse(await native().setToolPack(id, mode)) as ToolPack[],
   getMemoryBudget: async () => JSON.parse(await native().getMemoryBudget()) as AgentMemoryBudget,
   saveMemory: async (id: string | null, key: string, value: string) =>
     JSON.parse(await native().saveMemory(id, key, value)) as AgentMemoryEntry,

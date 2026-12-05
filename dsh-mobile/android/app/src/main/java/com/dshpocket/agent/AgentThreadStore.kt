@@ -23,6 +23,7 @@ data class AgentThreadMessage(
     val runId: String? = null,
     val steerStatus: String? = null,
     val miniApps: List<JSONObject> = emptyList(),
+    val anchor: String = UUID.randomUUID().toString(),
 )
 
 internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONArray().apply {
@@ -39,6 +40,24 @@ internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONA
 class AgentThreadStore(context: Context) {
     private val file = File(context.applicationContext.filesDir, StorageMigrator.THREAD_FILE)
     private val quarantined = LinkedHashSet<String>()
+    private val app = context.applicationContext
+    private val index = ChatIndex(app)
+    private val mcpCredentials = AgentMcpStore(app)
+    private val voiceCredentials = VoiceProfileStore(app)
+    private var credentialVersion = ""
+    private var exclusions: List<String> = emptyList()
+
+    private fun updateExclusions() {
+        val entries = (AgentSettingsStore(app).searchExclusions() + mcpCredentials.searchExclusions() +
+            voiceCredentials.searchExclusions()).sortedBy { it.ciphertext }
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(entries.joinToString(";") { it.ciphertext }.toByteArray())
+        val version = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        if (version == credentialVersion) return
+        exclusions = entries.flatMap { it.values() }.filter(String::isNotEmpty).distinct()
+        credentialVersion = version
+    }
+
+    private fun searchable(text: String) = com.dshpocket.agent.core.ChatSearchText.safe(text) && exclusions.none(text::contains)
 
     private data class SessionRecord(
         val id: String,
@@ -52,11 +71,13 @@ class AgentThreadStore(context: Context) {
         var preferredProfileId: String? = null,
         var project: String? = null,
         val compactedAttachmentIds: MutableSet<String> = mutableSetOf(),
+        val archived: MutableList<AgentThreadMessage> = mutableListOf(),
     )
 
     private data class ThreadState(
         var activeSessionId: String,
         val sessions: MutableList<SessionRecord>,
+        var revision: String = "legacy",
     )
 
     private var selectedId: String? = null
@@ -174,6 +195,7 @@ class AgentThreadStore(context: Context) {
         val state = loadState()
         val active = activeSession(state)
         active.messages.clear()
+        active.archived.clear()
         active.compactedAttachmentIds.clear()
         active.compactedSummary = null
         active.compactedCount = 0
@@ -208,13 +230,16 @@ class AgentThreadStore(context: Context) {
         if (cleanSummary.isEmpty()) return 0
         val state = loadState()
         val target = state.sessions.firstOrNull { it.id == input.sessionId }
-        check(target != null && target.compactedSummary == input.summary && target.messages == input.messages) { "THREAD_CHANGED" }
+        check(target != null && target.compactedSummary == input.summary && target.messages.size == input.messages.size &&
+            target.messages.indices.all { i -> messageJson(target.messages[i]).toString() == messageJson(input.messages[i]).toString() }) { "THREAD_CHANGED" }
         val kept = keepRecent.coerceAtLeast(2)
         val turns = target.messages.withIndex().filter { it.value.role != "voice_marker" }
         if (turns.size <= kept) return 0
         val dropCount = turns.size - kept
         repeat(turns[dropCount - 1].index + 1) {
-            target.messages.removeAt(0).attachments.mapTo(target.compactedAttachmentIds) { it.id }
+            val removed = target.messages.removeAt(0)
+            target.archived += removed
+            removed.attachments.mapTo(target.compactedAttachmentIds) { it.id }
         }
         val now = System.currentTimeMillis()
         target.compactedSummary = cleanSummary
@@ -383,6 +408,66 @@ class AgentThreadStore(context: Context) {
         }
     }
 
+    private fun messageJson(item: AgentThreadMessage) = JSONObject().put("role", item.role).put("text", item.text)
+        .put("at", item.at).put("attachments", JSONArray(item.attachments.map { it.toJson() })).putDeliveryFields(item)
+
+    private fun fields(session: String, item: AgentThreadMessage): List<String> = buildList {
+        add(item.text)
+        item.deliverables.forEach { add(it.name); add(it.summary) }
+        item.attachments.forEach { add(it.name) }
+        item.miniApps.forEach { add(it.optString("name")); add(it.optString("title")); add(it.optString("description")) }
+        if (item.role == "assistant" && item.runId != null) DataBriefTask.receipt(app, session, item.runId)?.let { receipt ->
+            add("透明读取回执")
+            add(receipt.optString("range"))
+            add(receipt.optString("destination"))
+            val sources = receipt.optJSONArray("sources") ?: return@let
+            val fields = receipt.optJSONObject("fields")
+            for (i in 0 until sources.length()) fields?.optString(sources.optString(i))?.let(::add)
+        }
+    }
+
+    private fun syncIndex(state: ThreadState) {
+        updateExclusions()
+        index.reconcile(state.revision + credentialVersion) { sequence {
+            for (session in state.sessions) {
+                var previousSensitive = false
+                for (message in session.archived.asSequence() + session.messages.asSequence()) {
+                    val parts = fields(session.id, message).filter { it.isNotBlank() }
+                    val sensitive = parts.any { !searchable(it) }
+                    if (parts.isNotEmpty() && message.role != "voice_marker") {
+                        val body = if (sensitive || previousSensitive) null else parts.joinToString("\n")
+                        yield(SearchMessage(session.id, message.anchor, body))
+                    }
+                    previousSensitive = sensitive
+                }
+            }
+        } }
+    }
+
+    @Synchronized fun search(query: String): JSONArray {
+        val state = loadState()
+        syncIndex(state)
+        if (exclusions.any(query::contains)) return JSONArray()
+        val sessions = state.sessions.associateBy { it.id }
+        return JSONArray(index.search(query).mapNotNull { (id, anchor) ->
+            val session = sessions[id] ?: return@mapNotNull null
+            val message = (session.messages.asSequence() + session.archived.asSequence()).firstOrNull { it.anchor == anchor } ?: return@mapNotNull null
+            val field = fields(id, message).firstOrNull { it.contains(query.trim(), ignoreCase = true) } ?: return@mapNotNull null
+            val start = (field.indexOf(query.trim(), ignoreCase = true) - 25).coerceAtLeast(0)
+            JSONObject().put("sessionId", id).put("anchor", anchor).put("role", message.role)
+                .put("title", session.title.takeIf(::searchable) ?: "对话")
+                .put("snippet", field.drop(start).take(140)).put("at", message.at)
+        })
+    }
+
+    @Synchronized fun anchorWindow(sessionId: String, anchor: String): JSONArray {
+        val session = loadState().sessions.firstOrNull { it.id == sessionId } ?: error("SESSION_NOT_FOUND")
+        val messages = session.archived + session.messages
+        val i = messages.indexOfFirst { it.anchor == anchor }
+        require(i >= 0) { "MESSAGE_NOT_FOUND" }
+        return JSONArray(messages.subList(maxOf(0, i-4), minOf(messages.size, i+5)).map(::messageJson))
+    }
+
     private fun buildSessionsStateJson(state: ThreadState): JSONObject {
         val ordered = state.sessions.sortedWith(
             compareByDescending<SessionRecord> { it.updatedAt }
@@ -479,6 +564,7 @@ class AgentThreadStore(context: Context) {
                     compactedAt = compactedAt,
                     preferredProfileId = preferredProfile,
                     project = obj.optString("project").takeIf { it.isNotBlank() },
+                    archived = parseMessages(obj.optJSONArray("archived")),
                 )
                 obj.optJSONArray("compactedAttachmentIds")?.let { ids ->
                     for (i in 0 until ids.length()) {
@@ -492,7 +578,7 @@ class AgentThreadStore(context: Context) {
             val activeId = root.optString("activeSessionId")
                 .takeIf { candidate -> sessions.any { it.id == candidate } }
                 ?: sessions.first().id
-            return ThreadState(activeId, sessions)
+            return ThreadState(activeId, sessions, root.optString("indexRevision", "legacy-${file.lastModified()}-${file.length()}"))
         }
 
         val rawMessages = root.opt("messages")
@@ -512,6 +598,7 @@ class AgentThreadStore(context: Context) {
     }
 
     private fun JSONObject.putDeliveryFields(item: AgentThreadMessage): JSONObject = apply {
+        put("anchor", item.anchor)
         if (item.miniApps.isNotEmpty()) put("miniApps", JSONArray(item.miniApps))
         if (item.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(item.deliverables))
         item.runId?.let { put("runId", it) }
@@ -540,7 +627,8 @@ class AgentThreadStore(context: Context) {
             if (role in setOf("user", "assistant", "voice_marker") &&
                 (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty() || miniApps.isNotEmpty())
             ) {
-                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String, miniApps)
+                rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String, miniApps,
+                    row.optString("anchor").ifBlank { UUID.nameUUIDFromBytes("legacy:$index:$role:${row.optLong("at")}".toByteArray()).toString() })
             }
         }
         return rows
@@ -552,6 +640,7 @@ class AgentThreadStore(context: Context) {
         val evicted = mutableListOf<Pair<String, String>>()
         while (rows.size > MAX_MESSAGES || total > MAX_CHARS) {
             val removed = rows.removeAt(0)
+            session.archived += removed
             removed.attachments.mapTo(session.compactedAttachmentIds) { it.id }
             total -= removed.text.length
             val summaryText = removed.text.ifBlank {
@@ -585,7 +674,8 @@ class AgentThreadStore(context: Context) {
     }
 
     private fun saveState(state: ThreadState) {
-        val payload = JSONObject()
+        state.revision = UUID.randomUUID().toString()
+        val payload = JSONObject().put("indexRevision", state.revision)
             .put("version", StorageMigrator.CURRENT_SCHEMA_VERSION)
             .put("activeSessionId", state.activeSessionId)
             .put(
@@ -608,6 +698,7 @@ class AgentThreadStore(context: Context) {
                                     session.compactedAt?.let { put("compactedAt", it) }
                                     session.preferredProfileId?.let { put("preferredProfileId", it) }
                                 }
+                                .put("archived", JSONArray(session.archived.map(::messageJson)))
                                 .put(
                                     "messages",
                                     JSONArray().apply {
@@ -642,6 +733,7 @@ class AgentThreadStore(context: Context) {
             tempPrefix = ".agent-thread-",
         )
         selectedId = state.activeSessionId
+        runCatching { syncIndex(state) }.onFailure { android.util.Log.w("ChatIndex", "Index update deferred") }
     }
 
     private companion object {

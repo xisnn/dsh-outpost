@@ -600,6 +600,28 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         }
     }
 
+    @ReactMethod fun reviewMemory(session: String, action: String, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentRuntime.get(react, session).reviewMemory(session, action).toString()) } catch (e: Exception) { fail(promise, e) }
+    }
+    @ReactMethod fun officePreview(path: String, page: Int, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentRuntime.get(react).officePreview(path, page).toString()) } catch (e: Exception) { fail(promise, e) }
+    }
+    @ReactMethod fun searchChat(query: String, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentRuntime.get(react).searchChat(query).toString()) } catch (e: Exception) { fail(promise, e) }
+    }
+    @ReactMethod fun chatAnchor(session: String, anchor: String, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentRuntime.get(react).chatAnchor(session, anchor).toString()) } catch (e: Exception) { fail(promise, e) }
+    }
+    @ReactMethod
+    fun toolPacks(promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react).toolPacks().toString()) } catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun setToolPack(id: String, mode: String, promise: Promise) {
+        try { promise.resolve(AgentRuntime.get(react).setToolPack(id, mode).toString()) } catch (error: Exception) { fail(promise, error) }
+    }
+
     @ReactMethod
     fun getMemory(promise: Promise) {
         try {

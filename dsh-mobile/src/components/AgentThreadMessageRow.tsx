@@ -26,12 +26,14 @@ type HistoryRowProps = {
 
 export const AgentThreadHistory = React.memo(function AgentThreadHistory({
   thread,
+  highlight,
+  onHighlightLayout,
   styles,
   onSaveToMemory,
   onDeleteMessage,
   onPreviewDeliverable,
   onOpenMiniApp,
-}: Omit<HistoryRowProps, 'index' | 'message'> & { thread: AgentThreadMessage[] }) {
+}: Omit<HistoryRowProps, 'index' | 'message'> & { thread: AgentThreadMessage[]; highlight?: string; onHighlightLayout?: (y: number) => void }) {
   return (
     <>
       {thread.map((message, index) => {
@@ -39,7 +41,8 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
           <View style={styles.voiceMarkerPill}><Text style={styles.voiceMarkerText}>{message.text}</Text></View>
         </View>;
         const Bubble = message.role === 'user' ? AgentUserBubble : AgentAssistantBubble;
-        return (
+        const selected = !!highlight && highlight === message.anchor;
+        const bubble = (
           <Bubble
             key={`${message.at}-${index}`}
             index={index}
@@ -51,6 +54,9 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
             onPreviewDeliverable={onPreviewDeliverable}
           />
         );
+        return selected ? <View key={message.anchor} onLayout={e => onHighlightLayout?.(e.nativeEvent.layout.y)} style={styles.attentionCard}>
+          <Text style={styles.systemHint}>搜索命中 · 原消息</Text>{bubble}
+        </View> : bubble;
       })}
     </>
   );

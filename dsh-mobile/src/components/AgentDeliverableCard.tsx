@@ -96,7 +96,7 @@ export function AgentDeliverableCard({
     // 记下真实点击位置：悬浮查看器从被点的这张卡拓开到屏幕正中。
     noteTapPoint(event);
     if (onPreview) onPreview(deliverable);
-    else if (kind === 'pptx' || kind === 'pdf') setPreviewOpen(true);
+    else if ((kind === 'pptx' && !pageCount) || kind === 'pdf') setPreviewOpen(true);
     else openDocument(workspaceDocument(name, relativePath));
   };
   const identity = (

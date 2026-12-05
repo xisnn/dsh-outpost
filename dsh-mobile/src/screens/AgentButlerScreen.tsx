@@ -197,12 +197,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [failoverRunId, setFailoverRunId] = useState<string | null>(null);
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [thread, setThread] = useState<AgentThreadMessage[]>([]);
+  const [searchWindow, setSearchWindow] = useState<{anchor: string; rows: AgentThreadMessage[]} | null>(null);
   const [previewDeliverable, setPreviewDeliverable] = useState<AgentDeliverable | null>(null);
   // R26.3 悬浮文档查看器 + 小书架（跨对话共用）
   /** 产出卡预览：记下点击位置并入架（同一文档只入架一次）。 */
   const previewDeliverableFromTap = useCallback((deliverable: AgentDeliverable) => {
-    // PPT / PDF 仍走各自的专用查看器。
-    if (deliverable.kind === 'pptx' || deliverable.kind === 'pdf') {
+    if ((deliverable.kind === 'pptx' && !deliverable.pageCount) || deliverable.kind === 'pdf') {
       setPreviewDeliverable(deliverable);
       return;
     }
@@ -415,6 +415,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       setDraft(saved.text);
       setStagedAttachments(saved.files);
       setThread([]);
+      setSearchWindow(null);
       storeSnapshot(null);
       setSlashTrayOpen(false);
       setOverlayAttention(false);
@@ -1039,12 +1040,16 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     }
   }, [clearError, refresh, refreshPhone, refreshThread, reportError, sessionBusy, showSession]);
 
-  const selectSession = useCallback(async (sessionId: string) => {
+  const selectSession = useCallback(async (sessionId: string, anchor?: string) => {
     if (sessionBusy) return;
     setSessionBusy(true);
     clearError();
     try {
       showSession(await agentClient.switchSession(sessionId));
+      const rows = anchor ? await agentClient.chatAnchor(sessionId, anchor) : null;
+      if (selectedThread.current !== sessionId) return;
+      setSearchWindow(anchor && rows ? {anchor, rows} : null);
+      if (anchor) nearBottomRef.current = false;
       setSidebarOpen(false);
       setSessionInfoOpen(false);
       setRenamingSessionId(null);
@@ -1737,7 +1742,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             if (dist < 96) setHasNewBelow(false);
           }}
           onContentSizeChange={() => {
-            if (visible && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
+            if (!searchWindow && visible && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
           }}
         >
           {storageNotice ? (
@@ -1813,11 +1818,16 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             />
           ) : null}
 
+          {searchWindow && <Pressable accessibilityRole="button" onPress={() => { setSearchWindow(null); nearBottomRef.current = true; }} style={styles.secondaryBtn}>
+            <Text style={styles.secondaryText}>返回最新消息</Text>
+          </Pressable>}
           <AgentThreadHistory
-            thread={thread}
+            thread={searchWindow?.rows ?? thread}
+            highlight={searchWindow?.anchor}
+            onHighlightLayout={searchWindow ? y => scroll.current?.scrollTo({y: Math.max(0, y - 16), animated: false}) : undefined}
             styles={styles}
             onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
-            onDeleteMessage={downgradeBlocked || running ? undefined : confirmDeleteMessage}
+            onDeleteMessage={searchWindow || downgradeBlocked || running ? undefined : confirmDeleteMessage}
             onPreviewDeliverable={previewDeliverableFromTap}
             onOpenMiniApp={app => nav.push('MiniAppRunner', {id: app.id, title: app.name})}
           />
@@ -2342,6 +2352,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           setRenamingSessionId(null);
         }}
         onCreate={() => void createNewSession()}
+        onChatHit={hit => void selectSession(hit.sessionId, hit.anchor)}
         onSelect={(sessionId) => void selectSession(sessionId)}
         onBeginRename={(session) => {
           setRenamingSessionId(session.id);
