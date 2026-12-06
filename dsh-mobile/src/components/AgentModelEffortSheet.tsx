@@ -1,7 +1,8 @@
 /**
- * Rurea × CDS 聊天底栏快速切换抽屉（Model + Thinking Effort）：
- * - 让用户在聊天页点一次模型胶囊就能切换已保存的多模型方案或 5 档推理深度；
- * - 完整新建/编辑/测速保留在设置页，本组件职责轻量明确。
+ * Rurea × Hotaru 聊天底栏快速切换抽屉（多 Key 模型池 + 准确思考强度）：
+ * - 按服务商 / Key 分组列出全部已启用模型，跨多个 API Key 一键秒切；
+ * - 思考强度档位严格按当前模型与协议真实支持情况动态呈现（非推理模型不展示无效档位）；
+ * - 保留上下文占用条、一键压缩上下文、联网搜索模式与备用模型续跑入口。
  */
 import React, { useMemo } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
@@ -11,6 +12,7 @@ import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import {
   PROTOCOL_LABELS,
+  type AgentModelProfile,
   type AgentModelProfilesState,
   type AgentThinkingEffort,
   type AgentWebSearchMode,
@@ -22,6 +24,17 @@ import {
   formatContextWindowLabel,
   willSwitchShrinkContext,
 } from '../core/agentR5';
+import {
+  compactModelLabel,
+  getModelThinkingSpec,
+  normalizeEffortForModel,
+} from '../core/modelThinking';
+
+function enabledModelsOf(profile: AgentModelProfile): string[] {
+  const list = (profile.enabledModels ?? []).map((item) => item.trim()).filter(Boolean);
+  if (list.length > 0) return list;
+  return profile.model?.trim() ? [profile.model.trim()] : [];
+}
 
 export function AgentModelEffortSheet({
   visible,
@@ -32,6 +45,7 @@ export function AgentModelEffortSheet({
   estimatedTokens = null,
   resumeHint = null,
   onSelectProfile,
+  onSelectProfileModel,
   onSelectEffort,
   onSelectWebSearchMode,
   onCompactSession,
@@ -46,6 +60,7 @@ export function AgentModelEffortSheet({
   estimatedTokens?: number | null;
   resumeHint?: string | null;
   onSelectProfile: (profileId: string) => void;
+  onSelectProfileModel?: (profileId: string, model: string) => void;
   onSelectEffort: (effort: AgentThinkingEffort) => void;
   onSelectWebSearchMode?: (mode: AgentWebSearchMode) => void;
   onCompactSession?: () => void;
@@ -54,17 +69,44 @@ export function AgentModelEffortSheet({
 }) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
-  const activeEffort = profilesState?.thinkingEffort ?? 'auto';
+  const profiles = profilesState?.profiles ?? [];
+  const activeProfile =
+    profiles.find((p) => p.id === profilesState?.activeProfileId) ?? profiles[0] ?? null;
+
+  const thinkingSpec = useMemo(
+    () => getModelThinkingSpec(activeProfile?.protocol, activeProfile?.model),
+    [activeProfile?.protocol, activeProfile?.model],
+  );
+  const activeEffort =
+    normalizeEffortForModel(
+      activeProfile?.protocol,
+      activeProfile?.model,
+      profilesState?.thinkingEffort ?? activeProfile?.thinkingEffort ?? 'auto',
+    ) ?? 'auto';
+  const visibleEffortOptions = useMemo(
+    () => THINKING_EFFORT_OPTIONS.filter((opt) => thinkingSpec.tiers.includes(opt.value)),
+    [thinkingSpec.tiers],
+  );
   const activeEffortMeta =
-    THINKING_EFFORT_OPTIONS.find((item) => item.value === activeEffort) ?? THINKING_EFFORT_OPTIONS[0];
+    visibleEffortOptions.find((item) => item.value === activeEffort) ?? visibleEffortOptions[0] ?? null;
+
   const activeWebSearchMode = profilesState?.webSearchMode ?? 'auto';
   const activeWebSearchMeta =
     WEB_SEARCH_MODE_OPTIONS.find((item) => item.value === activeWebSearchMode) ??
     WEB_SEARCH_MODE_OPTIONS[0];
-  const profiles = profilesState?.profiles ?? [];
-  const activeProfile =
-    profiles.find((p) => p.id === profilesState?.activeProfileId) ?? profiles[0] ?? null;
   const meter = computeContextMeter(estimatedTokens, activeProfile?.contextWindow ?? 128_000);
+  const totalEnabledModels = useMemo(
+    () => profiles.reduce((sum, p) => sum + enabledModelsOf(p).length, 0),
+    [profiles],
+  );
+
+  const pickModel = (profile: AgentModelProfile, modelId: string) => {
+    if (onSelectProfileModel) {
+      onSelectProfileModel(profile.id, modelId);
+    } else {
+      onSelectProfile(profile.id);
+    }
+  };
 
   return (
     <Modal visible={visible} sheet transparent animationType="fade" onRequestClose={onClose}>
@@ -76,11 +118,12 @@ export function AgentModelEffortSheet({
           style={styles.dismissArea}
         />
         <SheetPanel style={styles.sheet}>
+          <View style={styles.handle} />
           <View style={styles.header}>
             <View style={styles.headerTextWrap}>
-              <Text style={styles.title}>{resumeHint ? '选择备用模型并续跑' : '模型与推理设置'}</Text>
+              <Text style={styles.title}>{resumeHint ? '选择备用模型并续跑' : '切换模型与思考强度'}</Text>
               <Text style={styles.subtitle}>
-                {resumeHint || '切换已保存模型方案、管理上下文与思考深度'}
+                {resumeHint || '跨已配置的多个服务商与密钥一键切换模型'}
               </Text>
             </View>
             <Pressable
@@ -89,7 +132,7 @@ export function AgentModelEffortSheet({
               accessibilityLabel="前往完整模型设置"
               style={styles.managePill}
             >
-              <Text style={styles.managePillText}>管理方案 ›</Text>
+              <Text style={styles.managePillText}>管理密钥 ›</Text>
             </Pressable>
           </View>
 
@@ -132,29 +175,49 @@ export function AgentModelEffortSheet({
             </View>
           ) : null}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>推理深度（Thinking Effort）</Text>
-            <View style={styles.effortRow}>
-              {THINKING_EFFORT_OPTIONS.map((option) => {
-                const selected = option.value === activeEffort;
-                return (
-                  <Pressable
-                    key={option.value}
-                    disabled={busy}
-                    onPress={() => onSelectEffort(option.value)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`切换推理深度为 ${option.label}`}
-                    style={[styles.effortChip, selected ? styles.effortChipActive : null]}
-                  >
-                    <Text style={[styles.effortText, selected ? styles.effortTextActive : null]}>
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+          {thinkingSpec.mode === 'fixed_on' ? (
+            <View style={styles.fixedThinkingCard}>
+              <View style={[styles.keyDot, { backgroundColor: tv.colors.brand }]} />
+              <View style={styles.fixedThinkingBody}>
+                <Text style={styles.fixedThinkingTitle}>{thinkingSpec.label}</Text>
+                <Text style={styles.effortHint}>{thinkingSpec.hint}</Text>
+              </View>
             </View>
-            <Text style={styles.effortHint}>{activeEffortMeta.hint}</Text>
-          </View>
+          ) : visibleEffortOptions.length > 0 ? (
+            <View style={styles.section}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>推理深度（{thinkingSpec.label || 'Thinking Effort'}）</Text>
+                {activeProfile?.model ? (
+                  <Text style={styles.sectionTag} numberOfLines={1}>
+                    {compactModelLabel(activeProfile.model, 20)}
+                  </Text>
+                ) : null}
+              </View>
+              <View style={styles.effortRow}>
+                {visibleEffortOptions.map((option) => {
+                  const selected = option.value === activeEffort;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      disabled={busy}
+                      onPress={() => onSelectEffort(option.value)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`切换推理深度为 ${option.label}`}
+                      accessibilityState={{ selected, disabled: busy }}
+                      style={[styles.effortChip, selected ? styles.effortChipActive : null]}
+                    >
+                      <Text style={[styles.effortText, selected ? styles.effortTextActive : null]}>
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {activeEffortMeta ? (
+                <Text style={styles.effortHint}>{activeEffortMeta.hint}</Text>
+              ) : null}
+            </View>
+          ) : null}
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>联网搜索（Web Search）</Text>
@@ -168,6 +231,7 @@ export function AgentModelEffortSheet({
                     onPress={() => onSelectWebSearchMode?.(option.value)}
                     accessibilityRole="button"
                     accessibilityLabel={`切换联网搜索为 ${option.label}`}
+                    accessibilityState={{ selected, disabled: busy || !onSelectWebSearchMode }}
                     style={[styles.effortChip, selected ? styles.effortChipActive : null]}
                   >
                     <Text style={[styles.effortText, selected ? styles.effortTextActive : null]}>
@@ -181,10 +245,12 @@ export function AgentModelEffortSheet({
           </View>
 
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>已保存模型方案（{profiles.length}）</Text>
+            <Text style={styles.sectionTitle}>
+              可用模型池（{profiles.length} 组密钥 · {totalEnabledModels} 个模型）
+            </Text>
             {profiles.length === 0 ? (
               <View style={styles.emptyBox}>
-                <Text style={styles.emptyText}>尚未保存模型方案，请前往设置页添加 API Key。</Text>
+                <Text style={styles.emptyText}>尚未配置模型与密钥，前往设置添加服务商即可一键拉取可用模型。</Text>
                 <Pressable
                   onPress={onOpenSettings}
                   accessibilityRole="button"
@@ -197,45 +263,124 @@ export function AgentModelEffortSheet({
             ) : (
               <SheetContentScrollView style={styles.profileList} nestedScrollEnabled>
                 {profiles.map((profile) => {
-                  const selected = profile.id === profilesState?.activeProfileId;
+                  const isActiveProfile = profile.id === profilesState?.activeProfileId;
+                  const models = enabledModelsOf(profile);
                   const winLabel = formatContextWindowLabel(profile.contextWindow);
                   const shrinkWarn =
-                    !selected && willSwitchShrinkContext(estimatedTokens, profile.contextWindow);
-                  return (
-                    <Pressable
-                      key={profile.id}
-                      disabled={busy}
-                      onPress={() => onSelectProfile(profile.id)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`切换到模型方案 ${profile.name}`}
-                      style={[styles.profileCard, selected ? styles.profileCardActive : null]}
-                    >
-                      <View style={styles.profileMain}>
-                        <View style={styles.profileNameRow}>
-                          <View
-                            style={[
-                              styles.keyDot,
-                              { backgroundColor: profile.hasKey ? tv.colors.success : tv.colors.warning },
-                            ]}
-                          />
-                          <Text style={styles.profileName} numberOfLines={1}>
-                            {profile.name}
-                          </Text>
-                          <View style={styles.windowBadge}>
-                            <Text style={styles.windowBadgeText}>{winLabel}</Text>
+                    !isActiveProfile && willSwitchShrinkContext(estimatedTokens, profile.contextWindow);
+
+                  if (models.length <= 1) {
+                    const onlyModel = models[0] ?? profile.model;
+                    const singleSpec = getModelThinkingSpec(profile.protocol, onlyModel);
+                    return (
+                      <Pressable
+                        key={profile.id}
+                        disabled={busy}
+                        onPress={() => onSelectProfile(profile.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`切换到模型方案 ${profile.name}`}
+                        style={[styles.profileCard, isActiveProfile ? styles.profileCardActive : null]}
+                      >
+                        <View style={styles.profileMain}>
+                          <View style={styles.profileNameRow}>
+                            <View
+                              style={[
+                                styles.keyDot,
+                                { backgroundColor: profile.hasKey ? tv.colors.success : tv.colors.warning },
+                              ]}
+                            />
+                            <Text style={styles.profileName} numberOfLines={1}>
+                              {profile.name}
+                            </Text>
+                            <View style={styles.windowBadge}>
+                              <Text style={styles.windowBadgeText}>{winLabel}</Text>
+                            </View>
                           </View>
+                          <Text style={styles.profileMeta} numberOfLines={1}>
+                            {onlyModel || '未填模型'} · {PROTOCOL_LABELS[profile.protocol] ?? profile.protocol}
+                            {singleSpec.mode !== 'none' ? ' · 支持思考' : ''}
+                          </Text>
+                          {shrinkWarn ? (
+                            <Text style={styles.shrinkWarnText}>窗口较小，将自动压缩</Text>
+                          ) : null}
                         </View>
-                        <Text style={styles.profileMeta} numberOfLines={1}>
-                          {profile.model || '未填模型'} · {PROTOCOL_LABELS[profile.protocol] ?? profile.protocol}
+                        <Text style={[styles.profileCheck, isActiveProfile ? styles.profileCheckActive : null]}>
+                          {isActiveProfile ? (resumeHint ? '用当前续跑' : '当前') : (resumeHint ? '切换并续跑' : '切换')}
                         </Text>
-                        {shrinkWarn ? (
-                          <Text style={styles.shrinkWarnText}>窗口较小，将自动压缩</Text>
-                        ) : null}
+                      </Pressable>
+                    );
+                  }
+
+                  return (
+                    <View
+                      key={profile.id}
+                      style={[styles.providerGroup, isActiveProfile ? styles.providerGroupActive : null]}
+                    >
+                      <Pressable
+                        disabled={busy}
+                        onPress={() => onSelectProfile(profile.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`切换到模型方案 ${profile.name}`}
+                        style={styles.providerHeader}
+                      >
+                        <View
+                          style={[
+                            styles.keyDot,
+                            { backgroundColor: profile.hasKey ? tv.colors.success : tv.colors.warning },
+                          ]}
+                        />
+                        <Text style={styles.profileName} numberOfLines={1}>
+                          {profile.name}
+                        </Text>
+                        <View style={styles.windowBadge}>
+                          <Text style={styles.windowBadgeText}>{models.length} 模型 · {winLabel}</Text>
+                        </View>
+                      </Pressable>
+                      {shrinkWarn ? (
+                        <Text style={styles.shrinkWarnText}>窗口较小，将自动压缩</Text>
+                      ) : null}
+                      <View style={styles.modelPillWrap}>
+                        {models.map((modelId) => {
+                          const selected = isActiveProfile && profile.model === modelId;
+                          const mSpec = getModelThinkingSpec(profile.protocol, modelId);
+                          return (
+                            <Pressable
+                              key={`${profile.id}:${modelId}`}
+                              disabled={busy}
+                              onPress={() => pickModel(profile, modelId)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`切换到 ${profile.name} 的模型 ${modelId}`}
+                              accessibilityState={{ selected, disabled: busy }}
+                              style={[styles.modelPill, selected ? styles.modelPillActive : null]}
+                            >
+                              <Text
+                                style={[styles.modelPillText, selected ? styles.modelPillTextActive : null]}
+                                numberOfLines={1}
+                              >
+                                {selected ? '✓ ' : ''}{compactModelLabel(modelId, 26)}
+                              </Text>
+                              {mSpec.mode !== 'none' ? (
+                                <View
+                                  style={[
+                                    styles.thinkTag,
+                                    selected ? styles.thinkTagActive : null,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.thinkTagText,
+                                      selected ? styles.thinkTagTextActive : null,
+                                    ]}
+                                  >
+                                    思考
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </Pressable>
+                          );
+                        })}
                       </View>
-                      <Text style={[styles.profileCheck, selected ? styles.profileCheckActive : null]}>
-                        {selected ? (resumeHint ? '用当前续跑' : '当前使用') : (resumeHint ? '切换并续跑' : '切换')}
-                      </Text>
-                    </Pressable>
+                    </View>
                   );
                 })}
               </SheetContentScrollView>
@@ -250,6 +395,14 @@ export function AgentModelEffortSheet({
 const makeStyles = (tv: ReturnType<typeof useTheme>) => {
   const C = tv.colors;
   return StyleSheet.create({
+    handle: {
+      alignSelf: 'center',
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: C.borderStrong,
+      marginBottom: 4,
+    },
     meterCard: {
       paddingHorizontal: tv.space.md,
       paddingVertical: tv.space.sm,
@@ -272,7 +425,9 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       flex: 1,
     },
     compactPill: {
-      paddingHorizontal: tv.space.sm,
+      minHeight: 36,
+      justifyContent: 'center',
+      paddingHorizontal: tv.space.sm + 2,
       paddingVertical: 4,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
@@ -281,7 +436,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
     },
     compactPillText: {
       color: C.brand,
-      fontSize: tv.type.micro + 0.5,
+      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     meterBarTrack: {
@@ -295,8 +450,8 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       borderRadius: 3,
     },
     windowBadge: {
-      paddingHorizontal: 6,
-      paddingVertical: 1,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
       borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
     },
@@ -307,7 +462,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
     },
     shrinkWarnText: {
       color: C.warning,
-      fontSize: tv.type.micro,
+      fontSize: tv.type.micro + 0.5,
       fontWeight: '600',
     },
     backdrop: {
@@ -320,15 +475,15 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
     },
     sheet: {
       backgroundColor: C.surfaceElevated,
-      borderTopLeftRadius: tv.radius.xl,
-      borderTopRightRadius: tv.radius.xl,
+      borderTopLeftRadius: tv.radius.xl + 4,
+      borderTopRightRadius: tv.radius.xl + 4,
       paddingHorizontal: tv.space.lg,
-      paddingTop: tv.space.lg,
-      paddingBottom: tv.space.xl,
+      paddingTop: tv.space.md,
+      paddingBottom: tv.space.xl + 4,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       gap: tv.space.md,
-      maxHeight: '78%',
+      maxHeight: '82%',
     },
     header: {
       flexDirection: 'row',
@@ -343,7 +498,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
     title: {
       color: C.text,
       fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-      fontSize: tv.type.base,
+      fontSize: tv.type.lg,
       fontWeight: '700',
       letterSpacing: 0.3,
     },
@@ -352,6 +507,8 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       fontSize: tv.type.xs,
     },
     managePill: {
+      minHeight: 40,
+      justifyContent: 'center',
       paddingHorizontal: tv.space.md,
       paddingVertical: 6,
       borderRadius: tv.radius.pill,
@@ -368,20 +525,54 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       color: C.danger,
       fontSize: tv.type.xs,
     },
+    fixedThinkingCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: tv.space.sm,
+      paddingHorizontal: tv.space.md,
+      paddingVertical: tv.space.sm + 2,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.brandWash,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.accentDim,
+    },
+    fixedThinkingBody: {
+      flex: 1,
+      gap: 2,
+    },
+    fixedThinkingTitle: {
+      color: C.brand,
+      fontSize: tv.type.xs + 0.5,
+      fontWeight: '700',
+    },
     section: {
-      gap: tv.space.xs,
+      gap: tv.space.xs + 2,
+    },
+    sectionHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
     },
     sectionTitle: {
       color: C.textSecondary,
       fontSize: tv.type.xs,
       fontWeight: '600',
     },
+    sectionTag: {
+      color: C.textTertiary,
+      fontSize: tv.type.micro + 0.5,
+      fontFamily: 'monospace',
+      maxWidth: '46%',
+    },
     effortRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: tv.space.xs,
+      gap: tv.space.xs + 2,
     },
     effortChip: {
+      minHeight: 40,
+      justifyContent: 'center',
       paddingHorizontal: tv.space.md,
       paddingVertical: 6,
       borderRadius: tv.radius.pill,
@@ -395,7 +586,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
     },
     effortText: {
       color: C.textSecondary,
-      fontSize: tv.type.xs,
+      fontSize: tv.type.xs + 0.5,
       fontWeight: '600',
     },
     effortTextActive: {
@@ -407,29 +598,95 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       lineHeight: 16,
     },
     profileList: {
-      maxHeight: 240,
+      maxHeight: 280,
     },
     profileCard: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: tv.space.sm,
+      minHeight: 56,
       paddingHorizontal: tv.space.md,
-      paddingVertical: tv.space.sm,
-      borderRadius: tv.radius.md,
+      paddingVertical: tv.space.sm + 2,
+      borderRadius: tv.radius.lg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       backgroundColor: C.bgRaised,
-      marginBottom: tv.space.xs,
+      marginBottom: tv.space.sm,
     },
     profileCardActive: {
       borderColor: C.brand,
       backgroundColor: C.brandWash,
     },
+    providerGroup: {
+      padding: tv.space.md,
+      borderRadius: tv.radius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      backgroundColor: C.bgRaised,
+      marginBottom: tv.space.sm,
+      gap: tv.space.sm,
+    },
+    providerGroupActive: {
+      borderColor: C.brand,
+    },
+    providerHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    modelPillWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 7,
+    },
+    modelPill: {
+      minHeight: 40,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: tv.radius.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      backgroundColor: C.surfaceElevated,
+      maxWidth: '100%',
+    },
+    modelPillActive: {
+      borderColor: C.brand,
+      backgroundColor: C.brand,
+    },
+    modelPillText: {
+      color: C.text,
+      fontSize: tv.type.xs + 0.5,
+      fontWeight: '600',
+      flexShrink: 1,
+    },
+    modelPillTextActive: {
+      color: C.onBrand,
+    },
+    thinkTag: {
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.brandWash,
+    },
+    thinkTagActive: {
+      backgroundColor: 'rgba(255,255,255,0.22)',
+    },
+    thinkTagText: {
+      color: C.brand,
+      fontSize: tv.type.micro,
+      fontWeight: '700',
+    },
+    thinkTagTextActive: {
+      color: C.onBrand,
+    },
     profileMain: {
       flex: 1,
       minWidth: 0,
-      gap: 2,
+      gap: 3,
     },
     profileNameRow: {
       flexDirection: 'row',
@@ -475,14 +732,16 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       lineHeight: 18,
     },
     emptyBtn: {
-      paddingHorizontal: tv.space.md,
-      paddingVertical: 6,
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: tv.space.lg,
+      paddingVertical: 8,
       borderRadius: tv.radius.pill,
       backgroundColor: C.brand,
     },
     emptyBtnText: {
       color: C.onBrand,
-      fontSize: tv.type.xs,
+      fontSize: tv.type.xs + 0.5,
       fontWeight: '600',
     },
   });

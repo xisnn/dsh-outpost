@@ -81,6 +81,7 @@ import {
   type ModelProviderPreset,
   type WebSearchProviderPreset,
 } from '../core/agentUi';
+import { getModelThinkingSpec } from '../core/modelThinking';
 
 const PROTOCOLS: AgentProtocol[] = [
   'OPENAI_COMPAT',
@@ -143,6 +144,15 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const [apiKey, setApiKey] = useState('');
   const [showDraftKey, setShowDraftKey] = useState(false);
   const [hasKey, setHasKey] = useState(false);
+  const [customHeaders, setCustomHeaders] = useState('');
+  const [hasCustomHeaders, setHasCustomHeaders] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [enabledModels, setEnabledModels] = useState<string[]>([]);
+  const [modelFilter, setModelFilter] = useState('');
+  const [fetchingCatalog, setFetchingCatalog] = useState(false);
+  const [catalogFallback, setCatalogFallback] = useState(false);
+  const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<AgentConnectionTestResult | null>(null);
@@ -195,6 +205,17 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
     setBaseUrl(profile.baseUrl || PROTOCOL_DEFAULT_BASE[profile.protocol]);
     setModel(profile.model);
     setHasKey(profile.hasKey);
+    setHasCustomHeaders(Boolean(profile.hasCustomHeaders));
+    setCustomHeaders('');
+    const enabled = (profile.enabledModels ?? []).filter(Boolean);
+    const available = (profile.availableModels ?? []).filter(Boolean);
+    const nextEnabled = enabled.length > 0 ? enabled : (profile.model ? [profile.model] : []);
+    const nextAvailable = available.length > 0 ? available : nextEnabled;
+    setEnabledModels(nextEnabled);
+    setAvailableModels(nextAvailable);
+    setModelFilter('');
+    setCatalogFallback(false);
+    setCatalogNotice(null);
     setThinkingEffort(profile.thinkingEffort ?? 'auto');
     setApiKey('');
     setShowDraftKey(false);
@@ -322,13 +343,20 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const startNewProfile = useCallback(() => {
     setEditingProfileId(null);
-    setProfileName('新建方案');
+    setProfileName('新服务商');
     setProtocol('OPENAI_COMPAT');
     setBaseUrl(PROTOCOL_DEFAULT_BASE.OPENAI_COMPAT);
     setModel('');
     setApiKey('');
     setShowDraftKey(false);
     setHasKey(false);
+    setCustomHeaders('');
+    setHasCustomHeaders(false);
+    setAvailableModels([]);
+    setEnabledModels([]);
+    setModelFilter('');
+    setCatalogFallback(false);
+    setCatalogNotice(null);
     setThinkingEffort('auto');
     setSaved(false);
     setProbeResult(null);
@@ -584,14 +612,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const save = useCallback(async () => {
     const url = baseUrl.trim();
-    const name = model.trim();
-    const displayName = profileName.trim() || name || '自定义方案';
+    const name = model.trim() || enabledModels[0] || '';
+    const displayLabel = profileName.trim() || (activePreset.id !== 'custom' ? activePreset.name : '') || name || '自定义服务商';
     if (!cloudBaseUrlAllowed(url)) {
-      setError('Base URL 必须使用 HTTPS；只有 localhost / 127.0.0.1 可用 HTTP 做本地测试');
+      setError('服务地址必须使用 HTTPS；仅本地测试可用 localhost / 127.0.0.1');
       return;
     }
     if (!name) {
-      setError('请填写模型名');
+      setError('请先拉取可用模型或手动填写模型名');
       return;
     }
     if (!hasKey && !apiKey.trim()) {
@@ -602,15 +630,24 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
     setError(null);
     setSaved(false);
     try {
-      const nextState = await agentClient.saveModelProfile({
+      const finalEnabled = enabledModels.length > 0
+        ? (enabledModels.includes(name) ? enabledModels : [name, ...enabledModels])
+        : [name];
+      const finalAvailable = availableModels.length > 0
+        ? Array.from(new Set([...availableModels, ...finalEnabled]))
+        : finalEnabled;
+      const nextState = await agentClient.saveModelProfileV2({
         id: editingProfileId,
-        name: displayName,
+        name: displayLabel,
         protocol,
         baseUrl: url,
         model: name,
         apiKey: apiKey.trim() || null,
+        customHeaders: customHeaders.trim() || null,
         thinkingEffort,
         activate: true,
+        enabledModels: finalEnabled,
+        availableModels: finalAvailable,
       });
       setProfilesState(nextState);
       const active =
@@ -621,9 +658,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       if (active) {
         setEditingProfileId(active.id);
         setProfileName(active.name);
+        setModel(active.model);
+        setEnabledModels(active.enabledModels ?? finalEnabled);
+        setAvailableModels(active.availableModels ?? finalAvailable);
+        setHasCustomHeaders(Boolean(active.hasCustomHeaders));
       }
       setHasKey(savedHasKey);
       setApiKey('');
+      setCustomHeaders('');
       setShowDraftKey(false);
       if (hasKey && !apiKey.trim() && !savedHasKey) {
         setError('服务商地址已变更，原 API Key 已清除；请重新填写后再运行云端任务');
@@ -637,7 +679,173 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
     } finally {
       setBusy(false);
     }
-  }, [apiKey, baseUrl, editingProfileId, hasKey, model, profileName, protocol, thinkingEffort, onModelSaved]);
+  }, [activePreset.id, activePreset.name, apiKey, availableModels, baseUrl, customHeaders, editingProfileId, enabledModels, hasKey, model, profileName, protocol, thinkingEffort, onModelSaved]);
+
+  const connectAndFetchModels = useCallback(async () => {
+    const url = baseUrl.trim();
+    if (!cloudBaseUrlAllowed(url)) {
+      setError('服务地址必须使用 HTTPS；仅本地测试可用 localhost / 127.0.0.1');
+      return;
+    }
+    if (!hasKey && !apiKey.trim()) {
+      setError('请先填写 API Key');
+      return;
+    }
+    setFetchingCatalog(true);
+    setError(null);
+    setSaved(false);
+    setCatalogNotice(null);
+    setCatalogFallback(false);
+    try {
+      const res = await agentClient.fetchModelCatalog({
+        profileId: editingProfileId,
+        protocol,
+        baseUrl: url,
+        apiKey: apiKey.trim() || null,
+        customHeaders: customHeaders.trim() || null,
+      });
+      if (!res.ok || res.models.length === 0) {
+        setCatalogFallback(true);
+        setCatalogNotice(res.message || '该服务商未提供模型列表，请在下方手动填写模型名并保存');
+        return;
+      }
+      const allIds = res.models.map((item) => item.id);
+      // 默认全部勾选启用，用户只需取消勾选不需要的模型即可
+      const preferred =
+        (model.trim() && allIds.includes(model.trim()) ? model.trim() : null) ??
+        (activePreset.defaultModel && allIds.includes(activePreset.defaultModel) ? activePreset.defaultModel : null) ??
+        allIds[0];
+      const displayLabel =
+        profileName.trim() && profileName !== '默认方案' && profileName !== '新服务商'
+          ? profileName.trim()
+          : (activePreset.id !== 'custom' ? activePreset.name : '') || preferred;
+      const nextState = await agentClient.saveModelProfileV2({
+        id: editingProfileId,
+        name: displayLabel,
+        protocol,
+        baseUrl: url,
+        model: preferred,
+        apiKey: apiKey.trim() || null,
+        customHeaders: customHeaders.trim() || null,
+        thinkingEffort,
+        activate: true,
+        enabledModels: allIds,
+        availableModels: allIds,
+      });
+      setProfilesState(nextState);
+      const savedProfile =
+        nextState.profiles.find((item) => item.id === nextState.activeProfileId) ??
+        nextState.profiles[0] ??
+        null;
+      if (savedProfile) {
+        setEditingProfileId(savedProfile.id);
+        setProfileName(savedProfile.name);
+        setModel(savedProfile.model);
+        setHasKey(savedProfile.hasKey);
+        setHasCustomHeaders(Boolean(savedProfile.hasCustomHeaders));
+        setEnabledModels(savedProfile.enabledModels ?? allIds);
+        setAvailableModels(savedProfile.availableModels ?? allIds);
+      } else {
+        setModel(preferred);
+        setEnabledModels(allIds);
+        setAvailableModels(allIds);
+      }
+      setApiKey('');
+      setCustomHeaders('');
+      setShowDraftKey(false);
+      setSaved(true);
+      setCatalogNotice(`已自动拉取 ${allIds.length} 个模型并默认全部启用（${res.latencyMs} ms），取消勾选不需要的即可`);
+      if (savedProfile?.hasKey) onModelSaved?.();
+      // 后台顺手完成能力自检
+      const revision = ++probeRevision.current;
+      setProbing(true);
+      void agentClient
+        .testModelConnection(protocol, url, preferred, null)
+        .then((probe) => {
+          if (revision === probeRevision.current) setProbeResult(probe);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (revision === probeRevision.current) setProbing(false);
+        });
+    } catch (failure) {
+      setCatalogFallback(true);
+      setCatalogNotice(String((failure as Error)?.message ?? failure) || '拉取模型列表失败，可手动填写模型名');
+    } finally {
+      setFetchingCatalog(false);
+    }
+  }, [activePreset.defaultModel, activePreset.id, activePreset.name, apiKey, baseUrl, customHeaders, editingProfileId, hasKey, model, onModelSaved, profileName, protocol, thinkingEffort]);
+
+  const persistEnabledModels = useCallback(
+    async (nextEnabled: string[], nextAvailable: string[]) => {
+      if (nextEnabled.length === 0) {
+        setError('至少保留 1 个已启用模型');
+        return;
+      }
+      setError(null);
+      setEnabledModels(nextEnabled);
+      if (!nextEnabled.includes(model.trim())) {
+        setModel(nextEnabled[0]);
+      }
+      if (editingProfileId && profilesState?.profiles.some((p) => p.id === editingProfileId)) {
+        try {
+          const updated = await agentClient.setProfileEnabledModels(
+            editingProfileId,
+            nextEnabled,
+            nextAvailable,
+          );
+          setProfilesState(updated);
+          const cur = updated.profiles.find((p) => p.id === editingProfileId);
+          if (cur) setModel(cur.model);
+        } catch (failure) {
+          setError(String((failure as Error)?.message ?? failure));
+        }
+      }
+    },
+    [editingProfileId, model, profilesState?.profiles],
+  );
+
+  const toggleCatalogModel = useCallback(
+    (modelId: string) => {
+      haptic('tick');
+      const exists = enabledModels.includes(modelId);
+      const next = exists
+        ? enabledModels.filter((item) => item !== modelId)
+        : [...enabledModels, modelId];
+      void persistEnabledModels(next, availableModels);
+    },
+    [availableModels, enabledModels, persistEnabledModels],
+  );
+
+  const selectAllCatalogModels = useCallback(() => {
+    haptic('tick');
+    void persistEnabledModels([...availableModels], availableModels);
+  }, [availableModels, persistEnabledModels]);
+
+  const invertCatalogModels = useCallback(() => {
+    haptic('tick');
+    const inverted = availableModels.filter((item) => !enabledModels.includes(item));
+    if (inverted.length === 0) {
+      setError('反选后为空，请至少保留 1 个模型');
+      return;
+    }
+    void persistEnabledModels(inverted, availableModels);
+  }, [availableModels, enabledModels, persistEnabledModels]);
+
+  const filteredAvailableModels = useMemo(() => {
+    const q = modelFilter.trim().toLowerCase();
+    if (!q) return availableModels;
+    return availableModels.filter((id) => id.toLowerCase().includes(q));
+  }, [availableModels, modelFilter]);
+
+  const activeThinkingSpec = useMemo(
+    () => getModelThinkingSpec(protocol, model),
+    [protocol, model],
+  );
+  const visibleThinkingOptions = useMemo(
+    () => THINKING_EFFORT_OPTIONS.filter((opt) => activeThinkingSpec.tiers.includes(opt.value)),
+    [activeThinkingSpec.tiers],
+  );
 
   const testConnection = useCallback(async () => {
     const url = baseUrl.trim();
@@ -851,29 +1059,30 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           </Text>
         </View>
 
-        <SectionLabel text="模型方案" />
+        <SectionLabel text="多服务商 / 密钥池" />
         <View style={styles.card}>
           <View style={styles.profileRowHeader}>
-            <Text style={styles.capTitle}>已保存方案（{(profilesState?.profiles ?? []).length}）</Text>
+            <Text style={styles.capTitle}>已配置密钥（{(profilesState?.profiles ?? []).length}）</Text>
             <Pressable
               onPress={startNewProfile}
-              disabled={busy}
+              disabled={busy || fetchingCatalog}
               accessibilityRole="button"
               accessibilityLabel="新建模型方案"
               style={styles.softCardBtn}
             >
-              <Text style={styles.softCardBtnText}>＋ 新建方案</Text>
+              <Text style={styles.softCardBtnText}>＋ 添加密钥</Text>
             </Pressable>
           </View>
           <View style={styles.profileChipWrap}>
             {(profilesState?.profiles ?? []).map((item) => {
               const isEditing = editingProfileId === item.id;
               const isActive = profilesState?.activeProfileId === item.id;
+              const modelCount = (item.enabledModels?.length ?? 0) || (item.model ? 1 : 0);
               return (
                 <View key={item.id} style={styles.profileChipRow}>
                   <Pressable
                     onPress={() => void switchProfile(item.id)}
-                    disabled={busy}
+                    disabled={busy || fetchingCatalog}
                     accessibilityRole="button"
                     accessibilityLabel={`切换并使用模型方案 ${item.name}`}
                     style={[
@@ -893,13 +1102,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
                       numberOfLines={1}
                     >
                       {item.name}
+                      {modelCount > 1 ? ` · ${modelCount}模` : ''}
                       {isActive ? ' · 当前' : ''}
                     </Text>
                   </Pressable>
                   {(profilesState?.profiles.length ?? 0) > 1 ? (
                     <Pressable
                       onPress={() => confirmDeleteProfile(item)}
-                      disabled={busy}
+                      disabled={busy || fetchingCatalog}
                       accessibilityRole="button"
                       accessibilityLabel={`删除方案 ${item.name}`}
                       style={styles.profileDeleteBtn}
@@ -912,11 +1122,11 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             })}
           </View>
           <Text style={styles.hint}>
-            每个方案独立保管自己的协议、模型、推理强度与加密 API Key，聊天底部可一键秒切。
+            每个服务商与 API Key 独立加密保存；启用多个模型后，可在聊天输入框下方一键秒切。
           </Text>
         </View>
       </>}
-        <SectionLabel text="快速选择服务商" />
+        <SectionLabel text="选择服务商" />
         <View style={styles.card}>
           <View style={styles.presetGrid}>
             {MODEL_PROVIDER_PRESETS.filter((preset, i) => !guided || showProviders || i < 2 || preset.id === activePresetId || preset.id === 'custom').map((preset) => {
@@ -938,124 +1148,34 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
               );
             })}
           </View>
-          {guided ? <Pressable accessibilityRole="button" onPress={() => setShowProviders(value => !value)}><Text style={styles.softCardBtnText}>{showProviders ? '收起服务商列表' : '更多服务商'}</Text></Pressable> : <Text style={styles.hint}>{activePreset.description}</Text>}
+          {guided ? <Pressable accessibilityRole="button" onPress={() => setShowProviders(value => !value)} style={{ marginTop: 10 }}><Text style={styles.softCardBtnText}>{showProviders ? '收起服务商列表' : '更多服务商'}</Text></Pressable> : <Text style={styles.hint}>{activePreset.description}</Text>}
         </View>
 
-        <SectionLabel text="模型" />
+        <SectionLabel text="连接服务商" />
         <View style={styles.card}>
-      {(!guided || activePresetId === 'custom') && <>
-          <Text style={styles.label}>方案名称（便于快速识别）</Text>
-          <TextInput
-            style={styles.input}
-            value={profileName}
-            onChangeText={(value) => {
-              setProfileName(value);
-              setSaved(false);
-            }}
-            placeholder="例如：DeepSeek 日常 / Claude 深度"
-            placeholderTextColor={tv.colors.textFaint}
-            accessibilityLabel="模型方案名称"
-          />
-
-          <Text style={styles.label}>接口协议</Text>
-          <SlideSegmented<AgentProtocol>
-            compact
-            options={PROTOCOLS.map((value) => ({ value, label: SHORT_LABEL[value] }))}
-            value={protocol}
-            onChange={chooseProtocol}
-            accessibilityLabel="云端模型接口协议"
-          />
-          <Text style={styles.hint}>{PROTOCOL_LABELS[protocol]}</Text>
-
-          <Text style={styles.label}>Base URL</Text>
-          <TextInput
-            style={styles.input}
-            value={baseUrl}
-            onChangeText={(value) => {
-              setBaseUrl(value);
-              setSaved(false);
-              setProbeResult(null);
-            }}
-            placeholder={PROTOCOL_DEFAULT_BASE[protocol]}
-            placeholderTextColor={tv.colors.textFaint}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            accessibilityLabel="模型服务地址"
-          />
-
-      </>}
-          <Text style={styles.label}>模型名</Text>
-          <TextInput
-            style={styles.input}
-            value={model}
-            onChangeText={(value) => {
-              setModel(value);
-              setSaved(false);
-              setProbeResult(null);
-            }}
-            placeholder={activePreset.defaultModel || '例如 deepseek-chat'}
-            placeholderTextColor={tv.colors.textFaint}
-            autoCapitalize="none"
-            autoCorrect={false}
-            accessibilityLabel="模型名"
-          />
-
-          {activePreset.models.length > 0 ? (
-            <View style={styles.modelSuggestions}>
-              {activePreset.models.map((candidate) => {
-                const picked = model.trim() === candidate;
-                return (
-                  <Pressable
-                    key={candidate}
-                    onPress={() => {
-                      setModel(candidate);
-                      setSaved(false);
-                      setProbeResult(null);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`使用推荐模型 ${candidate}`}
-                    style={[styles.modelChip, picked ? styles.modelChipActive : null]}
-                  >
-                    <Text style={[styles.modelChipText, picked ? styles.modelChipTextActive : null]}>
-                      {candidate}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+          {activePresetId === 'custom' ? (
+            <>
+              <Text style={[styles.label, { marginTop: 0 }]}>服务地址</Text>
+              <TextInput
+                style={styles.input}
+                value={baseUrl}
+                onChangeText={(value) => {
+                  setBaseUrl(value);
+                  setSaved(false);
+                  setProbeResult(null);
+                }}
+                placeholder={PROTOCOL_DEFAULT_BASE[protocol]}
+                placeholderTextColor={tv.colors.textFaint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                accessibilityLabel="模型服务地址"
+              />
+            </>
           ) : null}
-      {!guided && <>
 
-          <Text style={styles.label}>推理深度</Text>
-          <View style={styles.effortRow}>
-            {THINKING_EFFORT_OPTIONS.map((opt) => {
-              const selected = thinkingEffort === opt.value;
-              return (
-                <Pressable
-                  key={opt.value}
-                  onPress={() => void chooseThinkingEffort(opt.value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`选择推理深度 ${opt.label}`}
-                  style={[styles.effortChip, selected ? styles.presetChipActive : null]}
-                >
-                  <Text style={[styles.effortChipText, selected ? styles.presetNameActive : null]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.hint}>
-            {(THINKING_EFFORT_OPTIONS.find((item) => item.value === thinkingEffort) ?? THINKING_EFFORT_OPTIONS[0]).hint}
-          </Text>
-      </>}
-        </View>
-
-        <SectionLabel text="服务商密钥" />
-        <View style={styles.card}>
-          <View style={styles.keyRow}>
-            <Text style={styles.label}>API Key</Text>
+          <View style={[styles.keyRow, activePresetId !== 'custom' ? { marginTop: 0 } : null]}>
+            <Text style={[styles.label, activePresetId !== 'custom' ? { marginTop: 0 } : null]}>API Key</Text>
             <View style={styles.keyStatusWrap}>
               <View
                 style={[
@@ -1077,7 +1197,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
                 setSaved(false);
                 setProbeResult(null);
               }}
-              placeholder={hasKey ? '留空沿用已保存 Key；输入新 Key 则覆盖' : activePreset.keyPlaceholder}
+              placeholder={hasKey ? '留空沿用已保存密钥；填入新密钥可替换' : activePreset.keyPlaceholder}
               placeholderTextColor={tv.colors.textFaint}
               autoCapitalize="none"
               autoCorrect={false}
@@ -1095,19 +1215,366 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
               </Pressable>
             ) : null}
           </View>
+
+          <View style={styles.connectActionRow}>
+            <Pressable
+              onPress={() => void connectAndFetchModels()}
+              disabled={fetchingCatalog || busy}
+              accessibilityRole="button"
+              accessibilityLabel="连接并自动拉取可用模型"
+              accessibilityState={{ disabled: fetchingCatalog || busy }}
+              style={[styles.primaryBtn, styles.primaryFullBtn, fetchingCatalog || busy ? styles.muted : null]}
+            >
+              <Text style={styles.primaryText}>
+                {fetchingCatalog ? '正在连接并拉取模型…' : '一键连接并拉取模型'}
+              </Text>
+            </Pressable>
+          </View>
           <Text style={styles.hint}>
-            只用于向你指定的模型端点发起请求；不会写入运行日志、任务历史或备份文件。
+            填入密钥后一键连接：自动拉取该服务商全部可用模型并默认全部启用，同时在后台完成看图与工具能力自检。
           </Text>
+
+          {!guided ? (
+            <>
+              <Pressable
+                onPress={() => setAdvancedOpen((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityLabel={advancedOpen ? '收起高级设置' : '展开高级设置'}
+                accessibilityState={{ expanded: advancedOpen }}
+                style={styles.advancedToggle}
+              >
+                <Text style={styles.advancedToggleText}>
+                  {advancedOpen ? '高级 ▾' : '高级 ▸'}
+                </Text>
+                <Text style={styles.advancedSummary} numberOfLines={1}>
+                  协议 · 地址 · 名称{hasCustomHeaders ? ' · 已设请求头' : ''}
+                </Text>
+              </Pressable>
+              {advancedOpen ? (
+                <View style={styles.advancedBox}>
+                  <Text style={[styles.label, { marginTop: 0 }]}>备注名称</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={profileName}
+                    onChangeText={(value) => {
+                      setProfileName(value);
+                      setSaved(false);
+                    }}
+                    placeholder="例如：DeepSeek 日常 / Claude 深度"
+                    placeholderTextColor={tv.colors.textFaint}
+                    accessibilityLabel="模型方案名称"
+                  />
+
+                  <Text style={styles.label}>接口协议</Text>
+                  <SlideSegmented<AgentProtocol>
+                    compact
+                    options={PROTOCOLS.map((value) => ({ value, label: SHORT_LABEL[value] }))}
+                    value={protocol}
+                    onChange={chooseProtocol}
+                    accessibilityLabel="云端模型接口协议"
+                  />
+                  <Text style={styles.hint}>{PROTOCOL_LABELS[protocol]}</Text>
+
+                  {activePresetId !== 'custom' ? (
+                    <>
+                      <Text style={styles.label}>Base URL</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={baseUrl}
+                        onChangeText={(value) => {
+                          setBaseUrl(value);
+                          setSaved(false);
+                          setProbeResult(null);
+                        }}
+                        placeholder={PROTOCOL_DEFAULT_BASE[protocol]}
+                        placeholderTextColor={tv.colors.textFaint}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        accessibilityLabel="模型服务地址"
+                      />
+                    </>
+                  ) : null}
+
+                  <Text style={styles.label}>自定义请求头（JSON，选填，加密保存）</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={customHeaders}
+                    onChangeText={(value) => {
+                      setCustomHeaders(value);
+                      setSaved(false);
+                    }}
+                    placeholder={hasCustomHeaders ? '留空沿用已保存请求头；输入新 JSON 覆盖' : '{"X-Custom-Header":"value"}'}
+                    placeholderTextColor={tv.colors.textFaint}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    accessibilityLabel="自定义请求头 JSON"
+                  />
+                </View>
+              ) : null}
+            </>
+          ) : null}
         </View>
+
+        {catalogNotice ? (
+          <View style={styles.noticeBox}>
+            <View style={styles.noticeDot} />
+            <Text style={styles.notice}>{catalogNotice}</Text>
+          </View>
+        ) : null}
+
+        {availableModels.length > 0 ? (
+          <>
+            <SectionLabel text={`可用模型（已启用 ${enabledModels.length} / ${availableModels.length}）`} />
+            <View style={styles.card}>
+              <View style={styles.catalogToolbar}>
+                <TextInput
+                  style={[styles.input, styles.catalogSearchInput]}
+                  value={modelFilter}
+                  onChangeText={setModelFilter}
+                  placeholder="筛选模型名称…"
+                  placeholderTextColor={tv.colors.textFaint}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  accessibilityLabel="筛选已拉取的模型"
+                />
+                <Pressable
+                  onPress={selectAllCatalogModels}
+                  accessibilityRole="button"
+                  accessibilityLabel="全选模型"
+                  style={styles.softCardBtn}
+                >
+                  <Text style={styles.softCardBtnText}>全选</Text>
+                </Pressable>
+                <Pressable
+                  onPress={invertCatalogModels}
+                  accessibilityRole="button"
+                  accessibilityLabel="反选模型"
+                  style={styles.softCardBtn}
+                >
+                  <Text style={styles.softCardBtnText}>反选</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.hint}>
+                已默认全勾，轻点取消不需要的模型即可；勾选中的模型会出现在聊天快捷切换池。
+              </Text>
+              <View style={styles.catalogList}>
+                {filteredAvailableModels.slice(0, 60).map((item) => {
+                  const checked = enabledModels.includes(item);
+                  const isCurrent = model.trim() === item;
+                  const spec = getModelThinkingSpec(protocol, item);
+                  return (
+                    <Pressable
+                      key={item}
+                      onPress={() => toggleCatalogModel(item)}
+                      accessibilityRole="checkbox"
+                      accessibilityLabel={`启用模型 ${item}`}
+                      accessibilityState={{ checked }}
+                      style={[styles.catalogRow, checked ? styles.catalogRowChecked : null]}
+                    >
+                      <View style={[styles.checkboxBox, checked ? styles.checkboxBoxChecked : null]}>
+                        {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
+                      </View>
+                      <View style={styles.catalogRowMain}>
+                        <Text style={styles.catalogModelId} numberOfLines={1}>
+                          {item}
+                        </Text>
+                        <View style={styles.catalogBadges}>
+                          {isCurrent ? (
+                            <View style={styles.catalogActivePill}>
+                              <Text style={styles.catalogActivePillText}>当前</Text>
+                            </View>
+                          ) : null}
+                          {spec.mode !== 'none' ? (
+                            <View style={styles.catalogThinkPill}>
+                              <Text style={styles.catalogThinkPillText}>
+                                {spec.mode === 'fixed_on' ? '内置思考' : '支持思考'}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+                {filteredAvailableModels.length > 60 ? (
+                  <Text style={styles.hint}>
+                    还有 {filteredAvailableModels.length - 60} 个模型，请输入关键词缩小筛选范围。
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          </>
+        ) : null}
+
+        {(catalogFallback || availableModels.length === 0 || advancedOpen) ? (
+          <>
+            <SectionLabel text={catalogFallback ? '手动填写模型（兜底）' : '默认模型'} />
+            <View style={styles.card}>
+              <Text style={[styles.label, { marginTop: 0 }]}>模型名</Text>
+              <TextInput
+                style={styles.input}
+                value={model}
+                onChangeText={(value) => {
+                  setModel(value);
+                  setSaved(false);
+                  setProbeResult(null);
+                }}
+                placeholder={activePreset.defaultModel || '例如 deepseek-chat'}
+                placeholderTextColor={tv.colors.textFaint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                accessibilityLabel="模型名"
+              />
+
+              {activePreset.models.length > 0 ? (
+                <View style={styles.modelSuggestions}>
+                  {activePreset.models.map((candidate) => {
+                    const picked = model.trim() === candidate;
+                    return (
+                      <Pressable
+                        key={candidate}
+                        onPress={() => {
+                          setModel(candidate);
+                          setSaved(false);
+                          setProbeResult(null);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`使用推荐模型 ${candidate}`}
+                        style={[styles.modelChip, picked ? styles.modelChipActive : null]}
+                      >
+                        <Text style={[styles.modelChipText, picked ? styles.modelChipTextActive : null]}>
+                          {candidate}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </View>
+          </>
+        ) : null}
+
+        {!guided && activeThinkingSpec.mode === 'fixed_on' ? (
+          <>
+            <SectionLabel text="思考强度" />
+            <View style={styles.card}>
+              <Text style={styles.capTitle}>{activeThinkingSpec.label}</Text>
+              <Text style={styles.hint}>{activeThinkingSpec.hint}</Text>
+            </View>
+          </>
+        ) : !guided && visibleThinkingOptions.length > 0 ? (
+          <>
+            <SectionLabel text={activeThinkingSpec.label || '思考强度'} />
+            <View style={styles.card}>
+              <View style={styles.effortRow}>
+                {visibleThinkingOptions.map((opt) => {
+                  const selected = thinkingEffort === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => void chooseThinkingEffort(opt.value)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`选择推理深度 ${opt.label}`}
+                      style={[styles.effortChip, selected ? styles.presetChipActive : null]}
+                    >
+                      <Text style={[styles.effortChipText, selected ? styles.presetNameActive : null]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={styles.hint}>
+                {(visibleThinkingOptions.find((item) => item.value === thinkingEffort) ?? visibleThinkingOptions[0]).hint}
+              </Text>
+            </View>
+          </>
+        ) : null}
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {saved ? <Text style={styles.saved}>✓ 设置已保存，返回主页即可开始对话。</Text> : null}
 
         {probeResult ? (
-          <View style={styles.probeOkCard} accessibilityLiveRegion="polite">
-            <Text style={styles.probeOkTitle}>{probeResult.ok ? '连接正常 · ' + probeResult.latencyMs + ' ms' : probeResult.errorCode === 'timeout' ? '连接超时' : '连接失败'}</Text>
-            <Text style={styles.probeOkPreview}>{probeResult.vision === 'supported' ? '支持看图' : probeResult.vision === 'unsupported' ? '不支持看图' : '看图能力待确认'}</Text>
-            <Text style={styles.probeOkPreview}>{probeResult.tools === 'supported' ? '支持工具调用' : probeResult.tools === 'unsupported' ? '不支持工具调用' : '工具调用能力待确认'}</Text>
+          <View
+            style={[
+              styles.probeOkCard,
+              !probeResult.ok ? styles.probeErrCard : null,
+            ]}
+            accessibilityLiveRegion="polite"
+          >
+            <View style={styles.probeHeaderRow}>
+              <View
+                style={[
+                  styles.statusDot,
+                  { backgroundColor: probeResult.ok ? tv.colors.success : tv.colors.danger },
+                ]}
+              />
+              <Text style={[styles.probeOkTitle, !probeResult.ok ? { color: tv.colors.danger } : null]}>
+                {probeResult.ok ? '连接正常 · ' + probeResult.latencyMs + ' ms' : probeResult.errorCode === 'timeout' ? '连接超时' : '连接失败'}
+              </Text>
+            </View>
+            <View style={styles.probeBadgeRow}>
+              <View
+                style={[
+                  styles.probeCapBadge,
+                  {
+                    backgroundColor:
+                      probeResult.vision === 'supported'
+                        ? tv.colors.successWash
+                        : probeResult.vision === 'unsupported'
+                          ? tv.colors.warningWash
+                          : tv.colors.fillControl,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.probeCapText,
+                    {
+                      color:
+                        probeResult.vision === 'supported'
+                          ? tv.colors.success
+                          : probeResult.vision === 'unsupported'
+                            ? tv.colors.warning
+                            : tv.colors.textSecondary,
+                    },
+                  ]}
+                >
+                  {probeResult.vision === 'supported' ? '✓ 支持看图' : probeResult.vision === 'unsupported' ? '不支持看图' : '看图能力待确认'}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.probeCapBadge,
+                  {
+                    backgroundColor:
+                      probeResult.tools === 'supported'
+                        ? tv.colors.successWash
+                        : probeResult.tools === 'unsupported'
+                          ? tv.colors.warningWash
+                          : tv.colors.fillControl,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.probeCapText,
+                    {
+                      color:
+                        probeResult.tools === 'supported'
+                          ? tv.colors.success
+                          : probeResult.tools === 'unsupported'
+                            ? tv.colors.warning
+                            : tv.colors.textSecondary,
+                    },
+                  ]}
+                >
+                  {probeResult.tools === 'supported' ? '✓ 支持工具调用' : probeResult.tools === 'unsupported' ? '不支持工具调用' : '工具调用能力待确认'}
+                </Text>
+              </View>
+            </View>
             <Text style={styles.probeOkPreview}>{!probeResult.ok || probeResult.vision === 'unknown' || probeResult.tools === 'unknown' ? '请检查连接后重新测试。' : probeResult.tools === 'supported'
               ? probeResult.vision === 'supported' ? '可用模式 · 图文与工具任务' : '可用模式 · 文字与结构化工具任务'
               : probeResult.vision === 'supported' ? '可用模式 · 图片问答与文字对话' : '可用模式 · 文字对话'}</Text>
@@ -1130,31 +1597,31 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <View style={styles.actions}>
           <Pressable
             onPress={() => void save()}
-            disabled={busy}
+            disabled={busy || fetchingCatalog}
             accessibilityRole="button"
             accessibilityLabel="保存模型设置"
-            accessibilityState={{ disabled: busy }}
-            style={[styles.primaryBtn, busy ? styles.muted : null]}
+            accessibilityState={{ disabled: busy || fetchingCatalog }}
+            style={[styles.primaryBtn, busy || fetchingCatalog ? styles.muted : null]}
           >
             <Text style={styles.primaryText}>{busy ? '保存中…' : guided ? '保存并继续' : '保存设置'}</Text>
           </Pressable>
           <Pressable
             onPress={() => void testConnection()}
-            disabled={probing || busy}
+            disabled={probing || busy || fetchingCatalog}
             accessibilityRole="button"
             accessibilityLabel="测试模型连接"
-            accessibilityState={{ disabled: probing || busy }}
-            style={[styles.secondaryBtn, probing || busy ? styles.muted : null]}
+            accessibilityState={{ disabled: probing || busy || fetchingCatalog }}
+            style={[styles.secondaryBtn, probing || busy || fetchingCatalog ? styles.muted : null]}
           >
-            <Text style={styles.secondaryText}>{probing ? '测试中…' : '测试连接'}</Text>
+            <Text style={styles.secondaryText}>{probing ? '自检中…' : '能力自检'}</Text>
           </Pressable>
       {!guided && <>
           <Pressable
             onPress={confirmClear}
-            disabled={busy}
+            disabled={busy || fetchingCatalog}
             accessibilityRole="button"
             accessibilityLabel="清除模型设置"
-            style={[styles.dangerBtn, busy ? styles.muted : null]}
+            style={[styles.dangerBtn, busy || fetchingCatalog ? styles.muted : null]}
           >
             <Text style={styles.dangerText}>清除</Text>
           </Pressable>
@@ -1798,21 +2265,166 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginHorizontal: tv.layout.screenPadding,
       marginTop: tv.space.md,
       padding: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.successWash,
+      borderRadius: tv.radius.lg,
+      backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.success,
+      gap: 8,
+    },
+    probeErrCard: {
+      borderColor: C.danger,
+    },
+    probeHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    probeBadgeRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    probeCapBadge: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: tv.radius.pill,
+    },
+    probeCapText: {
+      fontSize: tv.type.xs,
+      fontWeight: '600',
     },
     probeOkTitle: {
       color: C.success,
-      fontSize: tv.type.xs + 0.5,
-      fontWeight: '600',
+      fontSize: tv.type.sm,
+      fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
     probeOkPreview: {
       color: C.textSecondary,
       fontSize: tv.type.xs,
-      marginTop: 4,
+      lineHeight: 18,
+    },
+    connectActionRow: {
+      marginTop: tv.space.md,
+    },
+    primaryFullBtn: {
+      width: '100%',
+      minHeight: 46,
+    },
+    advancedToggle: {
+      marginTop: tv.space.md,
+      minHeight: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: tv.space.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.border,
+      gap: 8,
+    },
+    advancedToggleText: {
+      color: C.brand,
+      fontSize: tv.type.xs + 0.5,
+      fontWeight: '600',
+    },
+    advancedSummary: {
+      color: C.textTertiary,
+      fontSize: tv.type.xs,
+      flexShrink: 1,
+    },
+    advancedBox: {
+      marginTop: tv.space.sm,
+      padding: tv.space.md,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    catalogToolbar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    catalogSearchInput: {
+      flex: 1,
+      minHeight: 42,
+    },
+    catalogList: {
+      marginTop: tv.space.sm,
+      gap: 6,
+    },
+    catalogRow: {
+      minHeight: 46,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    catalogRowChecked: {
+      backgroundColor: C.brandWash,
+      borderColor: C.accentDim,
+    },
+    checkboxBox: {
+      width: 22,
+      height: 22,
+      borderRadius: 6,
+      borderWidth: 1.5,
+      borderColor: C.borderStrong,
+      backgroundColor: C.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkboxBoxChecked: {
+      borderColor: C.brand,
+      backgroundColor: C.brand,
+    },
+    checkboxMark: {
+      color: C.onBrand,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    catalogRowMain: {
+      flex: 1,
+      minWidth: 0,
+      gap: 3,
+    },
+    catalogModelId: {
+      color: C.text,
+      fontSize: tv.type.xs + 0.5,
+      fontWeight: '600',
+      fontFamily: 'monospace',
+    },
+    catalogBadges: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    catalogActivePill: {
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.brand,
+    },
+    catalogActivePillText: {
+      color: C.onBrand,
+      fontSize: tv.type.micro,
+      fontWeight: '700',
+    },
+    catalogThinkPill: {
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+    },
+    catalogThinkPillText: {
+      color: C.textSecondary,
+      fontSize: tv.type.micro,
+      fontWeight: '600',
     },
     probeFailWrap: {
       marginHorizontal: tv.layout.screenPadding,

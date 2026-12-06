@@ -209,14 +209,21 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
           </>}
         </View>
         {review && <View style={styles.card}>
-          <Text style={styles.cardTitle}>记忆整理 · {review.scope}</Text>
+          <View style={styles.budgetHeader}>
+            <Text style={styles.cardTitle}>记忆整理 · {review.scope}</Text>
+            <View style={[styles.chip, review.idle ? styles.chipSelected : null]}>
+              <Text style={[styles.chipText, review.idle ? styles.chipTextSelected : null]}>
+                {review.idle ? '闲时自动整理中' : '手动整理'}
+              </Text>
+            </View>
+          </View>
           <Text style={styles.hint}>{review.pending.length ? review.pending.join('\n') : '当前没有待整理条目'}</Text>
           {review.last.length > 0 && <Text style={styles.budgetHint}>上次变更{'\n'}{review.last.join('\n')}</Text>}
           <View style={styles.chipRow}>{[
             ['tidy', '一键整理'], ...(review.canUndo ? [['undo', '恢复快照']] : []),
             [review.idle ? 'disable' : 'enable', review.idle ? '关闭闲时整理' : '开启闲时整理'],
-          ].map(([action, label]) => <Pressable key={action} accessibilityRole="button" disabled={busy || downgradeBlocked} onPress={() => void tidy(action)} style={styles.secondaryBtn}>
-            <Text style={styles.secondaryText}>{label}</Text>
+          ].map(([action, label]) => <Pressable key={action} accessibilityRole="button" disabled={busy || downgradeBlocked} onPress={() => void tidy(action)} style={action === 'tidy' ? styles.primaryBtn : styles.secondaryBtn}>
+            <Text style={action === 'tidy' ? styles.primaryText : styles.secondaryText}>{label}</Text>
           </Pressable>)}</View>
         </View>}
         <View style={styles.noticeBox}>

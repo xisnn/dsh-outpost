@@ -11,6 +11,30 @@ export type AgentWebSearchMode = 'auto' | 'ask' | 'off';
 
 export type AgentWebSearchProvider = 'free_auto' | 'bocha' | 'tavily' | 'brave' | 'searxng';
 
+export interface WelcomeSuggestionCard {
+  id: string;
+  icon: string;
+  badge: string;
+  title: string;
+  reason: string;
+  ctaLabel: string;
+  prompt: string;
+  sourceTopic: string;
+}
+
+export interface WelcomeCachePayload {
+  isBuddy: boolean;
+  personaTone: 'warm' | 'direct' | 'lively' | 'analytical';
+  greetings: Record<'morning' | 'afternoon' | 'evening' | 'night', string>;
+  subtitle: string;
+  hasMemory: boolean;
+  collapsedTitle: string;
+  collapsedPreview: string;
+  cards: WelcomeSuggestionCard[];
+  rotation: number;
+  generatedAt: number;
+}
+
 export interface SoulPersona {
   enabled: boolean;
   text: string;
@@ -51,11 +75,27 @@ export interface AgentModelProfile {
   protocol: AgentProtocol;
   baseUrl: string;
   model: string;
+  enabledModels?: string[];
+  availableModels?: string[];
   thinkingEffort: AgentThinkingEffort;
   contextWindow?: number;
   explicitContextWindow?: number | null;
   hasKey: boolean;
+  hasCustomHeaders?: boolean;
   updatedAt?: number;
+}
+
+export interface AgentCatalogModel {
+  id: string;
+  displayName?: string | null;
+}
+
+export interface AgentModelCatalogResult {
+  ok: boolean;
+  models: AgentCatalogModel[];
+  latencyMs: number;
+  errorCode?: string | null;
+  message?: string | null;
 }
 
 export interface AgentRunCheckpoint {
@@ -918,6 +958,16 @@ interface NativeAgent {
   selectModelProfile(id: string): Promise<string>;
   setProfileContextWindow(id: string, contextWindow: number): Promise<string>;
   deleteModelProfile(id: string): Promise<string>;
+  saveModelProfileV2(payloadJson: string, apiKey: string | null, customHeaders: string | null): Promise<string>;
+  selectProfileModel(id: string, model: string): Promise<string>;
+  setProfileEnabledModels(id: string, enabledJson: string, availableJson: string | null): Promise<string>;
+  fetchModelCatalog(
+    profileId: string | null,
+    protocol: AgentProtocol,
+    baseUrl: string,
+    apiKey: string | null,
+    customHeaders: string | null,
+  ): Promise<string>;
   setThinkingEffort(effort: AgentThinkingEffort): Promise<string>;
   setApprovalMode(mode: AgentApprovalMode): Promise<string>;
   setWeChatFileTransferAllowed(allowed: boolean): Promise<boolean>;
@@ -1284,6 +1334,70 @@ export const agentClient = {
     ) as AgentModelProfilesState,
   selectModelProfile: async (id: string) =>
     JSON.parse(await native().selectModelProfile(id)) as AgentModelProfilesState,
+  saveModelProfileV2: async (input: {
+    id?: string | null;
+    name: string;
+    protocol: AgentProtocol;
+    baseUrl: string;
+    model: string;
+    apiKey?: string | null;
+    clearKey?: boolean;
+    customHeaders?: string | null;
+    clearHeaders?: boolean;
+    thinkingEffort?: AgentThinkingEffort | null;
+    activate?: boolean;
+    enabledModels?: string[];
+    availableModels?: string[];
+  }) =>
+    JSON.parse(
+      await native().saveModelProfileV2(
+        JSON.stringify({
+          id: input.id ?? null,
+          name: input.name,
+          protocol: input.protocol,
+          baseUrl: input.baseUrl,
+          model: input.model,
+          clearKey: Boolean(input.clearKey),
+          clearHeaders: Boolean(input.clearHeaders),
+          thinkingEffort: input.thinkingEffort ?? 'auto',
+          activate: input.activate ?? true,
+          ...(input.enabledModels ? { enabledModels: input.enabledModels } : {}),
+          ...(input.availableModels ? { availableModels: input.availableModels } : {}),
+        }),
+        input.apiKey ?? null,
+        input.customHeaders ?? null,
+      ),
+    ) as AgentModelProfilesState,
+  selectProfileModel: async (id: string, model: string) =>
+    JSON.parse(await native().selectProfileModel(id, model)) as AgentModelProfilesState,
+  setProfileEnabledModels: async (
+    id: string,
+    enabledModels: string[],
+    availableModels?: string[],
+  ) =>
+    JSON.parse(
+      await native().setProfileEnabledModels(
+        id,
+        JSON.stringify(enabledModels),
+        availableModels ? JSON.stringify(availableModels) : null,
+      ),
+    ) as AgentModelProfilesState,
+  fetchModelCatalog: async (input: {
+    profileId?: string | null;
+    protocol: AgentProtocol;
+    baseUrl: string;
+    apiKey?: string | null;
+    customHeaders?: string | null;
+  }) =>
+    JSON.parse(
+      await native().fetchModelCatalog(
+        input.profileId ?? null,
+        input.protocol,
+        input.baseUrl,
+        input.apiKey ?? null,
+        input.customHeaders ?? null,
+      ),
+    ) as AgentModelCatalogResult,
   setProfileContextWindow: async (id: string, contextWindow: number | null) =>
     JSON.parse(
       await native().setProfileContextWindow(id, contextWindow ?? 0),
@@ -1444,6 +1558,10 @@ export const agentClient = {
   },
   buddy: async <T,>(session: string | null, action: string, input: object = {}): Promise<T> =>
     JSON.parse(await native().buddyAction(session, action, JSON.stringify(input))) as T,
+  getWelcomeCache: async (sessionId: string | null, refresh = false): Promise<WelcomeCachePayload> =>
+    JSON.parse(
+      await native().buddyAction(sessionId, 'welcomeCache', JSON.stringify({ refresh })),
+    ) as WelcomeCachePayload,
   chooseBuddyTree: (id: string) => native().chooseBuddyTree(id),
   chooseBuddyAvatar: (id: string) => native().chooseBuddyAvatar(id),
   scopedOutputs: async (id: string): Promise<AgentDeliverable[]> => JSON.parse(await native().scopedOutputs(id)),

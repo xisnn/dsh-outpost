@@ -489,8 +489,11 @@ function RuleEditor({ rule, index, disabled, change, remove }: { rule: AgentPlay
   const theme = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [expanded, setExpanded] = useState(false);
-  return <View style={styles.card}>
-    <Text accessibilityRole="header" style={styles.title}>关键步骤 {index + 1}</Text>
+  return <View style={styles.ruleCard}>
+    <View style={styles.ruleHead}>
+      <View style={styles.ruleBadge}><Text style={styles.ruleBadgeText}>步骤 {index + 1}</Text></View>
+      <Text accessibilityRole="header" style={styles.ruleTitle} numberOfLines={1}>{rule.name.trim() || `关键步骤 ${index + 1}`}</Text>
+    </View>
     {ruleFields.slice(0, expanded ? ruleFields.length : 5).map(([key, label]) => <View key={key} style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput accessibilityLabel={label} style={styles.input} editable={!disabled} value={rule[key]} maxLength={130}
@@ -499,7 +502,7 @@ function RuleEditor({ rule, index, disabled, change, remove }: { rule: AgentPlay
     <View style={styles.actions}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.button} onPress={() => setExpanded(!expanded)}>
         <Text style={styles.buttonText}>{expanded ? '收起更多条件' : '更多核验条件'}</Text></Pressable>
-      <Pressable accessibilityRole="button" style={styles.button} disabled={disabled} onPress={remove}>
+      <Pressable accessibilityRole="button" style={[styles.button, styles.dangerButton]} disabled={disabled} onPress={remove}>
         <Text style={styles.danger}>移除此步骤</Text></Pressable>
     </View>
   </View>;
@@ -516,13 +519,24 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
       backgroundColor: colors.bgRaised, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
       borderRadius: radius.xl, padding: space.lg, gap: space.sm,
     },
-    selected: { borderColor: colors.accent, borderWidth: 1 },
-    progress: { marginHorizontal: layout.screenPadding, marginTop: space.md, borderColor: colors.accent },
+    ruleCard: {
+      backgroundColor: colors.surfaceElevated, borderColor: colors.borderStrong, borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radius.lg, padding: space.md, gap: space.sm,
+    },
+    ruleHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+    ruleBadge: {
+      paddingHorizontal: 9, paddingVertical: 3, borderRadius: radius.pill, backgroundColor: colors.brandWash,
+    },
+    ruleBadgeText: { color: colors.brand, fontSize: type.xs, fontWeight: weight.bold },
+    ruleTitle: { flex: 1, color: colors.text, fontSize: type.base, fontWeight: weight.semibold },
+    dangerButton: { backgroundColor: colors.dangerWash },
+    selected: { borderColor: colors.brand, borderWidth: 1.5 },
+    progress: { marginHorizontal: layout.screenPadding, marginTop: space.md, borderColor: colors.brand },
     appHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
     appIdentity: { flex: 1 },
     badge: {
-      color: colors.accentBright, backgroundColor: colors.fillControl, fontSize: type.sm, fontWeight: weight.medium,
-      borderRadius: radius.md, overflow: 'hidden', paddingHorizontal: space.sm, paddingVertical: space.xs,
+      color: colors.brand, backgroundColor: colors.brandWash, fontSize: type.xs, fontWeight: weight.semibold,
+      borderRadius: radius.pill, overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 4,
     },
     title: { color: colors.text, fontSize: type.lg, fontWeight: weight.semibold },
     label: { color: colors.text, fontSize: type.sm, fontWeight: weight.semibold },
@@ -544,9 +558,9 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
       alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44, paddingHorizontal: space.md,
       backgroundColor: colors.bgCard, borderRadius: radius.md,
     },
-    buttonText: { color: colors.accentBright, fontSize: type.sm, fontWeight: weight.semibold },
-    primary: { backgroundColor: colors.accent },
-    primaryText: { color: colors.onAccent, fontSize: type.sm, fontWeight: weight.semibold },
+    buttonText: { color: colors.brand, fontSize: type.sm, fontWeight: weight.semibold },
+    primary: { backgroundColor: colors.brand },
+    primaryText: { color: colors.onBrand, fontSize: type.sm, fontWeight: weight.semibold },
     disabled: { opacity: 0.5 },
   });
 }

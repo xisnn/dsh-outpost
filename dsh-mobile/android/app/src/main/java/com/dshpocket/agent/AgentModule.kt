@@ -26,6 +26,7 @@ import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.background.BackgroundModeStore
 import com.dshpocket.agent.background.MainScreenSpillMonitor
 import com.dshpocket.agent.core.ModelCapabilityProbe
+import com.dshpocket.agent.core.ModelCatalogFetcher
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppPlaybook
 import com.dshpocket.agent.core.AppPlaybookPatch
@@ -122,7 +123,12 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod
     fun saveSoulPersona(enabled: Boolean, text: String, promise: Promise) = packageExecutor.execute {
-        try { AgentRuntime.get(react, "library-public").soul.save(enabled, text); promise.resolve(true) }
+        try {
+            val lane = AgentRuntime.get(react, "library-public")
+            lane.soul.save(enabled, text)
+            runCatching { lane.rebuildWelcomeCache() }
+            promise.resolve(true)
+        }
         catch (failure: Exception) { fail(promise, failure) }
     }
 
@@ -2009,6 +2015,188 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
             promise.resolve(result.toString())
         } catch (error: Exception) {
             fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun saveModelProfileV2(
+        payloadJson: String,
+        apiKey: String?,
+        customHeaders: String?,
+        promise: Promise,
+    ) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            val obj = JSONObject(payloadJson)
+            val id = obj.optString("id").takeIf { it.isNotBlank() && it != "null" }
+            val name = obj.optString("name", "")
+            val protocol = obj.optString("protocol", "OPENAI_COMPAT")
+            val baseUrl = obj.optString("baseUrl", "")
+            val model = obj.optString("model", "")
+            val clearKey = obj.optBoolean("clearKey", false)
+            val clearHeaders = obj.optBoolean("clearHeaders", false)
+            val thinkingEffort = obj.optString("thinkingEffort", "auto")
+            val activate = obj.optBoolean("activate", true)
+            val enabledModels = obj.optJSONArray("enabledModels")?.let { arr ->
+                (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf(String::isNotEmpty) }
+            }
+            val availableModels = obj.optJSONArray("availableModels")?.let { arr ->
+                (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf(String::isNotEmpty) }
+            }
+            val result = AgentRuntime.get(react).updateSelectedProfile(activate) { settings ->
+                settings.saveProfile(
+                    id = id,
+                    name = name,
+                    protocol = protocol,
+                    baseUrl = baseUrl,
+                    model = model,
+                    apiKey = apiKey,
+                    clearKey = clearKey,
+                    thinkingEffort = thinkingEffort,
+                    activate = activate,
+                    enabledModels = enabledModels,
+                    availableModels = availableModels,
+                    customHeaders = customHeaders,
+                    clearHeaders = clearHeaders,
+                )
+            }
+            AgentRuntime.get(react).refreshPrivateIndexes()
+            promise.resolve(result.toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun selectProfileModel(id: String, model: String, promise: Promise) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            val result = AgentRuntime.get(react).updateSelectedProfile(true) { it.selectProfileModel(id, model) }
+            promise.resolve(result.toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setProfileEnabledModels(
+        id: String,
+        enabledJson: String,
+        availableJson: String?,
+        promise: Promise,
+    ) {
+        if (!supported()) { promise.reject("AGENT_UNSUPPORTED", "AGENT_UNSUPPORTED"); return }
+        try {
+            val enabledArr = org.json.JSONArray(enabledJson)
+            val enabled = (0 until enabledArr.length()).mapNotNull { enabledArr.optString(it).trim().takeIf(String::isNotEmpty) }
+            val available = availableJson?.takeIf(String::isNotBlank)?.let { raw ->
+                val arr = org.json.JSONArray(raw)
+                (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf(String::isNotEmpty) }
+            }
+            val result = AgentRuntime.get(react).updateSelectedProfile(false) {
+                it.setProfileEnabledModels(id, enabled, available)
+            }
+            promise.resolve(result.toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun fetchModelCatalog(
+        profileId: String?,
+        protocol: String,
+        baseUrl: String,
+        apiKey: String?,
+        customHeaders: String?,
+        promise: Promise,
+    ) {
+        if (!supported()) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("models", org.json.JSONArray())
+                    .put("latencyMs", 0)
+                    .put("errorCode", "AGENT_UNSUPPORTED")
+                    .put("message", "当前系统版本不支持本机 Agent")
+                    .toString(),
+            )
+            return
+        }
+        val cleanUrl = baseUrl.trim()
+        if (cleanUrl.isEmpty() || !modelBaseUrlAllowed(cleanUrl)) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("models", org.json.JSONArray())
+                    .put("latencyMs", 0)
+                    .put("errorCode", "insecure-base-url")
+                    .put("message", "服务地址必须使用 HTTPS（仅 localhost / 127.0.0.1 可用 HTTP）")
+                    .toString(),
+            )
+            return
+        }
+        val resolved = try {
+            AgentSettingsStore(react).resolveCatalogRequest(profileId, protocol, cleanUrl, apiKey, customHeaders)
+        } catch (error: Exception) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("models", org.json.JSONArray())
+                    .put("latencyMs", 0)
+                    .put("errorCode", "invalid-headers")
+                    .put("message", error.message ?: "请检查自定义请求头格式")
+                    .toString(),
+            )
+            return
+        }
+        if (resolved == null) {
+            promise.resolve(
+                JSONObject()
+                    .put("ok", false)
+                    .put("models", org.json.JSONArray())
+                    .put("latencyMs", 0)
+                    .put("errorCode", "missing-key")
+                    .put("message", "请先填写 API Key")
+                    .toString(),
+            )
+            return
+        }
+        probeExecutor.execute {
+            try {
+                val res = ModelCatalogFetcher.fetch(
+                    protocol = resolved.first,
+                    baseUrl = cleanUrl,
+                    apiKey = resolved.second,
+                    customHeaders = resolved.third,
+                    transport = UrlConnectionTransport(timeoutCapMs = 12_000),
+                )
+                val models = org.json.JSONArray()
+                for (item in res.models) {
+                    models.put(
+                        JSONObject()
+                            .put("id", item.id)
+                            .apply { item.displayName?.let { put("displayName", it) } },
+                    )
+                }
+                val payload = JSONObject()
+                    .put("ok", res.ok)
+                    .put("models", models)
+                    .put("latencyMs", res.latencyMs)
+                res.errorCode?.let { payload.put("errorCode", it) }
+                res.message?.let { payload.put("message", it) }
+                promise.resolve(payload.toString())
+            } catch (_: Exception) {
+                promise.resolve(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("models", org.json.JSONArray())
+                        .put("latencyMs", 1)
+                        .put("errorCode", "model-transport")
+                        .put("message", "暂时无法拉取模型列表，可手动填写模型名")
+                        .toString(),
+                )
+            }
         }
     }
 

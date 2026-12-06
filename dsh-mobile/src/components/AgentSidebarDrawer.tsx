@@ -612,22 +612,87 @@ export function AgentSidebarDrawer({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.sessionSection}>
-            <View style={styles.sectionHead}><Text style={styles.sectionTitle}>伙伴</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="新建伙伴" disabled={sessionControlsLocked} onPress={() => closeAnd(() => onBuddy())} style={styles.inlineActionBtn}><Text style={styles.inlineActionPrimary}>＋ 新建伙伴</Text></Pressable></View>
-            {sessions.filter(item => item.buddyId === item.id).map(item => {
-              const jobs = sessions.filter(child => child.parentId === item.id && isActiveRunPhase(child.runPhase));
-              return <View key={item.id} style={[styles.sessionRow, item.id === activeSessionId && styles.sessionRowActive]}><View style={styles.sessionItemRow}>
-                <Pressable accessibilityRole="button" accessibilityLabel={'进入伙伴 ' + item.title} onPress={() => onSelect(item.id)} style={[styles.sessionItemMain,{flexDirection:'row', alignItems:'center',gap:9}]}>
-                  <BuddyAvatar value={item.avatar}/><View style={{flex:1}}><Text style={styles.sessionTitle} numberOfLines={1}>{item.title}</Text>
-                    <Text style={styles.sessionMeta}>{jobs.some(j => j.runPhase === 'waiting_user') ? '等待你确认' : jobs.length ? jobs.length + ' 项后台任务' : item.lastBeat ? '最近有搭话' : '长期对话'}</Text></View>
-                </Pressable><Pressable accessibilityRole="button" accessibilityLabel={'编辑伙伴 ' + item.title} onPress={() => closeAnd(() => onBuddy(item))} style={styles.inlineActionBtn}><Text style={styles.inlineActionPrimary}>设置</Text></Pressable>
-              </View></View>;
-            })}
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>伙伴</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="新建伙伴"
+                disabled={sessionControlsLocked}
+                onPress={() => closeAnd(() => onBuddy())}
+                style={styles.sectionActionPill}
+              >
+                <Text style={styles.inlineActionPrimary}>＋ 新建伙伴</Text>
+              </Pressable>
+            </View>
+            <View style={styles.sessionGroup}>
+              {sessions.filter(item => item.buddyId === item.id).map(item => {
+                const jobs = sessions.filter(child => child.parentId === item.id && isActiveRunPhase(child.runPhase));
+                const isBuddyActive = item.id === activeSessionId;
+                return (
+                  <View key={item.id} style={[styles.sessionRow, isBuddyActive ? styles.sessionRowActive : null]}>
+                    <View style={styles.sessionItemRow}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={'进入伙伴 ' + item.title}
+                        onPress={() => onSelect(item.id)}
+                        style={[styles.sessionItemMain, styles.buddyRowMain]}
+                      >
+                        <BuddyAvatar value={item.avatar} size={34} />
+                        <View style={styles.buddyRowText}>
+                          <Text
+                            style={[styles.sessionTitle, isBuddyActive ? styles.sessionTitleActive : null]}
+                            numberOfLines={1}
+                          >
+                            {item.title}
+                          </Text>
+                          <Text style={styles.sessionMeta} numberOfLines={1}>
+                            {jobs.some(j => j.runPhase === 'waiting_user')
+                              ? '等待你确认'
+                              : jobs.length
+                                ? jobs.length + ' 项后台任务'
+                                : item.lastBeat
+                                  ? '最近有搭话'
+                                  : '长期对话'}
+                          </Text>
+                        </View>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={'编辑伙伴 ' + item.title}
+                        onPress={() => closeAnd(() => onBuddy(item))}
+                        style={styles.inlineActionBtn}
+                      >
+                        <Text style={styles.inlineActionPrimary}>设置</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
           </View>
-          <View style={styles.sectionHead}><Text style={styles.sectionTitle}>普通对话</Text><View style={{flexDirection:'row'}}>
-            <Pressable accessibilityRole="button" onPress={() => closeAnd(onOrdinaryMemory)} style={styles.inlineActionBtn}><Text style={styles.inlineActionMuted}>记忆</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="新建普通对话" onPress={onCreate} disabled={sessionControlsLocked} style={styles.inlineActionBtn}><Text style={styles.inlineActionPrimary}>＋ 新建</Text></Pressable>
-          </View></View>
+          <View style={styles.ordinaryDivider}>
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>普通对话</Text>
+              <View style={styles.sectionActionGroup}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => closeAnd(onOrdinaryMemory)}
+                  style={styles.sectionActionPill}
+                >
+                  <Text style={styles.inlineActionMuted}>记忆</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="新建普通对话"
+                  onPress={onCreate}
+                  disabled={sessionControlsLocked}
+                  style={styles.sectionActionPill}
+                >
+                  <Text style={styles.inlineActionPrimary}>＋ 新建</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
           {runningSessions.length > 0 || backgroundConnected ? (
             <View style={styles.sessionSection}>
               <View style={styles.sectionHead}>
@@ -945,6 +1010,34 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: tv.type.micro,
       marginTop: 2,
       marginLeft: 14,
+    },
+    sectionActionGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    sectionActionPill: {
+      minHeight: 36,
+      paddingHorizontal: 10,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.fillControl,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    buddyRowMain: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    buddyRowText: {
+      flex: 1,
+      minWidth: 0,
+    },
+    ordinaryDivider: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.border,
+      paddingTop: 10,
+      marginBottom: 4,
     },
     inlineActionBtn: {
       minHeight: 44,

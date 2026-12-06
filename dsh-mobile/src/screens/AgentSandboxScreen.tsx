@@ -193,8 +193,8 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             if (status?.paused) { setError('Rurea 已暂停。恢复运行后即可打开终端。'); return; }
             if (!installed) { setError('请先在下方下载或导入扩展包，再打开终端。'); return; }
             if (blocked) { setError('请先运行下方的沙箱自检。'); return; }
-            void sandboxClient.openTerminal({ bg: tv.colors.bg, card: tv.colors.bgCard, ink: tv.colors.text,
-              secondary: tv.colors.textSecondary, brand: tv.colors.brand }, tv.isDark).catch(e => setError(readableError(e)));
+            void sandboxClient.openTerminal({ bg: tv.colors.bg, card: tv.colors.surfaceElevated, ink: tv.colors.text,
+              secondary: tv.colors.textSecondary, brand: tv.colors.brand, onBrand: tv.colors.onBrand, danger: tv.colors.danger }, tv.isDark).catch(e => setError(readableError(e)));
           }}><Text style={styles.primaryText}>打开沙箱终端</Text></Pressable>
         <SectionLabel text="扩展包" />
         <View style={styles.card}>

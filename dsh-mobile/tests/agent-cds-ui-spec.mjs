@@ -35,7 +35,7 @@ const {
 } = agentUi;
 
 test('MODEL_PROVIDER_PRESETS enforce HTTPS and resolve accurately via detectProviderPreset', () => {
-  assert.equal(MODEL_PROVIDER_PRESETS.length, 9);
+  assert.equal(MODEL_PROVIDER_PRESETS.length, 10);
   for (const preset of MODEL_PROVIDER_PRESETS) {
     if (preset.id === 'custom') {
       assert.equal(preset.baseUrl, '');
@@ -51,6 +51,7 @@ test('MODEL_PROVIDER_PRESETS enforce HTTPS and resolve accurately via detectProv
   assert.equal(detectProviderPreset('GEMINI', 'https://generativelanguage.googleapis.com'), 'gemini');
   assert.equal(detectProviderPreset('OPENAI_COMPAT', 'https://dashscope.aliyuncs.com/compatible-mode/v1'), 'qwen');
   assert.equal(detectProviderPreset('OPENAI_COMPAT', 'https://open.bigmodel.cn/api/paas/v4'), 'zhipu');
+  assert.equal(detectProviderPreset('OPENAI_COMPAT', 'https://api.minimax.chat/v1'), 'minimax');
   assert.equal(detectProviderPreset('OPENAI_COMPAT', 'https://api.siliconflow.cn/v1'), 'siliconflow');
   assert.equal(detectProviderPreset('OPENAI_COMPAT', 'https://openrouter.ai/api/v1'), 'openrouter');
   assert.equal(detectProviderPreset('OPENAI_COMPAT', 'https://relay.example.com/v1'), 'custom');

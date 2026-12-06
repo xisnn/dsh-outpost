@@ -7,6 +7,7 @@ import android.util.Base64
 import com.dshpocket.agent.core.ArcQuickConfig
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AppAccessPolicy
+import com.dshpocket.agent.core.ModelCatalogFetcher
 import com.dshpocket.agent.core.ModelConfig
 import com.dshpocket.agent.core.ModelProtocol
 import com.dshpocket.agent.core.ModelWindowCatalog
@@ -334,6 +335,11 @@ class AgentSettingsStore private constructor(context: Context) {
             val modelName = row.optString("model")
             val explicitWindow = row.optInt("contextWindow", 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
             val effectiveWindow = ModelWindowCatalog.inferContextWindow(modelName, explicitWindow)
+            val headersCipher = row.optString("headersCipher").takeIf(String::isNotEmpty)
+            val hasCustomHeaders = headersCipher != null && runCatching { decrypt(headersCipher) }.isSuccess
+            val enabledModels = normalizeModelList(row.optJSONArray("enabledModels"), fallback = modelName)
+            val availableModels = normalizeModelList(row.optJSONArray("availableModels"), fallback = null)
+                .ifEmpty { enabledModels }
             arr.put(
                 JSONObject()
                     .put("id", id)
@@ -341,10 +347,13 @@ class AgentSettingsStore private constructor(context: Context) {
                     .put("protocol", row.optString("protocol"))
                     .put("baseUrl", row.optString("baseUrl"))
                     .put("model", modelName)
+                    .put("enabledModels", JSONArray(enabledModels))
+                    .put("availableModels", JSONArray(availableModels))
                     .put("thinkingEffort", row.optString("thinkingEffort", "auto"))
                     .put("contextWindow", effectiveWindow)
                     .put("explicitContextWindow", explicitWindow ?: JSONObject.NULL)
                     .put("hasKey", hasKey)
+                    .put("hasCustomHeaders", hasCustomHeaders)
                     .put("active", id == activeId)
                     .put("updatedAt", row.optLong("updatedAt", 0L)),
             )
@@ -392,6 +401,10 @@ class AgentSettingsStore private constructor(context: Context) {
         clearKey: Boolean,
         thinkingEffort: String,
         activate: Boolean,
+        enabledModels: List<String>? = null,
+        availableModels: List<String>? = null,
+        customHeaders: String? = null,
+        clearHeaders: Boolean = false,
     ): JSONObject {
         val cleanName = name.trim().takeIf { it.isNotEmpty() } ?: model.trim()
         require(cleanName.isNotEmpty() && cleanName.length <= 40) { "profile name must be 1-40 characters" }
@@ -401,7 +414,9 @@ class AgentSettingsStore private constructor(context: Context) {
         require(modelBaseUrlAllowed(cleanUrl)) {
             "baseUrl must use HTTPS, or HTTP on loopback for local testing"
         }
-        val cleanModel = model.trim()
+        val cleanEnabled = enabledModels?.map(String::trim)?.filter(String::isNotEmpty)?.distinct()?.take(300)
+        val cleanAvailable = availableModels?.map(String::trim)?.filter(String::isNotEmpty)?.distinct()?.take(300)
+        val cleanModel = model.trim().ifEmpty { cleanEnabled?.firstOrNull().orEmpty() }
         require(cleanModel.isNotEmpty()) { "model required" }
         val effort = ThinkingEffort.fromWire(thinkingEffort).name.lowercase()
         val now = System.currentTimeMillis()
@@ -425,13 +440,39 @@ class AgentSettingsStore private constructor(context: Context) {
             clearKey || previousEndpoint != endpointIdentity(cleanUrl) -> ""
             else -> rows.getOrNull(existingIdx)?.optString("keyCipher").orEmpty()
         }
+        val cleanHeadersJson = customHeaders?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanHeadersJson != null) {
+            ModelCatalogFetcher.parseCustomHeaders(cleanHeadersJson)
+        }
+        val headersCipher = when {
+            cleanHeadersJson != null -> encrypt(cleanHeadersJson)
+            clearHeaders || previousEndpoint != endpointIdentity(cleanUrl) -> ""
+            else -> rows.getOrNull(existingIdx)?.optString("headersCipher").orEmpty()
+        }
+        val existingEnabled = rows.getOrNull(existingIdx)?.let { normalizeModelList(it.optJSONArray("enabledModels"), fallback = null) }
+        val existingAvailable = rows.getOrNull(existingIdx)?.let { normalizeModelList(it.optJSONArray("availableModels"), fallback = null) }
+        val finalEnabled = when {
+            cleanEnabled != null && cleanEnabled.isNotEmpty() ->
+                if (cleanModel in cleanEnabled) cleanEnabled else listOf(cleanModel) + cleanEnabled
+            existingEnabled != null && existingEnabled.isNotEmpty() ->
+                if (cleanModel in existingEnabled) existingEnabled else listOf(cleanModel) + existingEnabled
+            else -> listOf(cleanModel)
+        }
+        val finalAvailable = when {
+            cleanAvailable != null && cleanAvailable.isNotEmpty() -> (cleanAvailable + finalEnabled).distinct().take(300)
+            existingAvailable != null && existingAvailable.isNotEmpty() -> (existingAvailable + finalEnabled).distinct().take(300)
+            else -> finalEnabled
+        }
         val record = JSONObject()
             .put("id", targetId)
             .put("keyCipher", cipher)
+            .put("headersCipher", headersCipher)
             .put("name", cleanName)
             .put("protocol", parsedProtocol.name)
             .put("baseUrl", cleanUrl)
             .put("model", cleanModel)
+            .put("enabledModels", JSONArray(finalEnabled))
+            .put("availableModels", JSONArray(finalAvailable))
             .put("thinkingEffort", effort)
             .put("updatedAt", now)
             .apply {
@@ -443,6 +484,60 @@ class AgentSettingsStore private constructor(context: Context) {
         val currentActive = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
         if (activate || rows.size == 1 || currentActive == targetId) {
             applyActiveProfileToPrefsLocked(targetId, record)
+        }
+        return listProfiles()
+    }
+
+    @Synchronized
+    fun selectProfileModel(id: String, model: String): JSONObject {
+        val cleanId = id.trim()
+        val cleanModel = model.trim()
+        require(cleanModel.isNotEmpty()) { "model required" }
+        val rows = loadAndMigrateProfilesLocked().toMutableList()
+        val idx = rows.indexOfFirst { it.optString("id") == cleanId }
+        if (idx < 0) throw IllegalArgumentException("MODEL_PROFILE_NOT_FOUND")
+        val updated = JSONObject(rows[idx].toString())
+        val enabled = normalizeModelList(updated.optJSONArray("enabledModels"), fallback = updated.optString("model"))
+        val nextEnabled = if (cleanModel in enabled) enabled else listOf(cleanModel) + enabled
+        val available = normalizeModelList(updated.optJSONArray("availableModels"), fallback = null)
+        val nextAvailable = (available + nextEnabled).distinct().take(300)
+        updated.put("model", cleanModel)
+            .put("enabledModels", JSONArray(nextEnabled))
+            .put("availableModels", JSONArray(nextAvailable))
+            .put("updatedAt", System.currentTimeMillis())
+        rows[idx] = updated
+        writeProfilesLocked(rows)
+        applyActiveProfileToPrefsLocked(cleanId, updated)
+        return listProfiles()
+    }
+
+    @Synchronized
+    fun setProfileEnabledModels(
+        id: String,
+        enabledModels: List<String>,
+        availableModels: List<String>? = null,
+    ): JSONObject {
+        val cleanId = id.trim()
+        val cleanEnabled = enabledModels.map(String::trim).filter(String::isNotEmpty).distinct().take(300)
+        require(cleanEnabled.isNotEmpty()) { "至少保留一个已启用模型" }
+        val rows = loadAndMigrateProfilesLocked().toMutableList()
+        val idx = rows.indexOfFirst { it.optString("id") == cleanId }
+        if (idx < 0) throw IllegalArgumentException("MODEL_PROFILE_NOT_FOUND")
+        val updated = JSONObject(rows[idx].toString())
+        val currentModel = updated.optString("model").trim()
+        val nextActiveModel = if (currentModel in cleanEnabled) currentModel else cleanEnabled.first()
+        val prevAvailable = normalizeModelList(updated.optJSONArray("availableModels"), fallback = null)
+        val nextAvailable = ((availableModels?.map(String::trim)?.filter(String::isNotEmpty) ?: prevAvailable) + cleanEnabled)
+            .distinct()
+            .take(300)
+        updated.put("model", nextActiveModel)
+            .put("enabledModels", JSONArray(cleanEnabled))
+            .put("availableModels", JSONArray(nextAvailable))
+            .put("updatedAt", System.currentTimeMillis())
+        rows[idx] = updated
+        writeProfilesLocked(rows)
+        if (prefs.getString(KEY_ACTIVE_PROFILE_ID, null) == cleanId) {
+            applyActiveProfileToPrefsLocked(cleanId, updated)
         }
         return listProfiles()
     }
@@ -540,10 +635,13 @@ class AgentSettingsStore private constructor(context: Context) {
                     .put("id", id)
                     .put("name", obj.optString("name").trim().ifEmpty { model })
                     .put("keyCipher", obj.optString("keyCipher", prefs.getString(PROFILE_CIPHER_PREFIX + id, "").orEmpty()))
+                    .put("headersCipher", obj.optString("headersCipher", ""))
                     .apply { if (obj.has("contextWindow")) put("contextWindow", obj.getInt("contextWindow")) }
                     .put("protocol", (ModelProtocol.fromWire(obj.optString("protocol")) ?: ModelProtocol.OPENAI_COMPAT).name)
                     .put("baseUrl", baseUrl)
                     .put("model", model)
+                    .put("enabledModels", JSONArray(normalizeModelList(obj.optJSONArray("enabledModels"), fallback = model)))
+                    .put("availableModels", JSONArray(normalizeModelList(obj.optJSONArray("availableModels"), fallback = null)))
                     .put("thinkingEffort", ThinkingEffort.fromWire(obj.optString("thinkingEffort")).name.lowercase())
                     .put("updatedAt", obj.optLong("updatedAt", System.currentTimeMillis()))
             }
@@ -575,12 +673,89 @@ class AgentSettingsStore private constructor(context: Context) {
     @Synchronized internal fun searchExclusions(): List<SearchExclusion> {
         val profiles = if (profilesFile.isFile) JSONObject(profilesFile.readText(Charsets.UTF_8)).optJSONArray("profiles") else null
         val encrypted = buildSet<String> {
-            if (profiles != null) for (i in 0 until profiles.length()) add(profiles.getJSONObject(i).optString("keyCipher"))
+            if (profiles != null) for (i in 0 until profiles.length()) {
+                val obj = profiles.getJSONObject(i)
+                add(obj.optString("keyCipher"))
+                add(obj.optString("headersCipher"))
+            }
             for ((k, v) in prefs.all) {
                 if (v is String && (k == KEY_CIPHER || k == KEY_WEB_SEARCH_CIPHER || k.startsWith(PROFILE_CIPHER_PREFIX))) add(v)
             }
         }
-        return encrypted.filter(String::isNotBlank).map { cipher -> SearchExclusion(cipher) { listOf(decrypt(cipher)) } }
+        return encrypted.filter(String::isNotBlank).map { cipher ->
+            SearchExclusion(cipher) {
+                val plain = decrypt(cipher)
+                val extra = runCatching { ModelCatalogFetcher.parseCustomHeaders(plain).values.toList() }.getOrDefault(emptyList())
+                if (extra.isNotEmpty()) extra + plain else listOf(plain)
+            }
+        }
+    }
+
+    private fun normalizeModelList(arr: JSONArray?, fallback: String?): List<String> {
+        val list = mutableListOf<String>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotEmpty() && item !in list) list += item
+            }
+        }
+        if (list.isEmpty() && !fallback.isNullOrBlank()) list += fallback.trim()
+        return list
+    }
+
+    private fun decryptHeaders(cipher: String?): Map<String, String> {
+        val raw = cipher?.takeIf(String::isNotBlank)?.let { runCatching { decrypt(it) }.getOrNull() } ?: return emptyMap()
+        return runCatching { ModelCatalogFetcher.parseCustomHeaders(raw) }.getOrDefault(emptyMap())
+    }
+
+    /**
+     * Kotlin-only helper so SpeechSettingsModule can copy an existing LLM Key
+     * into VoiceProfileStore encrypted storage without exposing plaintext to JS.
+     */
+    @Synchronized internal fun decryptKeyForInternalReuse(profileId: String): Pair<String, String>? {
+        val cleanId = profileId.trim()
+        if (cleanId.isEmpty()) return null
+        val row = loadAndMigrateProfilesLocked().firstOrNull { it.optString("id") == cleanId } ?: return null
+        val cipher = row.optString("keyCipher").takeIf(String::isNotBlank) ?: return null
+        val key = runCatching { decrypt(cipher) }.getOrNull()?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        return row.optString("baseUrl") to key
+    }
+
+    @Synchronized
+    fun resolveCatalogRequest(
+        profileId: String?,
+        protocol: String,
+        baseUrl: String,
+        apiKey: String?,
+        customHeaders: String?,
+    ): Triple<ModelProtocol, String, Map<String, String>>? {
+        val cleanUrl = baseUrl.trim()
+        if (cleanUrl.isEmpty() || !modelBaseUrlAllowed(cleanUrl)) return null
+        val parsed = ModelProtocol.fromWire(protocol) ?: ModelProtocol.OPENAI_COMPAT
+        val probeEndpoint = endpointIdentity(cleanUrl) ?: return null
+        val explicitKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+        val matchingRow = profileId?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
+            loadAndMigrateProfilesLocked().firstOrNull { it.optString("id") == id }
+        }
+        val resolvedKey = when {
+            explicitKey != null -> explicitKey
+            matchingRow != null && endpointIdentity(matchingRow.optString("baseUrl")) == probeEndpoint ->
+                matchingRow.optString("keyCipher").takeIf(String::isNotBlank)
+                    ?.let { runCatching { decrypt(it) }.getOrNull()?.trim()?.takeIf(String::isNotEmpty) }
+            else -> {
+                val savedEndpoint = endpointIdentity(prefs.getString(KEY_BASE_URL, null))
+                if (savedEndpoint == null || savedEndpoint != probeEndpoint) null
+                else prefs.getString(KEY_CIPHER, null)
+                    ?.let { runCatching { decrypt(it) }.getOrNull()?.trim()?.takeIf(String::isNotEmpty) }
+            }
+        } ?: return null
+        val resolvedHeaders = when {
+            !customHeaders.isNullOrBlank() -> ModelCatalogFetcher.parseCustomHeaders(customHeaders)
+            matchingRow != null && endpointIdentity(matchingRow.optString("baseUrl")) == probeEndpoint ->
+                decryptHeaders(matchingRow.optString("headersCipher"))
+            else -> emptyMap()
+        }
+        return Triple(parsed, resolvedKey, resolvedHeaders)
     }
 
     private fun readProfilesRawLocked(): JSONObject {
@@ -696,7 +871,8 @@ class AgentSettingsStore private constructor(context: Context) {
         return id to ModelConfig(protocol = ModelProtocol.fromWire(row.getString("protocol")) ?: return id to null,
             baseUrl = row.getString("baseUrl"), model = model, apiKey = key,
             thinkingEffort = ThinkingEffort.fromWire(row.optString("thinkingEffort")),
-            contextWindowTokens = ModelWindowCatalog.inferContextWindow(model, row.optInt("contextWindow").takeIf { it > 0 }))
+            contextWindowTokens = ModelWindowCatalog.inferContextWindow(model, row.optInt("contextWindow").takeIf { it > 0 }),
+            customHeaders = decryptHeaders(row.optString("headersCipher")))
     }
 
     /** Returns null when metadata or the API key is missing/unreadable. */
@@ -708,6 +884,10 @@ class AgentSettingsStore private constructor(context: Context) {
         val cipherText = prefs.getString(KEY_CIPHER, null) ?: return null
         val apiKey = runCatching { decrypt(cipherText) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
         val explicitWindow = prefs.getInt(KEY_CONTEXT_WINDOW, 0).takeIf { it >= ModelWindowCatalog.MIN_WINDOW }
+        val activeId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
+        val activeHeaders = activeId?.let { id ->
+            loadAndMigrateProfilesLocked().firstOrNull { it.optString("id") == id }?.optString("headersCipher")
+        }.let(::decryptHeaders)
         return ModelConfig(
             protocol = protocol,
             baseUrl = baseUrl,
@@ -715,6 +895,7 @@ class AgentSettingsStore private constructor(context: Context) {
             apiKey = apiKey,
             thinkingEffort = thinkingEffort(),
             contextWindowTokens = ModelWindowCatalog.inferContextWindow(model, explicitWindow),
+            customHeaders = activeHeaders,
         )
     }
 

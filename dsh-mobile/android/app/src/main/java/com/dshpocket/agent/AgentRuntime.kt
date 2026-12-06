@@ -2604,7 +2604,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     val avatar = input.getString("avatar")
                     val expected = File(requireNotNull(files).directory, "avatar.png")
                     if (avatar.startsWith("file:")) require(android.net.Uri.parse(avatar).path == expected.absolutePath && expected.isFile) else builtInAvatar(avatar)
-                    thread.editBuddy(threadId, input.getString("name"), avatar)
+                    thread.editBuddy(threadId, input.getString("name"), avatar).also { runCatching { rebuildWelcomeCache() } }
                 }
                 "delete" -> deleteBuddy(input.getBoolean("keep"))
                 "dispatch" -> {
@@ -2626,10 +2626,13 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 "card" -> {
                     val title = input.getString("title"); val body = input.getString("body"); val pin = input.optString("pin")
                     require(thread.safeText(title) && thread.safeText(body) && (pin.isBlank() || thread.safeText(pin))) { "主题卡不能包含敏感内容" }
-                    topics.edit(title, body, pin); topics.state()
+                    topics.edit(title, body, pin)
+                    runCatching { rebuildWelcomeCache() }
+                    topics.state()
                 }
                 "dream" -> dream()
-                "undo" -> topics.undo()
+                "undo" -> topics.undo().also { runCatching { rebuildWelcomeCache() } }
+                "welcomeCache" -> readWelcomeCache(input.optBoolean("refresh", false))
                 "unmount" -> { BuddyMount.unbind(app, requireNotNull(buddyId)); JSONObject() }
                 "persona" -> soul.read().let { JSONObject().put("text", it.text).put("enabled", it.enabled)
                     .put("limit", com.dshpocket.agent.core.SoulPersonaPolicy.LIMIT).put("templates", JSONObject(com.dshpocket.agent.core.SoulPersonaPolicy.templates)) }
@@ -2638,7 +2641,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     input.getString("value"), input.getString("kind"), input.getBoolean("pinned"), input.getBoolean("enabled"),
                     input.optString("scope").ifBlank { null }, input.optString("project").ifBlank { null })
                 "removeEntry" -> JSONObject().put("deleted", deleteMemory(input.getString("id")))
-                "savePersona" -> { soul.save(input.getBoolean("enabled"), input.getString("text")); JSONObject() }
+                "savePersona" -> { soul.save(input.getBoolean("enabled"), input.getString("text")); runCatching { rebuildWelcomeCache() }; JSONObject() }
                 else -> throw IllegalArgumentException("未知的伙伴操作")
             }
         }
@@ -2669,6 +2672,94 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         return result
     }
     private fun dream() = topics.dream { after, seen -> thread.safeTurns(buddyId, after, 400, seen = seen) }
+        .also { runCatching { rebuildWelcomeCache() } }
+
+    private fun welcomeCacheFile(): File =
+        files?.let { File(it.directory, "welcome_cache.json") }
+            ?: File(app.filesDir, "welcome-cache-ordinary.json")
+
+    private fun readWelcomeCache(refresh: Boolean): JSONObject {
+        val file = welcomeCacheFile()
+        var previousRotation = 0
+        if (file.isFile) {
+            val cached = runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull()
+            if (cached != null) {
+                previousRotation = cached.optInt("rotation", 0)
+                val safeOk = isWelcomeCacheSafe(cached)
+                if (!refresh && safeOk) return cached
+            }
+        }
+        return rebuildWelcomeCache(if (refresh) previousRotation + 1 else previousRotation)
+    }
+
+    private fun isWelcomeCacheSafe(obj: JSONObject): Boolean {
+        val collapsedTitle = obj.optString("collapsedTitle")
+        val collapsedPreview = obj.optString("collapsedPreview")
+        if ((collapsedTitle.isNotEmpty() && !thread.safeText(collapsedTitle)) ||
+            (collapsedPreview.isNotEmpty() && !thread.safeText(collapsedPreview))) return false
+        val cards = obj.optJSONArray("cards") ?: return true
+        for (i in 0 until cards.length()) {
+            val card = cards.optJSONObject(i) ?: continue
+            for (field in listOf("title", "reason", "prompt", "badge", "sourceTopic")) {
+                val v = card.optString(field)
+                if (v.isNotEmpty() && !thread.safeText(v)) return false
+            }
+        }
+        return true
+    }
+
+    internal fun rebuildWelcomeCache(rotation: Int = 0): JSONObject {
+        val persona = runCatching { soul.read() }.getOrNull()
+        val topicState = runCatching { topics.state() }.getOrNull()
+        val topicCards = mutableListOf<com.dshpocket.agent.core.EmptySessionCardBuilder.TopicInput>()
+        val rawTopics = topicState?.optJSONArray("cards")
+        if (rawTopics != null) {
+            for (i in 0 until rawTopics.length()) {
+                val obj = rawTopics.optJSONObject(i) ?: continue
+                topicCards += com.dshpocket.agent.core.EmptySessionCardBuilder.TopicInput(
+                    title = obj.optString("title"),
+                    body = obj.optString("body"),
+                    pin = obj.optString("pin"),
+                )
+            }
+        }
+        val memoryItems = mutableListOf<com.dshpocket.agent.core.EmptySessionCardBuilder.MemoryInput>()
+        val rawMem = runCatching { getMemory() }.getOrNull()
+        if (rawMem != null) {
+            for (i in 0 until rawMem.length()) {
+                val obj = rawMem.optJSONObject(i) ?: continue
+                if (!obj.optBoolean("enabled", true)) continue
+                memoryItems += com.dshpocket.agent.core.EmptySessionCardBuilder.MemoryInput(
+                    key = obj.optString("key"),
+                    value = obj.optString("value"),
+                    kind = obj.optString("kind", "fact"),
+                    pinned = obj.optBoolean("pinned", false),
+                )
+            }
+        }
+        val scopeName = buddyId?.let { thread.titleOf(it) }.orEmpty().ifBlank { "Rurea" }
+        val built = com.dshpocket.agent.core.EmptySessionCardBuilder.build(
+            isBuddy = buddyId != null,
+            name = scopeName,
+            personaEnabled = persona?.enabled == true,
+            personaText = persona?.text.orEmpty(),
+            topics = topicCards,
+            memories = memoryItems,
+            rotation = rotation,
+            safe = thread::safeText,
+        )
+        val jsonText = built.toJsonObject().toString()
+        runCatching {
+            val target = welcomeCacheFile()
+            target.parentFile?.mkdirs()
+            StorageMigrator.atomicWriteBytes(
+                target = target.toPath(),
+                bytes = jsonText.toByteArray(Charsets.UTF_8),
+                tempPrefix = ".welcome-cache-",
+            )
+        }
+        return JSONObject(jsonText)
+    }
 
     internal fun maintenance(clock: BuddyTimers.Deadline) {
         val id = if (clock.owner.isNotEmpty()) clock.owner else thread.ownerSessions(null).firstOrNull() ?: return
@@ -2755,7 +2846,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
 
     fun saveMemory(id: String?, key: String, value: String): JSONObject {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        return memory.save(id, key, value)
+        return memory.save(id, key, value).also { runCatching { rebuildWelcomeCache() } }
     }
 
     fun saveMemoryEntry(
@@ -2769,12 +2860,12 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         project: String? = null,
     ): JSONObject {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        return memory.save(id, key, value, kind, pinned, enabled, scope, project)
+        return memory.save(id, key, value, kind, pinned, enabled, scope, project).also { runCatching { rebuildWelcomeCache() } }
     }
 
     fun deleteMemory(id: String): Boolean {
         if (isStorageDowngradeBlocked()) throw IllegalStateException("STORAGE_DOWNGRADE_BLOCKED")
-        return memory.delete(id)
+        return memory.delete(id).also { if (it) runCatching { rebuildWelcomeCache() } }
     }
 
     fun listMcpCalls(): JSONArray = mcpStore.listCalls()

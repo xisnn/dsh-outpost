@@ -120,10 +120,37 @@ export function AgentSessionInfoSheet({
             </View>
           </View>
 
-          <View style={styles.usage}>
-            <Text style={styles.brandBadge}>{rate == null ? '提示缓存 · 暂无命中率数据' : '提示缓存命中率 ' + rate}</Text>
-            {read != null && <Text style={styles.sub}>已复用 {read.toLocaleString()} / {usage!.measuredInputTokens.toLocaleString()} 个输入 Token，估计少重复处理 {read.toLocaleString()} 个。</Text>}
-            {usage?.cacheCreationInputTokens != null && <Text style={styles.sub}>已写入缓存 {usage.cacheCreationInputTokens.toLocaleString()} 个 Token</Text>}
+          <View style={styles.usageCard}>
+            <View style={styles.usageHead}>
+              <Text style={styles.brandBadge}>
+                {rate == null ? '提示缓存 · 暂无命中率数据' : '提示缓存命中率'}
+              </Text>
+              {rate != null ? (
+                <View style={styles.usageRatePill}>
+                  <Text style={styles.usageRateText}>{rate}</Text>
+                </View>
+              ) : null}
+            </View>
+            {read != null && usage && usage.measuredInputTokens > 0 ? (
+              <View style={styles.usageTrack}>
+                <View
+                  style={[
+                    styles.usageFill,
+                    { width: `${Math.min(100, Math.max(4, Math.round((100 * read) / usage.measuredInputTokens)))}%` },
+                  ]}
+                />
+              </View>
+            ) : null}
+            {read != null && (
+              <Text style={styles.usageMeta}>
+                已复用 {read.toLocaleString()} / {usage!.measuredInputTokens.toLocaleString()} 个输入 Token，估计少重复处理 {read.toLocaleString()} 个。
+              </Text>
+            )}
+            {usage?.cacheCreationInputTokens != null && (
+              <Text style={styles.usageMeta}>
+                已写入缓存 {usage.cacheCreationInputTokens.toLocaleString()} 个 Token
+              </Text>
+            )}
           </View>
 
           {editing ? (
@@ -268,7 +295,50 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       minWidth: 0,
       gap: 2,
     },
-    usage: {paddingVertical: 8, gap: 3},
+    usageCard: {
+      marginTop: 12,
+      padding: 12,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      gap: 6,
+    },
+    usageHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    usageRatePill: {
+      paddingHorizontal: 9,
+      paddingVertical: 2.5,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.brandWash,
+    },
+    usageRateText: {
+      color: C.brand,
+      fontSize: tv.type.xs,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    usageTrack: {
+      height: 5,
+      borderRadius: 3,
+      backgroundColor: C.fillControl,
+      overflow: 'hidden',
+    },
+    usageFill: {
+      height: '100%',
+      borderRadius: 3,
+      backgroundColor: C.brand,
+    },
+    usageMeta: {
+      color: C.textSecondary,
+      fontSize: tv.type.xs,
+      lineHeight: 17,
+      fontVariant: ['tabular-nums'],
+    },
     brandBadge: {
       color: C.brand,
       fontSize: tv.type.micro + 0.5,

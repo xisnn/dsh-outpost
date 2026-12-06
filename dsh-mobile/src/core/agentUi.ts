@@ -25,6 +25,7 @@ export type ModelProviderPresetId =
   | 'gemini'
   | 'qwen'
   | 'zhipu'
+  | 'minimax'
   | 'siliconflow'
   | 'openrouter'
   | 'custom';
@@ -110,7 +111,18 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     defaultModel: 'glm-4-plus',
     models: ['glm-4-plus', 'glm-4-flash'],
     keyPlaceholder: '输入智谱 API Key',
-    description: '智谱开放平台 BigModel V4 OpenAI 兼容端点',
+    description: '智谱开放平台 BigModel V4 接口',
+  },
+  {
+    id: 'minimax',
+    name: 'MiniMax',
+    badge: '长文与推理',
+    protocol: 'OPENAI_COMPAT',
+    baseUrl: 'https://api.minimax.chat/v1',
+    defaultModel: 'MiniMax-M2.5',
+    models: ['MiniMax-M2.5', 'MiniMax-M1', 'MiniMax-Text-01'],
+    keyPlaceholder: '输入 MiniMax API Key',
+    description: 'MiniMax 官方接口，支持长文处理与分档思考',
   },
   {
     id: 'siliconflow',

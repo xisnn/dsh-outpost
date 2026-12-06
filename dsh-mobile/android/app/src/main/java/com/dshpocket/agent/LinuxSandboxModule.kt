@@ -51,7 +51,7 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
             check(sandbox.executionAvailable()) { "SANDBOX_ISOLATION_UNAVAILABLE" }
             val activity = requireNotNull(react.currentActivity)
             val intent = Intent(activity, SandboxTerminalActivity::class.java).putExtra("dark", dark).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            for (name in listOf("bg", "card", "ink", "secondary", "brand")) {
+            for (name in listOf("bg", "card", "ink", "secondary", "brand", "onBrand", "danger")) {
                 val value = palette.getString(name) ?: continue
                 if (value.matches(Regex("#[0-9a-fA-F]{6}"))) intent.putExtra(name, value)
             }

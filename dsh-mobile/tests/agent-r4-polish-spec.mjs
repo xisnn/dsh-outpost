@@ -261,10 +261,10 @@ test('AgentModelEffortSheet switches effort tiers and profiles and forwards navi
         profiles: [
           {
             id: 'p1',
-            name: 'DeepSeek 日常',
-            protocol: 'OPENAI_COMPAT',
-            baseUrl: 'https://api.deepseek.com/v1',
-            model: 'deepseek-chat',
+            name: 'OpenAI 推理',
+            protocol: 'OPENAI_RESPONSES',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-5',
             thinkingEffort: 'medium',
             hasKey: true,
           },
@@ -291,8 +291,8 @@ test('AgentModelEffortSheet switches effort tiers and profiles and forwards navi
     },
   );
 
-  assert.match(h.text(), /推理深度（Thinking Effort）/);
-  assert.match(h.text(), /DeepSeek 日常/);
+  assert.match(h.text(), /推理深度/);
+  assert.match(h.text(), /OpenAI 推理/);
   assert.match(h.text(), /Claude 深度/);
 
   h.button('切换推理深度为 深度').props.onPress();

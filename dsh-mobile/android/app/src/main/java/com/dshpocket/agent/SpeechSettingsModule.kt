@@ -4,8 +4,11 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.speech.SpeechRecognizer
 import com.dshpocket.agent.core.SpeechPackManifest
 import com.facebook.react.bridge.*
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class SpeechSettingsModule(private val react: ReactApplicationContext) : ReactContextBaseJavaModule(react) {
@@ -20,9 +23,46 @@ class SpeechSettingsModule(private val react: ReactApplicationContext) : ReactCo
     private var previewPromise: Promise? = null
     private fun stopPreview() { preview?.close(); preview = null; previewPromise?.resolve("试听已结束"); previewPromise = null }
     private fun action(p: Promise, block: () -> Any?) { try { p.resolve(block()) } catch (_: Exception) { p.reject("VOICE_SETTINGS", "请检查档案、端点、请求头与输入格式") } }
-    @ReactMethod fun snapshot(p: Promise) = action(p) { profiles.snapshot().put("pack", packs.state()).put("preset", SpeechPacks.preset.json()).toString() }
+    private fun reusableModelProfiles(): JSONArray {
+        val result = JSONArray()
+        val list = runCatching { AgentSettingsStore(react).listProfiles().optJSONArray("profiles") }.getOrNull() ?: return result
+        for (i in 0 until list.length()) {
+            val row = list.optJSONObject(i) ?: continue
+            if (!row.optBoolean("hasKey", false)) continue
+            result.put(
+                JSONObject()
+                    .put("id", row.optString("id"))
+                    .put("name", row.optString("name"))
+                    .put("protocol", row.optString("protocol"))
+                    .put("baseUrl", row.optString("baseUrl")),
+            )
+        }
+        return result
+    }
+
+    @ReactMethod fun snapshot(p: Promise) = action(p) {
+        val systemAsr = runCatching { SpeechRecognizer.isRecognitionAvailable(react) }.getOrDefault(false)
+        profiles.snapshot()
+            .put("pack", packs.state())
+            .put("preset", SpeechPacks.preset.json())
+            .put("systemAsrAvailable", systemAsr)
+            .put("reusableModels", reusableModelProfiles())
+            .toString()
+    }
     @ReactMethod fun policy(value: String, p: Promise) = action(p) { profiles.setPolicy(value); true }
     @ReactMethod fun save(raw: String, key: String, headers: String, p: Promise) = action(p) { profiles.save(raw, key, headers); AgentRuntime.get(react).refreshPrivateIndexes(); true }
+    @ReactMethod fun saveAndSelect(raw: String, key: String, headers: String, reuseProfileId: String?, confirmed: Boolean, p: Promise) = action(p) {
+        val effectiveKey = key.trim().ifEmpty {
+            reuseProfileId?.trim()?.takeIf(String::isNotEmpty)?.let { id ->
+                AgentSettingsStore(react).decryptKeyForInternalReuse(id)?.second
+            }.orEmpty()
+        }
+        val parsedId = JSONObject(raw).getString("id")
+        profiles.save(raw, effectiveKey, headers)
+        if (confirmed) profiles.select(parsedId, true)
+        AgentRuntime.get(react).refreshPrivateIndexes()
+        true
+    }
     @ReactMethod fun select(id: String, confirmed: Boolean, p: Promise) = action(p) { profiles.select(id, confirmed); true }
     @ReactMethod fun remove(id: String, p: Promise) = action(p) { profiles.delete(id); true }
     @ReactMethod fun cancelPack() { Thread { packs.cancel() }.start() }

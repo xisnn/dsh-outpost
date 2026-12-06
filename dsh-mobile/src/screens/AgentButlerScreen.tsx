@@ -10,6 +10,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import {
   AppState,
   DeviceEventEmitter,
+  Dimensions,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -54,6 +56,7 @@ import { rureaR21, supportsTeachRurea } from '../core/rureaR21';
 import { appendVoiceTranscript } from '../core/voiceHold';
 import { JumpToBottomFab } from '../components/JumpToBottomFab';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { useNav } from '../nav/NavHost';
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
@@ -77,6 +80,7 @@ import {
   type AgentThreadMessage,
   type AgentQueuedTask,
   type PhoneCapabilities,
+  type WelcomeCachePayload,
 } from '../core/agent';
 import { formatTokenUsage, THINKING_EFFORT_OPTIONS } from '../core/agentR4';
 import { subscribeLivePhoneCapabilities } from '../core/agentCapabilities';
@@ -134,6 +138,16 @@ import {
   startAgentScreenPoll,
 } from '../core/agentScreenRefresh';
 import { distanceFromBottom, NEAR_BOTTOM_PX } from '../core/scrollFollow';
+import {
+  computeComposerBottomPadding,
+  computeViewportShrinkScrollAction,
+  resolveNextNearBottom,
+} from '../core/chatKeyboardLift';
+import {
+  compactModelLabel,
+  getModelThinkingSpec,
+  normalizeEffortForModel,
+} from '../core/modelThinking';
 import {
   acknowledgeSharedMessage,
   listSharedMessages,
@@ -218,6 +232,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
+  const [titleEditing, setTitleEditing] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [kbHeight, setKbHeight] = useState(0);
+  const [welcomeCache, setWelcomeCache] = useState<WelcomeCachePayload | null>(null);
+  const [refreshingWelcome, setRefreshingWelcome] = useState(false);
+  const welcomeReadId = useRef(0);
   const [sessionBusy, setSessionBusy] = useState(false);
   const [storageStatus, setStorageStatus] = useState<AgentStorageStatus | null>(null);
   const [memoryDraft, setMemoryDraft] = useState<{
@@ -302,6 +322,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const attentionCardY = useRef({ approval: 0, handoff: 0 });
   const scroll = useRef<ScrollView>(null);
   const nearBottomRef = useRef(true);
+  const scrollOffsetRef = useRef(0);
+  const scrollContentHeightRef = useRef(0);
+  const scrollViewportHeightRef = useRef(0);
+  const userDraggingRef = useRef(false);
+  const userMomentumRef = useRef(false);
+  const kbLiftTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const phaseRef = useRef<AgentSnapshot['phase']>('idle');
   const autoStartRef = useRef(false);
   const errorSource = useRef<'read' | 'action' | null>(null);
@@ -1278,6 +1304,31 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     if (visible) return startAgentScreenPoll(refreshBackground, backgroundMs, isAppForeground);
   }, [visible, refreshBackground, backgroundMs]);
 
+  const switchQuickProfileModel = useCallback(
+    async (profileId: string, modelId: string) => {
+      setModelSheetBusy(true);
+      setModelSheetError(null);
+      try {
+        const next = await agentClient.selectProfileModel(profileId, modelId);
+        setProfilesState(next);
+        setSettings(await agentClient.getModelSettings());
+        await refreshSessions();
+        if (failoverRunId) {
+          const targetRunId = failoverRunId;
+          setFailoverRunId(null);
+          setModelSheetOpen(false);
+          setSnapshot(await agentClient.resumeRun(targetRunId));
+          await Promise.all([refreshThread(), refreshSessions()]);
+        }
+      } catch (failure) {
+        setModelSheetError(String((failure as Error)?.message ?? failure));
+      } finally {
+        setModelSheetBusy(false);
+      }
+    },
+    [failoverRunId, refreshSessions, refreshThread],
+  );
+
   const switchQuickProfile = useCallback(
     async (profileId: string) => {
       setModelSheetBusy(true);
@@ -1607,6 +1658,161 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     !handoff &&
     events.length === 0;
 
+  const loadWelcomeCache = useCallback(async (refresh = false) => {
+    const reqId = ++welcomeReadId.current;
+    const sessionId = activeSession?.id ?? null;
+    if (refresh) setRefreshingWelcome(true);
+    try {
+      const next = await agentClient.getWelcomeCache(sessionId, refresh);
+      if (reqId === welcomeReadId.current) {
+        setWelcomeCache(next);
+      }
+    } catch {
+      if (reqId === welcomeReadId.current && !refresh) {
+        setWelcomeCache(null);
+      }
+    } finally {
+      if (reqId === welcomeReadId.current && refresh) {
+        setRefreshingWelcome(false);
+      }
+    }
+  }, [activeSession?.id]);
+
+  useEffect(() => {
+    if (!visible || !showWelcome) return;
+    void loadWelcomeCache(false);
+  }, [visible, showWelcome, activeSession?.id, activeSession?.buddyId, loadWelcomeCache]);
+
+  const beginTopBarRename = useCallback(() => {
+    if (sessionControlsLocked || !activeSession) {
+      void refreshSessions();
+      setSessionInfoOpen(true);
+      return;
+    }
+    setTitleDraft(activeSession.title);
+    setTitleEditing(true);
+  }, [activeSession, refreshSessions, sessionControlsLocked]);
+
+  const commitTopBarRename = useCallback(async () => {
+    const clean = titleDraft.trim();
+    setTitleEditing(false);
+    if (!clean || !activeSession || clean === activeSession.title) return;
+    await renameActiveSession(clean);
+  }, [activeSession, renameActiveSession, titleDraft]);
+
+  useEffect(() => {
+    setTitleEditing(false);
+  }, [activeSession?.id]);
+
+  const clearKbLiftTimers = useCallback(() => {
+    for (const t of kbLiftTimersRef.current) clearTimeout(t);
+    kbLiftTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    if (!visible) {
+      clearKbLiftTimers();
+      setKbHeight(0);
+      return;
+    }
+    let alive = true;
+    const initialKb = Keyboard.metrics?.()?.height ?? 0;
+    setKbHeight(initialKb > 0 ? initialKb : 0);
+    const onShow = Keyboard.addListener('keyboardDidShow', (event) => {
+      if (!alive) return;
+      const h = event.endCoordinates?.height ?? 0;
+      setKbHeight(h > 0 ? h : 0);
+      if (nearBottomRef.current && !searchWindow) {
+        clearKbLiftTimers();
+        kbLiftTimersRef.current = [
+          setTimeout(() => {
+            if (alive && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: !reduceMotion });
+          }, 40),
+          setTimeout(() => {
+            if (alive && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
+          }, 150),
+        ];
+      }
+    });
+    const onHide = Keyboard.addListener('keyboardDidHide', () => {
+      if (!alive) return;
+      clearKbLiftTimers();
+      setKbHeight(0);
+      if (nearBottomRef.current && !searchWindow) {
+        kbLiftTimersRef.current = [
+          setTimeout(() => {
+            if (alive && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
+          }, 40),
+        ];
+      }
+    });
+    let screen = Dimensions.get('screen');
+    let windowWidth = Dimensions.get('window').width;
+    const dimSub = Platform.OS === 'android'
+      ? Dimensions.addEventListener('change', (next) => {
+          const resized =
+            next.screen.width !== screen.width ||
+            next.screen.height !== screen.height ||
+            next.window.width !== windowWidth;
+          screen = next.screen;
+          windowWidth = next.window.width;
+          if (resized && alive && Keyboard.isVisible()) Keyboard.dismiss();
+        })
+      : undefined;
+    return () => {
+      alive = false;
+      clearKbLiftTimers();
+      onShow.remove();
+      onHide.remove();
+      dimSub?.remove();
+    };
+  }, [clearKbLiftTimers, reduceMotion, searchWindow, visible]);
+
+  const handleScrollViewportLayout = useCallback(
+    (nextViewportHeight: number) => {
+      const prevViewportHeight = scrollViewportHeightRef.current;
+      scrollViewportHeightRef.current = nextViewportHeight;
+      if (showWelcome || searchWindow || prevViewportHeight <= 0) return;
+      const action = computeViewportShrinkScrollAction({
+        prevViewportHeight,
+        nextViewportHeight,
+        contentHeight: scrollContentHeightRef.current,
+        offsetY: scrollOffsetRef.current,
+        nearBottom: nearBottomRef.current,
+        userDragging: userDraggingRef.current || userMomentumRef.current,
+      });
+      if (action.kind === 'scrollToEnd') {
+        scrollOffsetRef.current = action.targetY;
+        scroll.current?.scrollToEnd({ animated: !reduceMotion });
+      } else if (action.kind === 'compensate') {
+        scrollOffsetRef.current = action.targetY;
+        scroll.current?.scrollTo({ y: action.targetY, animated: false });
+      }
+    },
+    [reduceMotion, searchWindow, showWelcome],
+  );
+
+  const activeProfileObj = useMemo(
+    () =>
+      profilesState?.profiles.find((p) => p.id === profilesState.activeProfileId) ??
+      profilesState?.profiles[0] ??
+      null,
+    [profilesState],
+  );
+  const activeThinkingSpec = useMemo(
+    () => getModelThinkingSpec(activeProfileObj?.protocol ?? settings?.protocol, activeProfileObj?.model ?? settings?.model),
+    [activeProfileObj?.model, activeProfileObj?.protocol, settings?.model, settings?.protocol],
+  );
+  const activeEffectiveEffort = useMemo(
+    () =>
+      normalizeEffortForModel(
+        activeProfileObj?.protocol ?? settings?.protocol,
+        activeProfileObj?.model ?? settings?.model,
+        profilesState?.thinkingEffort ?? settings?.thinkingEffort,
+      ),
+    [activeProfileObj?.model, activeProfileObj?.protocol, profilesState?.thinkingEffort, settings?.model, settings?.protocol, settings?.thinkingEffort],
+  );
+
   const sidebarGesture = useSidebarGesture({
     open: sidebarOpen,
     enabled:
@@ -1645,12 +1851,13 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   return (
     <KeyboardAvoidingView
       style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
+      keyboardVerticalOffset={0}
       onLayout={({ nativeEvent: { layout: { width, height } } }) => {
         setRootBounds((prev) => (prev?.width === width && prev.height === height ? prev : { width, height }));
       }}
     >
-      {/* 1. 极致留白顶栏：左 ☰ 侧边栏 · 正中纯标题（点开原有会话信息）· 右上角完全留白 */}
+      {/* 1. 极致留白顶栏：左 ☰ 侧边栏 · 正中纯标题（轻点直接改名，长按/详情入口保留会话详情与缓存用量）· 右上角 0 按钮留白 */}
       <View
         style={[styles.topBar, { paddingTop: insets.top + 8 }]}
         onLayout={(event) => {
@@ -1673,28 +1880,78 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         </Pressable>
 
         <View style={styles.topBarCenter}>
+          {titleEditing ? (
+            <View style={styles.titleEditRow}>
+              <TextInput
+                autoFocus
+                value={titleDraft}
+                onChangeText={setTitleDraft}
+                maxLength={40}
+                returnKeyType="done"
+                selectTextOnFocus
+                onSubmitEditing={() => void commitTopBarRename()}
+                onBlur={() => void commitTopBarRename()}
+                placeholder="输入对话标题"
+                placeholderTextColor={tv.colors.textFaint}
+                accessibilityLabel="编辑当前对话标题"
+                style={styles.titleEditInput}
+              />
+              <Pressable
+                onPress={() => void commitTopBarRename()}
+                feedback="icon"
+                accessibilityRole="button"
+                accessibilityLabel="保存当前对话标题"
+                style={styles.titleEditDoneBtn}
+              >
+                <Text style={styles.titleEditDoneText}>✓</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable
+              onPress={beginTopBarRename}
+              onLongPress={() => {
+                haptic('tick');
+                void refreshSessions();
+                setSessionInfoOpen(true);
+              }}
+              feedback="button"
+              accessibilityRole="button"
+              accessibilityLabel={`当前对话：${activeSession?.title ?? '默认对话'}，点击修改标题`}
+              accessibilityHint="长按查看会话详情与缓存用量"
+              style={styles.sessionTitleHit}
+            >
+              <Text style={styles.sessionTitle} numberOfLines={1} ellipsizeMode="tail">
+                {truncateSessionTitle(activeSession?.title ?? '默认对话', 14)}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+
+        <View style={styles.topBarSpacer} pointerEvents="none" accessible={false} />
+      </View>
+
+      {/* 标题编辑态或关闭悬浮头像时，保留柔和居中入口直达会话详情与缓存用量（右上仍 0 按钮） */}
+      {(titleEditing || (!floatingAvatar && !showWelcome)) ? (
+        <View style={styles.titleInfoRibbon}>
           <Pressable
             onPress={() => {
+              setTitleEditing(false);
               void refreshSessions();
               setSessionInfoOpen(true);
             }}
             feedback="button"
             accessibilityRole="button"
             accessibilityLabel="查看当前对话信息"
-            style={styles.sessionTitleHit}
+            style={styles.titleInfoChip}
           >
-            <Text style={styles.sessionTitle} numberOfLines={1} ellipsizeMode="tail">
-              {truncateSessionTitle(activeSession?.title ?? '默认对话', 14)}
-            </Text>
+            <Text style={styles.titleInfoChipText}>会话详情与缓存用量 ›</Text>
           </Pressable>
         </View>
-
-        <View style={styles.topBarSpacer} pointerEvents="none" accessible={false} />
-      </View>
+      ) : null}
 
       {/* 1b. 悬浮人物头像：单独悬在标题下、聊天上方；可一键关闭把空间还给消息。
           欢迎页本身已有一枚大头像 —— 这里礼让，绝不出现双头像重影。 */}
-      {floatingAvatar && !showWelcome ? (
+      {floatingAvatar && !showWelcome && !titleEditing ? (
         <View
           style={styles.floatingAvatarBand}
           pointerEvents="box-none"
@@ -1720,13 +1977,75 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         </View>
       ) : null}
 
-      {activeSession?.buddyId && <View style={{paddingHorizontal: 14, paddingVertical: 5, gap: 4}}>
-        {activeSession.parentId ? <Pressable accessibilityRole="button" onPress={() => void selectSession(activeSession.parentId!)}><Text style={{color:tv.colors.brand}}>‹ 返回伙伴主线</Text></Pressable> : <>
-          <View style={{flexDirection:'row',gap:18}}>{(['派活','主题记忆','档案'] as BuddyTab[]).map(tab => <Pressable key={tab} accessibilityRole="button" onPress={() => setBuddyPanel({session:activeSession,tab})} style={{paddingVertical:7}}><Text style={{color:tv.colors.brand}}>{tab}</Text></Pressable>)}</View>
-          {sessions.filter(item => item.parentId === activeSession.id).filter((job, i) => i < 4 || ['waiting_user', 'running', 'waiting_phone_seat'].includes(job.runPhase ?? '')).map(job => <Pressable key={job.id} accessibilityRole="button" accessibilityLabel={'后台任务详情 ' + job.title} onPress={() => void selectSession(job.id)} style={{padding:8,borderRadius:10,backgroundColor:tv.colors.fillControl}}>
-            <Text numberOfLines={1} style={{color:tv.colors.text}}>{job.runPhase === 'waiting_user' ? '需要你确认' : job.runPhase === 'running' ? '后台执行中' : job.runPhase === 'waiting_phone_seat' ? '等待手机座位' : '后台任务'} · {job.title} ›</Text></Pressable>)}
-        </>}
-      </View>}
+      {activeSession?.buddyId && (
+        <View style={styles.buddyStrip}>
+          {activeSession.parentId ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void selectSession(activeSession.parentId!)}
+              style={styles.buddyBackBtn}
+            >
+              <Text style={styles.buddyBackText}>‹ 返回伙伴主线</Text>
+            </Pressable>
+          ) : (
+            <>
+              <View style={styles.buddyTabRow}>
+                {(['派活', '主题记忆', '档案'] as BuddyTab[]).map((tab) => (
+                  <Pressable
+                    key={tab}
+                    accessibilityRole="button"
+                    onPress={() => setBuddyPanel({ session: activeSession, tab })}
+                    hitSlop={4}
+                    style={styles.buddyTabPill}
+                  >
+                    <Text style={styles.buddyTabText}>{tab}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              {sessions
+                .filter((item) => item.parentId === activeSession.id)
+                .filter(
+                  (job, i) =>
+                    i < 4 || ['waiting_user', 'running', 'waiting_phone_seat'].includes(job.runPhase ?? ''),
+                )
+                .map((job) => (
+                  <Pressable
+                    key={job.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={'后台任务详情 ' + job.title}
+                    onPress={() => void selectSession(job.id)}
+                    style={styles.buddyJobCard}
+                  >
+                    <View
+                      style={[
+                        styles.buddyJobDot,
+                        {
+                          backgroundColor:
+                            job.runPhase === 'waiting_user'
+                              ? tv.colors.warning
+                              : job.runPhase === 'running'
+                                ? tv.colors.gold
+                                : tv.colors.brand,
+                        },
+                      ]}
+                    />
+                    <Text numberOfLines={1} style={styles.buddyJobText}>
+                      {job.runPhase === 'waiting_user'
+                        ? '需要你确认'
+                        : job.runPhase === 'running'
+                          ? '后台执行中'
+                          : job.runPhase === 'waiting_phone_seat'
+                            ? '等待手机座位'
+                            : '后台任务'}{' '}
+                      · {job.title}
+                    </Text>
+                    <Text style={styles.buddyJobChevron}>›</Text>
+                  </Pressable>
+                ))}
+            </>
+          )}
+        </View>
+      )}
       <PhoneSeatNotice snapshot={snapshot} styles={styles} onView={selectSession} onCancel={stop} />
 
       {/* 2. 主滚动容器（左内侧右滑 1:1 跟手拉出侧边抽屉） */}
@@ -1738,7 +2057,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         }}
       >
         {/* 消息滚过头像带时柔和淡出，不撞脸：顶部一层与背景同色的羽化遮罩。 */}
-        {floatingAvatar && !showWelcome ? (
+        {floatingAvatar && !showWelcome && !titleEditing ? (
           <View style={styles.avatarScrollFeather} pointerEvents="none" />
         ) : null}
         <ScrollView
@@ -1746,20 +2065,44 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           style={styles.scroll}
           contentContainerStyle={styles.messages}
           keyboardShouldPersistTaps="handled"
-          scrollEventThrottle={64}
+          scrollEventThrottle={32}
+          onLayout={(event) => {
+            handleScrollViewportLayout(event.nativeEvent.layout.height);
+          }}
+          onScrollBeginDrag={() => {
+            userDraggingRef.current = true;
+          }}
+          onScrollEndDrag={() => {
+            userDraggingRef.current = false;
+          }}
+          onMomentumScrollBegin={() => {
+            userMomentumRef.current = true;
+          }}
+          onMomentumScrollEnd={() => {
+            userMomentumRef.current = false;
+          }}
           onScroll={(event) => {
             const { contentSize, contentOffset, layoutMeasurement } = event.nativeEvent;
+            scrollOffsetRef.current = contentOffset.y;
+            scrollContentHeightRef.current = contentSize.height;
+            scrollViewportHeightRef.current = layoutMeasurement.height;
             const dist = distanceFromBottom({
               contentHeight: contentSize.height,
               offsetY: contentOffset.y,
               viewportHeight: layoutMeasurement.height,
             });
-            nearBottomRef.current = dist <= NEAR_BOTTOM_PX;
+            nearBottomRef.current = resolveNextNearBottom({
+              distance: dist,
+              nearBottomThreshold: NEAR_BOTTOM_PX,
+              prevNearBottom: nearBottomRef.current,
+              userInteracting: userDraggingRef.current || userMomentumRef.current,
+            });
             setShowJumpFab((prev) => (dist > 160 ? true : dist < 96 ? false : prev));
             if (dist < 96) setHasNewBelow(false);
           }}
-          onContentSizeChange={() => {
-            if (!searchWindow && visible && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
+          onContentSizeChange={(_w, h) => {
+            scrollContentHeightRef.current = h;
+            if (!searchWindow && !showWelcome && visible && nearBottomRef.current) scroll.current?.scrollToEnd({ animated: false });
           }}
         >
           {storageNotice ? (
@@ -1829,9 +2172,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               settings={settings}
               phone={phone}
               configured={configured}
+              buddySession={activeSession?.buddyId ? activeSession : null}
+              welcomeCache={welcomeCache}
+              refreshingWelcome={refreshingWelcome}
+              onRefreshWelcome={() => void loadWelcomeCache(true)}
               onOpenSettings={() => nav.push('AgentSettings', { page: 'model' })}
               onOpenAccessibility={() => void openAccessibility()}
               onSelectPrompt={setDraft}
+              onSendSuggestion={(prompt) => submitGoal(prompt, false)}
             />
           ) : null}
 
@@ -2185,7 +2533,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       {/* 3. 底部后台屏异常恢复提示 + 输入终端 */}
       <View
         onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
-        style={{ paddingBottom: Math.max(insets.bottom, 4) }}
+        style={{ paddingBottom: computeComposerBottomPadding({ keyboardHeight: kbHeight, safeBottom: insets.bottom }) }}
       >
         <AgentBackgroundRecoveryNotice
           visible={backgroundNeedsAttention}
@@ -2256,11 +2604,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
                   ]}
                 />
                 <Text style={styles.composerModelText} numberOfLines={1}>
-                  {profilesState?.profiles.find((p) => p.id === profilesState.activeProfileId)?.name ||
-                    modelBadge.text}
-                  {profilesState?.thinkingEffort && profilesState.thinkingEffort !== 'auto'
-                    ? ` · ${THINKING_EFFORT_OPTIONS.find((o) => o.value === profilesState.thinkingEffort)?.label ?? profilesState.thinkingEffort}`
-                    : ''}
+                  {activeProfileObj?.model
+                    ? compactModelLabel(activeProfileObj.model, 16)
+                    : modelBadge.text}
+                  {activeThinkingSpec.mode === 'fixed_on'
+                    ? ' · 思考'
+                    : activeEffectiveEffort && activeEffectiveEffort !== 'auto'
+                      ? ` · ${THINKING_EFFORT_OPTIONS.find((o) => o.value === activeEffectiveEffort)?.label ?? activeEffectiveEffort}`
+                      : ''}
                 </Text>
               </Pressable>
           }
@@ -2353,7 +2704,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         avoidRect={pipModel.visible && pipModel.mode !== 'hidden' ? pipRect : null}
       />}
       {buddyPanel && <BuddyPanel key={buddyPanel.session?.id ?? 'new'} session={buddyPanel.session} creating={buddyPanel.creating} initial={buddyPanel.tab}
-        onClose={() => setBuddyPanel(null)} onDispatch={() => void refreshSessions()} onSessions={state => {showSession(state); void Promise.all([refresh(),refreshThread(),refreshSessions()]);}} />}
+        onClose={() => { setBuddyPanel(null); if (showWelcome) void loadWelcomeCache(false); }} onDispatch={() => void refreshSessions()} onSessions={state => {showSession(state); void Promise.all([refresh(),refreshThread(),refreshSessions()]);}} />}
       <AgentSidebarDrawer
         onBuddy={item => setBuddyPanel({session:item ?? null, creating:!item, tab:'档案'})}
         onOrdinaryMemory={() => {const item = sessions.find(s => !s.buddyId); if (item) setBuddyPanel({session:item,tab:'主题记忆'}); else void createNewSession();}}
@@ -2402,6 +2753,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         estimatedTokens={activeSession?.estimatedTokens ?? snapshot?.estimatedContextTokens ?? null}
         resumeHint={failoverRunId ? '切换备用模型并从最近断点续跑' : null}
         onSelectProfile={(id) => void switchQuickProfile(id)}
+        onSelectProfileModel={(id, modelId) => void switchQuickProfileModel(id, modelId)}
         onSelectEffort={(effort) => void selectQuickEffort(effort)}
         onSelectWebSearchMode={(mode) => void selectQuickWebSearchMode(mode)}
         onCompactSession={() => void compactActiveSession()}

@@ -40,6 +40,7 @@ data class ModelConfig(
     val maxOutputTokens: Int = 4096,
     val thinkingEffort: ThinkingEffort = ThinkingEffort.AUTO,
     val contextWindowTokens: Int? = null,
+    val customHeaders: Map<String, String> = emptyMap(),
 ) {
     companion object {
         fun defaultBaseUrl(protocol: ModelProtocol): String = when (protocol) {
@@ -146,8 +147,10 @@ class CloudModelClient(
             }
             put("stream_options", buildJsonObject { put("include_usage", true) })
             put("max_tokens", effectiveMaxOutputTokens(config))
-            if (config.thinkingEffort in setOf(ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH)) {
-                put("reasoning_effort", config.thinkingEffort.name.lowercase())
+            val effectiveEffort = ThinkingEffortPolicy.effectiveForWire(config.protocol, config.model, config.thinkingEffort)
+            val effortWire = effectiveEffort?.let { ThinkingEffortPolicy.openAiEffortWireValue(config.model, it) }
+            if (effortWire != null) {
+                put("reasoning_effort", effortWire)
             }
             if (request.tools.isNotEmpty()) {
                 put("tools", openAiTools(request.tools))
@@ -177,8 +180,10 @@ class CloudModelClient(
             put("stream", true)
             promptCacheKey(request.sessionId ?: sessionId)?.let { put("prompt_cache_key", it) }
             if (system != null) put("instructions", system)
-            if (config.thinkingEffort in setOf(ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH)) {
-                put("reasoning", buildJsonObject { put("effort", config.thinkingEffort.name.lowercase()) })
+            val effectiveEffort = ThinkingEffortPolicy.effectiveForWire(config.protocol, config.model, config.thinkingEffort)
+            val effortWire = effectiveEffort?.let { ThinkingEffortPolicy.openAiEffortWireValue(config.model, it) }
+            if (effortWire != null) {
+                put("reasoning", buildJsonObject { put("effort", effortWire) })
             }
             if (request.tools.isNotEmpty()) put("tools", responsesTools(request.tools))
             put("input", responsesInput(request.messages))
@@ -199,11 +204,12 @@ class CloudModelClient(
         val system = request.messages.filterIsInstance<AgentMessage.System>()
             .joinToString("\n\n") { it.text }
             .takeIf { it.isNotBlank() }
-        val thinkingBudget = when (config.thinkingEffort) {
+        val effectiveEffort = ThinkingEffortPolicy.effectiveForWire(config.protocol, config.model, config.thinkingEffort)
+        val thinkingBudget = when (effectiveEffort) {
             ThinkingEffort.LOW -> 1024
             ThinkingEffort.MEDIUM -> 2048
             ThinkingEffort.HIGH -> 4096
-            ThinkingEffort.AUTO, ThinkingEffort.OFF -> null
+            ThinkingEffort.AUTO, ThinkingEffort.OFF, null -> null
         }
         val baseMaxTokens = effectiveMaxOutputTokens(config)
         val effectiveMaxTokens = if (thinkingBudget != null) {
@@ -218,7 +224,7 @@ class CloudModelClient(
             if (system != null) put("system", buildJsonArray {
                 add(buildJsonObject { put("type", "text"); put("text", system) }.cacheBreakpoint())
             })
-            when (config.thinkingEffort) {
+            when (effectiveEffort) {
                 ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH -> put(
                     "thinking",
                     buildJsonObject {
@@ -230,7 +236,7 @@ class CloudModelClient(
                     "thinking",
                     buildJsonObject { put("type", "disabled") },
                 )
-                ThinkingEffort.AUTO -> Unit
+                ThinkingEffort.AUTO, null -> Unit
             }
             if (request.tools.isNotEmpty()) put("tools", anthropicTools(request.tools).markLastBlock(JsonObject::cacheBreakpoint))
             put("messages", cachedHistory(request.messages, ::anthropicMessages))
@@ -238,10 +244,12 @@ class CloudModelClient(
         val response = transport.stream(
             HttpRequest(
                 url = anthropicEndpoint(config.baseUrl),
-                headers = mapOf(
-                    "Content-Type" to "application/json",
-                    "x-api-key" to config.apiKey,
-                    "anthropic-version" to "2023-06-01",
+                headers = mergeCustomHeaders(
+                    mapOf(
+                        "Content-Type" to "application/json",
+                        "x-api-key" to config.apiKey,
+                        "anthropic-version" to "2023-06-01",
+                    ),
                 ),
                 body = body,
             ),
@@ -290,15 +298,20 @@ class CloudModelClient(
                 "generationConfig",
                 buildJsonObject {
                     put("maxOutputTokens", effectiveMaxOutputTokens(config))
-                    if (config.thinkingEffort != ThinkingEffort.AUTO) {
-                        val budget = when (config.thinkingEffort) {
-                            ThinkingEffort.OFF -> 0
-                            ThinkingEffort.LOW -> 1024
-                            ThinkingEffort.MEDIUM -> 2048
-                            ThinkingEffort.HIGH -> 4096
-                            ThinkingEffort.AUTO -> 0
+                    val effectiveEffort = ThinkingEffortPolicy.effectiveForWire(config.protocol, model, config.thinkingEffort)
+                    if (effectiveEffort != null) {
+                        if (ThinkingEffortPolicy.usesGeminiThinkingLevel(model) && effectiveEffort != ThinkingEffort.OFF) {
+                            put("thinkingConfig", buildJsonObject { put("thinkingLevel", effectiveEffort.name) })
+                        } else {
+                            val budget = when (effectiveEffort) {
+                                ThinkingEffort.OFF -> 0
+                                ThinkingEffort.LOW -> 1024
+                                ThinkingEffort.MEDIUM -> 2048
+                                ThinkingEffort.HIGH -> 4096
+                                ThinkingEffort.AUTO -> 0
+                            }
+                            put("thinkingConfig", buildJsonObject { put("thinkingBudget", budget) })
                         }
-                        put("thinkingConfig", buildJsonObject { put("thinkingBudget", budget) })
                     }
                 },
             )
@@ -307,9 +320,11 @@ class CloudModelClient(
         val response = transport.stream(
             HttpRequest(
                 url = geminiEndpoint(config.baseUrl, model),
-                headers = mapOf(
-                    "Content-Type" to "application/json",
-                    "x-goog-api-key" to config.apiKey,
+                headers = mergeCustomHeaders(
+                    mapOf(
+                        "Content-Type" to "application/json",
+                        "x-goog-api-key" to config.apiKey,
+                    ),
                 ),
                 body = body,
             ),
@@ -347,10 +362,24 @@ class CloudModelClient(
         }
     }
 
-    private fun bearerHeaders(): Map<String, String> = mapOf(
-        "Content-Type" to "application/json",
-        "Authorization" to "Bearer ${config.apiKey}",
+    private fun bearerHeaders(): Map<String, String> = mergeCustomHeaders(
+        mapOf(
+            "Content-Type" to "application/json",
+            "Authorization" to "Bearer ${config.apiKey}",
+        ),
     )
+
+    private fun mergeCustomHeaders(base: Map<String, String>): Map<String, String> {
+        if (config.customHeaders.isEmpty()) return base
+        val merged = linkedMapOf<String, String>()
+        for ((k, v) in config.customHeaders) {
+            if (base.keys.none { it.equals(k, ignoreCase = true) }) {
+                merged[k] = v
+            }
+        }
+        merged.putAll(base)
+        return merged
+    }
 
     private fun httpFailure(response: HttpResponse): ModelReply? {
         if (response.status in 200..299) return null
