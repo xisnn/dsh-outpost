@@ -155,7 +155,7 @@ test('chat refresh follows native thread commits and live state is scoped outsid
   assert.match(screen, /if \(event\.threadChanged\) \{\s*void refreshThread\(\)/);
   assert.match(screen, /if \(visible\) return startAgentScreenPoll\(refreshBackground,/);
   assert.doesNotMatch(screen, /setInterval|setRevealedLen|setApprovalNow/);
-  assert.match(screen, /onSaveToMemory=\{downgradeBlocked \? undefined : openSaveToMemory\}/);
+  assert.doesNotMatch(screen, /onSaveToMemory=/);
   assert.match(screen, /onContentSizeChange=[\s\S]{0,145}nearBottomRef\.current[\s\S]{0,40}scrollToEnd/);
   for (const component of ['AgentThreadHistory', 'AgentUserBubble', 'AgentAssistantBubble']) {
     assert.match(history, new RegExp(`export const ${component} = React\\.memo\\(function ${component}\\(`));

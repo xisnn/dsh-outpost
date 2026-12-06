@@ -51,6 +51,9 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
   const slots = [], refs = [], effects = [];
   let cursor = 0, refCursor = 0, props = { ...initialProps }, tree;
   const react = {
+    Fragment: 'Fragment',
+    createContext: (initial) => ({ _currentValue: initial, Provider: 'Context.Provider' }),
+    useContext: (ctx) => ctx?._currentValue,
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
     useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => effects.push(fn),
     memo: component => component,
@@ -102,6 +105,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     '../design/motion': { useMotionPreference: () => true, MOTION: { toggle: 200 } },
     '../design/useReduceMotion': { useReduceMotion: () => false },
     './MotionCollapse': { MotionCollapse: 'Collapse' },
+    './MotionModal': { MotionModal: 'MotionModal', SheetPanel: 'SheetPanel', SheetScrim: 'SheetScrim', DialogPanel: 'DialogPanel' },
     './MotionPressable': { MotionPressable: 'Pressable' },
     './ui': { Collapse: 'Collapse' }, './ToolOutputViewer': { ToolOutputViewer: 'ToolOutputViewer' },
     ...extraModules,
@@ -113,6 +117,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     if (!node || typeof node !== 'object') return [];
     if (typeof node.type === 'function') return nodes(node.type({ ...node.props, children: node.children }));
     if (node.type === 'Collapse' && !node.props.open) return [];
+    if (node.type === 'MotionModal' && !node.props.visible) return [];
     return [node, ...node.children.flat(Infinity).flatMap(nodes)];
   }
   const render = (patch = {}) => { props = { ...props, ...patch }; cursor = 0; refCursor = 0; effects.length = 0; tree = Component(props); return tree; };

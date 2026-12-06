@@ -6,6 +6,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.view.WindowManager
 import android.widget.TextView
+import com.dshpocket.agent.core.CapsuleOptics
 
 internal class AccessibilityOverlayUi(private val service: AccessibilityService) {
     val windows = service.getSystemService(WindowManager::class.java)
@@ -39,13 +40,15 @@ internal class AccessibilityOverlayUi(private val service: AccessibilityService)
     fun label(value: String, size: Float = 14f) = TextView(service).apply {
         text = value
         textSize = size
+        includeFontPadding = false
         setTextColor(ink)
     }
 
     fun button(value: String, action: () -> Unit) = label(value).apply {
+        val optics = CapsuleOptics.compute(heightDp = 40, kind = CapsuleOptics.LayoutKind.TEXT_ONLY)
         gravity = android.view.Gravity.CENTER
         minimumHeight = dp(44)
-        setPadding(dp(11), 0, dp(11), 0)
+        setPadding(dp(optics.paddingStartDp), 0, dp(optics.paddingEndDp), 0)
         isFocusable = true
         setOnClickListener { action() }
     }

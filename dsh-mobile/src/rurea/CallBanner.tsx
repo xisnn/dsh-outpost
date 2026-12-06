@@ -1,7 +1,7 @@
 import React, {useEffect, useRef} from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {MotionPressable as Pressable} from '../components/MotionPressable';
+import {OpticalCapsule} from '../components/OpticalCapsule';
 import {agentClient} from '../core/agent';
 import {callActive, callTime} from '../core/voiceCall';
 import {useTheme} from '../design/theme';
@@ -25,13 +25,36 @@ export function CallBanner() {
     previous.current = call.state;
   }, [call.state, call.sessionId, nav.popToRoot]);
   if (!callActive(call.state) || nav.stack.at(-1)?.name === 'VoiceCall') return null;
+  const ink = tv.isDark ? tv.colors.brand : tv.colors.textSecondary;
   return <View style={{backgroundColor: tv.colors.bg}}>
-    <Pressable accessibilityRole="button" accessibilityLabel="回到语音通话" feedback="button" onPress={() => nav.push('VoiceCall')} style={[styles.banner, {borderColor: tv.colors.accentDim, backgroundColor: tv.colors.brandWash, marginTop: insets.top + 3}]}>
-      <Text style={{color: tv.isDark ? tv.colors.brand : tv.colors.textSecondary, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums']}}>●  通话中 · {callTime(call.elapsed)} · 点击回到通话  ›</Text>
-    </Pressable>
+    <OpticalCapsule
+      height={40}
+      kind="both"
+      leadingSlot="dot"
+      leadingSize={7}
+      leading={<View style={[styles.dot, {backgroundColor: tv.colors.brand}]} />}
+      trailingGlyph="›"
+      label={`通话中 · ${callTime(call.elapsed)} · 点击回到通话`}
+      fontSize={13}
+      accessibilityRole="button"
+      accessibilityLabel="回到语音通话"
+      feedback="button"
+      onPress={() => nav.push('VoiceCall')}
+      style={[
+        styles.banner,
+        {
+          borderColor: tv.colors.accentDim,
+          backgroundColor: tv.colors.brandWash,
+          marginTop: insets.top + 3,
+        },
+      ]}
+      textStyle={{color: ink, fontWeight: '600', fontVariant: ['tabular-nums']}}
+      glyphStyle={{color: ink, fontSize: 15}}
+    />
   </View>;
 }
 
 const styles = StyleSheet.create({
-  banner: {alignSelf: 'center', borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, marginVertical: 4},
+  banner: {alignSelf: 'center', borderWidth: StyleSheet.hairlineWidth, minHeight: 44, marginVertical: 4},
+  dot: {width: 7, height: 7, borderRadius: 3.5},
 });

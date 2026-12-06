@@ -2,10 +2,12 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {AppState, NativeModules, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Header} from '../components/Header';
 import {MotionPressable} from '../components/MotionPressable';
+import {OpticalCapsule} from '../components/OpticalCapsule';
 import {useDialog} from '../components/RureaDialog';
 import {SlideSegmented} from '../components/SlideSegmented';
 import {ThemedTextInput} from '../components/ThemedTextInput';
 import {useTheme} from '../design/theme';
+import {capsuleContainerStyle, capsuleTextStyle} from './capsuleOptics';
 
 type Profile = {
   id: string; name: string; mode: string; voice: string; speed: number; hasKey: boolean;
@@ -332,8 +334,13 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
             ? colors.brand
             : colors.text;
     return (
-      <MotionPressable
+      <OpticalCapsule
         key={label}
+        height={40}
+        kind={selected ? 'leading-icon' : 'text-only'}
+        leadingGlyph={selected ? '✓' : undefined}
+        label={label}
+        fontSize={13.5}
         accessibilityRole="button"
         accessibilityLabel={label}
         feedback="button"
@@ -345,12 +352,9 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
           full ? s.buttonFull : null,
           {borderColor: border, backgroundColor: bg, opacity: disabled ? 0.48 : 1},
         ]}
-      >
-        <Text style={[s.buttonText, {color: ink}]}>
-          {selected ? '✓ ' : ''}
-          {label}
-        </Text>
-      </MotionPressable>
+        textStyle={[s.buttonText, {color: ink}]}
+        glyphStyle={{color: ink, fontSize: 13.5}}
+      />
     );
   };
 
@@ -538,9 +542,16 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                 onPress={() => setCustomManifestOpen(v => !v)}
                 style={s.advToggle}
               >
-                <Text style={[s.advText, {color: colors.brand}]}>
-                  {customManifestOpen ? '高级 ▾' : '高级 ▸'}
-                </Text>
+                <OpticalCapsule
+                  height={32}
+                  kind="trailing-icon"
+                  trailingGlyph={customManifestOpen ? '▾' : '▸'}
+                  label="高级"
+                  fontSize={12.5}
+                  style={{backgroundColor: colors.fillControl}}
+                  textStyle={{color: colors.brand, fontWeight: '600'}}
+                  glyphStyle={{color: colors.brand}}
+                />
               </MotionPressable>
               {customManifestOpen && (
                 <ThemedTextInput
@@ -608,9 +619,16 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                 onPress={() => setNaturalAdvanced(v => !v)}
                 style={s.advToggle}
               >
-                <Text style={[s.advText, {color: colors.brand}]}>
-                  {naturalAdvanced ? '高级 ▾' : '高级 ▸'}
-                </Text>
+                <OpticalCapsule
+                  height={32}
+                  kind="trailing-icon"
+                  trailingGlyph={naturalAdvanced ? '▾' : '▸'}
+                  label="高级"
+                  fontSize={12.5}
+                  style={{backgroundColor: colors.fillControl}}
+                  textStyle={{color: colors.brand, fontWeight: '600'}}
+                  glyphStyle={{color: colors.brand}}
+                />
                 <Text style={[s.advHint, {color: colors.textTertiary}]}>自定义中转地址 · 单独密钥 · 语速</Text>
               </MotionPressable>
               {naturalAdvanced && (
@@ -669,9 +687,16 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                 onPress={() => setRealtimeAdvanced(v => !v)}
                 style={s.advToggle}
               >
-                <Text style={[s.advText, {color: colors.brand}]}>
-                  {realtimeAdvanced ? '高级 ▾' : '高级 ▸'}
-                </Text>
+                <OpticalCapsule
+                  height={32}
+                  kind="trailing-icon"
+                  trailingGlyph={realtimeAdvanced ? '▾' : '▸'}
+                  label="高级"
+                  fontSize={12.5}
+                  style={{backgroundColor: colors.fillControl}}
+                  textStyle={{color: colors.brand, fontWeight: '600'}}
+                  glyphStyle={{color: colors.brand}}
+                />
                 <Text style={[s.advHint, {color: colors.textTertiary}]}>自定义中转站参数与请求头</Text>
               </MotionPressable>
               {realtimeAdvanced && (
@@ -729,8 +754,14 @@ const s = StyleSheet.create({
   subTitle: {fontSize: 14, fontWeight: '700'},
   subLabel: {fontSize: 12.5, fontWeight: '600'},
   hint: {fontSize: 13, lineHeight: 19},
-  badge: {paddingHorizontal: 10, paddingVertical: 3.5, borderRadius: 999},
-  badgeText: {fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums']},
+  badge: {
+    ...capsuleContainerStyle({height: 24, kind: 'text-only', fontSize: 11.5}),
+  },
+  badgeText: {
+    ...capsuleTextStyle(11.5),
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
   cardBody: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 12,
@@ -750,14 +781,10 @@ const s = StyleSheet.create({
     minHeight: 44,
     minWidth: 44,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
     alignSelf: 'flex-start',
   },
   buttonFull: {width: '100%', alignSelf: 'stretch'},
-  buttonText: {fontSize: 13.5, fontWeight: '600'},
+  buttonText: {...capsuleTextStyle(13.5), fontWeight: '600'},
   advToggle: {
     minHeight: 40,
     flexDirection: 'row',

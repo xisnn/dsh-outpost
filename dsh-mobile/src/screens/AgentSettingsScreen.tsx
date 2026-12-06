@@ -42,9 +42,11 @@ import {
   type HapticIntensity,
 } from '../design/haptics';
 import { SlideSegmented } from '../components/SlideSegmented';
+import { OpticalCapsule } from '../components/OpticalCapsule';
 import { SectionLabel } from '../components/ui';
 import { useDisplayName } from '../core/useBrand';
 import { useTheme } from '../design/theme';
+import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 import { type ThemeMode } from '../design/tokens';
 import { useNav } from '../nav/NavHost';
 import {
@@ -1239,13 +1241,20 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
               <Pressable
                 onPress={() => setAdvancedOpen((prev) => !prev)}
                 accessibilityRole="button"
-                accessibilityLabel={advancedOpen ? '收起高级设置' : '展开高级设置'}
+                accessibilityLabel={advancedOpen ? '收起高级设置（高级 ▾）' : '展开高级设置（高级 ▸）'}
                 accessibilityState={{ expanded: advancedOpen }}
                 style={styles.advancedToggle}
               >
-                <Text style={styles.advancedToggleText}>
-                  {advancedOpen ? '高级 ▾' : '高级 ▸'}
-                </Text>
+                <OpticalCapsule
+                  height={32}
+                  kind="trailing-icon"
+                  trailingGlyph={advancedOpen ? '▾' : '▸'}
+                  label="高级"
+                  fontSize={tv.type.xs + 0.5}
+                  style={{ backgroundColor: tv.colors.fillControl }}
+                  textStyle={styles.advancedToggleText}
+                  glyphStyle={styles.advancedToggleText}
+                />
                 <Text style={styles.advancedSummary} numberOfLines={1}>
                   协议 · 地址 · 名称{hasCustomHeaders ? ' · 已设请求头' : ''}
                 </Text>
@@ -2099,9 +2108,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     groupRowSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
     groupIcon: { color: C.brand, backgroundColor: C.brandWash, width: 32, height: 32, lineHeight: 32, textAlign: 'center', borderRadius: 10, fontSize: 16, overflow: 'hidden' },
     healthCardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border },
-    healthSummaryPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: tv.radius.pill },
-    healthSummaryText: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
-    healthTag: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: tv.radius.pill },
+    healthSummaryPill: { ...capsuleContainerStyle({ height: 24, kind: 'text-only', fontSize: 12 }) },
+    healthSummaryText: { ...capsuleTextStyle(12), fontWeight: '700', fontVariant: ['tabular-nums'] },
+    healthTag: { ...capsuleContainerStyle({ height: 26, kind: 'text-only', fontSize: 12 }) },
     healthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 46, gap: 8 },
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
@@ -2192,17 +2201,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: tv.space.sm + 2,
     },
     modelChip: {
-      paddingHorizontal: 9,
-      paddingVertical: 5,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 28, kind: 'text-only', fontSize: tv.type.micro + 0.5 }),
       backgroundColor: C.fillControl,
     },
     modelChipActive: {
       backgroundColor: C.accentWash,
     },
     modelChipText: {
+      ...capsuleTextStyle(tv.type.micro + 0.5),
       color: C.textSecondary,
-      fontSize: tv.type.micro + 0.5,
       fontFamily: 'monospace',
     },
     modelChipTextActive: {
@@ -2285,12 +2292,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 8,
     },
     probeCapBadge: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 28, kind: 'text-only', fontSize: tv.type.xs }),
     },
     probeCapText: {
-      fontSize: tv.type.xs,
+      ...capsuleTextStyle(tv.type.xs),
       fontWeight: '600',
     },
     probeOkTitle: {
@@ -2405,25 +2410,21 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 6,
     },
     catalogActivePill: {
-      paddingHorizontal: 6,
-      paddingVertical: 1.5,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 20, kind: 'text-only', fontSize: tv.type.micro }),
       backgroundColor: C.brand,
     },
     catalogActivePillText: {
+      ...capsuleTextStyle(tv.type.micro),
       color: C.onBrand,
-      fontSize: tv.type.micro,
       fontWeight: '700',
     },
     catalogThinkPill: {
-      paddingHorizontal: 6,
-      paddingVertical: 1.5,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 20, kind: 'text-only', fontSize: tv.type.micro }),
       backgroundColor: C.fillControl,
     },
     catalogThinkPillText: {
+      ...capsuleTextStyle(tv.type.micro),
       color: C.textSecondary,
-      fontSize: tv.type.micro,
       fontWeight: '600',
     },
     probeFailWrap: {
@@ -2507,13 +2508,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 4,
     },
     profileChip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      minHeight: 34,
+      ...capsuleContainerStyle({ height: 34, kind: 'leading-icon', leadingSlot: 'dot', leadingSize: 6, fontSize: tv.type.xs }),
       maxWidth: 220,
-      paddingHorizontal: 11,
-      borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
@@ -2522,8 +2518,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderColor: C.accent,
     },
     profileChipText: {
+      ...capsuleTextStyle(tv.type.xs),
       color: C.text,
-      fontSize: tv.type.xs,
       fontWeight: '600',
       flexShrink: 1,
     },
@@ -2536,10 +2532,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'center',
     },
     profileDeleteText: {
+      ...capsuleTextStyle(14),
       color: C.danger,
-      fontSize: 14,
       fontWeight: '700',
-      lineHeight: 16,
+      transform: [{ translateY: -0.5 }],
     },
     effortRow: {
       flexDirection: 'row',
@@ -2547,14 +2543,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 6,
     },
     effortChip: {
-      paddingHorizontal: 11,
-      paddingVertical: 6,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 34, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.fillControl,
     },
     effortChipText: {
+      ...capsuleTextStyle(tv.type.xs),
       color: C.textSecondary,
-      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     approvalList: {

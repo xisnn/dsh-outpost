@@ -9,7 +9,13 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
+import { OpticalCapsule } from './OpticalCapsule';
 import { useTheme } from '../design/theme';
+import {
+  capsuleContainerStyle,
+  capsuleTextStyle,
+  computeCapsuleOptics,
+} from '../rurea/capsuleOptics';
 import {
   PROTOCOL_LABELS,
   type AgentModelProfile,
@@ -126,14 +132,19 @@ export function AgentModelEffortSheet({
                 {resumeHint || '跨已配置的多个服务商与密钥一键切换模型'}
               </Text>
             </View>
-            <Pressable
+            <OpticalCapsule
+              height={36}
+              kind="trailing-icon"
+              trailingGlyph="›"
+              label="管理密钥"
+              fontSize={tv.type.xs}
               onPress={onOpenSettings}
               accessibilityRole="button"
               accessibilityLabel="前往完整模型设置"
               style={styles.managePill}
-            >
-              <Text style={styles.managePillText}>管理密钥 ›</Text>
-            </Pressable>
+              textStyle={styles.managePillText}
+              glyphStyle={styles.managePillText}
+            />
           </View>
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -343,6 +354,22 @@ export function AgentModelEffortSheet({
                         {models.map((modelId) => {
                           const selected = isActiveProfile && profile.model === modelId;
                           const mSpec = getModelThinkingSpec(profile.protocol, modelId);
+                          const hasThink = mSpec.mode !== 'none';
+                          const pillOptics = computeCapsuleOptics({
+                            height: 40,
+                            kind:
+                              selected && hasThink
+                                ? 'both'
+                                : selected
+                                  ? 'leading-icon'
+                                  : hasThink
+                                    ? 'trailing-icon'
+                                    : 'text-only',
+                            leadingGlyph: selected ? '✓' : undefined,
+                            trailingSlot: hasThink ? 'circle' : undefined,
+                            trailingSize: hasThink ? 22 : undefined,
+                            fontSize: tv.type.xs + 0.5,
+                          });
                           return (
                             <Pressable
                               key={`${profile.id}:${modelId}`}
@@ -351,15 +378,28 @@ export function AgentModelEffortSheet({
                               accessibilityRole="button"
                               accessibilityLabel={`切换到 ${profile.name} 的模型 ${modelId}`}
                               accessibilityState={{ selected, disabled: busy }}
-                              style={[styles.modelPill, selected ? styles.modelPillActive : null]}
+                              style={[
+                                pillOptics.containerStyle,
+                                styles.modelPill,
+                                selected ? styles.modelPillActive : null,
+                              ]}
                             >
+                              {selected ? (
+                                <View style={pillOptics.leadingBoxStyle ?? undefined} accessible={false}>
+                                  <Text style={[styles.modelPillText, styles.modelPillTextActive]}>✓</Text>
+                                </View>
+                              ) : null}
                               <Text
-                                style={[styles.modelPillText, selected ? styles.modelPillTextActive : null]}
+                                style={[
+                                  pillOptics.textStyle,
+                                  styles.modelPillText,
+                                  selected ? styles.modelPillTextActive : null,
+                                ]}
                                 numberOfLines={1}
                               >
-                                {selected ? '✓ ' : ''}{compactModelLabel(modelId, 26)}
+                                {compactModelLabel(modelId, 26)}
                               </Text>
-                              {mSpec.mode !== 'none' ? (
+                              {hasThink ? (
                                 <View
                                   style={[
                                     styles.thinkTag,
@@ -425,18 +465,14 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       flex: 1,
     },
     compactPill: {
-      minHeight: 36,
-      justifyContent: 'center',
-      paddingHorizontal: tv.space.sm + 2,
-      paddingVertical: 4,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 36, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.fillControl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
     compactPillText: {
+      ...capsuleTextStyle(tv.type.xs),
       color: C.brand,
-      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     meterBarTrack: {
@@ -450,14 +486,12 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       borderRadius: 3,
     },
     windowBadge: {
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 22, kind: 'text-only', fontSize: tv.type.micro }),
       backgroundColor: C.fillControl,
     },
     windowBadgeText: {
+      ...capsuleTextStyle(tv.type.micro),
       color: C.textTertiary,
-      fontSize: tv.type.micro,
       fontFamily: 'monospace',
     },
     shrinkWarnText: {
@@ -508,17 +542,13 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
     },
     managePill: {
       minHeight: 40,
-      justifyContent: 'center',
-      paddingHorizontal: tv.space.md,
-      paddingVertical: 6,
-      borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
     managePillText: {
+      ...capsuleTextStyle(tv.type.xs),
       color: C.brand,
-      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     errorText: {
@@ -571,11 +601,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       gap: tv.space.xs + 2,
     },
     effortChip: {
-      minHeight: 40,
-      justifyContent: 'center',
-      paddingHorizontal: tv.space.md,
-      paddingVertical: 6,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 40, kind: 'text-only', fontSize: tv.type.xs + 0.5 }),
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       backgroundColor: C.bgRaised,
@@ -585,8 +611,8 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       backgroundColor: C.brandWash,
     },
     effortText: {
+      ...capsuleTextStyle(tv.type.xs + 0.5),
       color: C.textSecondary,
-      fontSize: tv.type.xs + 0.5,
       fontWeight: '600',
     },
     effortTextActive: {
@@ -641,13 +667,6 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       gap: 7,
     },
     modelPill: {
-      minHeight: 40,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: tv.radius.pill,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       backgroundColor: C.surfaceElevated,
@@ -658,8 +677,8 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       backgroundColor: C.brand,
     },
     modelPillText: {
+      ...capsuleTextStyle(tv.type.xs + 0.5),
       color: C.text,
-      fontSize: tv.type.xs + 0.5,
       fontWeight: '600',
       flexShrink: 1,
     },
@@ -667,17 +686,15 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       color: C.onBrand,
     },
     thinkTag: {
-      paddingHorizontal: 5,
-      paddingVertical: 1,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 22, kind: 'text-only', fontSize: tv.type.micro }),
       backgroundColor: C.brandWash,
     },
     thinkTagActive: {
       backgroundColor: 'rgba(255,255,255,0.22)',
     },
     thinkTagText: {
+      ...capsuleTextStyle(tv.type.micro),
       color: C.brand,
-      fontSize: tv.type.micro,
       fontWeight: '700',
     },
     thinkTagTextActive: {
@@ -732,16 +749,12 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       lineHeight: 18,
     },
     emptyBtn: {
-      minHeight: 44,
-      justifyContent: 'center',
-      paddingHorizontal: tv.space.lg,
-      paddingVertical: 8,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 44, kind: 'text-only', fontSize: tv.type.xs + 0.5 }),
       backgroundColor: C.brand,
     },
     emptyBtnText: {
+      ...capsuleTextStyle(tv.type.xs + 0.5),
       color: C.onBrand,
-      fontSize: tv.type.xs + 0.5,
       fontWeight: '600',
     },
   });

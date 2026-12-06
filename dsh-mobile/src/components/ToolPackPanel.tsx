@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {agentClient, type PackMode, type ToolPack} from '../core/agent';
 import {useTheme} from '../design/theme';
+import {capsuleContainerStyle, capsuleTextStyle} from '../rurea/capsuleOptics';
 import {SlideSegmented} from './SlideSegmented';
 
 const options: Array<{value: PackMode; label: string}> = [
@@ -149,12 +150,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flex: 1,
     },
     badge: {
-      paddingHorizontal: 9,
-      paddingVertical: 3,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({height: 24, kind: 'text-only', fontSize: tv.type.micro + 0.5}),
     },
     badgeText: {
-      fontSize: tv.type.micro + 0.5,
+      ...capsuleTextStyle(tv.type.micro + 0.5),
       fontWeight: '600',
     },
   });

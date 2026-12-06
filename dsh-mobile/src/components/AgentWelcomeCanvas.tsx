@@ -1,11 +1,11 @@
 /**
  * Rurea × Hotaru 空会话欢迎画布：
  * - 普通对话：温和时段问候 + 品牌立绘互动头像；
- * - 伙伴对话：结合当前伙伴 SOUL.md 性格特征与时段的专属问候语 + 伙伴头像；
- * - 有本机记忆缓存时：默认露出 1 张紧凑叠层提示卡，支持 1:1 物理跟手上滑展开 2–3 张
- *   基于记忆的专属建议卡（顶部图标+标题、中间 2–3 行记忆缘由、底部全宽胶囊行动键点击直发），
+ * - 伙伴对话：结合当前伙伴性格特征与时段的专属问候语 + 伙伴头像；
+ * - 后台静默召回就绪时：默认露出 1 张紧凑叠层主题卡（自然展示首条主题与摘要 + 极轻上滑指示），
+ *   支持 1:1 物理跟手上滑展开 2–3 张贴心主题卡（顶部图标+标题、中间 2–3 行自然引子、底部全宽光学胶囊行动键点击直发），
  *   展开态支持下滑 1:1 跟手折回单卡关闭（含列表顶继续下拉，不抢滚屏，遵守 Reduce Motion）；
- * - 无记忆或未配模型时平滑兜底为 4 条高频王牌能力推荐。
+ * - 无后台提议或未配模型时平滑兜底为 4 条高频王牌能力推荐。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -21,10 +21,12 @@ import {
 
 import { BuddyAvatar } from './BuddyAvatar';
 import { MotionPressable as Pressable } from './MotionPressable';
+import { OpticalCapsule } from './OpticalCapsule';
 import { RureaLiveAvatar } from './RureaLiveAvatar';
 import { haptic } from '../design/haptics';
 import { MOTION, useMotionPreference } from '../design/motion';
 import { useTheme } from '../design/theme';
+import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 import type {
   AgentModelSettings,
   AgentSessionSummary,
@@ -370,8 +372,8 @@ export function AgentWelcomeCanvas({
                 onPress={() => settleTo(true)}
                 feedback="scale"
                 accessibilityRole="button"
-                accessibilityLabel={`展开记忆推荐卡：${welcomeCache?.collapsedTitle ?? '为你推荐'}`}
-                accessibilityHint="向上滑动或轻点展开专属记忆建议卡"
+                accessibilityLabel={`展开推荐主题：${welcomeCache?.collapsedTitle || memoryCards[0]?.title || '此刻可以聊聊'}`}
+                accessibilityHint="向上滑动或轻点展开更多建议"
                 style={styles.collapsedCard}
               >
                 <View style={styles.collapsedIconBox}>
@@ -379,7 +381,7 @@ export function AgentWelcomeCanvas({
                 </View>
                 <View style={styles.collapsedMain}>
                   <Text style={styles.collapsedTitle} numberOfLines={1}>
-                    {welcomeCache?.collapsedTitle || `为你准备了 ${memoryCards.length} 条专属建议`}
+                    {welcomeCache?.collapsedTitle || memoryCards[0]?.title || '此刻可以聊聊'}
                   </Text>
                   <Text style={styles.collapsedPreview} numberOfLines={1}>
                     {welcomeCache?.collapsedPreview || memoryCards[0]?.reason}
@@ -393,7 +395,7 @@ export function AgentWelcomeCanvas({
             </Animated.View>
           ) : null}
 
-          {/* 展开态：2–3 张基于记忆的专属建议卡，下滑 1:1 折回单卡关闭 */}
+          {/* 展开态：2–3 张自然主题卡，下滑 1:1 折回单卡关闭 */}
           {expanded || dragging ? (
             <Animated.View
               pointerEvents={!expanded && !dragging ? 'none' : 'auto'}
@@ -411,34 +413,38 @@ export function AgentWelcomeCanvas({
               <View style={styles.expandedHeader}>
                 <View style={styles.expandedTitleWrap}>
                   <Text style={styles.expandedHeading}>
-                    {isBuddy && buddySession ? `${buddySession.title} 的记忆建议` : '基于记忆的专属建议'}
+                    {isBuddy && buddySession ? `${buddySession.title} 想和你聊` : '此刻可以聊聊'}
                   </Text>
                   <Text style={styles.expandedSub}>下滑折回 · 点按钮立刻开聊</Text>
                 </View>
                 <View style={styles.expandedActions}>
                   {onRefreshWelcome ? (
-                    <Pressable
+                    <OpticalCapsule
+                      height={34}
+                      kind="text-only"
+                      label={refreshingWelcome ? '刷新中' : '换一批'}
+                      fontSize={tv.type.xs}
                       onPress={onRefreshWelcome}
                       disabled={refreshingWelcome}
                       feedback="button"
                       accessibilityRole="button"
-                      accessibilityLabel="刷新记忆建议卡"
+                      accessibilityLabel="换一批推荐主题"
                       style={styles.headerMiniBtn}
-                    >
-                      <Text style={styles.headerMiniBtnText}>
-                        {refreshingWelcome ? '刷新中' : '换一批'}
-                      </Text>
-                    </Pressable>
+                      textStyle={styles.headerMiniBtnText}
+                    />
                   ) : null}
-                  <Pressable
+                  <OpticalCapsule
+                    height={34}
+                    kind="text-only"
+                    label="收起"
+                    fontSize={tv.type.xs}
                     onPress={() => settleTo(false)}
                     feedback="button"
                     accessibilityRole="button"
-                    accessibilityLabel="收起记忆推荐卡"
+                    accessibilityLabel="收起推荐主题"
                     style={styles.headerMiniBtn}
-                  >
-                    <Text style={styles.headerMiniBtnText}>收起</Text>
-                  </Pressable>
+                    textStyle={styles.headerMiniBtnText}
+                  />
                 </View>
               </View>
 
@@ -471,16 +477,21 @@ export function AgentWelcomeCanvas({
                     <Text style={styles.memoryCardReason} numberOfLines={3}>
                       {card.reason}
                     </Text>
-                    <Pressable
+                    <OpticalCapsule
+                      height={44}
+                      kind="trailing-icon"
+                      trailingGlyph="›"
+                      label={card.ctaLabel}
+                      fontSize={tv.type.sm}
                       onPress={() => handleCardAction(card.prompt)}
                       feedback="button"
                       haptic="tap"
                       accessibilityRole="button"
                       accessibilityLabel={`${card.ctaLabel}：${card.title}`}
                       style={styles.memoryCardCta}
-                    >
-                      <Text style={styles.memoryCardCtaText}>{card.ctaLabel}</Text>
-                    </Pressable>
+                      textStyle={styles.memoryCardCtaText}
+                      glyphStyle={styles.memoryCardCtaText}
+                    />
                   </View>
                 ))}
               </ScrollView>
@@ -545,12 +556,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderColor: C.accentDim,
     },
     whisperPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 14,
-      paddingVertical: 6,
-      borderRadius: 999,
+      ...capsuleContainerStyle({ height: 28, kind: 'leading-icon', leadingSlot: 'dot', leadingSize: 6, fontSize: 12 }),
       backgroundColor: C.goldWash,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
@@ -563,9 +569,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.gold,
     },
     whisperText: {
+      ...capsuleTextStyle(12),
       color: C.text,
-      fontSize: 12,
-      lineHeight: 16,
       fontWeight: '500',
     },
     title: {
@@ -591,14 +596,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginBottom: tv.space.xl,
     },
     statusPill: {
+      ...capsuleContainerStyle({ height: 40, kind: 'leading-icon', leadingSlot: 'dot', leadingSize: 6.5, fontSize: tv.type.xs }),
       minHeight: 44,
-      justifyContent: 'center',
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 7,
-      paddingHorizontal: 13,
-      paddingVertical: 8,
-      borderRadius: tv.radius.pill,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
@@ -610,7 +609,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       shadowOffset: { width: 0, height: 2 },
     },
     dot: { width: 6.5, height: 6.5, borderRadius: 3.25 },
-    statusPillText: { color: C.textSecondary, fontSize: tv.type.xs, fontWeight: '500', flexShrink: 1 },
+    statusPillText: { ...capsuleTextStyle(tv.type.xs), color: C.textSecondary, fontWeight: '500', flexShrink: 1 },
     deckStage: {
       marginTop: tv.space.md,
       minHeight: 112,
@@ -694,10 +693,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: 13,
       lineHeight: 13,
       fontWeight: '700',
+      includeFontPadding: false,
+      textAlignVertical: 'center',
     },
     swipeUpLabel: {
+      ...capsuleTextStyle(10),
       color: C.textTertiary,
-      fontSize: 10,
       fontWeight: '600',
     },
     expandedWrap: {
@@ -744,14 +745,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     headerMiniBtn: {
       minHeight: 36,
-      justifyContent: 'center',
-      paddingHorizontal: 11,
-      borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
     },
     headerMiniBtnText: {
       color: C.brand,
-      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     memoryCardList: {
@@ -795,15 +792,13 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontWeight: '700',
     },
     memorySourceTag: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 22, kind: 'text-only', fontSize: tv.type.micro }),
       backgroundColor: C.fillControl,
-      maxWidth: 92,
+      maxWidth: 96,
     },
     memorySourceText: {
+      ...capsuleTextStyle(tv.type.micro),
       color: C.textSecondary,
-      fontSize: tv.type.micro,
       fontWeight: '600',
     },
     memoryCardReason: {
@@ -812,16 +807,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       lineHeight: 20,
     },
     memoryCardCta: {
-      minHeight: 44,
-      borderRadius: tv.radius.pill,
+      width: '100%',
       backgroundColor: C.brand,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 16,
     },
     memoryCardCtaText: {
       color: C.onBrand,
-      fontSize: tv.type.sm,
       fontWeight: '600',
     },
     sectionHint: {

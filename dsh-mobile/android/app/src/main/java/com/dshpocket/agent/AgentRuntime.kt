@@ -2685,7 +2685,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             val cached = runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull()
             if (cached != null) {
                 previousRotation = cached.optInt("rotation", 0)
-                val safeOk = isWelcomeCacheSafe(cached)
+                val freshVersion = cached.optInt("version", 1) >= com.dshpocket.agent.core.EmptySessionCardBuilder.CACHE_VERSION
+                val safeOk = freshVersion && isWelcomeCacheSafe(cached)
                 if (!refresh && safeOk) return cached
             }
         }

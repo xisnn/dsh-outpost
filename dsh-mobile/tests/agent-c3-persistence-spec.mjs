@@ -307,8 +307,7 @@ test('C3 wiring spans StorageMigrator, RunStore/RunRecovery, native stores/runti
   assert.doesNotMatch(butler, /useApp\(/);
   assert.match(settings, /nav\.push\('AgentHistory'\)/);
   assert.match(butler, /agentClient\.sessions\(/);
-  assert.match(butler, /buildMemoryDraftFromMessage\(/);
-  assert.match(butler, /存为记忆/);
+  assert.doesNotMatch(butler, /存为记忆/);
 
   const rureaApp = fs.readFileSync(new URL('../src/rurea/RureaApp.tsx', import.meta.url), 'utf8');
   assert.match(rureaApp, /case 'AgentHistory':/);

@@ -277,8 +277,8 @@ test('AgentSidebarDrawer exposes 后台屏 › next to 进行中 when running or
     },
   );
 
-  assert.match(h.text(), /进行中/);
-  assert.match(h.text(), /后台屏 ›/);
+  assert.match(h.text(), /对话/);
+  assert.match(h.text(), /后台屏[\s\S]*›/);
   const screensBtn = h.button('打开后台屏');
   assert.ok(screensBtn);
   screensBtn.props.onPress();

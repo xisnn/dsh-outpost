@@ -22,7 +22,7 @@ test('only live states keep the collapsed call available', () => {
 test('the collapsed call paints the active theme behind its translucent button', () => {
   const {darkPalette, warmPalette} = loadSource('design/tokens.ts');
   for (const colors of [darkPalette, warmPalette]) {
-    const {render} = componentHarness('rurea/CallBanner.tsx', 'CallBanner', {}, {
+    const {render, nodes} = componentHarness('rurea/CallBanner.tsx', 'CallBanner', {}, {
       '../design/theme': {useTheme: () => ({colors, isDark: colors === darkPalette})},
       '../components/MotionPressable': {MotionPressable: 'Button'},
       '../components/RureaDialog': {}, '../core/agent': {}, './CallPortrait': {},
@@ -35,7 +35,9 @@ test('the collapsed call paints the active theme behind its translucent button',
     assert.equal(surface.props.style.backgroundColor, colors.bg);
     const button = surface.children[0];
     assert.equal(button.props.style.at(-1).backgroundColor, colors.brandWash);
-    assert.equal(button.children[0].props.style.color, colors === darkPalette ? colors.brand : colors.textSecondary);
+    const labelNode = nodes().find(n => n.type === 'Text' && String(n.children.join('')).includes('通话中'));
+    const flatTextStyle = [labelNode.props.style].flat(Infinity).filter(Boolean).reduce((a, b) => ({...a, ...b}), {});
+    assert.equal(flatTextStyle.color, colors === darkPalette ? colors.brand : colors.textSecondary);
   }
 });
 

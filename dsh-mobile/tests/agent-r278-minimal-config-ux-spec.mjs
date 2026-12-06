@@ -171,8 +171,8 @@ test('R27.8 UI contracts: 3-card zero-jargon speech, direct title rename, keyboa
 
   const welcome = read('src/components/AgentWelcomeCanvas.tsx');
   assert.ok(welcome.includes('welcomeSwipeProgress'));
-  assert.ok(welcome.includes('展开记忆推荐卡'));
-  assert.ok(welcome.includes('收起记忆推荐卡'));
+  assert.ok(welcome.includes('展开推荐主题'));
+  assert.ok(welcome.includes('收起推荐主题'));
 
   // Zero Alert.alert across R27.8 modified UI screens
   for (const rel of [

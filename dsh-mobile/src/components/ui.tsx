@@ -7,6 +7,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../design/theme';
+import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 
 /** Shared measured collapse; omitted `open` preserves initially open callers. */
 export { MotionCollapse as Collapse } from './MotionCollapse';
@@ -156,7 +157,7 @@ export function Dot({ color, size = 6 }: { color: string; size?: number }) {
   );
 }
 
-/** 胶囊标签 */
+/** 胶囊标签（应用全站光学对齐规则） */
 export function Pill({
   text,
   color,
@@ -167,22 +168,29 @@ export function Pill({
   bg?: string;
 }) {
   const t = useTheme();
+  const containerOptics = capsuleContainerStyle({
+    height: 22,
+    kind: 'text-only',
+    fontSize: t.type.micro,
+  });
   return (
     <View
-      style={{
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-        borderRadius: t.radius.sm,
-        alignSelf: 'flex-start',
-        backgroundColor: bg ?? t.colors.bgOverlay,
-      }}
+      style={[
+        containerOptics,
+        {
+          alignSelf: 'flex-start',
+          backgroundColor: bg ?? t.colors.bgOverlay,
+        },
+      ]}
     >
       <Text
-        style={{
-          color: color ?? t.colors.textSecondary,
-          fontSize: t.type.micro,
-          fontWeight: t.weight.medium,
-        }}
+        style={[
+          capsuleTextStyle(t.type.micro),
+          {
+            color: color ?? t.colors.textSecondary,
+            fontWeight: t.weight.medium,
+          },
+        ]}
       >
         {text}
       </Text>

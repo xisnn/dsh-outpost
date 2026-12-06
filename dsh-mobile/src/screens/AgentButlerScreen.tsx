@@ -2,7 +2,7 @@
  * Rurea 主对话与执行可视化中枢（CDS 编辑界面布局）：
  * - 极简顶栏 + MotionModal 底部会话抽屉 / 更多菜单抽屉；
  * - 空白欢迎画布（新手引导卡 / 就绪状态与示例任务）；
- * - 无外框 Markdown 助手正文（支持代码块一键复制、表格、列表）+ 复制/存为记忆轻量行；
+ * - 无外框 Markdown 助手正文（支持代码块一键复制、表格、列表）+ 复制/删除轻量行；
  * - 可折叠 TurnStatus 执行步骤时间线 + McpToolDecisionCard 安全审批卡 + 回到底部悬浮按钮。
  */
 import { useDialog } from '../components/RureaDialog';
@@ -26,7 +26,6 @@ import { AgentAttachmentSheet, type PickedAgentAttachmentItem } from '../compone
 import { AgentApprovalPrompt } from '../components/AgentApprovalPrompt';
 import { AgentBackgroundRecoveryNotice } from '../components/AgentBackgroundRecoveryNotice';
 import { AgentDeliverableList, AgentDeliverablePreview } from '../components/AgentDeliverableCard';
-import { AgentMemoryDraftCard } from '../components/AgentMemoryDraftCard';
 import { AgentSessionInfoSheet } from '../components/AgentSessionInfoSheet';
 import { BuddyPanel, type BuddyTab } from '../components/BuddyPanel';
 import { AgentSidebarDrawer, useSidebarGesture } from '../components/AgentSidebarDrawer';
@@ -48,6 +47,7 @@ import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { RureaLiveAvatar } from '../components/RureaLiveAvatar';
 import { AgentSlashSkillsTray } from '../components/AgentSlashSkillsTray';
 import { AgentThinkingAccordion } from '../components/AgentThinkingAccordion';
+import { computeGlyphOpticalOffset } from '../rurea/capsuleOptics';
 import { AgentWelcomeCanvas } from '../components/AgentWelcomeCanvas';
 import { ChatComposer } from '../components/ChatComposer';
 import { startCall, supportsCall } from '../rurea/voiceCallStore';
@@ -66,7 +66,6 @@ import {
   type AgentApproval,
   type AgentAttachment,
   type AgentDeliverable,
-  type AgentMemoryKind,
   type AgentModelProfilesState,
   type AgentModelSettings,
   type AgentSessionsState,
@@ -86,7 +85,6 @@ import { formatTokenUsage, THINKING_EFFORT_OPTIONS } from '../core/agentR4';
 import { subscribeLivePhoneCapabilities } from '../core/agentCapabilities';
 import { formatCheckpointSummary, shouldOfferFailoverResume } from '../core/agentR5';
 import {
-  buildMemoryDraftFromMessage,
   formatStorageNotice,
   truncateSessionTitle,
 } from '../core/agentPersistence';
@@ -240,15 +238,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const welcomeReadId = useRef(0);
   const [sessionBusy, setSessionBusy] = useState(false);
   const [storageStatus, setStorageStatus] = useState<AgentStorageStatus | null>(null);
-  const [memoryDraft, setMemoryDraft] = useState<{
-    session: string;
-    key: string;
-    value: string;
-    kind: AgentMemoryKind;
-    pinned: boolean;
-  } | null>(null);
-  const [memorySaving, setMemorySaving] = useState(false);
-  const [memoryToast, setMemoryToast] = useState<string | null>(null);
   const [skills, setSkills] = useState<AgentSkill[]>([]);
   const [slashTrayOpen, setSlashTrayOpen] = useState(false);
   const [draft, setDraft] = useState('');
@@ -444,8 +433,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       const saved = composers.current.get(next.activeSessionId) ?? {text: '', files: []};
       liveComposer.current = saved;
       setDraft(saved.text);
-      setMemoryDraft(null);
-      setMemoryToast(null);
       setStagedAttachments(saved.files);
       setThread([]);
       setSearchWindow(null);
@@ -1155,52 +1142,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       },
     ]);
   }, [showDialog, clearError, refresh, refreshThread, renamingSessionId, reportError, showSession]);
-
-  const openSaveToMemory = useCallback((message: AgentThreadMessage) => {
-    setMemoryToast(null);
-    const normalizedText =
-      message.text.trim() ||
-      (message.attachments?.length
-        ? `附件：${message.attachments
-            .map((a) => `${a.name}${a.workspacePath ? ` (${a.workspacePath})` : ''}`)
-            .join('、')}`
-        : '');
-    if (!selectedThread.current) return;
-    setMemoryDraft({
-      session: selectedThread.current,
-      ...buildMemoryDraftFromMessage({ ...message, text: normalizedText }),
-      pinned: false,
-    });
-  }, []);
-
-  const submitMemoryDraft = useCallback(async () => {
-    if (!memoryDraft || memorySaving) return;
-    const cleanKey = memoryDraft.key.trim();
-    const cleanValue = memoryDraft.value.trim();
-    if (!cleanKey || !cleanValue) {
-      reportError('action', new Error('记忆名称和内容都不能为空'));
-      return;
-    }
-    setMemorySaving(true);
-    clearError();
-    try {
-      await agentClient.saveMemoryEntry(
-        null,
-        cleanKey,
-        cleanValue,
-        memoryDraft.kind,
-        memoryDraft.pinned,
-        true, undefined, undefined, memoryDraft.session,
-      );
-      if (selectedThread.current !== memoryDraft.session) return;
-      setMemoryDraft(null);
-      setMemoryToast(`${displayName} 已记住：${cleanKey}`);
-    } catch (failure) {
-      reportError('action', failure);
-    } finally {
-      setMemorySaving(false);
-    }
-  }, [clearError, memoryDraft, memorySaving, reportError]);
 
   useEffect(() => {
     const nowConnected = Boolean(background?.connected && (background?.displayId ?? -1) > 0);
@@ -2193,7 +2134,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             highlight={searchWindow?.anchor}
             onHighlightLayout={searchWindow ? scrollToHighlight : undefined}
             styles={styles}
-            onSaveToMemory={downgradeBlocked ? undefined : openSaveToMemory}
             onDeleteMessage={searchWindow || downgradeBlocked || running ? undefined : confirmDeleteMessage}
             onPreviewDeliverable={previewDeliverableFromTap}
             onOpenMiniApp={openMiniApp}
@@ -2212,29 +2152,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               <Text style={styles.bubbleSaveText}>插话已收到 · 正在加入当前轮</Text>
             </View>
           ))}
-
-          {memoryToast ? (
-            <View style={styles.systemCard}>
-              <View style={styles.memoryToastRow}>
-                <Text style={styles.systemHint}>{memoryToast}</Text>
-                <Pressable onPress={() => nav.push('AgentMemory')} hitSlop={6}>
-                  <Text style={styles.smallActionText}>去查看</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : null}
-
-          {memoryDraft ? (
-            <AgentMemoryDraftCard
-              draft={memoryDraft}
-              styles={styles}
-              textFaint={tv.colors.textFaint}
-              saving={memorySaving}
-              onChange={(next) => setMemoryDraft((prev) => (prev ? { ...prev, ...next } : null))}
-              onSubmit={() => void submitMemoryDraft()}
-              onCancel={() => setMemoryDraft(null)}
-            />
-          ) : null}
 
           {snapshot?.backgroundLost ? (
             <View style={[styles.systemCard, styles.attentionCard]}>
@@ -2613,6 +2530,18 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
                       ? ` · ${THINKING_EFFORT_OPTIONS.find((o) => o.value === activeEffectiveEffort)?.label ?? activeEffectiveEffort}`
                       : ''}
                 </Text>
+                <Text
+                  style={[
+                    styles.composerModelText,
+                    {
+                      color: tv.colors.textTertiary,
+                      transform: [{ translateY: computeGlyphOpticalOffset('▾').translateY }],
+                    },
+                  ]}
+                  accessible={false}
+                >
+                  ▾
+                </Text>
               </Pressable>
           }
           tools={[
@@ -2707,7 +2636,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onClose={() => { setBuddyPanel(null); if (showWelcome) void loadWelcomeCache(false); }} onDispatch={() => void refreshSessions()} onSessions={state => {showSession(state); void Promise.all([refresh(),refreshThread(),refreshSessions()]);}} />}
       <AgentSidebarDrawer
         onBuddy={item => setBuddyPanel({session:item ?? null, creating:!item, tab:'档案'})}
-        onOrdinaryMemory={() => {const item = sessions.find(s => !s.buddyId); if (item) setBuddyPanel({session:item,tab:'主题记忆'}); else void createNewSession();}}
         open={sidebarOpen}
         controller={sidebarGesture}
         sessions={sessions}

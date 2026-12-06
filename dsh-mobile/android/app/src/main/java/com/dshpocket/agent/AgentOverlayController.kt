@@ -25,6 +25,7 @@ import com.dshpocket.MainActivity
 import com.dshpocket.R
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.AgentTouchEvent
+import com.dshpocket.agent.core.CapsuleOptics
 import com.dshpocket.runtime.RuntimeSupervisor
 import org.json.JSONObject
 
@@ -430,10 +431,21 @@ class AgentOverlayController(
      * 绝不挂这个系统浮窗）。因此这里固定是后台形态：完整暂停 / 停止 / 打开三键。
      */
     private fun addStatus(palette: OverlayPalette) {
+        // Dynamic Island concentric geometry: H = 36dp outer pill, 20dp left orb -> 8dp concentric inset,
+        // 24dp right inner pill buttons -> 6dp concentric trailing inset.
+        val capsule = CapsuleOptics.compute(
+            heightDp = 36,
+            kind = CapsuleOptics.LayoutKind.BOTH,
+            leadingSlot = CapsuleOptics.EndSlot.CIRCLE,
+            leadingSizeDp = 20,
+            trailingSlot = CapsuleOptics.EndSlot.CIRCLE,
+            trailingSizeDp = 24,
+        )
         val root = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(7), dp(6))
+            minimumHeight = dp(capsule.heightDp)
+            setPadding(dp(capsule.paddingStartDp), dp(6), dp(capsule.paddingEndDp), dp(6))
             background = roundedStroke(palette.capsuleSurface, palette.stroke, 999)
             elevation = dp(10).toFloat()
         }
@@ -442,11 +454,12 @@ class AgentOverlayController(
         val brandSection = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(2), dp(6), dp(2))
+            setPadding(0, 0, dp(capsule.gapDp), 0)
             setOnClickListener { openApp() }
         }
+        val haloRadius = (capsule.leadingInnerRadiusDp ?: 10f).toInt().coerceAtLeast(1)
         val halo = FrameLayout(app).apply {
-            background = rounded(palette.goldHalo, 999)
+            background = rounded(palette.goldHalo, haloRadius)
         }
         val dot = View(app).apply {
             background = rounded(palette.gold, 999)
@@ -457,33 +470,34 @@ class AgentOverlayController(
         )
         statusHaloView = halo
         statusDotView = dot
-        brandSection.addView(halo, LinearLayout.LayoutParams(dp(18), dp(18)))
+        brandSection.addView(halo, LinearLayout.LayoutParams(dp(20), dp(20)))
 
         statusText = TextView(app).apply {
             text = buildCapsuleTitle(palette, "运行中")
             textSize = 12f
             typeface = Typeface.SERIF
+            includeFontPadding = false
+            gravity = Gravity.CENTER_VERTICAL
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(7), 0, 0, 0)
+            setPadding(dp(capsule.gapDp), 0, 0, 0)
         }
         brandSection.addView(statusText, LinearLayout.LayoutParams(WRAP, WRAP))
         root.addView(brandSection, LinearLayout.LayoutParams(WRAP, WRAP))
 
-        pauseButton = smallButton("暂停", palette.controlFill, palette.controlText) {
+        pauseButton = smallButton("暂停", palette.controlFill, palette.controlText, compact = true) {
             val paused = runtime.snapshot().optBoolean("paused", false)
             if (paused) runtime.resume() else runtime.pause()
         }
-        root.addView(pauseButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) })
+        root.addView(pauseButton, LinearLayout.LayoutParams(WRAP, dp(24)).apply { marginStart = dp(4) })
         root.addView(
-            smallButton("停止", palette.dangerFill, palette.dangerText) { runtime.stop() },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(5) },
+            smallButton("停止", palette.dangerFill, palette.dangerText, compact = true) { runtime.stop() },
+            LinearLayout.LayoutParams(WRAP, dp(24)).apply { marginStart = dp(5) },
         )
-        openButton = smallButton("打开", palette.brand, palette.onBrand) { openApp() }.apply {
-        }
+        openButton = smallButton("打开", palette.brand, palette.onBrand, compact = true) { openApp() }
         root.addView(
             openButton,
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(5) },
+            LinearLayout.LayoutParams(WRAP, dp(24)).apply { marginStart = dp(5) },
         )
 
         val topInset = statusBarHeightPx() + dp(8)
@@ -700,25 +714,28 @@ class AgentOverlayController(
         textColor: Int = Color.WHITE,
         compact: Boolean = false,
         action: () -> Unit,
-    ): Button =
-        Button(app).apply {
+    ): Button {
+        val heightDp = if (compact) 24 else 32
+        val optics = CapsuleOptics.compute(heightDp = heightDp, kind = CapsuleOptics.LayoutKind.TEXT_ONLY)
+        return Button(app).apply {
             text = label
-            textSize = 11f
+            textSize = if (compact) 11f else 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(textColor)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
             isAllCaps = false
             stateListAnimator = null
             elevation = 0f
             minWidth = 0
             minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            val padH = dp(if (compact) 9 else 11)
-            val padV = dp(if (compact) 4 else 5)
-            setPadding(padH, padV, padH, padV)
+            minHeight = dp(heightDp)
+            minimumHeight = dp(heightDp)
+            setPadding(dp(optics.paddingStartDp), 0, dp(optics.paddingEndDp), 0)
             background = rounded(color, 999)
             setOnClickListener { action() }
         }
+    }
 
     private fun rounded(color: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {

@@ -15,6 +15,8 @@ import kotlinx.serialization.json.put
  * so redacted credentials, passwords, or private notes never leak.
  */
 object EmptySessionCardBuilder {
+    const val CACHE_VERSION = 2
+
     enum class PersonaTone {
         WARM,
         DIRECT,
@@ -59,6 +61,7 @@ object EmptySessionCardBuilder {
         val generatedAt: Long,
     ) {
         fun toJsonObject(): JsonObject = buildJsonObject {
+            put("version", CACHE_VERSION)
             put("isBuddy", isBuddy)
             put("personaTone", personaTone.name.lowercase())
             put(
@@ -231,9 +234,9 @@ object EmptySessionCardBuilder {
             val key = cleanSafe(mem.key) ?: continue
             val value = cleanSafe(mem.value) ?: continue
             val topicName = when (mem.kind.lowercase()) {
-                "project" -> "近期项目"
-                "preference" -> "个人偏好"
-                else -> "重要记录"
+                "project" -> "手头进展"
+                "preference" -> "习惯偏好"
+                else -> "近期关注"
             }
             if (seenKeys.add("${topicName.lowercase()}|${key.lowercase()}")) {
                 val prio = (if (mem.pinned) 35 else 22) + (if (mem.kind == "project") 5 else 0)
@@ -266,12 +269,8 @@ object EmptySessionCardBuilder {
         }
 
         val lead = cards.first()
-        val collapsedTitle = if (cards.size == 1) {
-            "为你准备了 1 条记忆建议"
-        } else {
-            "为你准备了 ${cards.size} 条专属建议"
-        }
-        val collapsedPreview = "结合「${lead.sourceTopic}」：${lead.title}"
+        val collapsedTitle = lead.title
+        val collapsedPreview = lead.reason
 
         return WelcomePayload(
             isBuddy = isBuddy,
@@ -307,27 +306,27 @@ object EmptySessionCardBuilder {
         }
         val title = when {
             isProject -> "继续推进「$shortLabel」"
-            isPref -> "按「$shortLabel」定制安排"
-            else -> "围绕「$shortLabel」接着聊"
+            isPref -> "顺手安排「$shortLabel」"
+            else -> "聊聊「$shortLabel」"
         }
         val reason = when {
             isProject ->
-                "你之前在「${fact.topic}」记下「$shortDetail」。现在可以接着拆解下一步待办，或整理一份最新进展清单。"
+                "「$shortDetail」可以接着往前推一步，一起理清待办或整理最新进展。"
             isPref ->
-                "结合你在「${fact.topic}」留下的习惯「$shortDetail」，我可以直接按你的偏好帮你筛选方案、省去反复说明。"
+                "按平时的习惯「$shortDetail」，直接挑出顺手合拍的方案，省去反复琢磨。"
             else ->
-                "还记得你提过的「$shortDetail」（来自${fact.topic}）。需要我帮你继续跟进、补充资料或整理成笔记吗？"
+                "围绕「$shortDetail」，要接着往下聊、补点资料，还是理成清晰要点？"
         }
         val ctaLabel = when {
             isProject -> if (tone == PersonaTone.DIRECT) "推进下一步" else "接着推进这项"
-            isPref -> "按我的习惯安排"
+            isPref -> "按习惯安排"
             isBuddy && tone == PersonaTone.LIVELY -> "跟 $name 聊聊这个"
             else -> "立刻开聊"
         }
         val prompt = when {
-            isProject -> "结合我之前记录的「${fact.label}：${fact.detail}」，帮我梳理接下来最关键的 3 步行动清单。"
-            isPref -> "结合我的偏好「${fact.label}：${fact.detail}」，给我一份贴合习惯的实用建议或今日安排。"
-            else -> "基于我之前记下的「${fact.label}：${fact.detail}」，帮我继续跟进并整理成清晰的要点。"
+            isProject -> "帮我梳理「$shortLabel」接下来最关键的 3 步行动清单，重点围绕「${fact.detail}」。"
+            isPref -> "按「${fact.detail}」这个习惯，帮我安排一份今天顺手实用的建议。"
+            else -> "聊聊「$shortLabel」：围绕「${fact.detail}」，帮我继续跟进并整理成清晰的要点。"
         }
         return SuggestionCard(
             id = "mem-card-$index-${fact.topic.hashCode().and(0xffff)}",

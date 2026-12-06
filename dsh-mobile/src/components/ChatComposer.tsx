@@ -10,6 +10,7 @@ import { formatBytes } from '../core/picker';
 import { FileTypeBadge } from './FileTypeBadge';
 import { VoiceHoldButton } from './VoiceHoldButton';
 import { showsCallButton } from '../core/voiceCall';
+import { capsuleContainerStyle, capsuleTextStyle, computeGlyphOpticalOffset } from '../rurea/capsuleOptics';
 
 interface ComposerAttachment {
   id: string;
@@ -539,20 +540,24 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     toolText: { color: C.text, fontSize: tv.type.xs + 0.5, fontWeight: tv.weight.medium, textAlign: 'center' },
     muted: { opacity: 0.5 },
     stop: {
+      ...capsuleContainerStyle({ height: 40, kind: 'leading-icon', leadingSize: 8 }),
       minHeight: 44,
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 12,
-      borderRadius: tv.radius.pill,
       backgroundColor: C.dangerWash,
     },
-    stopDot: { width: 8, height: 8, borderRadius: 2, backgroundColor: C.danger, marginRight: tv.space.xs + 2 },
-    stopText: { color: C.danger, fontSize: tv.type.sm, fontWeight: tv.weight.semibold },
+    stopDot: { width: 8, height: 8, borderRadius: 2, backgroundColor: C.danger },
+    stopText: { ...capsuleTextStyle(tv.type.sm), color: C.danger, fontWeight: tv.weight.semibold },
     send: { width: 44, height: 44, borderRadius: tv.radius.pill, backgroundColor: C.brand, justifyContent: 'center', alignItems: 'center' },
     wave: {flexDirection: 'row', alignItems: 'center', gap: 2},
     sendBrand: { backgroundColor: C.brand },
     sendDisabled: { backgroundColor: C.bgOverlay },
-    sendIcon: { color: C.onBrand, fontSize: 22, fontWeight: tv.weight.semibold, marginTop: -2 },
+    sendIcon: {
+      color: C.onBrand,
+      fontSize: 22,
+      fontWeight: tv.weight.semibold,
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+      transform: [{ translateY: computeGlyphOpticalOffset('↑').translateY }],
+    },
     sendBrandIcon: { color: C.onBrand },
     sendIconDisabled: { color: C.textTertiary },
   });

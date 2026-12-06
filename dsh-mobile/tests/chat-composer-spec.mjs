@@ -48,6 +48,7 @@ function harness(patch = {}) {
     './MotionPressable': { MotionPressable: 'Pressable' },
     './FileTypeBadge': { FileTypeBadge: 'FileTypeBadge' },
     '../core/voiceCall': load('core/voiceCall.ts', {}),
+    '../rurea/capsuleOptics': load('rurea/capsuleOptics.ts', {}),
     './VoiceHoldButton': { VoiceHoldButton: 'VoiceHoldButton' },
     '../design/theme': { useTheme: () => theme },
     '../core/picker': { formatBytes: bytes => `${bytes} B` },

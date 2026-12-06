@@ -25,6 +25,7 @@ import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { SlideSegmented, type SegmentOption } from '../components/SlideSegmented';
 import { copyTextToClipboard } from '../components/clipboard';
 import { useTheme } from '../design/theme';
+import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 import { useNav } from '../nav/NavHost';
 import {
   agentClient,
@@ -1208,14 +1209,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
     headerActionBtn: {
-      minHeight: 36,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 36, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.brandWash,
-      justifyContent: 'center',
-      alignItems: 'center',
     },
-    headerActionText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600' },
+    headerActionText: { ...capsuleTextStyle(tv.type.xs), color: C.brand, fontWeight: '600' },
     segmentWrap: {
       paddingHorizontal: tv.layout.screenPadding,
       paddingTop: tv.space.sm,
@@ -1261,13 +1258,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     pathText: { flex: 1, color: C.textSecondary, fontSize: tv.type.xs, fontFamily: 'monospace' },
     smallPill: {
-      minHeight: 36, justifyContent: 'center',
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 34, kind: 'text-only', fontSize: tv.type.micro + 0.5 }),
+      minHeight: 36,
       backgroundColor: C.fillControl,
     },
-    smallPillText: { color: C.text, fontSize: tv.type.micro + 0.5, fontWeight: '600' },
+    smallPillText: { ...capsuleTextStyle(tv.type.micro + 0.5), color: C.text, fontWeight: '600' },
     emptyCard: {
       padding: tv.space.lg,
       borderRadius: tv.radius.md,
@@ -1311,20 +1306,16 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     skillHead: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
     slugBadge: {
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 24, kind: 'text-only', fontSize: tv.type.micro + 1 }),
       backgroundColor: C.brandWash,
     },
-    slugBadgeText: { color: C.brand, fontSize: tv.type.micro + 1, fontWeight: '700' },
+    slugBadgeText: { ...capsuleTextStyle(tv.type.micro + 1), color: C.brand, fontWeight: '700' },
     skillTitle: { flex: 1, color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
     tagPill: {
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 22, kind: 'text-only', fontSize: tv.type.micro }),
       backgroundColor: C.fillControl,
     },
-    tagText: { color: C.textTertiary, fontSize: tv.type.micro },
+    tagText: { ...capsuleTextStyle(tv.type.micro), color: C.textTertiary },
     skillDesc: { color: C.textSecondary, fontSize: tv.type.xs },
     skillPromptPreview: {
       color: C.textTertiary,
@@ -1333,32 +1324,20 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     skillActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
     primaryMiniBtn: {
-      minHeight: 36,
-      paddingHorizontal: 12,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 36, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.brand,
-      justifyContent: 'center',
-      alignItems: 'center',
     },
-    primaryMiniText: { color: C.onBrand, fontSize: tv.type.xs, fontWeight: '600' },
+    primaryMiniText: { ...capsuleTextStyle(tv.type.xs), color: C.onBrand, fontWeight: '600' },
     secondaryMiniBtn: {
-      minHeight: 36,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 36, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.fillControl,
-      justifyContent: 'center',
-      alignItems: 'center',
     },
-    secondaryMiniText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500' },
+    secondaryMiniText: { ...capsuleTextStyle(tv.type.xs), color: C.text, fontWeight: '500' },
     dangerMiniBtn: {
-      minHeight: 36,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 36, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.dangerWash,
-      justifyContent: 'center',
-      alignItems: 'center',
     },
-    dangerMiniText: { color: C.danger, fontSize: tv.type.xs, fontWeight: '600' },
+    dangerMiniText: { ...capsuleTextStyle(tv.type.xs), color: C.danger, fontWeight: '600' },
     formCard: {
       padding: tv.space.md,
       borderRadius: tv.radius.md,
@@ -1380,13 +1359,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     presetChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 34, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.fillControl,
     },
     presetChipActive: { backgroundColor: C.brandWash },
-    presetText: { color: C.textSecondary, fontSize: tv.type.xs, fontWeight: '500' },
+    presetText: { ...capsuleTextStyle(tv.type.xs), color: C.textSecondary, fontWeight: '500' },
     presetTextActive: { color: C.brand, fontWeight: '600' },
     primaryBtn: {
       minHeight: 44,

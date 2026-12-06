@@ -24,6 +24,7 @@ import { clamp, segmentedDragPosition } from '../core/gesturePhysics';
 import { continuity, MOTION, useMotionPreference } from '../design/motion';
 import { haptic } from '../design/haptics';
 import { useTheme } from '../design/theme';
+import { capsuleTextStyle, computeConcentricInnerRadius } from '../rurea/capsuleOptics';
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -266,6 +267,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   const isDarkSurface = tv.isDark ?? C.bg === '#131118';
   const trackBg = (isDarkSurface ? C.bgRaised : C.fillControl) ?? C.fillControl;
   const thumbBg = (isDarkSurface ? C.bgHover : C.surfaceElevated) ?? C.bgRaised;
+  const thumbInnerRadius = computeConcentricInnerRadius(44, PADDING);
   return StyleSheet.create({
     track: {
       minHeight: 44,
@@ -283,7 +285,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       top: PADDING,
       bottom: PADDING,
       left: PADDING,
-      borderRadius: pillRadius,
+      borderRadius: thumbInnerRadius,
       backgroundColor: thumbBg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
@@ -294,12 +296,19 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       shadowOffset: { width: 0, height: 2 },
     },
     tab: {
-      paddingVertical: 7,
+      paddingVertical: 6,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    label: { color: C.textSecondary, fontSize: tv.type.sm, fontWeight: tv.weight.medium },
-    labelCompact: { fontSize: tv.type.xs, paddingVertical: 1 },
+    label: {
+      ...capsuleTextStyle(tv.type.sm),
+      color: C.textSecondary,
+      fontWeight: tv.weight.medium,
+    },
+    labelCompact: {
+      ...capsuleTextStyle(tv.type.xs),
+      paddingVertical: 1,
+    },
     labelActive: { color: C.text, fontWeight: tv.weight.semibold },
   });
 }

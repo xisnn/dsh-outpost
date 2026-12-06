@@ -178,7 +178,7 @@ test('AgentSidebarDrawer renders top brand + new chat, 4 shortcut cards, running
   const text = h.text();
   assert.ok(text.includes('Hotaru'));
   assert.ok(text.includes('进行中'));
-  assert.ok(text.includes('最近聊天'));
+  assert.ok(text.includes('对话'));
   assert.ok(text.includes('正在整理周报'));
   assert.ok(text.includes('默认对话'));
   assert.ok(text.includes('设置'));

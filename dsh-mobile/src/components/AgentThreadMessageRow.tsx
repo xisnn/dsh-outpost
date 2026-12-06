@@ -71,10 +71,8 @@ export const AgentUserBubble = React.memo(function AgentUserBubble({
   index,
   message,
   styles,
-  onSaveToMemory,
   onDeleteMessage,
 }: HistoryRowProps) {
-  const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
   const handleDelete = useCallback(() => onDeleteMessage?.(index, message), [index, message, onDeleteMessage]);
   return (
     <View style={styles.userRow}>
@@ -87,30 +85,17 @@ export const AgentUserBubble = React.memo(function AgentUserBubble({
       {message.steerStatus ? <Text style={styles.bubbleSaveText}>
         {message.steerStatus === 'applied' ? '已加入当前任务' : '当前任务已结束，已排到下一件'}
       </Text> : null}
-      {onSaveToMemory || onDeleteMessage ? (
+      {onDeleteMessage ? (
         <View style={styles.userActions}>
-          {onSaveToMemory ? (
-            <Pressable
-              onPress={handleSave}
-              accessibilityRole="button"
-              accessibilityLabel="将我的消息存为记忆"
-              hitSlop={6}
-              style={styles.bubbleSaveBtn}
-            >
-              <Text style={styles.bubbleSaveText}>存为记忆</Text>
-            </Pressable>
-          ) : null}
-          {onDeleteMessage ? (
-            <Pressable
-              onPress={handleDelete}
-              accessibilityRole="button"
-              accessibilityLabel="删除这条消息"
-              hitSlop={6}
-              style={styles.bubbleSaveBtn}
-            >
-              <Text style={styles.bubbleDeleteText}>删除</Text>
-            </Pressable>
-          ) : null}
+          <Pressable
+            onPress={handleDelete}
+            accessibilityRole="button"
+            accessibilityLabel="删除这条消息"
+            hitSlop={6}
+            style={styles.bubbleSaveBtn}
+          >
+            <Text style={styles.bubbleDeleteText}>删除</Text>
+          </Pressable>
         </View>
       ) : null}
     </View>
@@ -155,7 +140,6 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
   index, buddy, onChild,
   message,
   styles,
-  onSaveToMemory,
   onDeleteMessage,
   onPreviewDeliverable,
   onOpenMiniApp,
@@ -164,7 +148,6 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
   const avatar = useBrandAvatar();
   const brandName = useDisplayName();
   const displayName = buddy?.title ?? brandName;
-  const handleSave = useCallback(() => onSaveToMemory?.(message), [message, onSaveToMemory]);
   const handleDelete = useCallback(() => onDeleteMessage?.(index, message), [index, message, onDeleteMessage]);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -223,17 +206,6 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
                 <Text style={[styles.bubbleSaveText, copied ? styles.bubbleCopiedText : null]}>
                   {copied ? '✓ 已复制' : '复制'}
                 </Text>
-              </Pressable>
-            ) : null}
-            {hasText && onSaveToMemory ? (
-              <Pressable
-                onPress={handleSave}
-                accessibilityRole="button"
-                accessibilityLabel="将 Rurea 回复存为记忆"
-                hitSlop={6}
-                style={styles.bubbleSaveBtn}
-              >
-                <Text style={styles.bubbleSaveText}>存为记忆</Text>
               </Pressable>
             ) : null}
             {onDeleteMessage ? (

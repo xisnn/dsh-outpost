@@ -24,6 +24,7 @@ import android.widget.TextView
 import com.dshpocket.agent.core.ArcAction
 import com.dshpocket.agent.core.ArcQuickConfig
 import com.dshpocket.agent.core.CapsuleEdge
+import com.dshpocket.agent.core.CapsuleOptics
 import com.dshpocket.agent.core.CapsuleSignal
 import com.dshpocket.agent.core.CapsuleTransition
 import com.dshpocket.agent.core.CapsuleTap
@@ -277,8 +278,11 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     }
 
     private fun arcHandle() = ui.button(if (dock == CapsuleEdge.LEFT) "›" else "‹") {}.apply {
+        val glyph = if (dock == CapsuleEdge.LEFT) "›" else "‹"
+        val offset = CapsuleOptics.glyphOpticalOffset(glyph)
+        translationX = offset.txDp * service.resources.displayMetrics.density
         contentDescription = "拉出弧形快捷盘"
-        background = ui.rounded()
+        background = ui.rounded(radius = 22)
         setTextColor(ui.accent)
         if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, size, ui.dp(44)))
         setOnClickListener { handle -> if (arc == null) showArc(handle, true) }
@@ -321,16 +325,24 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
 
     private fun pill(signal: CapsuleSignal) = FrameLayout(service).apply {
         val color = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.accent
-        background = ui.rounded(border = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.line)
+        val pillOptics = CapsuleOptics.compute(
+            heightDp = 48,
+            kind = CapsuleOptics.LayoutKind.LEADING_CIRCLE,
+            leadingSizeDp = 18,
+        )
+        val badgeRadius = (pillOptics.leadingInnerRadiusDp ?: 9f).toInt().coerceAtLeast(1)
+        background = ui.rounded(radius = 24, border = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.line)
         addView(ui.label(if (signal == CapsuleSignal.IDLE) "◉" else "●", 21f).apply {
             gravity = Gravity.CENTER
+            includeFontPadding = false
             setTextColor(color)
         }, FrameLayout.LayoutParams(-1, -1))
         val count = tray.items.size
         contentDescription = if (count == 0) "Rurea 悬浮胶囊" else "Rurea 悬浮胶囊 · 已收集 $count 项"
         if (count > 0) addView(ui.label(count.toString(), 11f).apply {
             gravity = Gravity.CENTER
-            background = ui.rounded(ui.accent, 10, ui.accent)
+            includeFontPadding = false
+            background = ui.rounded(ui.accent, badgeRadius, ui.accent)
             setTextColor(ui.paper)
         }, FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.TOP or Gravity.END))
         isFocusable = true
@@ -711,11 +723,14 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
 
     private fun explain(text: String, duration: Long = 3500, color: Int = ui.amber) {
         removeNotice()
+        val optics = CapsuleOptics.compute(heightDp = 40, kind = CapsuleOptics.LayoutKind.TEXT_ONLY)
         val message = ui.label(text).apply {
             gravity = Gravity.CENTER
-            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+            includeFontPadding = false
+            minimumHeight = ui.dp(optics.heightDp)
+            setPadding(ui.dp(optics.paddingStartDp), ui.dp(9), ui.dp(optics.paddingEndDp), ui.dp(9))
             setTextColor(color)
-            background = ui.rounded(border = color)
+            background = ui.rounded(radius = 20, border = color)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val width = ui.dp(284).coerceAtMost((screenWidth - ui.dp(24)).coerceAtLeast(1))

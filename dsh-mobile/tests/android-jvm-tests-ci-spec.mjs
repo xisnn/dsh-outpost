@@ -165,6 +165,7 @@ const EXPECTED = {
   'BackgroundDirectInputPolicyTest.kt': 8,
   'VerifiedPhoneStepsTest.kt': 8,
   'R278MinimalConfigAndCardsTest.kt': 8,
+  'R2781CapsuleOpticsAndCleanCopyTest.kt': 2,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

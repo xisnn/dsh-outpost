@@ -1,14 +1,10 @@
 /**
- * Rurea 1:1 物理跟手左侧边二级抽屉：
- * - 抽屉顶栏：左侧品牌头像 + 品牌/自定义名，右侧中性柔底圆形「新建对话」按钮；
+ * Rurea 1:1 物理跟手左侧边二级抽屉（R27.8.1 极简瘦身重构）：
+ * - 抽屉顶栏：左侧品牌头像 + 品牌/自定义名，右侧唯一圆形「新建对话」按钮；
  * - 高频常用功能区：等宽圆角浅底小卡（图标在上、文字在下），直达内置浏览器 / 小工具 / 产出文件库 / 定时任务；
- * - 中间主体：分层对话列表（「进行中」与「最近聊天」、状态点、当前选中高亮、行内改名与删除）；
- * - 抽屉底栏：左侧圆底齿轮「设置」入口，右侧当前系统状态指示点与简短状态文案。
- *
- * 手势物理：
- * - 关闭态支持在对话屏左内侧区域水平右滑 1:1 跟随手指拉出（让出系统边缘返回区，不抢垂直滚屏）；
- * - 打开态支持在抽屉或遮罩上向左滑 1:1 推回关闭，遮罩透明度随位移实时插值联动；
- * - 松手依据位移阈值或甩动速度临界阻尼弹簧落位；严格对齐 Reduce Motion。
+ * - 「伙伴」区：极轻「+ 新建」光学胶囊，无伙伴时紧凑收口不留多余空白；
+ * - 单区「对话」列表：合并进行中与最近聊天，释放整行标题宽度，长按或轻点右侧「⋯」呼出主题化操作菜单（重命名 / 删除）；
+ * - 抽屉底栏：左侧圆底齿轮「设置」入口，右侧光学状态胶囊。
  */
 import {ChatSearch} from './ChatSearch';
 import {BuddyAvatar} from './BuddyAvatar';
@@ -25,10 +21,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { MotionModal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
+import { OpticalCapsule } from './OpticalCapsule';
 import { RureaLiveAvatar } from './RureaLiveAvatar';
 import { ShortcutGlyph } from './VectorGlyphs';
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
+import { capsuleContainerStyle, capsuleTextStyle, computeGlyphOpticalOffset } from '../rurea/capsuleOptics';
 import { type AgentSessionSummary } from '../core/agent';
 import { formatShortTime } from '../core/agentPersistence';
 import {
@@ -94,25 +93,49 @@ export function useSidebarGesture({
   const lastProgressRef = useRef(open ? 1 : 0);
   const runningRef = useRef<Animated.CompositeAnimation | null>(null);
   const settleTokenRef = useRef(0);
+  const settleGuardRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSettleGuard = useCallback(() => {
+    if (settleGuardRef.current != null) {
+      clearTimeout(settleGuardRef.current);
+      settleGuardRef.current = null;
+    }
+  }, []);
 
   const runSettle = useCallback(
     (targetOpen: boolean, vx = 0, syncState = true) => {
       const token = ++settleTokenRef.current;
+      clearSettleGuard();
       runningRef.current?.stop();
       const target = targetOpen ? 1 : 0;
       lastProgressRef.current = target;
-      setAnimating(true);
 
       if (syncState) {
         if (targetOpen && !openRef.current) onOpenRef.current();
         if (!targetOpen && openRef.current) onCloseRef.current();
       }
 
-      const finish = () => {
-        if (settleTokenRef.current !== token) return;
+      // 页面在同帧切走隐藏（如侧边栏点「设置」触发 closeAnd）时，Android 原生动画可能被视图隐藏打断；
+      // 此时直接瞬落到关闭态，避免回到对话页时抽屉卡在 animating=true。
+      if (!targetOpen && !enabledRef.current) {
         runningRef.current = null;
+        progress.setValue(0);
+        setAnimating(false);
+        return;
+      }
+
+      setAnimating(true);
+
+      const finish = (snapOnAbort = false) => {
+        if (settleTokenRef.current !== token) return;
+        clearSettleGuard();
+        runningRef.current = null;
+        if (snapOnAbort) progress.setValue(target);
         setAnimating(false);
       };
+
+      const guardMs = reduceRef.current ? MOTION.reducedFade + 120 : 480;
+      settleGuardRef.current = setTimeout(() => finish(true), guardMs);
 
       if (reduceRef.current) {
         const anim = Animated.timing(progress, {
@@ -123,7 +146,7 @@ export function useSidebarGesture({
         });
         runningRef.current = anim;
         anim.start(({ finished }) => {
-          if (finished) finish();
+          finish(!finished);
         });
         return;
       }
@@ -140,10 +163,10 @@ export function useSidebarGesture({
       });
       runningRef.current = anim;
       anim.start(({ finished }) => {
-        if (finished) finish();
+        finish(!finished);
       });
     },
-    [progress],
+    [clearSettleGuard, progress],
   );
 
   // 响应外部受控开关（点 ☰、点遮罩、选会话、硬件返回键）
@@ -154,6 +177,21 @@ export function useSidebarGesture({
     if (dragActiveRef.current) return;
     runSettle(open, 0, false);
   }, [open, runSettle]);
+
+  // 宿主页面隐藏且抽屉已要求关闭时，立即回收残留动画态
+  useEffect(() => {
+    if (enabled || open) return;
+    settleTokenRef.current += 1;
+    clearSettleGuard();
+    runningRef.current?.stop();
+    runningRef.current = null;
+    dragActiveRef.current = false;
+    lastProgressRef.current = 0;
+    prevOpenRef.current = false;
+    progress.setValue(0);
+    setDragging(false);
+    setAnimating(false);
+  }, [clearSettleGuard, enabled, open, progress]);
 
   useEffect(() => {
     if (!open) return;
@@ -167,9 +205,10 @@ export function useSidebarGesture({
   useEffect(
     () => () => {
       settleTokenRef.current += 1;
+      clearSettleGuard();
       runningRef.current?.stop();
     },
-    [],
+    [clearSettleGuard],
   );
 
   const openPan = useMemo(
@@ -290,7 +329,7 @@ export interface AgentSidebarDrawerProps {
   backgroundConnected?: boolean;
   onClose: () => void;
   onBuddy: (session?: AgentSessionSummary) => void;
-  onOrdinaryMemory: () => void;
+  onOrdinaryMemory?: () => void;
   onChatHit: (hit: import('../core/agent').ChatHit) => void;
   onCreate: () => void;
   onSelect: (sessionId: string) => void;
@@ -308,7 +347,7 @@ export interface AgentSidebarDrawerProps {
 }
 
 export function AgentSidebarDrawer({
-  onChatHit, onBuddy, onOrdinaryMemory,
+  onChatHit, onBuddy,
   open,
   controller,
   sessions,
@@ -342,6 +381,11 @@ export function AgentSidebarDrawer({
   const reduceMotion = useMotionPreference();
   const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
+  const [menuSession, setMenuSession] = useState<AgentSessionSummary | null>(null);
+
+  useEffect(() => {
+    if (!open) setMenuSession(null);
+  }, [open]);
 
   const { progress, drawerWidth, interactive, closePanHandlers } = controller;
 
@@ -377,6 +421,10 @@ export function AgentSidebarDrawer({
     phase === 'waiting_user' ||
     phase === 'waiting_phone_seat';
 
+  const buddySessions = useMemo(
+    () => sessions.filter((item) => item.buddyId === item.id),
+    [sessions],
+  );
   const runningSessions = useMemo(
     () => sessions.filter((item) => !item.buddyId && isActiveRunPhase(item.runPhase)),
     [sessions],
@@ -385,12 +433,27 @@ export function AgentSidebarDrawer({
     () => sessions.filter((item) => !item.buddyId && !isActiveRunPhase(item.runPhase)),
     [sessions],
   );
+  const dialogueSessions = useMemo(
+    () => [...runningSessions, ...recentSessions],
+    [runningSessions, recentSessions],
+  );
+
+  const openSessionMenu = useCallback((session: AgentSessionSummary) => {
+    haptic('tick');
+    setMenuSession(session);
+  }, []);
 
   const footerStatus = running
     ? { label: '运行中', color: tv.colors.gold, textColor: tv.colors.textSecondary }
     : configured
       ? { label: '已就绪', color: tv.colors.success, textColor: tv.colors.textTertiary }
       : { label: '待配置', color: tv.colors.warning, textColor: tv.colors.warning };
+
+  const isSessionDeleteLocked = (session: AgentSessionSummary) => {
+    const phase = session.runPhase;
+    const active = phase === 'running' || phase === 'stopping' || phase === 'waiting_user' || phase === 'waiting_phone_seat';
+    return sessionControlsLocked || active;
+  };
 
   const renderSessionRow = (session: AgentSessionSummary) => {
     const isActive = session.id === activeSessionId;
@@ -415,7 +478,6 @@ export function AgentSidebarDrawer({
             : isActive
               ? tv.colors.brand
               : tv.colors.borderStrong;
-    const deleteLocked = sessionControlsLocked || Boolean(status && phase !== 'completed');
     const isRenaming = renamingSessionId === session.id;
 
     return (
@@ -434,12 +496,26 @@ export function AgentSidebarDrawer({
               maxLength={40}
               accessibilityLabel="会话新名称"
             />
-            <Pressable onPress={onCommitRename} feedback="button" style={styles.inlineActionBtn}>
-              <Text style={styles.inlineActionPrimary}>保存</Text>
-            </Pressable>
-            <Pressable onPress={onCancelRename} feedback="button" style={styles.inlineActionBtn}>
-              <Text style={styles.inlineActionMuted}>取消</Text>
-            </Pressable>
+            <OpticalCapsule
+              height={32}
+              kind="text-only"
+              label="保存"
+              fontSize={tv.type.xs}
+              onPress={onCommitRename}
+              feedback="button"
+              style={styles.renameSavePill}
+              textStyle={styles.renameSaveText}
+            />
+            <OpticalCapsule
+              height={32}
+              kind="text-only"
+              label="取消"
+              fontSize={tv.type.xs}
+              onPress={onCancelRename}
+              feedback="button"
+              style={styles.renameCancelPill}
+              textStyle={styles.inlineActionMuted}
+            />
           </View>
         ) : (
           <View style={styles.sessionItemRow}>
@@ -451,10 +527,12 @@ export function AgentSidebarDrawer({
                   onSelect(session.id);
                 }
               }}
+              onLongPress={() => openSessionMenu(session)}
               disabled={sessionControlsLocked}
               feedback="row"
               accessibilityRole="button"
               accessibilityLabel={`切换到会话 ${session.title}`}
+              accessibilityHint="长按打开重命名与删除菜单"
               style={styles.sessionItemMain}
             >
               <View style={styles.sessionTitleRow}>
@@ -476,24 +554,15 @@ export function AgentSidebarDrawer({
               </Text>
             </Pressable>
             <Pressable
-              onPress={() => onBeginRename(session)}
-              disabled={sessionBusy || downgradeBlocked}
+              onPress={() => openSessionMenu(session)}
+              disabled={sessionBusy && sessionControlsLocked}
               feedback="icon"
+              hitSlop={4}
               accessibilityRole="button"
-              accessibilityLabel={`重命名会话 ${session.title}`}
-              style={styles.inlineActionBtn}
+              accessibilityLabel={`会话操作 ${session.title}`}
+              style={styles.moreActionBtn}
             >
-              <Text style={styles.inlineActionPrimary}>改名</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => onDelete(session)}
-              disabled={deleteLocked}
-              feedback="icon"
-              accessibilityRole="button"
-              accessibilityLabel={`删除会话 ${session.title}`}
-              style={[styles.inlineActionBtn, deleteLocked ? styles.muted : null]}
-            >
-              <Text style={styles.inlineActionDanger}>删除</Text>
+              <Text style={styles.moreActionGlyph}>⋯</Text>
             </Pressable>
           </View>
         )}
@@ -594,7 +663,7 @@ export function AgentSidebarDrawer({
           ))}
         </View>
 
-        {/* 3. 中间主体：分层对话列表（「进行中」与「最近聊天」） */}
+        {/* 3. 中间主体：紧凑「伙伴」区 + 清爽单区「对话」列表 */}
         <ScrollView
             ref={sessionScroll}
             onContentSizeChange={() => {
@@ -611,153 +680,130 @@ export function AgentSidebarDrawer({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.sessionSection}>
+          <View style={[styles.buddySection, buddySessions.length === 0 ? styles.buddySectionEmpty : null]}>
             <View style={styles.sectionHead}>
               <Text style={styles.sectionTitle}>伙伴</Text>
-              <Pressable
+              <OpticalCapsule
+                height={30}
+                kind="leading-icon"
+                leadingGlyph="＋"
+                label="新建"
+                fontSize={tv.type.xs}
                 accessibilityRole="button"
                 accessibilityLabel="新建伙伴"
                 disabled={sessionControlsLocked}
                 onPress={() => closeAnd(() => onBuddy())}
-                style={styles.sectionActionPill}
-              >
-                <Text style={styles.inlineActionPrimary}>＋ 新建伙伴</Text>
-              </Pressable>
+                hitSlop={6}
+                style={[styles.sectionActionPill, sessionControlsLocked ? styles.muted : null]}
+                textStyle={styles.inlineActionPrimary}
+                glyphStyle={styles.inlineActionPrimary}
+              />
+            </View>
+            {buddySessions.length > 0 ? (
+              <View style={styles.sessionGroup}>
+                {buddySessions.map(item => {
+                  const jobs = sessions.filter(child => child.parentId === item.id && isActiveRunPhase(child.runPhase));
+                  const isBuddyActive = item.id === activeSessionId;
+                  return (
+                    <View key={item.id} style={[styles.sessionRow, isBuddyActive ? styles.sessionRowActive : null]}>
+                      <View style={styles.sessionItemRow}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={'进入伙伴 ' + item.title}
+                          onPress={() => onSelect(item.id)}
+                          style={[styles.sessionItemMain, styles.buddyRowMain]}
+                        >
+                          <BuddyAvatar value={item.avatar} size={34} />
+                          <View style={styles.buddyRowText}>
+                            <Text
+                              style={[styles.sessionTitle, isBuddyActive ? styles.sessionTitleActive : null]}
+                              numberOfLines={1}
+                            >
+                              {item.title}
+                            </Text>
+                            <Text style={styles.sessionMeta} numberOfLines={1}>
+                              {jobs.some(j => j.runPhase === 'waiting_user')
+                                ? '等待你确认'
+                                : jobs.length
+                                  ? jobs.length + ' 项后台任务'
+                                  : item.lastBeat
+                                    ? '最近有搭话'
+                                    : '长期对话'}
+                            </Text>
+                          </View>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={'编辑伙伴 ' + item.title}
+                          onPress={() => closeAnd(() => onBuddy(item))}
+                          style={styles.moreActionBtn}
+                        >
+                          <Text style={styles.moreActionGlyph}>⋯</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.sessionSection}>
+            <View style={styles.sectionHead}>
+              <View style={styles.sectionHeadLeft}>
+                <Text style={styles.sectionTitle}>对话</Text>
+                {dialogueSessions.length > 0 ? (
+                  <Text style={styles.sectionCount}>{dialogueSessions.length}</Text>
+                ) : null}
+              </View>
+              {backgroundConnected && onOpenBackgroundScreens ? (
+                <OpticalCapsule
+                  height={30}
+                  kind="both"
+                  leadingSlot="dot"
+                  leadingSize={6}
+                  leading={<View style={[styles.screensLinkDot, { backgroundColor: tv.colors.success }]} />}
+                  trailingGlyph="›"
+                  label="后台屏"
+                  fontSize={tv.type.xs}
+                  onPress={() => closeAnd(onOpenBackgroundScreens)}
+                  feedback="button"
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="打开后台屏"
+                  style={styles.screensLinkBtn}
+                  textStyle={styles.screensLinkText}
+                  glyphStyle={styles.screensLinkText}
+                />
+              ) : null}
             </View>
             <View style={styles.sessionGroup}>
-              {sessions.filter(item => item.buddyId === item.id).map(item => {
-                const jobs = sessions.filter(child => child.parentId === item.id && isActiveRunPhase(child.runPhase));
-                const isBuddyActive = item.id === activeSessionId;
-                return (
-                  <View key={item.id} style={[styles.sessionRow, isBuddyActive ? styles.sessionRowActive : null]}>
-                    <View style={styles.sessionItemRow}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={'进入伙伴 ' + item.title}
-                        onPress={() => onSelect(item.id)}
-                        style={[styles.sessionItemMain, styles.buddyRowMain]}
-                      >
-                        <BuddyAvatar value={item.avatar} size={34} />
-                        <View style={styles.buddyRowText}>
-                          <Text
-                            style={[styles.sessionTitle, isBuddyActive ? styles.sessionTitleActive : null]}
-                            numberOfLines={1}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text style={styles.sessionMeta} numberOfLines={1}>
-                            {jobs.some(j => j.runPhase === 'waiting_user')
-                              ? '等待你确认'
-                              : jobs.length
-                                ? jobs.length + ' 项后台任务'
-                                : item.lastBeat
-                                  ? '最近有搭话'
-                                  : '长期对话'}
-                          </Text>
-                        </View>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={'编辑伙伴 ' + item.title}
-                        onPress={() => closeAnd(() => onBuddy(item))}
-                        style={styles.inlineActionBtn}
-                      >
-                        <Text style={styles.inlineActionPrimary}>设置</Text>
-                      </Pressable>
-                    </View>
+              {dialogueSessions.map(renderSessionRow)}
+              {runningSessions.length === 0 && backgroundConnected && onOpenBackgroundScreens ? (
+                <Pressable
+                  onPress={() => closeAnd(onOpenBackgroundScreens)}
+                  feedback="row"
+                  accessibilityRole="button"
+                  accessibilityLabel="查看已连接的后台屏"
+                  style={styles.liveScreenBanner}
+                >
+                  <View style={[styles.sessionDot, { backgroundColor: tv.colors.success }]} />
+                  <View style={styles.liveScreenBannerText}>
+                    <Text style={styles.sessionTitle} numberOfLines={1}>
+                      后台副屏运行中
+                    </Text>
+                    <Text style={styles.sessionMeta} numberOfLines={1}>
+                      点击查看实时画面与全屏缩放
+                    </Text>
                   </View>
-                );
-              })}
+                  <Text style={styles.liveScreenChevron}>›</Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
-          <View style={styles.ordinaryDivider}>
-            <View style={styles.sectionHead}>
-              <Text style={styles.sectionTitle}>普通对话</Text>
-              <View style={styles.sectionActionGroup}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => closeAnd(onOrdinaryMemory)}
-                  style={styles.sectionActionPill}
-                >
-                  <Text style={styles.inlineActionMuted}>记忆</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="新建普通对话"
-                  onPress={onCreate}
-                  disabled={sessionControlsLocked}
-                  style={styles.sectionActionPill}
-                >
-                  <Text style={styles.inlineActionPrimary}>＋ 新建</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-          {runningSessions.length > 0 || backgroundConnected ? (
-            <View style={styles.sessionSection}>
-              <View style={styles.sectionHead}>
-                <View style={styles.sectionHeadLeft}>
-                  <Text style={styles.sectionTitle}>进行中</Text>
-                  {runningSessions.length > 0 ? (
-                    <Text style={styles.sectionCount}>{runningSessions.length}</Text>
-                  ) : null}
-                </View>
-                {onOpenBackgroundScreens ? (
-                  <Pressable
-                    onPress={() => closeAnd(onOpenBackgroundScreens)}
-                    feedback="button"
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel="打开后台屏"
-                    style={styles.screensLinkBtn}
-                  >
-                    {backgroundConnected ? (
-                      <View style={[styles.screensLinkDot, { backgroundColor: tv.colors.success }]} />
-                    ) : null}
-                    <Text style={styles.screensLinkText}>后台屏 ›</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-              <View style={styles.sessionGroup}>
-                {runningSessions.map(renderSessionRow)}
-                {runningSessions.length === 0 && backgroundConnected && onOpenBackgroundScreens ? (
-                  <Pressable
-                    onPress={() => closeAnd(onOpenBackgroundScreens)}
-                    feedback="row"
-                    accessibilityRole="button"
-                    accessibilityLabel="查看已连接的后台屏"
-                    style={styles.liveScreenBanner}
-                  >
-                    <View style={[styles.sessionDot, { backgroundColor: tv.colors.success }]} />
-                    <View style={styles.liveScreenBannerText}>
-                      <Text style={styles.sessionTitle} numberOfLines={1}>
-                        后台副屏运行中
-                      </Text>
-                      <Text style={styles.sessionMeta} numberOfLines={1}>
-                        点击查看实时画面与全屏缩放
-                      </Text>
-                    </View>
-                    <Text style={styles.liveScreenChevron}>›</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-
-          {recentSessions.length > 0 ? (
-            <View style={styles.sessionSection}>
-              <View style={styles.sectionHead}>
-                <Text style={styles.sectionTitle}>最近聊天</Text>
-                <Text style={styles.sectionCount}>{recentSessions.length}</Text>
-              </View>
-              <View style={styles.sessionGroup}>
-                {recentSessions.map(renderSessionRow)}
-              </View>
-            </View>
-          ) : null}
         </ScrollView>
 
-        {/* 4. 抽屉底栏：左侧圆底齿轮「设置」入口，右侧当前系统状态指示点与简短文案 */}
+        {/* 4. 抽屉底栏：左侧圆底齿轮「设置」入口，右侧光学状态胶囊 */}
         <View style={[styles.footerWrap, { paddingBottom: Math.max(insets.bottom, 10) }]}>
           <Pressable
             onPress={() => closeAnd(onOpenSettings)}
@@ -772,14 +818,89 @@ export function AgentSidebarDrawer({
             <Text style={styles.settingsLabel}>设置</Text>
           </Pressable>
 
-          <View style={styles.statusPill} accessibilityLabel={`当前状态 ${footerStatus.label}`}>
-            <View style={[styles.statusDot, { backgroundColor: footerStatus.color }]} />
-            <Text style={[styles.statusText, { color: footerStatus.textColor }]} numberOfLines={1}>
-              {footerStatus.label}
-            </Text>
-          </View>
+          <OpticalCapsule
+            height={32}
+            kind="leading-icon"
+            leadingSlot="dot"
+            leadingSize={6}
+            leading={<View style={[styles.statusDot, { backgroundColor: footerStatus.color }]} />}
+            label={footerStatus.label}
+            fontSize={tv.type.xs}
+            accessibilityLabel={`当前状态 ${footerStatus.label}`}
+            style={styles.statusPill}
+            textStyle={[styles.statusText, { color: footerStatus.textColor }]}
+          />
         </View>
       </Animated.View>
+
+      {/* 会话行主题化操作菜单（宣纸 / 暗夜双品牌一致，遵守 Reduce Motion） */}
+      <MotionModal
+        visible={Boolean(menuSession)}
+        sheet
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuSession(null)}
+      >
+        <View style={styles.menuBackdrop}>
+          <SheetScrim color={tv.colors.scrim} />
+          <Pressable
+            feedback="none"
+            accessible={false}
+            style={StyleSheet.absoluteFill}
+            onPress={() => setMenuSession(null)}
+          />
+          {menuSession ? (
+            <SheetPanel style={[styles.menuSheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
+              <View style={styles.menuHandle} />
+              <Text style={styles.menuTitle} numberOfLines={1}>
+                {menuSession.title}
+              </Text>
+              <Text style={styles.menuMeta} numberOfLines={1}>
+                {menuSession.messageCount} 条消息 · {formatShortTime(menuSession.updatedAt) || '新建'}
+              </Text>
+              <View style={styles.menuActionList}>
+                <Pressable
+                  onPress={() => {
+                    const target = menuSession;
+                    setMenuSession(null);
+                    onBeginRename(target);
+                  }}
+                  disabled={sessionBusy || downgradeBlocked}
+                  feedback="row"
+                  accessibilityRole="button"
+                  accessibilityLabel={`重命名会话 ${menuSession.title}`}
+                  style={[styles.menuActionRow, sessionBusy || downgradeBlocked ? styles.muted : null]}
+                >
+                  <Text style={styles.menuActionPrimary}>重命名</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const target = menuSession;
+                    setMenuSession(null);
+                    onDelete(target);
+                  }}
+                  disabled={isSessionDeleteLocked(menuSession)}
+                  feedback="row"
+                  accessibilityRole="button"
+                  accessibilityLabel={`删除会话 ${menuSession.title}`}
+                  style={[styles.menuActionRow, isSessionDeleteLocked(menuSession) ? styles.muted : null]}
+                >
+                  <Text style={styles.menuActionDanger}>删除会话</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setMenuSession(null)}
+                  feedback="row"
+                  accessibilityRole="button"
+                  accessibilityLabel="取消操作"
+                  style={styles.menuCancelRow}
+                >
+                  <Text style={styles.menuCancelText}>取消</Text>
+                </Pressable>
+              </View>
+            </SheetPanel>
+          ) : null}
+        </View>
+      </MotionModal>
       </>}
     </View>
   );
@@ -857,6 +978,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: 18,
       fontWeight: '500',
       includeFontPadding: false,
+      textAlignVertical: 'center',
+      transform: [{ translateY: computeGlyphOpticalOffset('＋').translateY }],
     },
     shortcutsRow: {
       flexDirection: 'row',
@@ -888,16 +1011,23 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: tv.type.micro + 1,
       fontWeight: '600',
     },
+    buddySection: {
+      marginTop: 6,
+      marginBottom: 6,
+    },
+    buddySectionEmpty: {
+      marginBottom: 2,
+    },
     sessionSection: {
-      marginTop: 8,
+      marginTop: 4,
     },
     sectionHead: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 10,
-      paddingBottom: 6,
-      minHeight: 34,
+      paddingHorizontal: 8,
+      paddingBottom: 5,
+      minHeight: 32,
     },
     sectionHeadLeft: {
       flexDirection: 'row',
@@ -916,13 +1046,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontVariant: ['tabular-nums'],
     },
     screensLinkBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      minHeight: 32,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: tv.radius.pill,
       backgroundColor: C.brandWash,
     },
     screensLinkDot: {
@@ -932,7 +1055,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     screensLinkText: {
       color: C.brand,
-      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     liveScreenBanner: {
@@ -1011,18 +1133,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: 2,
       marginLeft: 14,
     },
-    sectionActionGroup: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
     sectionActionPill: {
-      minHeight: 36,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.pill,
       backgroundColor: C.fillControl,
-      alignItems: 'center',
-      justifyContent: 'center',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
     buddyRowMain: {
       flexDirection: 'row',
@@ -1033,34 +1147,112 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flex: 1,
       minWidth: 0,
     },
-    ordinaryDivider: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: C.border,
-      paddingTop: 10,
-      marginBottom: 4,
-    },
-    inlineActionBtn: {
+    moreActionBtn: {
       minHeight: 44,
       minWidth: 44,
-      paddingHorizontal: 6,
-      borderRadius: tv.radius.xs,
+      borderRadius: tv.radius.sm,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
+    },
+    moreActionGlyph: {
+      color: C.textTertiary,
+      fontSize: 18,
+      fontWeight: '700',
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
+    renameSavePill: {
+      backgroundColor: C.brandWash,
+    },
+    renameSaveText: {
+      color: C.brand,
+      fontWeight: '600',
+    },
+    renameCancelPill: {
+      backgroundColor: C.fillControl,
     },
     inlineActionPrimary: {
       color: C.brand,
-      fontSize: tv.type.xs,
       fontWeight: '600',
     },
     inlineActionMuted: {
       color: C.textTertiary,
-      fontSize: tv.type.xs,
       fontWeight: '500',
     },
-    inlineActionDanger: {
-      color: C.danger,
+    menuBackdrop: {
+      flex: 1,
+      justifyContent: 'flex-end',
+    },
+    menuSheet: {
+      backgroundColor: C.surfaceElevated,
+      borderTopLeftRadius: tv.radius.xl + 4,
+      borderTopRightRadius: tv.radius.xl + 4,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: C.borderStrong,
+      paddingHorizontal: tv.space.lg,
+      paddingTop: tv.space.sm + 2,
+      gap: 6,
+      elevation: 16,
+      shadowColor,
+      shadowOpacity: tv.isDark ? 0.4 : 0.16,
+      shadowRadius: 18,
+      shadowOffset: { width: 0, height: -4 },
+    },
+    menuHandle: {
+      alignSelf: 'center',
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: C.borderStrong,
+      marginBottom: 6,
+    },
+    menuTitle: {
+      color: C.text,
+      fontSize: tv.type.base,
+      fontWeight: '700',
+    },
+    menuMeta: {
+      color: C.textTertiary,
       fontSize: tv.type.xs,
-      fontWeight: '500',
+      marginBottom: 6,
+    },
+    menuActionList: {
+      gap: 8,
+    },
+    menuActionRow: {
+      minHeight: 48,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      paddingHorizontal: 16,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    menuActionPrimary: {
+      ...capsuleTextStyle(tv.type.sm + 0.5),
+      color: C.brand,
+      fontWeight: '600',
+    },
+    menuActionDanger: {
+      ...capsuleTextStyle(tv.type.sm + 0.5),
+      color: C.danger,
+      fontWeight: '600',
+    },
+    menuCancelRow: {
+      minHeight: 46,
+      borderRadius: tv.radius.md,
+      backgroundColor: C.fillControl,
+      paddingHorizontal: 16,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginTop: 2,
+    },
+    menuCancelText: {
+      ...capsuleTextStyle(tv.type.sm),
+      color: C.textSecondary,
+      fontWeight: '600',
     },
     renameRow: {
       flexDirection: 'row',
@@ -1121,11 +1313,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontWeight: '600',
     },
     statusPill: {
-      minHeight: 46,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 10,
+      backgroundColor: C.fillControl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
     statusDot: {
       width: 6,
@@ -1133,7 +1323,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderRadius: 3,
     },
     statusText: {
-      fontSize: tv.type.xs,
       fontWeight: '500',
     },
     muted: {

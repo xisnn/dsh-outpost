@@ -126,6 +126,7 @@ function fixture() {
       exports,
       require: (id) => {
         if (id === '../core/gesturePhysics') return load('../src/core/gesturePhysics.ts');
+        if (id === '../rurea/capsuleOptics') return load('../src/rurea/capsuleOptics.ts');
         return modules[id] ?? require(id);
       },
     });
