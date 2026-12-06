@@ -264,18 +264,24 @@ export const warmPalette: Palette = {
   fadeBase: '#F0E8EE',
 };
 
-/** 深色主题（暮紫暗夜 × 浅紫藤 × 暖金萤火） */
+/**
+ * 深色主题（暮紫暗夜 × 浅紫藤 × 暖金萤火）
+ *
+ * 三层表面灰阶梯次（页面底色 → 浮起卡片 → 悬浮控制层/雾底胶囊）按可感知的亮度台阶拉开：
+ * 浮起卡片相对页面底色 ≥1.25:1（低于该阈值时人眼读不出「浮起」，整屏发平发灰），
+ * 悬浮控制层再抬一级；全站描边与投影只做辅助，不再承担分层主任务。
+ */
 export const darkPalette: Palette = {
   bg: '#131118',
-  bgRaised: '#191722',
-  bgCard: '#252232',
-  bgOverlay: '#2F2B3E',
-  bgHover: '#38334A',
+  bgRaised: '#1B1824',
+  bgCard: '#332D42',
+  bgOverlay: '#3D374D',
+  bgHover: '#484159',
 
   text: '#EFEBF5',
-  textSecondary: '#C2BBD0',
-  textTertiary: '#9F98B0',
-  textFaint: '#8E87A0',
+  textSecondary: '#C5BFD3',
+  textTertiary: '#A8A1BA',
+  textFaint: '#9A93AC',
 
   accent: '#94B3E6',
   accentBright: '#B1CAF2',
@@ -291,14 +297,14 @@ export const darkPalette: Palette = {
   blue: '#94B3E6',
   blueWash: 'rgba(148,179,230,0.15)',
 
-  surfaceElevated: '#1F1C2A',
+  surfaceElevated: '#2A2536',
   fillControl: 'rgba(237,230,250,0.085)',
 
-  bubbleUser: '#272335',
+  bubbleUser: '#2C2739',
   bubbleUserBorder: 'rgba(176,160,212,0.16)',
 
-  border: 'rgba(237,230,250,0.095)',
-  borderStrong: 'rgba(237,230,250,0.17)',
+  border: 'rgba(237,230,250,0.055)',
+  borderStrong: 'rgba(237,230,250,0.115)',
 
   success: '#7AB09B',
   successWash: 'rgba(122,176,155,0.16)',
@@ -320,7 +326,7 @@ export const darkPalette: Palette = {
   iconFrom: 'rgba(176,160,212,0.26)',
   iconTo: 'rgba(148,179,230,0.08)',
   iconText: '#CBC0E6',
-  fadeBase: '#272335',
+  fadeBase: '#2C2739',
 };
 
 export type ThemeMode = 'light' | 'warm' | 'dark' | 'system';
@@ -388,18 +394,23 @@ export const hotaruLightPalette: Palette = {
   fadeBase: '#F8ECEF',
 };
 
-/** Hotaru 暗夜（樱夜深紫 × 柔粉樱花高光） */
+/**
+ * Hotaru 暗夜（樱夜深紫 × 柔粉樱花高光）
+ *
+ * 与 Rurea 暗夜同构的三层表面灰阶梯次：浮起卡片相对页面底色 ≥1.2:1、悬浮控制层再抬一级，
+ * 消除「灰蒙蒙发平」与「靠亮描边割裂」两种暗色通病。
+ */
 export const hotaruDarkPalette: Palette = {
   bg: '#171219',
-  bgRaised: '#1E1820',
-  bgCard: '#2A2029',
-  bgOverlay: '#342833',
-  bgHover: '#3E303D',
+  bgRaised: '#201A22',
+  bgCard: '#382B38',
+  bgOverlay: '#423342',
+  bgHover: '#4D3C4B',
 
   text: '#F6EDF1',
-  textSecondary: '#D5C3CC',
-  textTertiary: '#B49FAA',
-  textFaint: '#A38D99',
+  textSecondary: '#D8C7D0',
+  textTertiary: '#BBA6B2',
+  textFaint: '#AC97A3',
 
   accent: '#F0A8C4',
   accentBright: '#F7C0D6',
@@ -415,14 +426,14 @@ export const hotaruDarkPalette: Palette = {
   blue: '#94B3E6',
   blueWash: 'rgba(148,179,230,0.15)',
 
-  surfaceElevated: '#231B23',
+  surfaceElevated: '#2E232E',
   fillControl: 'rgba(250,232,240,0.085)',
 
-  bubbleUser: '#2C222C',
+  bubbleUser: '#30252F',
   bubbleUserBorder: 'rgba(240,168,196,0.16)',
 
-  border: 'rgba(250,232,240,0.095)',
-  borderStrong: 'rgba(250,232,240,0.17)',
+  border: 'rgba(250,232,240,0.055)',
+  borderStrong: 'rgba(250,232,240,0.115)',
 
   success: '#7AB09B',
   successWash: 'rgba(122,176,155,0.16)',
@@ -444,7 +455,7 @@ export const hotaruDarkPalette: Palette = {
   iconFrom: 'rgba(240,168,196,0.26)',
   iconTo: 'rgba(240,168,196,0.08)',
   iconText: '#F0C4D6',
-  fadeBase: '#2C222C',
+  fadeBase: '#30252F',
 };
 
 /** Rurea 品牌下的三套色板（保持既有宣纸暖白 / 素白瓷感 / 暮紫暗夜零破坏） */

@@ -990,12 +990,16 @@ export function AgentWelcomeCanvas({
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   const shadowColor = tv.isDark ? '#09070E' : '#2E243B';
-  // 宣纸暖白 / 浅樱下柔雾浅底 + 主题深字；暗夜下低饱和微透雾底 + 柔和亮字
+  // 雾底光学胶囊：浅色下用纸色压暗一级做 Tinted 底，暗夜下用品牌淡洗做比卡片更亮一级的悬浮控制层，
+  // 两种主题都保证胶囊相对所依托的卡片可读出层级（不与卡片同明度而糊成一片）。
   const mistCapsuleBg = tv.isDark ? C.brandWash : C.bubbleUser;
   const mistCapsuleBorder = C.bubbleUserBorder;
   const mistCapsuleInk = C.iconText;
-  const stackBackBg = tv.isDark ? C.bgCard : C.bgRaised;
-  const stackDeepBg = tv.isDark ? C.bgOverlay : C.bgCard;
+  // 叠卡景深：背卡必须比正卡更「退后」——浅色下用更暗一级的纸色压暗，
+  // 暗夜下若沿用更亮的 bgCard/bgOverlay 会让背卡浮到正卡前面（深度线索反转），
+  // 因此暗夜改用比正卡更暗的页面底色/次级面，靠正卡的抬升感读出层叠。
+  const stackBackBg = tv.isDark ? C.bgRaised : C.bgRaised;
+  const stackDeepBg = tv.isDark ? C.bg : C.bgCard;
 
   return StyleSheet.create({
     wrap: {
