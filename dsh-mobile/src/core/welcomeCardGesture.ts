@@ -7,10 +7,46 @@
  */
 
 export const WELCOME_EXPAND_DRAG_PX = 136;
+export const WELCOME_AVATAR_SLOT_HEIGHT_PX = 108;
+export const WELCOME_BUDDY_AVATAR_SLOT_HEIGHT_PX = 98;
+export const WELCOME_HERO_COLLAPSE_OPACITY_END = 0.55;
+
+export interface WelcomeHeroAvatarState {
+  readonly opacity: number;
+  readonly scale: number;
+  readonly heightRatio: number;
+  readonly translateY: number;
+}
 
 export function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+/**
+ * Computes hero avatar retreat geometry as the recommendation deck expands (0 -> 1)
+ * and restores smoothly on collapse (1 -> 0).
+ * Under Reduce Motion, switches cleanly without partial scale/translate displacement.
+ */
+export function computeWelcomeHeroAvatarState(
+  progress: number,
+  reduceMotion = false,
+): WelcomeHeroAvatarState {
+  const p = clamp01(progress);
+  if (reduceMotion) {
+    const visible = p < 0.5;
+    return {
+      opacity: visible ? 1 : 0,
+      scale: 1,
+      heightRatio: visible ? 1 : 0,
+      translateY: 0,
+    };
+  }
+  const opacity = clamp01(1 - p / WELCOME_HERO_COLLAPSE_OPACITY_END);
+  const scale = 1 - 0.16 * p;
+  const heightRatio = 1 - p;
+  const translateY = p === 0 ? 0 : -12 * p;
+  return { opacity, scale, heightRatio, translateY };
 }
 
 /**

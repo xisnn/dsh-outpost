@@ -217,31 +217,22 @@ test('AgentExecutionTimeline toggles collapsed finished runs and exposes accessi
   assert.equal(openedA11y, 1);
 });
 
-test('AgentWelcomeCanvas shows greetings and editable examples before and after model setup', () => {
-  let settingsCalls = 0;
+test('AgentWelcomeCanvas shows clean greetings and editable examples without duplicate status pills', () => {
   let promptGoal = null;
   const h = componentHarness('components/AgentWelcomeCanvas.tsx', 'AgentWelcomeCanvas', {
-    settings: { supported: true, protocol: 'OPENAI_COMPAT', baseUrl: 'https://api.deepseek.com/v1', model: '', hasKey: false },
-    phone: { supported: true, accessibilityEnabled: false, accessibilityConnected: false, overlayAllowed: false, screenLocked: false },
     configured: false,
-    onOpenSettings: () => { settingsCalls += 1; },
-    onOpenAccessibility: () => undefined,
     onSelectPrompt: (goal) => { promptGoal = goal; },
   });
 
-  assert.match(h.text(), /早上好|下午好|晚上好/);
+  assert.match(h.text(), /早上好|下午好|晚上好|夜深了/);
   assert.ok(h.button('尝试任务：收集小红书攻略'));
-  h.button('当前模型 配置模型，点击进入设置').props.onPress();
-  assert.equal(settingsCalls, 1);
+  assert.equal(h.button('当前模型 配置模型，点击进入设置'), undefined);
+  assert.doesNotMatch(h.text(), /无障碍未开启|无障碍已连接|悬浮控制已就绪|deepseek-chat/);
 
   h.render({
     configured: true,
-    settings: { supported: true, protocol: 'OPENAI_COMPAT', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', hasKey: true },
-    phone: { supported: true, accessibilityEnabled: true, accessibilityConnected: true, overlayAllowed: true, screenLocked: false },
   });
-  assert.match(h.text(), /deepseek-chat/);
-  assert.match(h.text(), /无障碍已连接/);
-  assert.match(h.text(), /悬浮控制已就绪/);
+  assert.doesNotMatch(h.text(), /无障碍未开启|无障碍已连接|悬浮控制已就绪|deepseek-chat/);
   h.button('尝试任务：收集小红书攻略').props.onPress();
   assert.match(promptGoal, /小红书/);
 });

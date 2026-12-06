@@ -1,11 +1,12 @@
 /**
- * Rurea × Hotaru 空会话欢迎画布：
- * - 普通对话：温和时段问候 + 品牌立绘互动头像；
- * - 伙伴对话：结合当前伙伴性格特征与时段的专属问候语 + 伙伴头像；
- * - 后台静默召回就绪时：默认露出 1 张紧凑叠层主题卡（自然展示首条主题与摘要 + 极轻上滑指示），
- *   支持 1:1 物理跟手上滑展开 2–3 张贴心主题卡（顶部图标+标题、中间 2–3 行自然引子、底部全宽光学胶囊行动键点击直发），
- *   展开态支持下滑 1:1 跟手折回单卡关闭（含列表顶继续下拉，不抢滚屏，遵守 Reduce Motion）；
- * - 无后台提议或未配模型时平滑兜底为 4 条高频王牌能力推荐。
+ * Rurea × Hotaru 空会话欢迎画布（R27.8.2 四刀极简瘦身精修）：
+ * - 默认收起态：居中大头像 + 简洁时段/性格问候 + 零状态胶囊（释放 65%+ 画面呼吸留白），
+ *   后台静默召回就绪时下方只露 1 张极轻的折叠单卡；
+ * - 1:1 上滑展开态：随手势推进，上方大头像柔和淡出并平滑收拢高度退让（仅保留清爽的一句问候），
+ *   无外层套娃框、无顶栏工具条与分类小标签，2–3 张极简三层建议卡（左标题+右轻图标、1–2 行自然正文、
+ *   底部柔和浅雾底光学胶囊按钮）直接浮在宣纸暖白 / 暮紫暗夜画布底色上；
+ * - 1:1 下滑收起态：随下滑顺滑折回单卡并让大头像复位；在 Reduce Motion / 无障碍辅助模式下支持轻点收起与展开；
+ * - 无后台提议或未配模型时平滑兜底为 4 条高频王牌能力推荐（同样零状态胶囊）。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,7 +14,6 @@ import {
   Easing,
   PanResponder,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -24,16 +24,14 @@ import { MotionPressable as Pressable } from './MotionPressable';
 import { OpticalCapsule } from './OpticalCapsule';
 import { RureaLiveAvatar } from './RureaLiveAvatar';
 import { haptic } from '../design/haptics';
-import { MOTION, useMotionPreference } from '../design/motion';
+import { continuity, MOTION, useMotionPreference } from '../design/motion';
 import { useTheme } from '../design/theme';
 import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 import type {
-  AgentModelSettings,
   AgentSessionSummary,
-  PhoneCapabilities,
   WelcomeCachePayload,
 } from '../core/agent';
-import { formatModelBadge, RUREA_STARTER_PROMPTS } from '../core/agentUi';
+import { RUREA_STARTER_PROMPTS } from '../core/agentUi';
 import { greeting } from '../core/onboarding';
 import { pickNextAvatarWhisper, RUREA_AVATAR_TIMING } from '../core/rureaAvatarMotion';
 import { useDisplayName } from '../core/useBrand';
@@ -41,34 +39,27 @@ import {
   isWelcomeSwipeGesture,
   shouldSettleWelcomeExpanded,
   timeSlotForHour,
+  WELCOME_AVATAR_SLOT_HEIGHT_PX,
+  WELCOME_BUDDY_AVATAR_SLOT_HEIGHT_PX,
   WELCOME_EXPAND_DRAG_PX,
+  WELCOME_HERO_COLLAPSE_OPACITY_END,
   welcomeSwipeProgress,
 } from '../core/welcomeCardGesture';
 
 const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
 export function AgentWelcomeCanvas({
-  settings,
-  phone,
   configured,
   buddySession = null,
   welcomeCache = null,
-  refreshingWelcome = false,
-  onRefreshWelcome,
-  onOpenSettings,
-  onOpenAccessibility,
+  scrollOffsetRef,
   onSelectPrompt,
   onSendSuggestion,
 }: {
-  settings: AgentModelSettings | null;
-  phone: PhoneCapabilities | null;
   configured: boolean;
   buddySession?: AgentSessionSummary | null;
   welcomeCache?: WelcomeCachePayload | null;
-  refreshingWelcome?: boolean;
-  onRefreshWelcome?: () => void;
-  onOpenSettings: () => void;
-  onOpenAccessibility: () => void;
+  scrollOffsetRef?: React.RefObject<number>;
   onSelectPrompt: (goal: string) => void;
   onSendSuggestion?: (prompt: string) => void;
 }) {
@@ -76,7 +67,6 @@ export function AgentWelcomeCanvas({
   const displayName = useDisplayName();
   const reduceMotion = useMotionPreference();
   const styles = useMemo(() => makeStyles(tv), [tv]);
-  const modelBadge = formatModelBadge(settings);
   const [whisperState, setWhisperState] = useState<{ index: number; text: string | null; visible: boolean }>({
     index: -1,
     text: null,
@@ -96,7 +86,6 @@ export function AgentWelcomeCanvas({
   const progress = useRef(new Animated.Value(0)).current;
   const expandedRef = useRef(false);
   const progressValueRef = useRef(0);
-  const innerScrollYRef = useRef(0);
   const reduceRef = useRef(reduceMotion);
   reduceRef.current = reduceMotion;
   const runningAnimRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -106,7 +95,6 @@ export function AgentWelcomeCanvas({
     runningAnimRef.current?.stop();
     expandedRef.current = false;
     progressValueRef.current = 0;
-    innerScrollYRef.current = 0;
     setExpanded(false);
     setDragging(false);
     progress.setValue(0);
@@ -122,21 +110,38 @@ export function AgentWelcomeCanvas({
   }, []);
 
   const settleTo = useCallback(
-    (targetExpanded: boolean, vy = 0) => {
+    (targetExpanded: boolean, vy = 0, fromGesture = false) => {
       runningAnimRef.current?.stop();
       const target = targetExpanded ? 1 : 0;
       const changed = expandedRef.current !== targetExpanded;
       expandedRef.current = targetExpanded;
       progressValueRef.current = target;
       setExpanded(targetExpanded);
+      if (targetExpanded) {
+        setWhisperState((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      }
       if (changed) haptic('tick');
 
       if (reduceRef.current) {
         const anim = Animated.timing(progress, {
           toValue: target,
-          duration: MOTION.reducedFade,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
+          duration: MOTION.reducedFade ?? 120,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        });
+        runningAnimRef.current = anim;
+        anim.start(() => {
+          runningAnimRef.current = null;
+        });
+        return;
+      }
+
+      if (!fromGesture) {
+        const anim = Animated.timing(progress, {
+          toValue: target,
+          duration: targetExpanded ? (MOTION.sheetEnter ?? 300) : (MOTION.sheetExit ?? 220),
+          easing: continuity ?? Easing.out(Easing.cubic),
+          useNativeDriver: false,
         });
         runningAnimRef.current = anim;
         anim.start(() => {
@@ -153,7 +158,7 @@ export function AgentWelcomeCanvas({
         damping: 32,
         mass: 0.9,
         overshootClamping: true,
-        useNativeDriver: true,
+        useNativeDriver: false,
       });
       runningAnimRef.current = anim;
       anim.start(() => {
@@ -169,18 +174,20 @@ export function AgentWelcomeCanvas({
         onStartShouldSetPanResponder: () => false,
         onStartShouldSetPanResponderCapture: () => false,
         onMoveShouldSetPanResponder: (_evt, g) =>
+          hasMemoryDeck &&
           isWelcomeSwipeGesture({
             dx: g.dx,
             dy: g.dy,
             expanded: expandedRef.current,
-            innerScrollY: innerScrollYRef.current,
+            innerScrollY: scrollOffsetRef?.current ?? 0,
           }),
         onMoveShouldSetPanResponderCapture: (_evt, g) =>
+          hasMemoryDeck &&
           isWelcomeSwipeGesture({
             dx: g.dx,
             dy: g.dy,
             expanded: expandedRef.current,
-            innerScrollY: innerScrollYRef.current,
+            innerScrollY: scrollOffsetRef?.current ?? 0,
           }),
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
@@ -199,17 +206,18 @@ export function AgentWelcomeCanvas({
             g.vy,
             expandedRef.current,
           );
-          settleTo(nextOpen, g.vy);
+          settleTo(nextOpen, g.vy, true);
         },
         onPanResponderTerminate: () => {
           setDragging(false);
-          settleTo(expandedRef.current, 0);
+          settleTo(expandedRef.current, 0, true);
         },
       }),
-    [progress, settleTo],
+    [hasMemoryDeck, progress, scrollOffsetRef, settleTo],
   );
 
   const handleAvatarTap = () => {
+    if (expandedRef.current) return;
     if (whisperTimerRef.current) {
       clearTimeout(whisperTimerRef.current);
     }
@@ -227,44 +235,70 @@ export function AgentWelcomeCanvas({
   const isBuddy = Boolean(buddySession?.buddyId);
   const buddyGreeting = isBuddy ? welcomeCache?.greetings?.[slot] ?? null : null;
   const heroSubtitle = isBuddy && welcomeCache?.subtitle ? welcomeCache.subtitle : null;
+  const avatarSlotHeight = isBuddy
+    ? WELCOME_BUDDY_AVATAR_SLOT_HEIGHT_PX
+    : WELCOME_AVATAR_SLOT_HEIGHT_PX;
 
-  const a11yText = !phone
-    ? '能力检测中'
-    : !phone.supported
-      ? '系统版本不支持手机操控'
-      : phone.accessibilityConnected
-        ? '无障碍已连接'
-        : phone.accessibilityDiagnostic === 'ui_automation_conflict'
-          ? '无障碍被调试占用 · 点此重连'
-          : phone.accessibilityEnabled
-            ? '无障碍待连接 · 点此重开'
-            : phone.accessibilityDiagnostic === 'shortcut_only' || phone.accessibilityShortcutOnly
-              ? '仅开快捷方式 · 点此开启'
-              : '无障碍未开启';
+  // Fourth cut: smooth 1:1 hero avatar retreat (fade + scale + height collapse) on swipe-up expand
+  const avatarHeight = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [avatarSlotHeight, 0],
+    extrapolate: 'clamp',
+  });
+  const avatarOpacity = progress.interpolate({
+    inputRange: [0, WELCOME_HERO_COLLAPSE_OPACITY_END],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const avatarScale = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.84],
+    extrapolate: 'clamp',
+  });
+  const avatarTranslateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -12],
+    extrapolate: 'clamp',
+  });
+  const wrapPaddingTop = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [tv.space.xxl + 4, tv.space.sm + 4],
+    extrapolate: 'clamp',
+  });
+  const heroMarginBottom = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [tv.space.xl + 6, tv.space.md + 4],
+    extrapolate: 'clamp',
+  });
 
   const collapsedOpacity = progress.interpolate({
-    inputRange: [0, 0.55],
+    inputRange: [0, 0.48],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const collapsedReducedOpacity = progress.interpolate({
+    inputRange: [0, 1],
     outputRange: [1, 0],
     extrapolate: 'clamp',
   });
   const collapsedLift = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -18],
+    outputRange: [0, -14],
     extrapolate: 'clamp',
   });
   const expandedOpacity = progress.interpolate({
-    inputRange: [0.15, 1],
+    inputRange: [0.16, 1],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
   const expandedTranslateY = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [36, 0],
+    outputRange: [24, 0],
     extrapolate: 'clamp',
   });
   const expandedScale = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.95, 1],
+    outputRange: [0.97, 1],
     extrapolate: 'clamp',
   });
 
@@ -276,85 +310,111 @@ export function AgentWelcomeCanvas({
     }
   };
 
+  const avatarRetreated = hasMemoryDeck && expanded;
+  const greetingNode = buddyGreeting ? (
+    <Text style={styles.title}>{buddyGreeting}</Text>
+  ) : (
+    <Text style={styles.title}>{greeting(hour)}，我是 {displayName}</Text>
+  );
+
   return (
-    <View style={styles.wrap}>
-      <View style={styles.hero}>
-        <View style={styles.avatarWrap}>
-          {isBuddy && buddySession ? (
-            <View style={styles.buddyAvatarRing}>
-              <BuddyAvatar value={buddySession.avatar} size={74} />
-            </View>
-          ) : (
-            <RureaLiveAvatar
-              variant="hero"
-              unconfigured={!configured}
-              onTap={handleAvatarTap}
-              accessibilityLabel={`与 ${displayName} 互动`}
-              imageAccessibilityLabel={`${displayName} 头像`}
-            />
-          )}
-        </View>
-        {!isBuddy && whisperState.visible && whisperState.text ? (
+    <Animated.View
+      style={[
+        styles.wrap,
+        hasMemoryDeck
+          ? {
+              paddingTop: reduceMotion
+                ? expanded
+                  ? tv.space.sm + 4
+                  : tv.space.xxl + 4
+                : wrapPaddingTop,
+            }
+          : null,
+      ]}
+      {...(hasMemoryDeck ? deckPan.panHandlers : undefined)}
+    >
+      <Animated.View
+        style={[
+          styles.hero,
+          hasMemoryDeck
+            ? {
+                marginBottom: reduceMotion
+                  ? expanded
+                    ? tv.space.md + 4
+                    : tv.space.xl + 6
+                  : heroMarginBottom,
+              }
+            : null,
+        ]}
+      >
+        <Animated.View
+          pointerEvents={avatarRetreated ? 'none' : 'auto'}
+          accessibilityElementsHidden={avatarRetreated}
+          importantForAccessibility={avatarRetreated ? 'no-hide-descendants' : 'auto'}
+          style={[
+            styles.avatarSlot,
+            hasMemoryDeck
+              ? {
+                  height: reduceMotion ? (expanded ? 0 : avatarSlotHeight) : avatarHeight,
+                  opacity: reduceMotion ? (expanded ? 0 : 1) : avatarOpacity,
+                }
+              : { height: avatarSlotHeight },
+          ]}
+        >
+          <Animated.View
+            style={[
+              styles.avatarInner,
+              hasMemoryDeck && !reduceMotion
+                ? { transform: [{ translateY: avatarTranslateY }, { scale: avatarScale }] }
+                : null,
+            ]}
+          >
+            {isBuddy && buddySession ? (
+              <View style={styles.buddyAvatarRing}>
+                <BuddyAvatar value={buddySession.avatar} size={74} />
+              </View>
+            ) : (
+              <RureaLiveAvatar
+                variant="hero"
+                unconfigured={!configured}
+                onTap={handleAvatarTap}
+                accessibilityLabel={`与 ${displayName} 互动`}
+                imageAccessibilityLabel={`${displayName} 头像`}
+              />
+            )}
+          </Animated.View>
+        </Animated.View>
+
+        {!isBuddy && !avatarRetreated && whisperState.visible && whisperState.text ? (
           <View style={styles.whisperPill} accessibilityLiveRegion="polite">
             <View style={styles.whisperDot} />
             <Text style={styles.whisperText}>{whisperState.text}</Text>
           </View>
         ) : null}
-        {buddyGreeting ? (
-          <Text style={styles.title}>{buddyGreeting}</Text>
+
+        {hasMemoryDeck && expanded ? (
+          <Pressable
+            onPress={() => settleTo(false)}
+            feedback="none"
+            accessibilityRole="button"
+            accessibilityLabel="收起推荐主题"
+            accessibilityHint="轻点或向下滑动收起推荐主题"
+            style={styles.greetingCollapseHit}
+          >
+            {greetingNode}
+            {heroSubtitle ? <Text style={styles.heroSub}>{heroSubtitle}</Text> : null}
+          </Pressable>
         ) : (
-          <Text style={styles.title}>{greeting(hour)}，我是 {displayName}</Text>
-        )}
-        {heroSubtitle ? <Text style={styles.heroSub}>{heroSubtitle}</Text> : null}
-      </View>
-
-      <View style={styles.statusStrip}>
-        <Pressable
-          onPress={onOpenSettings}
-          feedback="button"
-          accessibilityRole="button"
-          accessibilityLabel={`当前模型 ${modelBadge.text}，点击进入设置`}
-          style={styles.statusPill}
-        >
-          <View style={[styles.dot, { backgroundColor: configured ? tv.colors.success : tv.colors.warning }]} />
-          <Text style={styles.statusPillText} numberOfLines={1}>
-            {modelBadge.text}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={onOpenAccessibility}
-          feedback="button"
-          accessibilityRole="button"
-          accessibilityLabel={`无障碍状态：${a11yText}，点击打开设置`}
-          style={styles.statusPill}
-        >
-          <View
-            style={[
-              styles.dot,
-              {
-                backgroundColor: phone?.accessibilityConnected
-                  ? tv.colors.success
-                  : tv.colors.warning,
-              },
-            ]}
-          />
-          <Text style={styles.statusPillText} numberOfLines={1}>
-            {a11yText}
-          </Text>
-        </Pressable>
-
-        {phone?.overlayAllowed ? (
-          <View style={styles.statusPill}>
-            <View style={[styles.dot, { backgroundColor: tv.colors.brand }]} />
-            <Text style={styles.statusPillText}>悬浮控制已就绪</Text>
+          <View style={styles.greetingStatic}>
+            {greetingNode}
+            {heroSubtitle ? <Text style={styles.heroSub}>{heroSubtitle}</Text> : null}
           </View>
-        ) : null}
-      </View>
+        )}
+      </Animated.View>
 
       {hasMemoryDeck ? (
-        <View style={styles.deckStage} {...deckPan.panHandlers}>
-          {/* 收起态：单张精致叠层折叠提示卡，留足呼吸感 */}
+        <View style={styles.deckStage}>
+          {/* 默认收起态：下方只露 1 张极轻的折叠单卡，保留 65%+ 画面呼吸留白 */}
           {!expanded || dragging ? (
             <Animated.View
               pointerEvents={expanded && !dragging ? 'none' : 'auto'}
@@ -362,7 +422,7 @@ export function AgentWelcomeCanvas({
                 styles.collapsedWrap,
                 expanded && dragging ? styles.collapsedOverlay : null,
                 {
-                  opacity: reduceMotion ? (expanded ? 0 : 1) : collapsedOpacity,
+                  opacity: reduceMotion ? collapsedReducedOpacity : collapsedOpacity,
                   transform: reduceMotion ? [] : [{ translateY: collapsedLift }],
                 },
               ]}
@@ -372,22 +432,22 @@ export function AgentWelcomeCanvas({
                 onPress={() => settleTo(true)}
                 feedback="scale"
                 accessibilityRole="button"
-                accessibilityLabel={`展开推荐主题：${welcomeCache?.collapsedTitle || memoryCards[0]?.title || '此刻可以聊聊'}`}
+                accessibilityLabel={`展开推荐主题：${welcomeCache?.collapsedTitle || memoryCards[0]?.title || ''}`}
                 accessibilityHint="向上滑动或轻点展开更多建议"
                 style={styles.collapsedCard}
               >
-                <View style={styles.collapsedIconBox}>
+                <View style={styles.collapsedIconBox} accessible={false}>
                   <Text style={styles.collapsedIcon}>{memoryCards[0]?.icon ?? '❖'}</Text>
                 </View>
                 <View style={styles.collapsedMain}>
                   <Text style={styles.collapsedTitle} numberOfLines={1}>
-                    {welcomeCache?.collapsedTitle || memoryCards[0]?.title || '此刻可以聊聊'}
+                    {welcomeCache?.collapsedTitle || memoryCards[0]?.title}
                   </Text>
                   <Text style={styles.collapsedPreview} numberOfLines={1}>
                     {welcomeCache?.collapsedPreview || memoryCards[0]?.reason}
                   </Text>
                 </View>
-                <View style={styles.swipeUpCue}>
+                <View style={styles.swipeUpCue} accessible={false}>
                   <Text style={styles.swipeUpChevron}>⌃</Text>
                   <Text style={styles.swipeUpLabel}>上滑</Text>
                 </View>
@@ -395,86 +455,32 @@ export function AgentWelcomeCanvas({
             </Animated.View>
           ) : null}
 
-          {/* 展开态：2–3 张自然主题卡，下滑 1:1 折回单卡关闭 */}
+          {/* 展开态：无外框套娃、无顶栏工具条，2–3 张极简三层建议卡直接浮在画布底色上 */}
           {expanded || dragging ? (
             <Animated.View
               pointerEvents={!expanded && !dragging ? 'none' : 'auto'}
               style={[
                 styles.expandedWrap,
                 {
-                  opacity: reduceMotion ? (expanded ? 1 : 0) : expandedOpacity,
+                  opacity: reduceMotion ? progress : expandedOpacity,
                   transform: reduceMotion
                     ? []
                     : [{ translateY: expandedTranslateY }, { scale: expandedScale }],
                 },
               ]}
             >
-              <View style={styles.expandedHandle} />
-              <View style={styles.expandedHeader}>
-                <View style={styles.expandedTitleWrap}>
-                  <Text style={styles.expandedHeading}>
-                    {isBuddy && buddySession ? `${buddySession.title} 想和你聊` : '此刻可以聊聊'}
-                  </Text>
-                  <Text style={styles.expandedSub}>下滑折回 · 点按钮立刻开聊</Text>
-                </View>
-                <View style={styles.expandedActions}>
-                  {onRefreshWelcome ? (
-                    <OpticalCapsule
-                      height={34}
-                      kind="text-only"
-                      label={refreshingWelcome ? '刷新中' : '换一批'}
-                      fontSize={tv.type.xs}
-                      onPress={onRefreshWelcome}
-                      disabled={refreshingWelcome}
-                      feedback="button"
-                      accessibilityRole="button"
-                      accessibilityLabel="换一批推荐主题"
-                      style={styles.headerMiniBtn}
-                      textStyle={styles.headerMiniBtnText}
-                    />
-                  ) : null}
-                  <OpticalCapsule
-                    height={34}
-                    kind="text-only"
-                    label="收起"
-                    fontSize={tv.type.xs}
-                    onPress={() => settleTo(false)}
-                    feedback="button"
-                    accessibilityRole="button"
-                    accessibilityLabel="收起推荐主题"
-                    style={styles.headerMiniBtn}
-                    textStyle={styles.headerMiniBtnText}
-                  />
-                </View>
-              </View>
-
-              <ScrollView
-                nestedScrollEnabled
-                showsVerticalScrollIndicator={false}
-                scrollEventThrottle={16}
-                onScroll={(e) => {
-                  innerScrollYRef.current = e.nativeEvent.contentOffset.y;
-                }}
-                contentContainerStyle={styles.memoryCardList}
-              >
+              <View style={styles.memoryCardList}>
                 {memoryCards.map((card) => (
                   <View key={card.id} style={styles.memoryCard}>
                     <View style={styles.memoryCardHead}>
-                      <View style={styles.memoryIconBadge}>
-                        <Text style={styles.memoryIconGlyph}>{card.icon}</Text>
-                      </View>
                       <Text style={styles.memoryCardTitle} numberOfLines={1}>
                         {card.title}
                       </Text>
-                      {card.badge ? (
-                        <View style={styles.memorySourceTag}>
-                          <Text style={styles.memorySourceText} numberOfLines={1}>
-                            {card.badge}
-                          </Text>
-                        </View>
-                      ) : null}
+                      <View style={styles.memoryIconBadge} accessible={false}>
+                        <Text style={styles.memoryIconGlyph}>{card.icon}</Text>
+                      </View>
                     </View>
-                    <Text style={styles.memoryCardReason} numberOfLines={3}>
+                    <Text style={styles.memoryCardReason} numberOfLines={2}>
                       {card.reason}
                     </Text>
                     <OpticalCapsule
@@ -494,7 +500,7 @@ export function AgentWelcomeCanvas({
                     />
                   </View>
                 ))}
-              </ScrollView>
+              </View>
             </Animated.View>
           ) : null}
         </View>
@@ -535,18 +541,38 @@ export function AgentWelcomeCanvas({
           </View>
         </>
       )}
-    </View>
+    </Animated.View>
   );
 }
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   const shadowColor = tv.isDark ? '#09070E' : '#2E243B';
+  // 宣纸暖白 / 浅樱下柔雾浅底 + 主题深字；暗夜下低饱和微透雾底 + 柔和亮字
+  const mistCapsuleBg = tv.isDark ? C.brandWash : C.bubbleUser;
+  const mistCapsuleBorder = C.bubbleUserBorder;
+  const mistCapsuleInk = C.iconText;
+
   return StyleSheet.create({
-    wrap: { paddingHorizontal: tv.layout.screenPadding, paddingTop: tv.space.xl + 4, paddingBottom: tv.space.md },
-    hero: { alignItems: 'center', marginBottom: tv.space.lg + 4 },
-    avatarWrap: {
-      marginBottom: tv.space.sm + 2,
+    wrap: {
+      paddingHorizontal: tv.layout.screenPadding,
+      paddingTop: tv.space.xxl + 4,
+      paddingBottom: tv.space.md,
+    },
+    hero: {
+      alignItems: 'center',
+      marginBottom: tv.space.xl + 6,
+    },
+    avatarSlot: {
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'flex-start',
+      overflow: 'hidden',
+    },
+    avatarInner: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingBottom: 12,
     },
     buddyAvatarRing: {
       padding: 4,
@@ -573,6 +599,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       color: C.text,
       fontWeight: '500',
     },
+    greetingStatic: {
+      alignItems: 'center',
+    },
+    greetingCollapseHit: {
+      minHeight: 44,
+      paddingHorizontal: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     title: {
       color: C.text,
       fontFamily: SERIF_FONT,
@@ -588,31 +623,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: 5,
       textAlign: 'center',
     },
-    statusStrip: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      justifyContent: 'center',
-      gap: 8,
-      marginBottom: tv.space.xl,
-    },
-    statusPill: {
-      ...capsuleContainerStyle({ height: 40, kind: 'leading-icon', leadingSlot: 'dot', leadingSize: 6.5, fontSize: tv.type.xs }),
-      minHeight: 44,
-      backgroundColor: C.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-      maxWidth: '48%',
-      elevation: tv.isDark ? 0 : 1,
-      shadowColor,
-      shadowOpacity: tv.isDark ? 0 : 0.05,
-      shadowRadius: 6,
-      shadowOffset: { width: 0, height: 2 },
-    },
-    dot: { width: 6.5, height: 6.5, borderRadius: 3.25 },
-    statusPillText: { ...capsuleTextStyle(tv.type.xs), color: C.textSecondary, fontWeight: '500', flexShrink: 1 },
     deckStage: {
-      marginTop: tv.space.md,
-      minHeight: 112,
+      minHeight: 100,
     },
     collapsedWrap: {
       position: 'relative',
@@ -626,44 +638,46 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     deckPeekBack: {
       position: 'absolute',
-      left: 14,
-      right: 14,
+      left: 16,
+      right: 16,
       bottom: 2,
-      height: 18,
+      height: 16,
       borderRadius: tv.radius.lg,
       backgroundColor: C.bgCard,
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
+      borderColor: C.border,
     },
     collapsedCard: {
-      minHeight: 74,
+      minHeight: 72,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      paddingHorizontal: 14,
+      paddingHorizontal: 15,
       paddingVertical: 13,
       borderRadius: tv.radius.xl,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
-      elevation: tv.isDark ? 0 : 2,
+      borderColor: C.border,
+      elevation: tv.isDark ? 0 : 1,
       shadowColor,
-      shadowOpacity: tv.isDark ? 0 : 0.06,
+      shadowOpacity: tv.isDark ? 0 : 0.05,
       shadowRadius: 10,
-      shadowOffset: { width: 0, height: 4 },
+      shadowOffset: { width: 0, height: 3 },
     },
     collapsedIconBox: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
-      backgroundColor: C.brandWash,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: mistCapsuleBg,
       alignItems: 'center',
       justifyContent: 'center',
     },
     collapsedIcon: {
-      color: C.brand,
-      fontSize: 18,
-      fontWeight: '700',
+      color: mistCapsuleInk,
+      fontSize: 16,
+      fontWeight: '600',
+      includeFontPadding: false,
+      textAlignVertical: 'center',
     },
     collapsedMain: {
       flex: 1,
@@ -672,8 +686,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     collapsedTitle: {
       color: C.text,
-      fontSize: tv.type.sm + 0.5,
-      fontWeight: '700',
+      fontSize: tv.type.sm + 1,
+      fontWeight: '600',
     },
     collapsedPreview: {
       color: C.textSecondary,
@@ -689,7 +703,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.fillControl,
     },
     swipeUpChevron: {
-      color: C.brand,
+      color: mistCapsuleInk,
       fontSize: 13,
       lineHeight: 13,
       fontWeight: '700',
@@ -702,116 +716,67 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontWeight: '600',
     },
     expandedWrap: {
-      borderRadius: tv.radius.xl,
-      backgroundColor: C.bgRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-      paddingHorizontal: 14,
-      paddingTop: 10,
-      paddingBottom: 14,
-      gap: 12,
-    },
-    expandedHandle: {
-      alignSelf: 'center',
-      width: 36,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: C.borderStrong,
-    },
-    expandedHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
-    },
-    expandedTitleWrap: {
-      flex: 1,
-      minWidth: 0,
-      gap: 2,
-    },
-    expandedHeading: {
-      color: C.text,
-      fontSize: tv.type.sm + 1,
-      fontWeight: '700',
-    },
-    expandedSub: {
-      color: C.textTertiary,
-      fontSize: tv.type.micro + 0.5,
-    },
-    expandedActions: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    headerMiniBtn: {
-      minHeight: 36,
-      backgroundColor: C.fillControl,
-    },
-    headerMiniBtnText: {
-      color: C.brand,
-      fontWeight: '600',
+      backgroundColor: 'transparent',
     },
     memoryCardList: {
       gap: 12,
     },
     memoryCard: {
-      padding: 14,
-      borderRadius: tv.radius.lg,
+      paddingHorizontal: 16,
+      paddingVertical: 15,
+      borderRadius: tv.radius.xl,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       gap: 10,
       elevation: tv.isDark ? 0 : 1,
       shadowColor,
-      shadowOpacity: tv.isDark ? 0 : 0.05,
-      shadowRadius: 8,
-      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: tv.isDark ? 0 : 0.045,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 3 },
     },
     memoryCardHead: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-    },
-    memoryIconBadge: {
-      width: 30,
-      height: 30,
-      borderRadius: 9,
-      backgroundColor: C.brandWash,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    memoryIconGlyph: {
-      color: C.brand,
-      fontSize: 15,
-      fontWeight: '700',
+      justifyContent: 'space-between',
+      gap: 10,
     },
     memoryCardTitle: {
       flex: 1,
       color: C.text,
-      fontSize: tv.type.sm + 0.5,
-      fontWeight: '700',
-    },
-    memorySourceTag: {
-      ...capsuleContainerStyle({ height: 22, kind: 'text-only', fontSize: tv.type.micro }),
-      backgroundColor: C.fillControl,
-      maxWidth: 96,
-    },
-    memorySourceText: {
-      ...capsuleTextStyle(tv.type.micro),
-      color: C.textSecondary,
+      fontSize: tv.type.base,
       fontWeight: '600',
+      letterSpacing: 0.15,
+    },
+    memoryIconBadge: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: mistCapsuleBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    memoryIconGlyph: {
+      color: mistCapsuleInk,
+      fontSize: 13.5,
+      fontWeight: '600',
+      includeFontPadding: false,
+      textAlignVertical: 'center',
     },
     memoryCardReason: {
       color: C.textSecondary,
-      fontSize: tv.type.xs + 0.5,
+      fontSize: tv.type.sm,
       lineHeight: 20,
     },
     memoryCardCta: {
-      width: '100%',
-      backgroundColor: C.brand,
+      alignSelf: 'flex-start',
+      marginTop: 2,
+      backgroundColor: mistCapsuleBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: mistCapsuleBorder,
     },
     memoryCardCtaText: {
-      color: C.onBrand,
+      color: mistCapsuleInk,
       fontWeight: '600',
     },
     sectionHint: {

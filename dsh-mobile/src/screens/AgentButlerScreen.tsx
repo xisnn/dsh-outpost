@@ -234,7 +234,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [titleDraft, setTitleDraft] = useState('');
   const [kbHeight, setKbHeight] = useState(0);
   const [welcomeCache, setWelcomeCache] = useState<WelcomeCachePayload | null>(null);
-  const [refreshingWelcome, setRefreshingWelcome] = useState(false);
   const welcomeReadId = useRef(0);
   const [sessionBusy, setSessionBusy] = useState(false);
   const [storageStatus, setStorageStatus] = useState<AgentStorageStatus | null>(null);
@@ -1602,7 +1601,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const loadWelcomeCache = useCallback(async (refresh = false) => {
     const reqId = ++welcomeReadId.current;
     const sessionId = activeSession?.id ?? null;
-    if (refresh) setRefreshingWelcome(true);
     try {
       const next = await agentClient.getWelcomeCache(sessionId, refresh);
       if (reqId === welcomeReadId.current) {
@@ -1611,10 +1609,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     } catch {
       if (reqId === welcomeReadId.current && !refresh) {
         setWelcomeCache(null);
-      }
-    } finally {
-      if (reqId === welcomeReadId.current && refresh) {
-        setRefreshingWelcome(false);
       }
     }
   }, [activeSession?.id]);
@@ -2110,15 +2104,10 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
 
           {showWelcome ? (
             <AgentWelcomeCanvas
-              settings={settings}
-              phone={phone}
               configured={configured}
               buddySession={activeSession?.buddyId ? activeSession : null}
               welcomeCache={welcomeCache}
-              refreshingWelcome={refreshingWelcome}
-              onRefreshWelcome={() => void loadWelcomeCache(true)}
-              onOpenSettings={() => nav.push('AgentSettings', { page: 'model' })}
-              onOpenAccessibility={() => void openAccessibility()}
+              scrollOffsetRef={scrollOffsetRef}
               onSelectPrompt={setDraft}
               onSendSuggestion={(prompt) => submitGoal(prompt, false)}
             />
