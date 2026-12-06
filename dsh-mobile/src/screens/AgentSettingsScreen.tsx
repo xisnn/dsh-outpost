@@ -187,6 +187,9 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [hapticIntensity, setHapticIntensityState] = useState<HapticIntensity>('standard');
+  const [maxSteps, setMaxSteps] = useState(80);
+  const [stepDraft, setStepDraft] = useState('80');
+  const [stepError, setStepError] = useState<string | null>(null);
 
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [backgroundReady, setBackgroundReady] = useState<boolean | null>(null);
@@ -244,11 +247,17 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const load = useCallback(async () => {
     try {
-      const [settings, profiles, searchCfg] = await Promise.all([
+      const [settings, profiles, searchCfg, stepCfg] = await Promise.all([
         agentClient.getModelSettings(),
         agentClient.listModelProfiles().catch(() => null),
         agentClient.getWebSearchSettings().catch(() => null),
+        typeof agentClient.getAgentStepSettings === 'function' ? agentClient.getAgentStepSettings().catch(() => null) : Promise.resolve(null),
       ]);
+      if (stepCfg) {
+        const value = Math.max(10, Math.min(200, Number(stepCfg.maxSteps) || 80));
+        setMaxSteps(value);
+        setStepDraft(String(value));
+      }
       setModelReady(settings.hasKey && Boolean(settings.model.trim()));
       loadHapticPreference()
         .then(async (on) => {
@@ -293,6 +302,23 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       setError(String((failure as Error)?.message ?? failure));
     }
   }, [applyProfileToForm]);
+
+  const saveMaxSteps = useCallback(async (raw: number) => {
+    const value = Math.trunc(raw);
+    if (!Number.isFinite(value) || value < 10 || value > 200) {
+      setStepError('步数范围为 10–200');
+      return;
+    }
+    setStepError(null);
+    try {
+      const savedSteps = await agentClient.setAgentMaxSteps(value);
+      const next = Math.max(10, Math.min(200, Number(savedSteps.maxSteps) || value));
+      setMaxSteps(next);
+      setStepDraft(String(next));
+    } catch (failure) {
+      setStepError(String((failure as Error)?.message ?? failure));
+    }
+  }, []);
 
   const loadPhone = useCallback(async () => {
     try {
@@ -1560,6 +1586,42 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
               <Text style={styles.hint}>
                 {(visibleThinkingOptions.find((item) => item.value === thinkingEffort) ?? visibleThinkingOptions[0]).hint}
               </Text>
+            </View>
+          </>
+        ) : null}
+
+        {!guided ? (
+          <>
+            <SectionLabel text="任务执行步数" />
+            <View style={styles.card}>
+              <Text style={styles.capTitle}>单次任务最大步数</Text>
+              <Text style={styles.hint}>复杂搜集任务可使用更长预算。当前上限 {maxSteps} 步，支持 10–200 步。</Text>
+              <View style={styles.presetGrid}>
+                {([['标准', 48], ['长任务', 80], ['深度', 120]] as const).map(([label, value]) => (
+                  <Pressable
+                    key={value}
+                    onPress={() => void saveMaxSteps(value)}
+                    accessibilityRole="button"
+                    accessibilityLabel={label + ' ' + value + ' 步'}
+                    style={[styles.presetChip, maxSteps === value ? styles.presetChipActive : null]}
+                  >
+                    <Text style={[styles.presetName, maxSteps === value ? styles.presetNameActive : null]}>{label}</Text>
+                    <Text style={[styles.presetBadge, maxSteps === value ? styles.presetBadgeActive : null]}>{value} 步</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.label}>自定义步数</Text>
+              <TextInput
+                value={stepDraft}
+                onChangeText={value => { setStepDraft(value.replace(/[^0-9]/g, '').slice(0, 3)); setStepError(null); }}
+                onSubmitEditing={() => void saveMaxSteps(Number(stepDraft))}
+                onBlur={() => void saveMaxSteps(Number(stepDraft))}
+                keyboardType="number-pad"
+                returnKeyType="done"
+                accessibilityLabel="自定义最大执行步数"
+                style={styles.input}
+              />
+              {stepError ? <Text style={styles.inlineError}>{stepError}</Text> : null}
             </View>
           </>
         ) : null}

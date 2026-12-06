@@ -1291,6 +1291,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       sessions.find((s) => s.id === sessionsState?.activeSessionId) ?? sessions[0] ?? null,
     [sessions, sessionsState?.activeSessionId],
   );
+  const activeBuddySession = useMemo(
+    () => activeSession?.buddyId
+      ? sessions.find(session => session.id === activeSession.buddyId) ?? activeSession
+      : activeSession,
+    [activeSession, sessions],
+  );
   const lastSkillScopeRef = useRef<string | null>(null);
   useEffect(() => {
     const scopeKey = `${activeSession?.id ?? ''}:${activeSession?.buddyId ?? ''}`;
@@ -1969,7 +1975,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         </View>
       ) : null}
 
-      {activeSession?.buddyId && (
+      {activeSession?.buddyId && (activeSession.parentId || sessions.some(item => item.parentId === activeSession.id)) && (
         <View style={styles.buddyStrip}>
           {activeSession.parentId ? (
             <Pressable
@@ -1981,19 +1987,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </Pressable>
           ) : (
             <>
-              <View style={styles.buddyTabRow}>
-                {(['派活', '主题记忆', '档案'] as BuddyTab[]).map((tab) => (
-                  <Pressable
-                    key={tab}
-                    accessibilityRole="button"
-                    onPress={() => setBuddyPanel({ session: activeSession, tab })}
-                    hitSlop={4}
-                    style={styles.buddyTabPill}
-                  >
-                    <Text style={styles.buddyTabText}>{tab}</Text>
-                  </Pressable>
-                ))}
-              </View>
               {sessions
                 .filter((item) => item.parentId === activeSession.id)
                 .filter(
@@ -2064,13 +2057,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               size={FLOATING_AVATAR_SIZE}
               active={running}
               unconfigured={!configured}
+              avatarValue={activeSession?.buddyId ? activeBuddySession?.avatar : undefined}
               onTap={() => {
                 void refreshSessions();
                 setSessionInfoOpen(true);
               }}
-              accessibilityLabel={`${displayName}，查看当前对话信息`}
+              accessibilityLabel={`${activeSession?.buddyId ? activeBuddySession?.title ?? displayName : displayName}，查看当前对话信息`}
               accessibilityHint="轻触查看当前对话信息"
-              imageAccessibilityLabel={`${displayName} 头像`}
+              imageAccessibilityLabel={`${activeSession?.buddyId ? activeBuddySession?.title ?? displayName : displayName} 头像`}
             />
           </View>
         ) : null}
@@ -2212,6 +2206,10 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             onDeleteMessage={searchWindow || downgradeBlocked || running ? undefined : confirmDeleteMessage}
             onPreviewDeliverable={previewDeliverableFromTap}
             onOpenMiniApp={openMiniApp}
+            onBuddyAvatar={activeSession?.buddyId ? () => {
+              void refreshSessions();
+              setSessionInfoOpen(true);
+            } : undefined}
           />
 
           {snapshot?.dataBrief && snapshot.threadId ? <DataBriefCard key={snapshot.dataBrief.taskId}
@@ -2672,6 +2670,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           setSidebarOpen(true);
         }}
         onClearThread={clearThread}
+        onOpenBuddyPanel={(tab) => {
+          setSessionInfoOpen(false);
+          setBuddyPanel({session: activeSession, tab});
+        }}
+        buddyAvatarValue={activeSession?.buddyId ? activeBuddySession?.avatar : undefined}
+        buddyDisplayName={activeSession?.buddyId ? activeBuddySession?.title : undefined}
       />
 
       <AgentFloatingPip

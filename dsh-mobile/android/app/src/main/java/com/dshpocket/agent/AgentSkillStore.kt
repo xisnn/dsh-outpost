@@ -14,11 +14,12 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Atomic persistent repository for standalone mobile slash skills (/brief, /clip, etc.).
- * Ships 5 offline starter skills on first read while preserving user toggles/customizations.
+ * Ships offline starter skills on first read while preserving user toggles/customizations.
  */
 class AgentSkillStore(context: Context) {
-    private val file = File(context.applicationContext.filesDir, SKILLS_FILE)
-    private val packageRoot = File(context.applicationContext.filesDir, PACKAGE_DIRECTORY)
+    private val appContext = context.applicationContext
+    private val file = File(appContext.filesDir, SKILLS_FILE)
+    private val packageRoot = File(appContext.filesDir, PACKAGE_DIRECTORY)
     private val storageLock = STORE_LOCKS.computeIfAbsent(packageRoot.absoluteFile.toPath().normalize().toString()) { Any() }
 
     init {
@@ -98,10 +99,13 @@ class AgentSkillStore(context: Context) {
         .asSequence()
         .filter { it.optBoolean("enabled", true) && canSee(it, buddyId) }
         .map { row ->
+            val trigger = row.optJSONObject("metadata")?.optString("trigger").orEmpty().trim()
+            val description = row.optString("description").trim() +
+                trigger.takeIf { it.isNotEmpty() }?.let { " · 触发：$it" }.orEmpty()
             com.dshpocket.agent.core.SkillIndexEntry(
                 slug = row.optString("slug"),
                 name = row.optString("name").ifBlank { row.optString("title") },
-                description = row.optString("description"),
+                description = description,
             )
         }
         .sortedBy { it.slug }
@@ -414,10 +418,40 @@ class AgentSkillStore(context: Context) {
             }
         }
 
+        // Standard packages keep the long instructions out of the cached
+        // system prompt. Seed their short manifest index and place each
+        // SKILL.md in the same managed package store used by user imports.
+        for (seed in BUILTIN_PACKAGE_SEEDS) {
+            if (seed.id in seenIds || seed.slug in seenSlugs || rows.size >= MAX_SKILLS) continue
+            if (!ensureBuiltinPackage(seed)) continue
+            rows += seed.toJson(now)
+            seenIds += seed.id
+            seenSlugs += seed.slug
+            dirty = true
+        }
+
         cleanupOrphanPackagesLocked(rows)
 
         if (dirty) writeLocked(rows)
         return rows
+    }
+
+    private fun ensureBuiltinPackage(seed: BuiltinPackageSeed): Boolean {
+        if (!packageRoot.exists() && !packageRoot.mkdirs()) return false
+        if (Files.isSymbolicLink(packageRoot.toPath())) return false
+        val root = File(packageRoot, seed.slug)
+        if (root.isDirectory && !Files.isSymbolicLink(root.toPath()) && File(root, "SKILL.md").isFile) return true
+        val staging = File(packageRoot, PACKAGE_STAGE_PREFIX + seed.slug + "-" + UUID.randomUUID())
+        return runCatching {
+            check(staging.mkdir())
+            val output = File(staging, "SKILL.md")
+            output.outputStream().use { stream -> appContext.assets.open("skills/" + seed.slug + "/SKILL.md").use { it.copyTo(stream) } }
+            Files.move(staging.toPath(), root.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            true
+        }.getOrElse {
+            staging.deleteRecursively()
+            false
+        }
     }
 
     private fun normalizeSkill(row: JSONObject, now: Long): JSONObject? {
@@ -761,6 +795,35 @@ class AgentSkillStore(context: Context) {
             .put("updatedAt", now)
     }
 
+    private data class BuiltinPackageSeed(
+        val id: String,
+        val slug: String,
+        val description: String,
+        val category: String = "phone",
+        val metadata: Map<String, String> = emptyMap(),
+    ) {
+        fun toJson(now: Long): JSONObject = JSONObject()
+            .put("id", id)
+            .put("slug", slug)
+            .put("name", slug)
+            .put("title", slug)
+            .put("description", description)
+            .put("prompt", "Use the /$slug skill.")
+            .put("category", category)
+            .put("toolHints", JSONArray())
+            .put("builtin", true)
+            .put("format", STANDARD_FORMAT)
+            .put("metadata", JSONObject(metadata))
+            .put("packageDir", slug)
+            .put("files", JSONArray(listOf("SKILL.md")))
+            .put("source", "local")
+            .put("scope", GLOBAL_SCOPE)
+            .put("buddyId", JSONObject.NULL)
+            .put("enabled", true)
+            .put("createdAt", now)
+            .put("updatedAt", now)
+    }
+
     companion object {
         private val STORE_LOCKS = ConcurrentHashMap<String, Any>()
         private const val SKILLS_FILE = "agent-skills.json"
@@ -781,6 +844,33 @@ class AgentSkillStore(context: Context) {
         private const val BUDDY_SCOPE = "buddy"
         private val ALLOWED_SOURCES = setOf("demonstrated", "local", "zip", "github")
         private val VALID_CATEGORIES = setOf("daily", "note", "phone", "custom")
+
+        private val BUILTIN_PACKAGE_SEEDS = listOf(
+            BuiltinPackageSeed(
+                id = "builtin-xhs-research",
+                slug = "xhs-research",
+                description = "深度整理图文社区帖子，逐篇阅读正文和高赞评论后输出可核验的实用结论",
+                metadata = mapOf("trigger" to "小红书;图文帖子;种草;攻略;经验搜集", "disclosure" to "on-demand"),
+            ),
+            BuiltinPackageSeed(
+                id = "builtin-short-video-digest",
+                slug = "short-video-digest",
+                description = "边看短视频边记录画面、字幕、作者和评论重点，按主题生成可读摘要",
+                metadata = mapOf("trigger" to "短视频;视频流;刷视频;字幕;视频总结", "disclosure" to "on-demand"),
+            ),
+            BuiltinPackageSeed(
+                id = "builtin-cross-compare",
+                slug = "cross-compare",
+                description = "跨平台核对型号、配置、到手价、优缺点和避坑点，产出透明的比较结论",
+                metadata = mapOf("trigger" to "比价;选购;评测;多平台;参数对比;查资料", "disclosure" to "on-demand"),
+            ),
+            BuiltinPackageSeed(
+                id = "builtin-structured-notes",
+                slug = "structured-notes",
+                description = "将多屏素材、帖子、聊天记录或网页资料去重提炼为带结论和行动项的结构化文档",
+                metadata = mapOf("trigger" to "整理笔记;结构化;汇总资料;会议记录;素材归档", "disclosure" to "on-demand"),
+            ),
+        )
 
         private val BUILTIN_SEEDS = listOf(
             BuiltinSeed(

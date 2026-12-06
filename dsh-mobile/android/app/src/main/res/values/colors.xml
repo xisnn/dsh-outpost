@@ -10,4 +10,5 @@
     <color name="splash_background">#F9EFF0</color>
     <!-- Hotaru 自适应图标背景：取自 9:16 通话立绘的浅樱宣纸纸色（#F4E3E3） -->
     <color name="ic_launcher_hotaru_background">#F4E3E3</color>
+    <color name="splash_hotaru_background">#F4E4E5</color>
 </resources>

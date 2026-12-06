@@ -55,6 +55,7 @@ class AgentSettingsStore private constructor(context: Context) {
         private const val KEY_AUTO_MUTE = "backgroundAutoMute"
         private const val KEY_BLOCKED_PACKAGES = "blockedPackages"
         private const val KEY_CONTEXT_WINDOW = "contextWindow"
+        private const val KEY_MAX_STEPS = "cloudMaxSteps"
         private const val KEY_WEB_SEARCH_MODE = "webSearchMode"
         private const val KEY_WEB_SEARCH_PROVIDER = "webSearchProvider"
         private const val KEY_WEB_SEARCH_BASE_URL = "webSearchBaseUrl"
@@ -87,6 +88,13 @@ class AgentSettingsStore private constructor(context: Context) {
     fun capsuleVisible() = !paused() && capsuleEnabled()
     fun capsuleEnabled(): Boolean = prefs.getBoolean("floatingCapsule", false)
     fun setCapsuleEnabled(value: Boolean): Boolean = prefs.edit().putBoolean("floatingCapsule", value).commit()
+    fun cloudMaxSteps(): Int = prefs.getInt(KEY_MAX_STEPS, 80).coerceIn(10, 200)
+    fun stepSettings(): JSONObject = JSONObject().put("maxSteps", cloudMaxSteps())
+    fun setCloudMaxSteps(value: Int): JSONObject {
+        require(value in 10..200) { "step budget must be between 10 and 200" }
+        check(prefs.edit().putInt(KEY_MAX_STEPS, value).commit()) { "could not persist step budget" }
+        return stepSettings()
+    }
     fun blockedPackages(): Set<String> = AppAccessPolicy.normalizeBlocked(prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet()).orEmpty())
     internal fun ifAppAccessible(packageName: String, action: () -> Boolean): Boolean = synchronized(appAccessLock) {
         packageName !in blockedPackages() && action()
@@ -122,6 +130,7 @@ class AgentSettingsStore private constructor(context: Context) {
             .put("webSearchMode", webSearchMode().name.lowercase())
             .put("contextWindow", effectiveWindow)
             .put("explicitContextWindow", explicitWindow ?: JSONObject.NULL)
+            .put("maxSteps", cloudMaxSteps())
     }
 
     @Synchronized
@@ -805,7 +814,9 @@ class AgentSettingsStore private constructor(context: Context) {
     fun clear(): JSONObject {
         val effort = prefs.getString(KEY_THINKING_EFFORT, "auto") ?: "auto"
         val approval = prefs.getString(KEY_APPROVAL_MODE, "strict") ?: "strict"
-        check(prefs.edit().clear().putString(KEY_THINKING_EFFORT, effort).putString(KEY_APPROVAL_MODE, approval).commit()) {
+        val maxSteps = cloudMaxSteps()
+        check(prefs.edit().clear().putString(KEY_THINKING_EFFORT, effort).putString(KEY_APPROVAL_MODE, approval)
+            .putInt(KEY_MAX_STEPS, maxSteps).commit()) {
             "could not clear model settings"
         }
         runCatching { profilesFile.delete() }

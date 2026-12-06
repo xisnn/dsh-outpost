@@ -6,6 +6,7 @@ import { RUREA_AVATAR_TIMING, resolveAvatarAuraTone } from '../core/rureaAvatarM
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { useBrandAvatar, useDisplayName } from '../core/useBrand';
+import { avatars, BuddyAvatar, resolveBuddyAvatarSource } from './BuddyAvatar';
 
 export interface RureaLiveAvatarProps {
   variant?: 'hero' | 'compact';
@@ -17,6 +18,8 @@ export interface RureaLiveAvatarProps {
   accessibilityLabel?: string;
   accessibilityHint?: string;
   imageAccessibilityLabel?: string;
+  /** 当前伙伴的头像值。未传时继续使用当前品牌头像。 */
+  avatarValue?: string;
   reduceMotionOverride?: boolean;
 }
 
@@ -30,10 +33,16 @@ export function RureaLiveAvatar({
   accessibilityLabel,
   accessibilityHint,
   imageAccessibilityLabel,
+  avatarValue,
   reduceMotionOverride,
 }: RureaLiveAvatarProps) {
   const { colors: C } = useTheme();
-  const avatar = useBrandAvatar();
+  const brandAvatar = useBrandAvatar();
+  const buddySource = resolveBuddyAvatarSource(avatarValue);
+  const legacyBuddyAvatar = avatarValue && avatars[avatarValue] ? avatarValue : undefined;
+  const avatar = buddySource
+    ? {source: buddySource, live: buddySource, blink: null}
+    : brandAvatar;
   const displayName = useDisplayName();
   const systemReduceMotion = useReduceMotion();
   const reduceMotion = reduceMotionOverride ?? systemReduceMotion;
@@ -243,12 +252,16 @@ export function RureaLiveAvatar({
             },
           ]}
         >
-          <Image
-            source={avatar.source}
-            style={{ width: stageSize, height: stageSize, borderRadius: stageSize / 2 }}
-            resizeMode="cover"
-            accessibilityLabel={imageAccessibilityLabel}
-          />
+          {legacyBuddyAvatar ? (
+            <BuddyAvatar value={legacyBuddyAvatar} size={stageSize} />
+          ) : (
+            <Image
+              source={avatar.source}
+              style={{ width: stageSize, height: stageSize, borderRadius: stageSize / 2 }}
+              resizeMode="cover"
+              accessibilityLabel={imageAccessibilityLabel}
+            />
+          )}
         </View>
         {statusDotColor ? (
           <Animated.View
@@ -362,12 +375,16 @@ export function RureaLiveAvatar({
               { backgroundColor: C.surfaceElevated },
             ]}
           >
-            <Image
-              source={shouldAnimate ? avatar.live : avatar.source}
-              style={discStyle}
-              resizeMode="cover"
-              accessibilityLabel={imageAccessibilityLabel}
-            />
+            {legacyBuddyAvatar ? (
+              <BuddyAvatar value={legacyBuddyAvatar} size={discSize} />
+            ) : (
+              <Image
+                source={shouldAnimate ? avatar.live : avatar.source}
+                style={discStyle}
+                resizeMode="cover"
+                accessibilityLabel={imageAccessibilityLabel}
+              />
+            )}
             {shouldAnimate && avatar.blink ? (
               <Animated.View
                 pointerEvents="none"

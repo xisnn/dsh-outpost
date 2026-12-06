@@ -1,10 +1,11 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Platform, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {agentClient, type AgentSessionsState, type AgentSessionSummary} from '../core/agent';
+import {nativeBridge} from '../core/brand';
 import {switchColors} from '../design/switchColors';
 import { HIG_ACTION_ROW } from '../design/higLayout';
 import {useTheme} from '../design/theme';
-import {BuddyAvatar, avatars} from './BuddyAvatar';
+import {BuddyAvatar, builtinAvatars} from './BuddyAvatar';
 import {MotionModal, SheetPanel, SheetScrim} from './MotionModal';
 import {MotionPressable} from './MotionPressable';
 import {SlideSegmented} from './SlideSegmented';
@@ -69,7 +70,7 @@ export function BuddyPanel({
   const buddy = Boolean(session?.buddyId);
   const [tab, setTab] = useState<BuddyTab>(initial);
   const [name, setName] = useState(creating ? '' : session?.title ?? '');
-  const [avatar, setAvatar] = useState(creating ? 'leaf' : session?.avatar ?? 'leaf');
+  const [avatar, setAvatar] = useState(creating ? 'rurea' : session?.avatar ?? 'rurea');
   const [persona, setPersona] = useState(false);
   const [data, setData] = useState<Memory>();
   const [card, setCard] = useState<Card | null>(null);
@@ -268,14 +269,26 @@ export function BuddyPanel({
                   <Text style={styles.fieldLabel}>伙伴头像</Text>
                   <View style={styles.group}>
                     <BuddyAvatar value={avatar} size={42} />
-                    {Object.keys(avatars).map(k =>
-                      button(avatars[k], () => setAvatar(k), {selected: k === avatar}),
-                    )}
-                    {!creating &&
-                      id &&
+                    {builtinAvatars.map(item => (
+                      <MotionPressable
+                        key={item.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`选择${item.label}头像`}
+                        accessibilityState={{selected: avatar === item.id, disabled: busy}}
+                        disabled={busy}
+                        onPress={() => setAvatar(item.id)}
+                        style={[styles.avatarChoice, avatar === item.id ? styles.avatarChoiceSelected : null]}
+                      >
+                        <BuddyAvatar value={item.id} size={34} />
+                        <Text style={styles.avatarChoiceLabel}>{item.label}</Text>
+                      </MotionPressable>
+                    ))}
+                    {(creating || id) &&
                       button('相册头像', () =>
                         void work(async () => {
-                          const uri = await agentClient.chooseBuddyAvatar(id);
+                          const uri = creating
+                            ? await nativeBridge.pickBrandIcon()
+                            : await agentClient.chooseBuddyAvatar(id!);
                           if (uri) setAvatar(uri);
                         }),
                       )}
@@ -541,6 +554,21 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     bodyText: {color: c.text, fontSize: tv.type.sm, lineHeight: 21},
     hint: {color: c.textSecondary, fontSize: tv.type.xs, lineHeight: 18},
     group: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8},
+    avatarChoice: {
+      minWidth: 86,
+      minHeight: 58,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderRadius: tv.radius.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      backgroundColor: c.fillControl,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    avatarChoiceSelected: {borderColor: c.brand, backgroundColor: c.brandWash},
+    avatarChoiceLabel: {color: c.text, fontSize: tv.type.xs, fontWeight: '600'},
     formActions: {...HIG_ACTION_ROW},
     stack: {gap: 8},
     fieldWrap: {gap: 5},

@@ -81,6 +81,27 @@ class CaptureTrayTest {
         assertFalse(allowed(complete = false)); assertFalse(allowed(sensitive = true)); assertFalse(allowed(filtered = true))
     }
 
+    @Test fun dynamicCaptureAllowsFeedChurnAndSearchFieldsButKeepsPrivacyBlocks() {
+        fun allowed(
+            snapshotAvailable: Boolean = true,
+            sensitive: Boolean = false,
+            locked: Boolean = false,
+            hardSensitiveNode: Boolean = false,
+        ) = CapsuleCaptureSafety.allowsDynamicPixels(34, 7, snapshotAvailable, sensitive, locked, hardSensitiveNode)
+
+        assertTrue(allowed())
+        // Truncated trees and harmless feed updates are handled by the caller's
+        // package/window binding instead of denying a safe page.
+        assertTrue(allowed(snapshotAvailable = true))
+        assertTrue(allowed(hardSensitiveNode = false))
+        assertFalse(allowed(snapshotAvailable = false))
+        assertFalse(allowed(sensitive = true))
+        assertFalse(allowed(locked = true))
+        assertFalse(allowed(hardSensitiveNode = true))
+        assertFalse(CapsuleCaptureSafety.allowsDynamicPixels(33, 7, true, false, false, false))
+        assertFalse(CapsuleCaptureSafety.allowsDynamicPixels(34, -1, true, false, false, false))
+    }
+
     @Test fun dragWinsUntilHoldAndHoldWinsAfterThreshold() {
         val g = CapsuleGesture(8)
         g.down(100, 0f, 0f); g.move(6f, 6f)

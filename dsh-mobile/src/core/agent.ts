@@ -11,6 +11,10 @@ export type AgentWebSearchMode = 'auto' | 'ask' | 'off';
 
 export type AgentWebSearchProvider = 'free_auto' | 'bocha' | 'tavily' | 'brave' | 'searxng';
 
+export interface AgentStepSettings {
+  maxSteps: number;
+}
+
 export interface WelcomeSuggestionCard {
   id: string;
   icon: string;
@@ -964,6 +968,8 @@ interface NativeAgent {
   isIgnoringBatteryOptimizations(): Promise<boolean>;
   openBatteryOptimizationSettings(): Promise<boolean>;
   getModelSettings(): Promise<string>;
+  getAgentStepSettings(): Promise<string>;
+  setAgentMaxSteps(value: number): Promise<string>;
   saveModelSettings(
     protocol: AgentProtocol,
     baseUrl: string,
@@ -1067,7 +1073,7 @@ interface NativeAgent {
   backgroundInjectKey?(key: string, displayId: number): Promise<string>;
   buddyAction(session: string | null, action: string, input: string): Promise<string>;
   chooseBuddyTree(id: string): Promise<boolean>;
-  chooseBuddyAvatar(id: string): Promise<string | null>;
+  chooseBuddyAvatar(id: string | null): Promise<string | null>;
   scopedOutputs(id: string): Promise<string>;
   getSoulPersona(): Promise<string>;
   saveSoulPersona(enabled: boolean, text: string): Promise<boolean>;
@@ -1341,6 +1347,8 @@ export const agentClient = {
   isIgnoringBatteryOptimizations: () => native().isIgnoringBatteryOptimizations(),
   openBatteryOptimizationSettings: async () => native().openBatteryOptimizationSettings(),
   getModelSettings: async () => parseSettings(await native().getModelSettings()),
+  getAgentStepSettings: async () => JSON.parse(await native().getAgentStepSettings()) as AgentStepSettings,
+  setAgentMaxSteps: async (value: number) => JSON.parse(await native().setAgentMaxSteps(value)) as AgentStepSettings,
   saveModelSettings: async (
     protocol: AgentProtocol,
     baseUrl: string,
@@ -1605,7 +1613,7 @@ export const agentClient = {
       await native().buddyAction(sessionId, 'welcomeCache', JSON.stringify({ refresh })),
     ) as WelcomeCachePayload,
   chooseBuddyTree: (id: string) => native().chooseBuddyTree(id),
-  chooseBuddyAvatar: (id: string) => native().chooseBuddyAvatar(id),
+  chooseBuddyAvatar: (id: string | null) => native().chooseBuddyAvatar(id),
   scopedOutputs: async (id: string): Promise<AgentDeliverable[]> => JSON.parse(await native().scopedOutputs(id)),
   getSoulPersona: async (): Promise<SoulPersona> => JSON.parse(await native().getSoulPersona()),
   saveSoulPersona: (enabled: boolean, text: string) => native().saveSoulPersona(enabled, text),

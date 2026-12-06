@@ -250,6 +250,7 @@
       <activity-alias
         android:name=".LauncherRurea"
         android:targetActivity=".SplashActivity"
+        android:theme="@style/SplashTheme"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -266,6 +267,7 @@
       <activity-alias
         android:name=".LauncherHotaru"
         android:targetActivity=".SplashActivity"
+        android:theme="@style/SplashThemeHotaru"
         android:label="@string/app_name_hotaru"
         android:icon="@mipmap/ic_launcher_hotaru"
         android:roundIcon="@mipmap/ic_launcher_hotaru_round"

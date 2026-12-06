@@ -159,6 +159,10 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     override fun getName() = "OutpostAgent"
 
+    override fun getConstants(): MutableMap<String, Any> = hashMapOf(
+        "initialBrand" to (brandLauncher.activeBrand() ?: "rurea"),
+    )
+
     @ReactMethod fun listOutputs(promise: Promise) = packageExecutor.execute {
         try { promise.resolve(deliverablesJson(AgentRuntime.get(react).outputs.list()).toString()) } catch (e: Exception) { fail(promise, e) }
     }
@@ -184,6 +188,15 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod fun getRureaPaused(promise: Promise) { promise.resolve(AgentSettingsStore(react).paused()) }
     @ReactMethod fun setRureaPaused(value: Boolean, promise: Promise) = packageExecutor.execute {
         try { AgentRuntime.get(react).setSchedulesPaused(value); promise.resolve(value) } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod fun getAgentStepSettings(promise: Promise) {
+        promise.resolve(AgentSettingsStore(react).stepSettings().toString())
+    }
+
+    @ReactMethod fun setAgentMaxSteps(value: Int, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentSettingsStore(react).setCloudMaxSteps(value).toString()) }
+        catch (error: Exception) { fail(promise, error) }
     }
 
     @ReactMethod
@@ -246,7 +259,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         } catch (e: Exception) { fail(promise, e) }
     }
     @ReactMethod fun chooseBuddyTree(id: String, promise: Promise) = treePicker.open(id, promise)
-    @ReactMethod fun chooseBuddyAvatar(id: String, promise: Promise) = brandLauncher.pickIcon(promise, id)
+    @ReactMethod fun chooseBuddyAvatar(id: String?, promise: Promise) = brandLauncher.pickIcon(promise, id?.takeIf { it.isNotBlank() })
     @ReactMethod fun scopedOutputs(owner: String, promise: Promise) = packageExecutor.execute {
         try {
             val runtime = libraryRuntime(owner)

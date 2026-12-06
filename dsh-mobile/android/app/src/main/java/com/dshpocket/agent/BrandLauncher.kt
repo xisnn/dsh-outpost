@@ -40,6 +40,8 @@ import java.util.concurrent.Executor
  */
 internal class BrandLauncher(private val react: ReactApplicationContext, private val io: Executor) : BaseActivityEventListener() {
 
+    private val brandPrefs = react.getSharedPreferences("outpost-brand", Context.MODE_PRIVATE)
+
     private data class Alias(val brand: String, val component: ComponentName)
 
     // Alias classes live in the Gradle `namespace` (com.dshpocket), not the applicationId,
@@ -80,7 +82,10 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     // ── 启动别名 ────────────────────────────────────────────────────────
 
     /** 当前启用的启动别名品牌；一个都没启用时返回 null。 */
-    fun activeBrand(): String? = synchronized(aliasLock) { aliases.firstOrNull(::enabled)?.brand }
+    fun activeBrand(): String? = synchronized(aliasLock) {
+        brandPrefs.getString("selectedBrand", null)?.takeIf { value -> aliases.any { it.brand == value } }
+            ?: aliases.firstOrNull(::enabled)?.brand
+    }
 
     private fun enabled(alias: Alias): Boolean {
         val pm = react.packageManager
@@ -105,6 +110,7 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
         } else {
             for ((alias, state) in changes) pm.setComponentEnabledSetting(alias.component, state, PackageManager.DONT_KILL_APP)
         }
+        check(brandPrefs.edit().putString("selectedBrand", brand).commit())
         true
     }
 

@@ -172,7 +172,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         }
 
         private const val MAX_QUEUED_TASKS = 8
-        private const val DEFAULT_CLOUD_MAX_STEPS = 32
+        private const val DEFAULT_CLOUD_MAX_STEPS = 80
         private const val MAX_PREPARED_SKILLS = 4
         private const val PREPARED_SKILL_TTL_MS = 10 * 60 * 1000L
         private const val GLOBAL_SCOPE = "global"
@@ -916,7 +916,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 model = runModel(config),
                 briefConfig = config,
                 goal = cleanGoal,
-                maxSteps = DEFAULT_CLOUD_MAX_STEPS,
+                maxSteps = AgentSettingsStore(app).cloudMaxSteps(),
                 recordThread = true,
                 backgroundExpected = backgroundExpected,
                 includeRemoteMcp = true,
@@ -1040,7 +1040,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             model = task.config?.let(::runModel),
             briefConfig = task.config,
             goal = task.goal,
-            maxSteps = DEFAULT_CLOUD_MAX_STEPS,
+            maxSteps = AgentSettingsStore(app).cloudMaxSteps(),
             recordThread = true,
             backgroundExpected = task.backgroundExpected || expectedBackground(),
             includeRemoteMcp = task.scheduled == null,
@@ -2608,7 +2608,17 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                     val storage = BuddyFiles(app, id, thread::memoryPolicy)
                     try {
                         val persona = com.dshpocket.agent.core.SoulPersonaStore.default(); storage.soul.save(persona.enabled, persona.text)
-                        thread.createSession(name, buddyId = id, id = id, avatar = builtInAvatar(input.optString("avatar", "leaf")))
+                        val requestedAvatar = input.optString("avatar", "rurea")
+                        val avatar = if (requestedAvatar.startsWith("file:")) {
+                            val source = File(app.filesDir, "brand/custom-icon.png")
+                            require(android.net.Uri.parse(requestedAvatar).path == source.absolutePath && source.isFile)
+                            val target = File(storage.directory, "avatar.png")
+                            source.inputStream().use { inputStream -> target.outputStream().use { output -> inputStream.copyTo(output) } }
+                            android.net.Uri.fromFile(target).toString()
+                        } else {
+                            builtInAvatar(requestedAvatar)
+                        }
+                        thread.createSession(name, buddyId = id, id = id, avatar = avatar)
                     } catch (e: Exception) { storage.close(); SandboxPackPolicy.removeTree(storage.directory.toPath()); throw e }
                     process.buddyFiles[id] = storage
                     sessions()
@@ -2660,7 +2670,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
         }
     }
-    private fun builtInAvatar(value: String) = value.also { require(it in setOf("leaf", "moon", "sun", "flower")) }
+    private fun builtInAvatar(value: String) = value.also {
+        require(it in setOf("rurea", "hotaru", "leaf", "moon", "sun", "flower"))
+    }
 
     private fun deleteBuddy(keep: Boolean): JSONObject {
         require(threadId == buddyId)

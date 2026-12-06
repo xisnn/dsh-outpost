@@ -29,7 +29,29 @@ export interface BrandIdentity {
   customIcon: string | null;
 }
 
-export const defaultIdentity: BrandIdentity = { brand: 'rurea', customName: null, customIcon: null };
+// The native module exposes the enabled launcher alias synchronously. Reading it
+// before AsyncStorage hydration keeps the first RN render on the selected brand.
+function readNativeInitialBrand(): unknown {
+  const module = NativeModules?.OutpostAgent as {
+    initialBrand?: unknown;
+    getConstants?: () => {initialBrand?: unknown};
+  } | undefined;
+  if (!module) return null;
+  try {
+    return typeof module.getConstants === 'function'
+      ? module.getConstants()?.initialBrand
+      : module.initialBrand;
+  } catch {
+    return module.initialBrand;
+  }
+}
+
+const nativeInitialBrand = readNativeInitialBrand();
+export const defaultIdentity: BrandIdentity = {
+  brand: isBrandId(nativeInitialBrand) ? nativeInitialBrand : 'rurea',
+  customName: null,
+  customIcon: null,
+};
 
 /** 规范化自定义名：去首尾空白、折叠内部空白并截断；空白视为「恢复默认」。 */
 export function normalizeCustomName(raw: string | null | undefined): string | null {

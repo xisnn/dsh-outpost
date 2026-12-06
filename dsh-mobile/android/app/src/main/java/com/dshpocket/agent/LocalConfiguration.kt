@@ -37,6 +37,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
             .put("schedules", JSONArray(schedules.store.list().map { JSONObject(ScheduledTaskJson.encode(it.copy(pending = null)).toString()) }))
             .put("miniApps", JSONObject(miniApps.snapshot()))
             .put("capsuleArc", JSONObject(settings.arcQuickConfig().encode()))
+            .put("maxSteps", settings.cloudMaxSteps())
             .put("blocked", JSONArray(settings.blockedPackages().sorted())).toString().toByteArray()
     }
     fun recover() {
@@ -52,6 +53,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         val style = appearance(data.getJSONObject("appearance"))
         val apps = if (data.has("miniApps")) data.getJSONObject("miniApps").toString().also { MiniAppStore.validateSnapshot(it) } else null
         val arc = if (data.has("capsuleArc")) ArcQuickConfig.decode(data.getJSONObject("capsuleArc").toString()) else null
+        val maxSteps = data.optInt("maxSteps", settings.cloudMaxSteps()).coerceIn(10, 200)
         val persona = if (data.has("soul")) data.getJSONObject("soul").let {
             SoulPersonaStore.Persona(it.get("enabled") as Boolean, SoulPersonaPolicy.validate(it.get("text") as String))
         } else null
@@ -92,6 +94,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         persona?.let { soul.save(it.enabled, it.text) }
         apps?.let(miniApps::restore)
         arc?.let { check(settings.saveArcQuickConfig(it)) { "快捷盘设置保存失败" } }
+        check(settings.setCloudMaxSteps(maxSteps).optInt("maxSteps") == maxSteps) { "step budget save failed" }
         settings.replaceBlocked(blocked); schedules.store.replacePlans(plans)
         check(app.getSharedPreferences("configuration-import", 0).edit().putString("appearance", style.toString()).commit())
         check(journal.delete()) { "配置已写入，等待完成恢复" }

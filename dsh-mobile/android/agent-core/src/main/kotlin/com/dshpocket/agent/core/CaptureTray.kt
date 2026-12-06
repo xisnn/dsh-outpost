@@ -42,6 +42,22 @@ class CaptureTray(private val directory: File) {
 object CapsuleCaptureSafety {
     fun supportsWindowCapture(sdk: Int) = sdk >= 34
 
+    /**
+     * Authorizes a window screenshot after a live-page recheck. Long feeds may
+     * have truncated accessibility trees and animated content may change its
+     * fingerprint during capture. Privacy boundaries are represented by the
+     * explicit sensitive/locked flags and hard-sensitive nodes instead.
+     */
+    fun allowsDynamicPixels(
+        sdk: Int,
+        window: Int,
+        snapshotAvailable: Boolean,
+        sensitive: Boolean,
+        locked: Boolean,
+        hardSensitiveNode: Boolean,
+    ) = supportsWindowCapture(sdk) && window >= 0 && snapshotAvailable &&
+        !sensitive && !locked && !hardSensitiveNode
+
     fun completeNode(sameWindow: Boolean, sensitive: Boolean, labelLength: Int, limit: Int) =
         sameWindow && !sensitive && labelLength <= limit
 

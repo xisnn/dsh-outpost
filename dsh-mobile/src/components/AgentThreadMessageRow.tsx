@@ -26,6 +26,7 @@ type HistoryRowProps = {
   onDeleteMessage?: (index: number, message: AgentThreadMessage) => void;
   onOpenMiniApp?: (app: MiniAppSummary) => void;
   onPreviewDeliverable?: (deliverable: AgentDeliverable) => void;
+  onBuddyAvatar?: () => void;
 };
 
 export const AgentThreadHistory = React.memo(function AgentThreadHistory({
@@ -37,6 +38,7 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
   onDeleteMessage,
   onPreviewDeliverable,
   onOpenMiniApp,
+  onBuddyAvatar,
 }: Omit<HistoryRowProps, 'index' | 'message'> & { thread: AgentThreadMessage[]; highlight?: string; onHighlightLayout?: (y: number) => void }) {
   return (
     <>
@@ -57,6 +59,7 @@ export const AgentThreadHistory = React.memo(function AgentThreadHistory({
             onDeleteMessage={onDeleteMessage}
             onOpenMiniApp={onOpenMiniApp}
             onPreviewDeliverable={onPreviewDeliverable}
+            onBuddyAvatar={onBuddyAvatar}
           />
         );
         return selected ? <View key={message.anchor} onLayout={e => onHighlightLayout?.(e.nativeEvent.layout.y)} style={styles.attentionCard}>
@@ -143,6 +146,7 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
   onDeleteMessage,
   onPreviewDeliverable,
   onOpenMiniApp,
+  onBuddyAvatar,
 }: HistoryRowProps) {
   const { text, deliverables } = message;
   const avatar = useBrandAvatar();
@@ -171,7 +175,16 @@ export const AgentAssistantBubble = React.memo(function AgentAssistantBubble({
     <View style={styles.assistantRow}>
       <View style={styles.assistantEditorial}>
         <View style={styles.assistantHeader}>
-          {buddy ? <BuddyAvatar value={buddy.avatar} size={28}/> : <Image source={avatar.source} style={styles.historyAvatar} resizeMode="cover" />}
+          {buddy ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${displayName}头像，查看伙伴面板`}
+              onPress={onBuddyAvatar}
+              disabled={!onBuddyAvatar}
+            >
+              <BuddyAvatar value={buddy.avatar} size={28}/>
+            </Pressable>
+          ) : <Image source={avatar.source} style={styles.historyAvatar} resizeMode="cover" />}
           <Text style={styles.assistantLabel}>{displayName}</Text>
         </View>
         {hasText ? <MarkdownView text={text} inset={false} /> : null}

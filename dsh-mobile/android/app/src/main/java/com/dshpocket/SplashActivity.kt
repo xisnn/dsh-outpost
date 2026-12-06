@@ -51,13 +51,17 @@ class SplashActivity : Activity() {
             return
         }
 
+        val hotaru = getSharedPreferences("outpost-brand", MODE_PRIVATE).getString("selectedBrand", null) == "hotaru"
         val image = ImageView(this).apply {
-            setImageResource(R.drawable.splash)
+            if (hotaru) setImageResource(R.drawable.splash_hotaru) else setImageResource(R.drawable.splash)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(
-                ContextCompat.getColor(this@SplashActivity, R.color.splash_background)
+                ContextCompat.getColor(this@SplashActivity, if (hotaru) R.color.splash_hotaru_background else R.color.splash_background)
             )
         }
+        val splashColor = ContextCompat.getColor(this, if (hotaru) R.color.splash_hotaru_background else R.color.splash_background)
+        window.statusBarColor = splashColor
+        window.navigationBarColor = splashColor
         setContentView(image)
 
         handler.postDelayed(openMain, 260)

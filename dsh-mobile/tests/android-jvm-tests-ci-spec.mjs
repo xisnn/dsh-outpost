@@ -155,7 +155,7 @@ const EXPECTED = {
   'ThreadMessageDeletionPolicyTest.kt': 5,
   'DemonstrationDraftBuilderTest.kt': 2,
   'CapsuleTransitionTest.kt': 3,
-  'CaptureTrayTest.kt': 10,
+  'CaptureTrayTest.kt': 11,
   'VoiceCallTest.kt': 8,
   'DuplexVoiceTest.kt': 9,
   'ToolPacksAndHistoryTest.kt': 6,

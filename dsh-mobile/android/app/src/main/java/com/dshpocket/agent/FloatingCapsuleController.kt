@@ -28,7 +28,6 @@ import com.dshpocket.agent.core.CapsuleOptics
 import com.dshpocket.agent.core.CapsuleSignal
 import com.dshpocket.agent.core.CapsuleTransition
 import com.dshpocket.agent.core.CapsuleTap
-import com.dshpocket.agent.core.DemonstrationDraftBuilder
 import com.dshpocket.agent.core.FloatingCapsulePolicy
 import com.dshpocket.agent.core.FloatingCapsuleState
 import java.util.concurrent.Executors
@@ -169,11 +168,10 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         pillView = pill(signal).also { pill ->
             host.addView(pill, FrameLayout.LayoutParams(size, size, Gravity.TOP or side).apply { topMargin = pillTop - top })
         }
-        if (!hasPanel && config.enabled) {
-            host.addView(arcHandle(), FrameLayout.LayoutParams(size, ui.dp(44), Gravity.TOP or side).apply {
-                topMargin = size
-            })
-        }
+        // The capsule owns a single circular touch target. The former glyph
+        // below it looked like a collapse arrow and was easy to hit by
+        // accident while scrolling. Quick actions remain available from the
+        // expanded panel.
         val params = ui.params(width, Gravity.TOP or side).apply {
             y = top
             if (hasPanel) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
@@ -275,52 +273,6 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 dial.animate().alpha(1f).setDuration(100).start()
             }
         }.onFailure { dismissArc() }
-    }
-
-    private fun arcHandle() = ui.button(if (dock == CapsuleEdge.LEFT) "›" else "‹") {}.apply {
-        val glyph = if (dock == CapsuleEdge.LEFT) "›" else "‹"
-        val offset = CapsuleOptics.glyphOpticalOffset(glyph)
-        translationX = offset.txDp * service.resources.displayMetrics.density
-        contentDescription = "拉出弧形快捷盘"
-        background = ui.rounded(radius = 22)
-        setTextColor(ui.accent)
-        if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, size, ui.dp(44)))
-        setOnClickListener { handle -> if (arc == null) showArc(handle, true) }
-        var downX = 0f
-        var downY = 0f
-        var moved = false
-        setOnTouchListener { handle, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (dispatching || expanded || usingVoice) return@setOnTouchListener true
-                    downX = event.rawX
-                    downY = event.rawY
-                    moved = false
-                    arcTouch = true
-                    arcSource = service.mainApplicationPackage()
-                    arcConfig = settings.arcQuickConfig()
-                }
-                MotionEvent.ACTION_MOVE -> if (arcTouch) {
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    if (kotlin.math.hypot(dx, dy) > slop) moved = true
-                    val inward = if (dock == CapsuleEdge.LEFT) dx else -dx
-                    if (arc == null && inward > slop) showArc(handle, false)
-                    arc?.track(event.rawX, event.rawY)
-                }
-                MotionEvent.ACTION_UP -> if (arcTouch) {
-                    if (!moved && arc == null) {
-                        dismissArc()
-                        handle.performClick()
-                    } else {
-                        val returned = kotlin.math.hypot(event.rawX - downX, event.rawY - downY) < ui.dp(24)
-                        finishArc(if (returned) null else arc?.track(event.rawX, event.rawY))
-                    }
-                }
-                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE -> dismissArc()
-            }
-            true
-        }
     }
 
     private fun pill(signal: CapsuleSignal) = FrameLayout(service).apply {
@@ -591,11 +543,24 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     }
 
     private fun PhoneSnapshot.forbidsPixels(): Boolean {
-        val filtered = elements.any { element -> element.isPassword || element.masked || element.paymentTarget ||
-            (element.editable && element.text.isNotBlank() && !element.textIsHint) ||
-            listOf(element.text, element.description, element.hintText).any { it.isNotBlank() && !DemonstrationDraftBuilder.safe(it) } }
-        return !CapsuleCaptureSafety.allowsPixels(Build.VERSION.SDK_INT, windowId, pixelsVerified && error == null && !truncated,
-            sensitive || locked, filtered)
+        // Accessibility trees are routinely truncated on long feeds and can
+        // change while a video, clock or badge is animating. Those are not
+        // privacy signals. Keep the hard privacy boundaries here: a password
+        // or masked field, an explicitly classified payment target, a locked
+        // or sensitive window, and a failed snapshot. Search bars and ordinary
+        // editable fields are safe to capture when the surrounding window is
+        // safe.
+        val hardSensitiveNode = elements.any { element ->
+            element.isPassword || element.masked || element.paymentTarget || element.actionablePayment
+        }
+        return !CapsuleCaptureSafety.allowsDynamicPixels(
+            sdk = Build.VERSION.SDK_INT,
+            window = windowId,
+            snapshotAvailable = error == null,
+            sensitive = sensitive,
+            locked = locked,
+            hardSensitiveNode = hardSensitiveNode,
+        )
     }
 
     private fun protectedPackage(pkg: String?): Boolean {
@@ -615,29 +580,35 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         if (pendingCaptures + tray.items.size >= CaptureTray.LIMIT) { explain("请等本屏校验完成"); return }
         pendingCaptures++
         val ticket = generation
-        val revision = service.captureRevision
         worker.execute {
             var reason = FloatingCapsulePolicy.CaptureBlock.UNVERIFIED
             val capture = runCatching {
                 val screen = service.snapshot()
                 if (screen.sensitive || screen.locked) reason = FloatingCapsulePolicy.CaptureBlock.SENSITIVE
-                if (screen.packageName != pkg || revision != service.captureRevision || screen.forbidsPixels()) return@runCatching null
+                if (screen.packageName != pkg || screen.forbidsPixels()) return@runCatching null
                 val jpeg = service.captureCapsuleWindow(screen.windowId) ?: return@runCatching null
                 val after = service.snapshot()
                 if (after.sensitive || after.locked) reason = FloatingCapsulePolicy.CaptureBlock.SENSITIVE
+                // A live page may update between the two snapshots. Bind the
+                // image to the same foreground package and accessibility
+                // window, then re-check privacy state. Requiring an identical
+                // accessibility fingerprint rejected normal feeds for harmless
+                // clock, playback and badge updates.
                 val verified = !after.forbidsPixels() && after.packageName == pkg && after.windowId == screen.windowId &&
-                    revision == service.captureRevision && OutpostAccessibilityService.fingerprintOf(after) == OutpostAccessibilityService.fingerprintOf(screen)
+                    service.mainApplicationPackage(screen.windowId) == pkg
                 if (!verified) return@runCatching null
                 val nodes = screen.elements.filter { !it.editable }
                 val summary = (nodes.asSequence().map { it.text } + nodes.asSequence().map { it.description })
                     .map(String::trim).filter(String::isNotBlank).distinct().take(20).joinToString("\n").take(4000)
-                if (summary.isBlank()) null else summary to jpeg
+                // Pure image/video pages still produce a useful, safe tray
+                // item. The source app label is shown beside this fallback.
+                summary.ifBlank { "图片内容" } to jpeg
             }.getOrNull()
             main.post {
                 pendingCaptures--
                 if (closed || ticket != generation) return@post
                 val latest = FloatingCapsulePolicy.captureBlock(state(), pkg !in settings.blockedPackages(), protectedPackage(pkg),
-                    revision == service.captureRevision && service.mainApplicationPackage() == pkg, Build.VERSION.SDK_INT)
+                    service.mainApplicationPackage() == pkg, Build.VERSION.SDK_INT)
                 if (capture == null || latest != null) explainCaptureBlock(latest ?: reason)
                 else {
                     val label = runCatching { service.packageManager.getApplicationLabel(service.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)

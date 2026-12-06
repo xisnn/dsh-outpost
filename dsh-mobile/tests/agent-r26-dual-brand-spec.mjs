@@ -426,7 +426,7 @@ test('R26 Hotaru ships its own avatar, splash and 9:16 voice-call wallpaper and 
 
 test('R26 only the sanctioned built-in brand identifier appears; no other external brand identifiers', () => {
   // 除官方内置品牌外，仍严禁任何无关外部竞品标识
-  const allowedHotaru = /(brand|Brand|tokens|design\/theme|AgentSettingsScreen|useBrand|VoiceCall|CallPortrait|RureaApp|RureaSplash|AgentModule|AgentService|AndroidManifest|strings\.xml|colors\.xml|mipmap)/;
+  const allowedHotaru = /(brand|Brand|tokens|design\/theme|AgentSettingsScreen|useBrand|VoiceCall|CallPortrait|RureaApp|RureaSplash|AgentModule|AgentService|AgentRuntime|SplashActivity|styles\.xml|AndroidManifest|strings\.xml|colors\.xml|mipmap|BuddyAvatar)/;
   const dirs = ['src', 'android/app/src/main/java', 'android/app/src/main/res'];
   const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
     const rel = path.posix.join(dir, entry.name);

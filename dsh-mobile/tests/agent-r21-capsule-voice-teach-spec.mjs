@@ -31,7 +31,10 @@ test('capsule uses accessibility overlay visibility, tap discrimination and fail
   assert.match(capsule, /blockedPackages\(\).*protectedPackage\(pkg\)/);
   assert.match(capsule, /screen\.sensitive \|\| screen\.locked/);
   assert.match(capsule, /screen\.forbidsPixels\(\)[\s\S]*captureCapsuleWindow\(screen\.windowId\)/);
-  assert.match(capsule, /fingerprintOf\(after\) == OutpostAccessibilityService\.fingerprintOf\(screen\)/);
+  assert.match(core('CaptureTray'), /allowsDynamicPixels/);
+  assert.match(capsule, /after\.packageName == pkg && after\.windowId == screen\.windowId/);
+  assert.doesNotMatch(capsule, /fingerprintOf\(after\) == OutpostAccessibilityService\.fingerprintOf\(screen\)/);
+  assert.match(capsule, /summary\.ifBlank/);
   assert.match(capsule, /tray\.add\(pkg, label, capture\.first, capture\.second\)/);
 });
 

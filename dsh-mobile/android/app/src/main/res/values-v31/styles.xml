@@ -17,4 +17,16 @@
         <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_background</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
     </style>
+
+    <style name="SplashThemeHotaru" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_hotaru_background</item>
+        <item name="android:statusBarColor">@color/splash_hotaru_background</item>
+        <item name="android:navigationBarColor">@color/splash_hotaru_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_hotaru_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_hotaru_background</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
 </resources>

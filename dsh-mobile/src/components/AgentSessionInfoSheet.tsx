@@ -31,6 +31,9 @@ export function AgentSessionInfoSheet({
   onOpenModelSheet,
   onOpenSidebar,
   onClearThread,
+  onOpenBuddyPanel,
+  buddyAvatarValue,
+  buddyDisplayName,
 }: {
   visible: boolean;
   session: AgentSessionSummary | null;
@@ -46,6 +49,9 @@ export function AgentSessionInfoSheet({
   onOpenModelSheet: () => void;
   onOpenSidebar: () => void;
   onClearThread: () => void;
+  onOpenBuddyPanel?: (tab: '派活' | '主题记忆' | '档案') => void;
+  buddyAvatarValue?: string;
+  buddyDisplayName?: string;
 }) {
   const tv = useTheme();
   const displayName = useDisplayName();
@@ -62,6 +68,7 @@ export function AgentSessionInfoSheet({
   }, [visible, session?.id, session?.title]);
 
   const title = session?.title ?? '默认对话';
+  const identityName = session?.buddyId ? buddyDisplayName ?? title : displayName;
   const usage = session?.cacheUsage;
   const read = usage?.cachedInputTokens;
   const rate = read != null && usage && usage.measuredInputTokens > 0
@@ -105,12 +112,13 @@ export function AgentSessionInfoSheet({
               size={44}
               active={running}
               unconfigured={!configured}
+              avatarValue={session?.buddyId ? buddyAvatarValue ?? session.avatar : undefined}
               statusDotColor={
                 running ? tv.colors.gold : configured ? tv.colors.success : tv.colors.warning
               }
             />
             <View style={styles.headerMeta}>
-              <Text style={styles.brandBadge}>{displayName} · 当前对话</Text>
+              <Text style={styles.brandBadge}>{identityName} · 当前对话</Text>
               <Text style={styles.title} numberOfLines={1}>
                 {title}
               </Text>
@@ -188,6 +196,40 @@ export function AgentSessionInfoSheet({
             </View>
           ) : (
             <View style={styles.actionList}>
+              {session?.buddyId && onOpenBuddyPanel ? (
+                <>
+                  <Pressable
+                    onPress={() => { onClose(); onOpenBuddyPanel('派活'); }}
+                    feedback="row"
+                    accessibilityRole="button"
+                    accessibilityLabel="打开伙伴派活"
+                    style={styles.actionRow}
+                  >
+                    <Text style={styles.actionTitle}>派活</Text>
+                    <Text style={styles.actionArrow}>›</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => { onClose(); onOpenBuddyPanel('主题记忆'); }}
+                    feedback="row"
+                    accessibilityRole="button"
+                    accessibilityLabel="打开伙伴主题记忆"
+                    style={styles.actionRow}
+                  >
+                    <Text style={styles.actionTitle}>主题记忆</Text>
+                    <Text style={styles.actionArrow}>›</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => { onClose(); onOpenBuddyPanel('档案'); }}
+                    feedback="row"
+                    accessibilityRole="button"
+                    accessibilityLabel="打开伙伴档案"
+                    style={styles.actionRow}
+                  >
+                    <Text style={styles.actionTitle}>档案</Text>
+                    <Text style={styles.actionArrow}>›</Text>
+                  </Pressable>
+                </>
+              ) : null}
               <Pressable
                 onPress={() => setEditing(true)}
                 disabled={busy || downgradeBlocked || !session}
