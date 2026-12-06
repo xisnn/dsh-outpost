@@ -132,7 +132,7 @@ export function isBackGesture(
   return true;
 }
 
-/** 单个页面容器：负责自己的入场动画 */
+/** 单个页面容器：负责自己的入场动画、底层平滑视差让位与零闪屏卸载保护 */
 function ScreenPane({
   active,
   /** 是否被新页面压在下面（需要轻微让位） */
@@ -141,6 +141,8 @@ function ScreenPane({
   width,
   /** 手势拖动位移（只对顶层页面生效） */
   dragX,
+  /** 紧邻上层页面的拖动位移（用于被覆盖底页 1:1 连续平滑回位，消除返回瞬间跳帧） */
+  underlayDragX,
   animateEnter,
   motionEpoch,
   reduceMotion,
@@ -152,6 +154,7 @@ function ScreenPane({
   covered: boolean;
   width: number;
   dragX?: Animated.Value;
+  underlayDragX?: Animated.Value;
   animateEnter: boolean;
   motionEpoch: number;
   reduceMotion: boolean;
@@ -162,11 +165,17 @@ function ScreenPane({
   // 根页面原地显示；新 push 的页面在第一次挂载时就处于入场起点。
   const enter = useRef(new Animated.Value(animateEnter && !reduceMotion ? 0 : 1)).current;
   const pendingEnter = useRef(animateEnter);
+  const enterSettled = useRef(!(animateEnter && !reduceMotion));
 
   useEffect(() => {
+    // 已经落稳的页面不再响应后续 motionEpoch 变化，避免返回时底层页面被重复打断/重绘闪屏。
+    if (enterSettled.current && !pendingEnter.current) {
+      return;
+    }
     enter.stopAnimation();
     if (!pendingEnter.current || reduceMotion || !active) {
       pendingEnter.current = false;
+      enterSettled.current = true;
       enter.setValue(1);
       return;
     }
@@ -177,26 +186,58 @@ function ScreenPane({
       easing: decelerate,
       useNativeDriver: true,
     });
-    animation.start();
-    return () => animation.stop();
+    animation.start(({ finished }) => {
+      if (finished) enterSettled.current = true;
+    });
+    return () => {
+      animation.stop();
+    };
   }, [active, enter, motionEpoch, reduceMotion]);
 
-  const translateX = enter.interpolate({
-    inputRange: [0, 1],
-    outputRange: [Math.min(width * 0.06, 24), 0],
-  });
-  const opacity = enter.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.94, 1],
-  });
+  const safeWidth = Math.max(width, 1);
 
-  // 被覆盖时露出一点边缘，暗示下面还有页面
-  const coverShift = covered && !reduceMotion ? -width * 0.08 : 0;
+  // 全量 useMemo 保持原生 Animated 节点引用稳定，避免 Fabric 下重复拆装节点造成 1 帧闪烁。
+  const translateX = useMemo(
+    () =>
+      enter.interpolate({
+        inputRange: [0, 1],
+        outputRange: [Math.min(safeWidth * 0.06, 24), 0],
+      }),
+    [enter, safeWidth],
+  );
 
-  // 拖动位移叠加入场位移。dragX 只有顶层才有，底层页面是纯让位。
-  const finalX = dragX
-    ? Animated.add(Animated.add(translateX, coverShift), dragX)
-    : Animated.add(translateX, coverShift);
+  const opacity = useMemo(
+    () =>
+      enter.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.94, 1],
+      }),
+    [enter],
+  );
+
+  // 被紧邻上层页面覆盖时，底层页面随上层 dragX (0 -> width) 连续从 -8% 滑回 0；
+  // 上层页面滑出完成卸载的瞬间，底层页面已在 0 位置，实现 0 跳帧、0 闪烁平滑露出。
+  const coverShift = useMemo<number | Animated.AnimatedInterpolation<number>>(() => {
+    if (!covered || reduceMotion) return 0;
+    if (underlayDragX) {
+      return underlayDragX.interpolate({
+        inputRange: [0, safeWidth],
+        outputRange: [-safeWidth * 0.08, 0],
+        extrapolate: 'clamp',
+      });
+    }
+    return -safeWidth * 0.08;
+  }, [covered, reduceMotion, safeWidth, underlayDragX]);
+
+  // 拖动位移叠加入场位移。dragX 只有顶层才有，底层页面是连续视差让位。
+  const finalX = useMemo(() => {
+    if (dragX) {
+      return coverShift === 0
+        ? Animated.add(translateX, dragX)
+        : Animated.add(Animated.add(translateX, coverShift), dragX);
+    }
+    return coverShift === 0 ? translateX : Animated.add(translateX, coverShift);
+  }, [coverShift, dragX, translateX]);
 
   return (
     <Animated.View
@@ -222,12 +263,14 @@ interface NavEntry {
   screen: Screen;
   key: number;
   animateEnter: boolean;
+  /** 每个页面独占自己的离场/拖动手势位移，pop 完成后保持在屏外直至卸载，杜绝 1 帧回弹闪现 */
+  dragX: Animated.Value;
 }
 
 export function NavHost({ initial, render, rootIsList = false, header }: NavHostProps) {
   const tv = useTheme();
-  const [entries, setEntries] = useState<NavEntry[]>([
-    { screen: initial, key: 0, animateEnter: false },
+  const [entries, setEntries] = useState<NavEntry[]>(() => [
+    { screen: initial, key: 0, animateEnter: false, dragX: new Animated.Value(0) },
   ]);
   const entriesRef = useRef(entries);
   const nextKey = useRef(1);
@@ -262,7 +305,6 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
   const paneWidth = columns?.detailWidth ?? width;
   const widthRef = useRef(paneWidth);
   widthRef.current = paneWidth;
-  const dragX = useRef(new Animated.Value(0)).current;
   const committed = useRef(false);
   const pendingPop = useRef<number | null>(null);
   const motionToken = useRef(0);
@@ -273,18 +315,25 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
   }, []);
 
   // 新导航先兑现已经请求的 pop，再取消旧动画。旧回调不能操作新栈顶。
+  // 关键根治（R27.9.2）：兑现 pop 时绝不把待卸载页的 dragX 重置回 0，
+  // 使其在卸载完成前始终停留在屏外（x = width），彻底根治返回时的 1 帧回弹闪烁。
   const interrupt = useCallback(() => {
     motionToken.current += 1;
     const target = pendingPop.current;
     pendingPop.current = null;
-    dragX.stopAnimation();
     committed.current = false;
-    dragX.setValue(0);
     const current = entriesRef.current;
-    if (target !== null && current.length > 1 && current[current.length - 1].key === target) {
+    const topEntry = current[current.length - 1];
+    if (target !== null && current.length > 1 && topEntry?.key === target) {
+      topEntry.dragX.stopAnimation();
       updateEntries(current.slice(0, -1));
+      return;
     }
-  }, [dragX, updateEntries]);
+    if (topEntry) {
+      topEntry.dragX.stopAnimation();
+      topEntry.dragX.setValue(0);
+    }
+  }, [updateEntries]);
 
   const push = useCallback((name: string, params?: Record<string, unknown>) => {
     interrupt();
@@ -305,7 +354,7 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
       }
     }
     updateEntries([...current, {
-      screen: { name, params }, key: nextKey.current++, animateEnter: true,
+      screen: { name, params }, key: nextKey.current++, animateEnter: true, dragX: new Animated.Value(0),
     }]);
   }, [interrupt, updateEntries]);
 
@@ -313,14 +362,14 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
     interrupt();
     const current = entriesRef.current;
     if (current.length <= 1) return;
-    setMotionEpoch((epoch) => epoch + 1);
+    const topEntry = current[current.length - 1];
     if (reduceMotionRef.current) {
       updateEntries(current.slice(0, -1));
       return;
     }
-    pendingPop.current = current[current.length - 1].key;
+    pendingPop.current = topEntry.key;
     const token = motionToken.current;
-    Animated.timing(dragX, {
+    Animated.timing(topEntry.dragX, {
       toValue: widthRef.current,
       duration: MOTION.navigation,
       easing: decelerate,
@@ -328,7 +377,7 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
     }).start(({ finished }) => {
       if (finished && token === motionToken.current) interrupt();
     });
-  }, [dragX, interrupt, updateEntries]);
+  }, [interrupt, updateEntries]);
 
   const popToRoot = useCallback(() => {
     interrupt();
@@ -342,7 +391,7 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
   const reset = useCallback((name: string, params?: Record<string, unknown>) => {
     interrupt();
     setMotionEpoch((epoch) => epoch + 1);
-    updateEntries([{ screen: { name, params }, key: nextKey.current++, animateEnter: false }]);
+    updateEntries([{ screen: { name, params }, key: nextKey.current++, animateEnter: false, dragX: new Animated.Value(0) }]);
   }, [interrupt, updateEntries]);
 
   // Android 返回键同步读取当前栈；不依赖 React updater 何时执行。
@@ -363,22 +412,26 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
     motionToken.current += 1;
     pendingPop.current = null;
     committed.current = false;
-    dragX.stopAnimation();
-  }, [dragX]);
+    for (const entry of entriesRef.current) {
+      entry.dragX.stopAnimation();
+    }
+  }, []);
 
   const settleDrag = useCallback(() => {
-    dragX.stopAnimation();
+    const topEntry = entriesRef.current[entriesRef.current.length - 1];
+    if (!topEntry) return;
+    topEntry.dragX.stopAnimation();
     if (reduceMotionRef.current) {
-      dragX.setValue(0);
+      topEntry.dragX.setValue(0);
       return;
     }
-    Animated.spring(dragX, {
+    Animated.spring(topEntry.dragX, {
       toValue: 0,
       useNativeDriver: true,
       bounciness: 0,
       speed: 20,
     }).start();
-  }, [dragX]);
+  }, []);
 
   const dismissDrag = useCallback(() => {
     const current = entriesRef.current;
@@ -386,21 +439,21 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
       settleDrag();
       return;
     }
-    setMotionEpoch((epoch) => epoch + 1);
-    pendingPop.current = current[current.length - 1].key;
+    const topEntry = current[current.length - 1];
+    pendingPop.current = topEntry.key;
     if (reduceMotionRef.current) {
       interrupt();
       return;
     }
     const token = motionToken.current;
-    Animated.timing(dragX, {
+    Animated.timing(topEntry.dragX, {
       toValue: widthRef.current,
       duration: MOTION.exit,
       useNativeDriver: true,
     }).start(({ finished }) => {
       if (finished && token === motionToken.current) interrupt();
     });
-  }, [dragX, interrupt, settleDrag]);
+  }, [interrupt, settleDrag]);
 
   const pan = useMemo(
     () =>
@@ -440,8 +493,9 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
         },
         onPanResponderMove: (_evt, g) => {
           if (!committed.current) return;
+          const topEntry = entriesRef.current[entriesRef.current.length - 1];
           // 只往右拖，往左不动（避免页面往左飞出屏幕）
-          dragX.setValue(Math.max(0, g.dx));
+          topEntry?.dragX.setValue(Math.max(0, g.dx));
         },
         onPanResponderRelease: (_evt, g) => {
           if (!committed.current) return;
@@ -458,7 +512,7 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
           settleDrag();
         },
       }),
-    [dragX, interrupt, dismissDrag, settleDrag],
+    [interrupt, dismissDrag, settleDrag],
   );
 
   const stack = useMemo(() => entries.map((entry) => entry.screen), [entries]);
@@ -487,15 +541,17 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
     updateEntries(entriesRef.current.slice(0, index));
   };
   const topIndex = stack.length - 1;
+  const topEntry = entries[topIndex];
 
   return (
     <NavContext.Provider value={value}>
       {header}
-      <View style={styles.root} {...pan.panHandlers}>
+      <View style={[styles.root, tv.colors.bg ? { backgroundColor: tv.colors.bg } : null]} {...pan.panHandlers}>
         {entries.map((entry, i) => {
           const isTop = i === topIndex;
           const isMaster = columns?.masterIndex === i;
           const visible = isTop || isMaster;
+          const isImmediateUnderlay = !columns && i === topIndex - 1;
           // Retain the same parent and entry keys at every size. Hidden chats
           // stay mounted, but only the current Chat receives active=true.
           const layoutStyle: StyleProp<ViewStyle> = columns
@@ -511,7 +567,8 @@ export function NavHost({ initial, render, rootIsList = false, header }: NavHost
               width={isMaster && columns ? columns.masterWidth : paneWidth}
               layoutStyle={layoutStyle}
               testID={columns && visible ? (isMaster ? 'navigation-master' : 'navigation-detail') : undefined}
-              dragX={isTop && canGoBack ? dragX : undefined}
+              dragX={isTop && canGoBack ? entry.dragX : undefined}
+              underlayDragX={isImmediateUnderlay && canGoBack ? topEntry?.dragX : undefined}
               animateEnter={entry.animateEnter}
               motionEpoch={motionEpoch}
               reduceMotion={reduceMotion}

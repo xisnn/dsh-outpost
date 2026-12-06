@@ -175,23 +175,16 @@ export function makeAgentButlerStyles(tv: Theme) {
       fontSize: 15,
       fontWeight: '600',
     },
-    // 悬浮人物头像带：单独悬在标题下、聊天上方。
-    floatingAvatarBand: {
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingTop: 2,
-      paddingBottom: 6,
-      backgroundColor: C.bg,
-    },
-    // 头像区域后方的顶部背景色柔和渐变羽化层：消息上滚经过时淡出不撞脸。
-    floatingAvatarFeather: {
+    // 悬浮圆形人物头像浮层：仅圆形头像本体覆盖滚过的文字，左右两侧完全透明，无整宽矩形遮罩。
+    floatingAvatarOverlay: {
       position: 'absolute',
+      top: 2,
       left: 0,
       right: 0,
-      bottom: 0,
-      height: 22,
-      backgroundColor: C.bg,
-      opacity: 0.92,
+      zIndex: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'transparent',
     },
     sessionPillMeta: { color: C.textTertiary, fontSize: 11 },
     topBarRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -225,19 +218,9 @@ export function makeAgentButlerStyles(tv: Theme) {
       borderColor: C.surfaceElevated,
     },
     bodyWrap: { flex: 1, position: 'relative' },
-    // 聊天区顶部的羽化层：与背景同色，让滚上来的消息在头像带下沿柔和淡出。
-    avatarScrollFeather: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      top: 0,
-      height: 18,
-      zIndex: 2,
-      backgroundColor: C.bg,
-      opacity: 0.9,
-    },
     scroll: { flex: 1 },
     messages: { paddingTop: tv.space.xs, paddingBottom: tv.space.xl },
+    messagesWithFloatingAvatar: { paddingTop: 86 },
     messagesWelcome: { flexGrow: 1 },
     systemCardWrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
     bubbleSaveBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: tv.radius.xs },

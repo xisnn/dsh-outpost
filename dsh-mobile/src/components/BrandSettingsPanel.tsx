@@ -33,6 +33,12 @@ import {
   setFloatingAvatarEnabled,
   subscribeFloatingAvatar,
 } from '../core/chatAvatarPreference';
+import {
+  getCompactModeSnapshot,
+  hydrateCompactMode,
+  setCompactModeEnabled,
+  subscribeCompactMode,
+} from '../core/chatDisplayPreference';
 import { haptic } from '../design/haptics';
 
 const BRAND_BLURB: Record<BrandId, { tagline: string; light: string; dark: string }> = {
@@ -63,11 +69,19 @@ export function BrandSettingsPanel() {
     getFloatingAvatarSnapshot,
     getFloatingAvatarSnapshot,
   );
-  const [floatingAvatarDraft, setFloatingAvatar] = useState(floatingAvatar);
   useEffect(() => {
-    void hydrateFloatingAvatar().then(setFloatingAvatar);
+    void hydrateFloatingAvatar();
   }, []);
-  useEffect(() => { setFloatingAvatar(floatingAvatar); }, [floatingAvatar]);
+
+  // 「精简模式」开关：默认关闭，持久化，重启保留；隐藏思考过程与执行步骤，安全审批与人工接管永不隐藏。
+  const compactMode = useSyncExternalStore(
+    subscribeCompactMode,
+    getCompactModeSnapshot,
+    getCompactModeSnapshot,
+  );
+  useEffect(() => {
+    void hydrateCompactMode();
+  }, []);
 
   useEffect(() => { setDraft(identity.customName ?? ''); }, [identity.customName]);
 
@@ -275,12 +289,12 @@ export function BrandSettingsPanel() {
         </View>
       </View>
 
-      <SectionLabel text="聊天页悬浮人物头像" />
+      <SectionLabel text="聊天显示" />
       <View style={styles.card}>
         <View style={styles.toggleRow}>
           <View style={{ flex: 1, gap: 3 }}>
-            <Text style={styles.capTitle}>在标题下方悬浮人物头像</Text>
-            <Text style={styles.capSub}>关闭后把空间还给消息，聊天区恢复全高。</Text>
+            <Text style={styles.capTitle}>聊天页悬浮人物头像</Text>
+            <Text style={styles.capSub}>在标题下方悬浮圆形头像，关闭后恢复全高消息区。</Text>
           </View>
           {/* 自绘主题开关：品牌面板不使用系统原生开关控件，颜色全走主题 token。 */}
           <Pressable
@@ -291,7 +305,6 @@ export function BrandSettingsPanel() {
             feedback="button"
             onPress={() => {
               const next = !floatingAvatar;
-              setFloatingAvatar(next);
               void setFloatingAvatarEnabled(next).then(() => haptic('tick'));
             }}
             style={[styles.switchTrack, { backgroundColor: floatingAvatar ? C.brand : C.fillControl, borderColor: floatingAvatar ? C.brand : C.borderStrong }]}
@@ -299,9 +312,29 @@ export function BrandSettingsPanel() {
             <View style={[styles.switchThumb, { backgroundColor: floatingAvatar ? C.onBrand : C.textTertiary, alignSelf: floatingAvatar ? 'flex-end' : 'flex-start' }]} />
           </Pressable>
         </View>
-        <Text style={styles.hint}>
-          默认开启。头像跟随 {brandNames[identity.brand]} 与你的自选头像；思考或回复时轻微流光，消息滚过会柔和淡出。新对话欢迎页已有大头像时自动礼让，不会出现两枚头像。
-        </Text>
+
+        <View style={styles.rowDivider} />
+
+        <View style={styles.toggleRow}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={styles.capTitle}>精简模式</Text>
+            <Text style={styles.capSub}>隐藏思考过程与工具步骤，保留回复、文件、审批与人工接管。</Text>
+          </View>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="精简模式"
+            accessibilityState={{ checked: compactMode }}
+            testID="chat-compact-mode"
+            feedback="button"
+            onPress={() => {
+              const next = !compactMode;
+              void setCompactModeEnabled(next).then(() => haptic('tick'));
+            }}
+            style={[styles.switchTrack, { backgroundColor: compactMode ? C.brand : C.fillControl, borderColor: compactMode ? C.brand : C.borderStrong }]}
+          >
+            <View style={[styles.switchThumb, { backgroundColor: compactMode ? C.onBrand : C.textTertiary, alignSelf: compactMode ? 'flex-end' : 'flex-start' }]} />
+          </Pressable>
+        </View>
       </View>
 
       <SectionLabel text="发送到桌面" />
@@ -377,6 +410,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     actionText: { fontSize: tv.type.sm, fontWeight: '600' },
     previewRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.md },
     toggleRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.md },
+    rowDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: C.border,
+      marginVertical: tv.space.md,
+    },
     // 自绘主题开关：热区 ≥44dp，颜色全走主题 token（不用系统原生开关控件）。
     switchTrack: {
       width: 52,

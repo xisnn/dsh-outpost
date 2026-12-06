@@ -115,6 +115,13 @@ import {
   hydrateFloatingAvatar,
   subscribeFloatingAvatar,
 } from '../core/chatAvatarPreference';
+import {
+  getCompactModeSnapshot,
+  hydrateCompactMode,
+  resolveChatCompactVisibility,
+  subscribeCompactMode,
+} from '../core/chatDisplayPreference';
+import { HorizontalGestureYieldProvider } from '../core/horizontalGestureYield';
 import { ChatDocumentShelf } from '../components/DocumentViewerHost';
 import { workspaceDocument, openDocument } from '../core/useDocumentViewer';
 
@@ -188,8 +195,16 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     getFloatingAvatarSnapshot,
     getFloatingAvatarSnapshot,
   );
+  // 「精简模式」开关：默认关闭，持久化；开启后隐藏思考过程与执行步骤，安全审批与人工接管永不隐藏。
+  const compactMode = useSyncExternalStore(
+    subscribeCompactMode,
+    getCompactModeSnapshot,
+    getCompactModeSnapshot,
+  );
+  const compactVisibility = useMemo(() => resolveChatCompactVisibility(compactMode), [compactMode]);
   useEffect(() => {
     void hydrateFloatingAvatar();
+    void hydrateCompactMode();
   }, []);
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
@@ -1276,9 +1291,15 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       sessions.find((s) => s.id === sessionsState?.activeSessionId) ?? sessions[0] ?? null,
     [sessions, sessionsState?.activeSessionId],
   );
+  const lastSkillScopeRef = useRef<string | null>(null);
   useEffect(() => {
-    skillLoadCoordinator.invalidate();
-    setSkills([]);
+    const scopeKey = `${activeSession?.id ?? ''}:${activeSession?.buddyId ?? ''}`;
+    const scopeChanged = lastSkillScopeRef.current !== scopeKey;
+    if (scopeChanged) {
+      lastSkillScopeRef.current = scopeKey;
+      skillLoadCoordinator.invalidate();
+      setSkills([]);
+    }
     if (!visible) return;
     void refreshSkills();
     return () => skillLoadCoordinator.invalidate();
@@ -1803,6 +1824,11 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     [activeProfileObj?.model, activeProfileObj?.protocol, profilesState?.thinkingEffort, settings?.model, settings?.protocol, settings?.thinkingEffort],
   );
 
+  const horizontalChildLockRef = useRef(false);
+  const markHorizontalChildTouch = useCallback(() => {
+    horizontalChildLockRef.current = true;
+  }, []);
+
   const sidebarGesture = useSidebarGesture({
     open: sidebarOpen,
     enabled:
@@ -1814,7 +1840,9 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       !sessionInfoOpen &&
       !previewDeliverable,
     screenWidth: windowDims.width,
+    shouldYieldRef: horizontalChildLockRef,
     onOpen: () => {
+      Keyboard.dismiss();
       void refreshSessions();
       setSidebarOpen(true);
     },
@@ -1823,6 +1851,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       setRenamingSessionId(null);
     },
     onDragBegin: () => {
+      Keyboard.dismiss();
       void refreshSessions();
     },
   });
@@ -1857,6 +1886,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       >
         <Pressable
           onPress={() => {
+            Keyboard.dismiss();
             void refreshSessions();
             setSidebarOpen(true);
           }}
@@ -1939,34 +1969,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         </View>
       ) : null}
 
-      {/* 1b. 悬浮人物头像：单独悬在标题下、聊天上方；可一键关闭把空间还给消息。
-          欢迎页本身已有一枚大头像 —— 这里礼让，绝不出现双头像重影。 */}
-      {floatingAvatar && !showWelcome && !titleEditing ? (
-        <View
-          style={styles.floatingAvatarBand}
-          pointerEvents="box-none"
-          onLayout={(event) => {
-            const h = Math.round(event.nativeEvent.layout.height);
-            if (h > 0) setFloatingAvatarHeight((prev) => (prev === h ? prev : h));
-          }}
-        >
-          <View style={styles.floatingAvatarFeather} pointerEvents="none" />
-          <RureaLiveAvatar
-            variant="hero"
-            size={FLOATING_AVATAR_SIZE}
-            active={running}
-            unconfigured={!configured}
-            onTap={() => {
-              void refreshSessions();
-              setSessionInfoOpen(true);
-            }}
-            accessibilityLabel={`${displayName}，查看当前对话信息`}
-            accessibilityHint="轻触查看当前对话信息"
-            imageAccessibilityLabel={`${displayName} 头像`}
-          />
-        </View>
-      ) : null}
-
       {activeSession?.buddyId && (
         <View style={styles.buddyStrip}>
           {activeSession.parentId ? (
@@ -2038,7 +2040,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       )}
       <PhoneSeatNotice snapshot={snapshot} styles={styles} onView={selectSession} onCancel={stop} />
 
-      {/* 2. 主滚动容器（左内侧右滑 1:1 跟手拉出侧边抽屉） */}
+      {/* 2. 主滚动容器（对话页任意内容区横向右拉 1:1 跟手拉出侧边抽屉，横滑子容器自动仲裁让位） */}
       <View
         style={styles.bodyWrap}
         {...sidebarGesture.openPanHandlers}
@@ -2046,14 +2048,41 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           setChatBounds(previous => previous?.width === width && previous.height === height ? previous : { width, height });
         }}
       >
-        {/* 消息滚过头像带时柔和淡出，不撞脸：顶部一层与背景同色的羽化遮罩。 */}
+        {/* 悬浮圆形人物头像：仅圆形头像本体及柔和光环悬浮在消息流上方，左右两侧完全透明不挡字；
+            空会话欢迎页本身已有大头像，此处礼让绝无双头像重影。 */}
         {floatingAvatar && !showWelcome && !titleEditing ? (
-          <View style={styles.avatarScrollFeather} pointerEvents="none" />
+          <View
+            style={styles.floatingAvatarOverlay}
+            pointerEvents="box-none"
+            onLayout={(event) => {
+              const h = Math.round(event.nativeEvent.layout.height);
+              if (h > 0) setFloatingAvatarHeight((prev) => (prev === h ? prev : h));
+            }}
+          >
+            <RureaLiveAvatar
+              variant="hero"
+              size={FLOATING_AVATAR_SIZE}
+              active={running}
+              unconfigured={!configured}
+              onTap={() => {
+                void refreshSessions();
+                setSessionInfoOpen(true);
+              }}
+              accessibilityLabel={`${displayName}，查看当前对话信息`}
+              accessibilityHint="轻触查看当前对话信息"
+              imageAccessibilityLabel={`${displayName} 头像`}
+            />
+          </View>
         ) : null}
+        <HorizontalGestureYieldProvider value={markHorizontalChildTouch}>
         <ScrollView
           ref={scroll}
           style={styles.scroll}
-          contentContainerStyle={[styles.messages, showWelcome ? styles.messagesWelcome : null]}
+          contentContainerStyle={[
+            styles.messages,
+            showWelcome ? styles.messagesWelcome : null,
+            floatingAvatar && !showWelcome && !titleEditing ? styles.messagesWithFloatingAvatar : null,
+          ]}
           keyboardShouldPersistTaps="handled"
           scrollEventThrottle={32}
           onLayout={(event) => {
@@ -2266,7 +2295,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </View>
           ) : null}
 
-          {snapshot?.compactionNotice ? (
+          {compactVisibility.showRuntimeNotices && snapshot?.compactionNotice ? (
             <View style={styles.usagePillWrap}>
               <View style={styles.runtimeNoticePill}>
                 <Text style={styles.runtimeNoticeText}>{snapshot.compactionNotice}</Text>
@@ -2274,7 +2303,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </View>
           ) : null}
 
-          {snapshot?.retryNotice ? (
+          {compactVisibility.showRuntimeNotices && snapshot?.retryNotice ? (
             <View style={styles.usagePillWrap}>
               <View style={styles.runtimeNoticePill}>
                 <Text style={styles.runtimeNoticeText}>{snapshot.retryNotice}</Text>
@@ -2282,17 +2311,19 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </View>
           ) : null}
 
-          <AgentThinkingAccordion
-            thinkingText={snapshot?.thinkingText}
-            live={Boolean(snapshot?.thinkingLive)}
-            durationMs={snapshot?.thinkingMs}
-          />
+          {compactVisibility.showThinking ? (
+            <AgentThinkingAccordion
+              thinkingText={snapshot?.thinkingText}
+              live={Boolean(snapshot?.thinkingLive)}
+              durationMs={snapshot?.thinkingMs}
+            />
+          ) : null}
 
           {streamingBubble.visible && streamingBubble.mode !== 'hidden' ? (
             <AgentStreamingReply
               key={streamScope}
               bubble={streamingBubble}
-              latestEventSummary={latestEventSummary}
+              latestEventSummary={compactVisibility.showStreamingEventDetail ? latestEventSummary : null}
               active={visible}
               stopDisabled={busy || phase === 'stopping'}
               reduceMotion={reduceMotion}
@@ -2310,12 +2341,16 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </View>
           ) : null}
 
-          <BatchProgressCard events={events} running={running} stop={stop} />
-          <AgentExecutionTimeline
-            events={events.filter(event => event.type !== 'batch_progress')}
-            running={running}
-            onOpenAccessibility={showTimelineA11yNotice || events.length > 0 ? () => void openAccessibility() : undefined}
-          />
+          {compactVisibility.showBatchProgress ? (
+            <BatchProgressCard events={events} running={running} stop={stop} />
+          ) : null}
+          {compactVisibility.showExecutionTimeline ? (
+            <AgentExecutionTimeline
+              events={events.filter(event => event.type !== 'batch_progress')}
+              running={running}
+              onOpenAccessibility={showTimelineA11yNotice || events.length > 0 ? () => void openAccessibility() : undefined}
+            />
+          ) : null}
 
           {pending ? (
             <View onLayout={e => { attentionCardY.current.approval = e.nativeEvent.layout.y; }}>
@@ -2429,7 +2464,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             </View>
           ) : null}
 
-          {!running && formatTokenUsage(snapshot?.usage) ? (
+          {compactVisibility.showUsagePill && !running && formatTokenUsage(snapshot?.usage) ? (
             <View style={styles.usagePillWrap}>
               <View style={styles.usagePill}>
                 <Text style={styles.usagePillText}>
@@ -2483,6 +2518,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           {queue.map(task => <QueuedMessageRow key={task.id} task={task} styles={styles}
             onAction={action => { if (snapshot?.threadId) void actOnQueue(snapshot.threadId, task, action); }} />)}
         </ScrollView>
+        </HorizontalGestureYieldProvider>
 
         <JumpToBottomFab
           visible={showJumpFab}
@@ -2631,6 +2667,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           setModelSheetOpen(true);
         }}
         onOpenSidebar={() => {
+          Keyboard.dismiss();
           void refreshSessions();
           setSidebarOpen(true);
         }}

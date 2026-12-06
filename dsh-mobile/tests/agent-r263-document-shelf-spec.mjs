@@ -254,8 +254,9 @@ test('floating avatar is 76-84dp, follows brand/custom avatar, and yields to the
   assert.ok(size >= 76 && size <= 84, `avatar size ${size} outside 76-84dp`);
   assert.match(src, /floatingAvatar && !showWelcome/);
   assert.match(src, /variant="hero"/);
-  // 消息滚过头像带时柔和淡出。
-  assert.match(src, /styles\.avatarScrollFeather/);
+  // R27.9.2：移除整宽矩形遮罩（avatarScrollFeather / floatingAvatarFeather），仅保留圆形悬浮头像浮层。
+  assert.match(src, /styles\.floatingAvatarOverlay/);
+  assert.doesNotMatch(src, /styles\.avatarScrollFeather|styles\.floatingAvatarFeather/);
   // 收起态通话横条在 NavHost header 上，结构上不与头像带重叠。
   assert.match(read('src/rurea/RureaApp.tsx'), /header=\{<CallBanner \/>\}/);
 });

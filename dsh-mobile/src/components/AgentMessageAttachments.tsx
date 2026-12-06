@@ -16,6 +16,7 @@ import { canPreviewInside } from '../core/docx';
 import { noteTapPoint } from '../core/tapPoint';
 import { openDocument } from '../core/useDocumentViewer';
 import { formatBytes } from '../core/picker';
+import { useHorizontalGestureYield } from '../core/horizontalGestureYield';
 import { useTheme } from '../design/theme';
 
 function isPdfAttachment(att: Pick<AgentAttachment, 'name' | 'mimeType'>): boolean {
@@ -33,6 +34,7 @@ export function AgentMessageAttachments({
   const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
+  const notifyHorizontalChild = useHorizontalGestureYield();
   const [imageIndex, setImageIndex] = useState<number | null>(null);
   const [pdfFile, setPdfFile] = useState<AgentAttachment | null>(null);
 
@@ -69,7 +71,7 @@ export function AgentMessageAttachments({
   };
 
   return (
-    <View style={styles.wrap}>
+    <View style={styles.wrap} onTouchStart={() => notifyHorizontalChild?.()}>
       {images.length === 1 ? (
         (() => {
           const single = images[0];

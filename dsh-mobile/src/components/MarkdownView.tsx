@@ -28,6 +28,7 @@ import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 
 import { parseMarkdown, parseInline, type Block, type Inline } from '../core/markdown';
+import { useHorizontalGestureYield } from '../core/horizontalGestureYield';
 import { CopyTextButton } from './CopyTextButton';
 
 export { parseMarkdown, parseInline };
@@ -88,6 +89,7 @@ function BlockView({ block }: { block: Block }) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const textProps = bodyTextProps();
+  const notifyHorizontalChild = useHorizontalGestureYield();
 
   switch (block.kind) {
     case 'heading': {
@@ -111,7 +113,7 @@ function BlockView({ block }: { block: Block }) {
       );
     case 'code':
       return (
-        <View style={styles.codeBox}>
+        <View style={styles.codeBox} onTouchStart={() => notifyHorizontalChild?.()}>
           {/* 标题栏：左边语言名，右边一键复制。
               复制按钮是无描边的次要动作，保留独立触摸区域（见 CopyTextButton） */}
           <View style={styles.codeHead}>

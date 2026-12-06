@@ -13,6 +13,7 @@ import {
   Animated,
   BackHandler,
   Easing,
+  Keyboard,
   PanResponder,
   ScrollView,
   StyleSheet,
@@ -35,6 +36,7 @@ import {
   isSidebarCloseGesture,
   isSidebarOpenGesture,
   shouldSettleSidebarOpen,
+  shouldYieldSidebarOpenToChild,
   sidebarDragProgress,
   sidebarWidthForScreen,
 } from '../core/gesturePhysics';
@@ -58,6 +60,7 @@ export function useSidebarGesture({
   onOpen,
   onClose,
   onDragBegin,
+  shouldYieldRef,
 }: {
   open: boolean;
   enabled: boolean;
@@ -65,6 +68,7 @@ export function useSidebarGesture({
   onOpen: () => void;
   onClose: () => void;
   onDragBegin?: () => void;
+  shouldYieldRef?: React.MutableRefObject<boolean>;
 }): SidebarGestureController {
   const reduceMotion = useMotionPreference();
   const drawerWidth = useMemo(() => sidebarWidthForScreen(screenWidth), [screenWidth]);
@@ -74,6 +78,8 @@ export function useSidebarGesture({
 
   const openRef = useRef(open);
   openRef.current = open;
+  const interactiveRef = useRef(open);
+  interactiveRef.current = open || dragging || animating;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
   const screenWidthRef = useRef(screenWidth);
@@ -88,12 +94,18 @@ export function useSidebarGesture({
   onCloseRef.current = onClose;
   const onDragBeginRef = useRef(onDragBegin);
   onDragBeginRef.current = onDragBegin;
+  const yieldRef = useRef(shouldYieldRef);
+  yieldRef.current = shouldYieldRef;
 
   const dragActiveRef = useRef(false);
   const lastProgressRef = useRef(open ? 1 : 0);
   const runningRef = useRef<Animated.CompositeAnimation | null>(null);
   const settleTokenRef = useRef(0);
   const settleGuardRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dismissKeyboardSafely = useCallback(() => {
+    Keyboard?.dismiss?.();
+  }, []);
 
   const clearSettleGuard = useCallback(() => {
     if (settleGuardRef.current != null) {
@@ -103,11 +115,26 @@ export function useSidebarGesture({
   }, []);
 
   const runSettle = useCallback(
-    (targetOpen: boolean, vx = 0, syncState = true) => {
+    (targetOpen: boolean, vx = 0, syncState = true, fromDrag = false) => {
       const token = ++settleTokenRef.current;
       clearSettleGuard();
+      const wasRunning = runningRef.current !== null;
       runningRef.current?.stop();
       const target = targetOpen ? 1 : 0;
+
+      if (targetOpen) {
+        dismissKeyboardSafely();
+      }
+
+      // 关键根治（R27.9.2）：
+      // 当抽屉由「完全收起卸载态」通过点击 ☰ 等非手势方式重新打开时，
+      // 必须先将 progress 显式归零，再启动原生驱动动画（0 -> 1）；
+      // 防止 RN 0.81 Fabric 下上次点击遮罩/会话收起并卸载 Animated.View 时
+      // JS 侧 _value 停留在 1 导致二次打开瞬间弹出无动画。
+      if (targetOpen && !fromDrag && !wasRunning && lastProgressRef.current <= 0.01) {
+        progress.setValue(0);
+      }
+
       lastProgressRef.current = target;
 
       if (syncState) {
@@ -126,16 +153,19 @@ export function useSidebarGesture({
 
       setAnimating(true);
 
-      const finish = (snapOnAbort = false) => {
+      const finish = () => {
         if (settleTokenRef.current !== token) return;
         clearSettleGuard();
         runningRef.current = null;
-        if (snapOnAbort) progress.setValue(target);
+        // 无论正常完成还是中断，都在卸载交互层前将 JS/原生驱动值同步到精确终点，
+        // 杜绝卸载后再挂载时读到旧值 1。
+        progress.setValue(target);
+        lastProgressRef.current = target;
         setAnimating(false);
       };
 
       const guardMs = reduceRef.current ? MOTION.reducedFade + 120 : 480;
-      settleGuardRef.current = setTimeout(() => finish(true), guardMs);
+      settleGuardRef.current = setTimeout(() => finish(), guardMs);
 
       if (reduceRef.current) {
         const anim = Animated.timing(progress, {
@@ -145,8 +175,8 @@ export function useSidebarGesture({
           useNativeDriver: true,
         });
         runningRef.current = anim;
-        anim.start(({ finished }) => {
-          finish(!finished);
+        anim.start(() => {
+          finish();
         });
         return;
       }
@@ -162,11 +192,11 @@ export function useSidebarGesture({
         useNativeDriver: true,
       });
       runningRef.current = anim;
-      anim.start(({ finished }) => {
-        finish(!finished);
+      anim.start(() => {
+        finish();
       });
     },
-    [clearSettleGuard, progress],
+    [clearSettleGuard, dismissKeyboardSafely, progress],
   );
 
   // 响应外部受控开关（点 ☰、点遮罩、选会话、硬件返回键）
@@ -175,7 +205,7 @@ export function useSidebarGesture({
     if (prevOpenRef.current === open) return;
     prevOpenRef.current = open;
     if (dragActiveRef.current) return;
-    runSettle(open, 0, false);
+    runSettle(open, 0, false, false);
   }, [open, runSettle]);
 
   // 宿主页面隐藏且抽屉已要求关闭时，立即回收残留动画态
@@ -215,16 +245,23 @@ export function useSidebarGesture({
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onStartShouldSetPanResponderCapture: () => false,
+        onStartShouldSetPanResponderCapture: () => {
+          // 每次新触摸落下时在父级捕获阶段复位横滑子容器标记，防止状态残留；
+          // 随后若触摸落在可横滑子容器（空会话建议卡/代码块/附件轨）内，其 onTouchStart 会置为 true。
+          if (yieldRef.current) yieldRef.current.current = false;
+          return false;
+        },
         onMoveShouldSetPanResponderCapture: (evt, g) => {
           if (!enabledRef.current || openRef.current) return false;
           const startX = evt.nativeEvent.pageX - g.dx;
-          return isSidebarOpenGesture(startX, g.dx, g.dy, screenWidthRef.current, openRef.current);
+          const blocked = shouldYieldSidebarOpenToChild(startX, Boolean(yieldRef.current?.current));
+          return isSidebarOpenGesture(startX, g.dx, g.dy, screenWidthRef.current, openRef.current, blocked);
         },
         onMoveShouldSetPanResponder: (evt, g) => {
           if (!enabledRef.current || openRef.current) return false;
           const startX = evt.nativeEvent.pageX - g.dx;
-          return isSidebarOpenGesture(startX, g.dx, g.dy, screenWidthRef.current, openRef.current);
+          const blocked = shouldYieldSidebarOpenToChild(startX, Boolean(yieldRef.current?.current));
+          return isSidebarOpenGesture(startX, g.dx, g.dy, screenWidthRef.current, openRef.current, blocked);
         },
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
@@ -232,6 +269,8 @@ export function useSidebarGesture({
           runningRef.current?.stop();
           dragActiveRef.current = true;
           lastProgressRef.current = 0;
+          progress.setValue(0);
+          dismissKeyboardSafely();
           setDragging(true);
           onDragBeginRef.current?.();
         },
@@ -248,24 +287,29 @@ export function useSidebarGesture({
           const willOpen = shouldSettleSidebarOpen(lastProgressRef.current, g.vx, false);
           if (willOpen) haptic('tick');
           prevOpenRef.current = willOpen;
-          runSettle(willOpen, g.vx, true);
+          runSettle(willOpen, g.vx, true, true);
         },
         onPanResponderTerminate: () => {
           if (!dragActiveRef.current) return;
           dragActiveRef.current = false;
           setDragging(false);
           prevOpenRef.current = false;
-          runSettle(false, 0, true);
+          runSettle(false, 0, true, true);
         },
       }),
-    [progress, runSettle],
+    [dismissKeyboardSafely, progress, runSettle],
   );
 
   const closePan = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onStartShouldSetPanResponderCapture: () => false,
+        onStartShouldSetPanResponderCapture: () => {
+          // 每次新触摸落下时在父级捕获阶段复位横滑子容器标记，防止状态残留；
+          // 随后若触摸落在可横滑子容器（空会话建议卡/代码块/附件轨）内，其 onTouchStart 会置为 true。
+          if (yieldRef.current) yieldRef.current.current = false;
+          return false;
+        },
         onMoveShouldSetPanResponderCapture: (_evt, g) =>
           openRef.current && isSidebarCloseGesture(g.dx, g.dy, openRef.current),
         onMoveShouldSetPanResponder: (_evt, g) =>
@@ -291,14 +335,14 @@ export function useSidebarGesture({
           const keepOpen = shouldSettleSidebarOpen(lastProgressRef.current, g.vx, true);
           if (!keepOpen) haptic('tick');
           prevOpenRef.current = keepOpen;
-          runSettle(keepOpen, g.vx, true);
+          runSettle(keepOpen, g.vx, true, true);
         },
         onPanResponderTerminate: () => {
           if (!dragActiveRef.current) return;
           dragActiveRef.current = false;
           setDragging(false);
           prevOpenRef.current = openRef.current;
-          runSettle(openRef.current, 0, false);
+          runSettle(openRef.current, 0, false, true);
         },
       }),
     [progress, runSettle],

@@ -10,6 +10,8 @@
  */
 
 export const SIDEBAR_SYSTEM_EDGE_GUARD = 24;
+export const SIDEBAR_RIGHT_EDGE_GUARD = 24;
+export const SIDEBAR_EDGE_PRIORITY_MAX = 28;
 export const SIDEBAR_OPEN_DX_MIN = 14;
 export const SIDEBAR_CLOSE_DX_MIN = 10;
 export const SIDEBAR_FLING_VELOCITY = 0.35;
@@ -51,10 +53,25 @@ export function sidebarInnerEdgeMax(screenWidth: number): number {
 }
 
 /**
- * 判断是否应从对话屏左内侧拉出侧边抽屉：
- * - startX >= 24dp：让出 Android 系统边缘返回手势区
- * - startX <= innerMax：只在左内侧区域触发，避免误抢中间/右侧操作
- * - dx >= 14 && dx > |dy| * 1.5：严格水平右滑主导，不抢垂直滚屏
+ * 判断起手位于可横滑子容器（空会话建议卡、代码块、横向附件轨）内时，
+ * 侧边抽屉是否应让位给子容器：
+ * - 左缘优先带（startX <= 28dp）：始终优先拉出侧边抽屉；
+ * - 其余内容区且命中横滑子容器：让位给子容器，互不抢手势。
+ */
+export function shouldYieldSidebarOpenToChild(
+  startX: number,
+  childHorizontalActive: boolean,
+): boolean {
+  if (!childHorizontalActive) return false;
+  return startX > SIDEBAR_EDGE_PRIORITY_MAX;
+}
+
+/**
+ * 判断是否应从对话页任意内容区横向右拉 1:1 跟手拉出侧边抽屉：
+ * - startX >= 24dp：让出 Android 左侧系统边缘返回手势区；
+ * - startX <= screenWidth - 24dp：让出右侧系统边缘返回手势区；
+ * - dx >= 14 && dx > |dy| * 1.5：严格水平右滑主导，纵向（|dy| >= |dx|）绝不抢消息列表滚屏；
+ * - blocked === true：触摸落在横滑子容器（非左缘优先带）时让位子容器。
  */
 export function isSidebarOpenGesture(
   startX: number,
@@ -62,10 +79,17 @@ export function isSidebarOpenGesture(
   dy: number,
   screenWidth: number,
   drawerOpen: boolean,
+  blocked = false,
 ): boolean {
-  if (drawerOpen) return false;
+  if (drawerOpen || blocked) return false;
   if (startX < SIDEBAR_SYSTEM_EDGE_GUARD) return false;
-  if (startX > sidebarInnerEdgeMax(screenWidth)) return false;
+  if (
+    Number.isFinite(screenWidth) &&
+    screenWidth > SIDEBAR_SYSTEM_EDGE_GUARD + SIDEBAR_RIGHT_EDGE_GUARD &&
+    startX > screenWidth - SIDEBAR_RIGHT_EDGE_GUARD
+  ) {
+    return false;
+  }
   if (dx < SIDEBAR_OPEN_DX_MIN) return false;
   return dx > Math.abs(dy) * 1.5;
 }

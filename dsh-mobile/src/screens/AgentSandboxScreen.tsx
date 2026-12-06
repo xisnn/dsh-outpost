@@ -12,7 +12,6 @@ import {
   type SandboxDownloadProgress,
   type SandboxExecutionLog,
   type SandboxPackStatus,
-  type SandboxSelfTestResult,
   type SandboxTimeoutProfile,
 } from '../core/sandbox';
 
@@ -37,10 +36,13 @@ function readableError(error: unknown): string {
   if (message.includes('Zip-Slip')) return '扩展包包含非法路径，已拦截并清理。';
   if (message.includes('PACK_DOWNLOAD_CANCELLED')) return '已取消扩展包下载。';
   if (message.includes('SANDBOX_IMPORT_CANCELLED')) return '已取消本地包导入。';
-  if (message.includes('SANDBOX_MANIFEST_REQUIRED')) return '请先输入扩展包清单地址或 JSON，再开始下载或导入。';
+  if (message.includes('SANDBOX_MANIFEST_REQUIRED')) return '请先在上方填入含预期 SHA-256 的扩展包清单地址或 JSON。';
   if (message.includes('RUREA_PAUSED')) return 'Rurea 当前处于暂停状态，沙箱执行已暂停。';
   return message;
 }
+
+type SandboxFeedback = { tone: 'error' | 'notice'; text: string };
+type PackBusyKind = 'import' | 'download' | 'save' | 'uninstall' | null;
 
 export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
   const tv = useTheme();
@@ -50,9 +52,13 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
   const [logs, setLogs] = useState<SandboxExecutionLog[]>([]);
   const [manifestInput, setManifestInput] = useState('');
   const [progress, setProgress] = useState<SandboxDownloadProgress | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [packBusy, setPackBusy] = useState<PackBusyKind>(null);
+  const [selfTestBusy, setSelfTestBusy] = useState(false);
+  const [terminalError, setTerminalError] = useState<string | null>(null);
+  const [packFeedback, setPackFeedback] = useState<SandboxFeedback | null>(null);
+  const [timeoutError, setTimeoutError] = useState<string | null>(null);
+  const [selfTestFeedback, setSelfTestFeedback] = useState<SandboxFeedback | null>(null);
+  const [manifestAttention, setManifestAttention] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -65,9 +71,8 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
       if (next.manifestSource) {
         setManifestInput((current) => (current.trim().length > 0 ? current : next.manifestSource ?? ''));
       }
-      setError(null);
     } catch (failure) {
-      setError(readableError(failure));
+      setPackFeedback({ tone: 'error', text: readableError(failure) });
     }
   }, []);
 
@@ -77,22 +82,26 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
     return sandboxClient.subscribeProgress((next) => setProgress(next));
   }, [active, load]);
 
-  const run = useCallback(
-    async (label: string, action: () => Promise<unknown>, formatNotice?: (result: unknown) => string) => {
-      setBusy(label);
-      setError(null);
-      setNotice(null);
+  const runPackAction = useCallback(
+    async (
+      kind: Exclude<PackBusyKind, null>,
+      label: string,
+      action: () => Promise<unknown>,
+      formatNotice?: (result: unknown) => string,
+    ) => {
+      setPackBusy(kind);
+      setManifestAttention(false);
       try {
         const result = await action();
         if (result && typeof result === 'object' && 'installed' in result) {
           setStatus(result as SandboxPackStatus);
         }
-        setNotice(formatNotice ? formatNotice(result) : `${label}已完成`);
+        setPackFeedback({ tone: 'notice', text: formatNotice ? formatNotice(result) : `${label}已完成` });
         await load();
       } catch (failure) {
-        setError(readableError(failure));
+        setPackFeedback({ tone: 'error', text: readableError(failure) });
       } finally {
-        setBusy(null);
+        setPackBusy(null);
         setProgress(null);
       }
     },
@@ -102,42 +111,84 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
   const uninstall = useCallback(() => {
     showDialog('卸载本地 Linux 沙箱', '这会删除扩展包、临时文件和执行日志，磁盘占用将归零。', [
       { text: '取消', style: 'cancel' },
-      { text: '彻底卸载', style: 'destructive', onPress: () => void run('卸载', sandboxClient.uninstall) },
+      { text: '彻底卸载', style: 'destructive', onPress: () => void runPackAction('uninstall', '卸载', sandboxClient.uninstall) },
     ]);
-  }, [run, showDialog]);
+  }, [runPackAction, showDialog]);
+
+  const effectiveManifest = manifestInput.trim() || status?.manifestSource?.trim() || '';
 
   const handleDownload = useCallback(() => {
     const trimmed = manifestInput.trim();
-    void run('下载', () => sandboxClient.download(trimmed || undefined));
-  }, [manifestInput, run]);
+    if (!effectiveManifest) {
+      setManifestAttention(true);
+      setPackFeedback({ tone: 'error', text: '按需下载需先在上方填入扩展包清单地址或 JSON（含 SHA-256 校验）。' });
+      return;
+    }
+    void runPackAction('download', '下载', () => sandboxClient.download(trimmed || undefined));
+  }, [effectiveManifest, manifestInput, runPackAction]);
 
   const handleImport = useCallback(() => {
     const trimmed = manifestInput.trim();
-    void run('导入', () => sandboxClient.importPack(trimmed || undefined));
-  }, [manifestInput, run]);
+    if (!effectiveManifest) {
+      setManifestAttention(true);
+      setPackFeedback({ tone: 'error', text: '从文件导入需先在上方填入扩展包清单（含预期 SHA-256 校验），再选择本地压缩包。' });
+      return;
+    }
+    void runPackAction('import', '导入', () => sandboxClient.importPack(trimmed || undefined));
+  }, [effectiveManifest, manifestInput, runPackAction]);
 
   const handleSaveManifest = useCallback(() => {
     const trimmed = manifestInput.trim();
     if (!trimmed) {
-      setError('请先输入扩展包清单地址或 JSON。');
+      setManifestAttention(true);
+      setPackFeedback({ tone: 'error', text: '请先输入扩展包清单地址或 JSON。' });
       return;
     }
-    void run('保存清单', () => sandboxClient.configurePack(trimmed));
-  }, [manifestInput, run]);
+    void runPackAction('save', '保存清单', () => sandboxClient.configurePack(trimmed));
+  }, [manifestInput, runPackAction]);
+
+  const selectTimeoutProfile = useCallback(
+    (nextProfile: SandboxTimeoutProfile) => {
+      if (status?.timeoutProfile === nextProfile) return;
+      const previousProfile = status?.timeoutProfile ?? 'standard';
+      setTimeoutError(null);
+      // 乐观更新选中态：不触发整页 busy 置灰，也不在顶部插删横幅导致 ScrollView 跳动。
+      setStatus((prev) => (prev ? { ...prev, timeoutProfile: nextProfile } : prev));
+      void sandboxClient
+        .setTimeoutProfile(nextProfile)
+        .then((next) => {
+          setStatus(next);
+        })
+        .catch((failure) => {
+          setStatus((prev) => (prev ? { ...prev, timeoutProfile: previousProfile } : prev));
+          setTimeoutError(readableError(failure));
+        });
+    },
+    [status?.timeoutProfile],
+  );
 
   const handleSelfTest = useCallback(() => {
-    void run(
-      '自检',
-      sandboxClient.selfTest,
-      (res) => {
-        const testResult = res as SandboxSelfTestResult;
-        if (testResult?.ok) return `自检通过（${testResult.abi ?? '沙箱'} · ${testResult.durationMs ?? 0} ms）`;
-        if (testResult?.code === 'SANDBOX_NOT_INSTALLED') return '扩展包尚未安装（SANDBOX_NOT_INSTALLED）';
-        if (testResult?.code === 'SANDBOX_ISOLATION_UNAVAILABLE') return '原生自检或扩展包检查未通过，命令执行已关闭。';
-        return `自检未通过（${testResult?.code ?? 'ERROR'}）`;
-      },
-    );
-  }, [run]);
+    if (selfTestBusy) return;
+    setSelfTestBusy(true);
+    void (async () => {
+      try {
+        const testResult = await sandboxClient.selfTest();
+        const text = testResult?.ok
+          ? `自检通过（${testResult.abi ?? '沙箱'} · ${testResult.durationMs ?? 0} ms）`
+          : testResult?.code === 'SANDBOX_NOT_INSTALLED'
+            ? '扩展包尚未安装（SANDBOX_NOT_INSTALLED）'
+            : testResult?.code === 'SANDBOX_ISOLATION_UNAVAILABLE'
+              ? '原生自检或扩展包检查未通过，命令执行已关闭。'
+              : `自检未通过（${testResult?.code ?? 'ERROR'}）`;
+        setSelfTestFeedback({ tone: testResult?.ok ? 'notice' : 'error', text });
+        await load();
+      } catch (failure) {
+        setSelfTestFeedback({ tone: 'error', text: readableError(failure) });
+      } finally {
+        setSelfTestBusy(false);
+      }
+    })();
+  }, [load, selfTestBusy]);
 
   const installed = status?.installed === true;
   const blocked = installed && status?.executionAvailable === false;
@@ -177,26 +228,20 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
           </View>
         </View>
 
-        {error ? (
-          <View style={styles.error}>
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
-        {notice ? (
-          <View style={styles.notice}>
-            <Text style={styles.noticeText}>{notice}</Text>
-          </View>
-        ) : null}
-
         <Pressable accessibilityRole="button" accessibilityLabel="打开沙箱终端" style={[styles.primaryButton, styles.terminalButton]}
           onPress={() => {
-            setError(null);
-            if (status?.paused) { setError('Rurea 已暂停。恢复运行后即可打开终端。'); return; }
-            if (!installed) { setError('请先在下方下载或导入扩展包，再打开终端。'); return; }
-            if (blocked) { setError('请先运行下方的沙箱自检。'); return; }
+            setTerminalError(null);
+            if (status?.paused) { setTerminalError('Rurea 已暂停。恢复运行后即可打开终端。'); return; }
+            if (!installed) { setTerminalError('请先在下方下载或导入扩展包，再打开终端。'); return; }
+            if (blocked) { setTerminalError('请先运行下方的沙箱自检。'); return; }
             void sandboxClient.openTerminal({ bg: tv.colors.bg, card: tv.colors.surfaceElevated, ink: tv.colors.text,
-              secondary: tv.colors.textSecondary, brand: tv.colors.brand, onBrand: tv.colors.onBrand, danger: tv.colors.danger }, tv.isDark).catch(e => setError(readableError(e)));
+              secondary: tv.colors.textSecondary, brand: tv.colors.brand, onBrand: tv.colors.onBrand, danger: tv.colors.danger }, tv.isDark).catch(e => setTerminalError(readableError(e)));
           }}><Text style={styles.primaryText}>打开沙箱终端</Text></Pressable>
+        {terminalError ? (
+          <View style={styles.error}>
+            <Text style={styles.errorText}>{terminalError}</Text>
+          </View>
+        ) : null}
         <SectionLabel text="扩展包" />
         <View style={styles.card}>
           <View style={styles.row}>
@@ -218,17 +263,28 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             <Text style={styles.hint}>扩展包清单地址或 JSON（含 ABI 与 SHA-256 校验）</Text>
             <ThemedTextInput
               value={manifestInput}
-              onChangeText={setManifestInput}
+              onChangeText={(next) => {
+                setManifestInput(next);
+                if (manifestAttention && next.trim().length > 0) setManifestAttention(false);
+              }}
               placeholder="输入清单 URL 或 JSON"
               placeholderTextColor={tv.colors.textTertiary}
               autoCapitalize="none"
               autoCorrect={false}
               multiline
-              style={styles.manifestInput}
+              style={[styles.manifestInput, manifestAttention ? styles.manifestInputAttention : null]}
             />
           </View>
 
-          {busy === '下载' && progress ? (
+          {packFeedback ? (
+            <View style={packFeedback.tone === 'error' ? styles.inlineError : styles.inlineNotice}>
+              <Text style={packFeedback.tone === 'error' ? styles.errorText : styles.noticeText}>
+                {packFeedback.text}
+              </Text>
+            </View>
+          ) : null}
+
+          {packBusy === 'download' && progress ? (
             <View style={styles.progressBox}>
               <Text style={styles.hint}>
                 正在下载校验：{formatSandboxBytes(progress.bytes)} / {formatSandboxBytes(progress.total)}
@@ -242,28 +298,35 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
 
           <View style={styles.actions}>
             <Pressable
-              disabled={busy !== null}
+              disabled={packBusy !== null}
+              feedback="button"
               accessibilityRole="button"
               accessibilityLabel="从文件导入"
               onPress={handleImport}
-              style={styles.secondaryButton}
+              style={styles.secondaryActionButton}
             >
-              <Text style={styles.secondaryText}>{busy === '导入' ? '导入中…' : '从文件导入'}</Text>
+              <Text style={styles.secondaryText} numberOfLines={1}>
+                {packBusy === 'import' ? '导入中…' : '从文件导入'}
+              </Text>
             </Pressable>
             <Pressable
-              disabled={busy !== null}
+              disabled={packBusy !== null}
+              feedback="button"
               accessibilityRole="button"
               accessibilityLabel="按需下载"
               onPress={handleDownload}
               style={styles.primaryButton}
             >
-              <Text style={styles.primaryText}>{busy === '下载' ? '下载中…' : '按需下载'}</Text>
+              <Text style={styles.primaryText} numberOfLines={1}>
+                {packBusy === 'download' ? '下载中…' : '按需下载'}
+              </Text>
             </Pressable>
           </View>
 
           <View style={styles.actions}>
-            {busy === '下载' ? (
+            {packBusy === 'download' ? (
               <Pressable
+                feedback="button"
                 accessibilityRole="button"
                 accessibilityLabel="取消下载"
                 onPress={() => void sandboxClient.cancelDownload()}
@@ -273,25 +336,27 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
               </Pressable>
             ) : null}
             <Pressable
-              disabled={busy !== null}
+              disabled={packBusy !== null}
+              feedback="button"
               accessibilityRole="button"
               accessibilityLabel="保存清单配置"
               onPress={handleSaveManifest}
               style={styles.secondaryFlex}
             >
-              <Text style={styles.secondaryText}>{busy === '保存清单' ? '保存中…' : '保存清单配置'}</Text>
+              <Text style={styles.secondaryText}>{packBusy === 'save' ? '保存中…' : '保存清单配置'}</Text>
             </Pressable>
           </View>
 
           {installed ? (
             <Pressable
-              disabled={busy !== null}
+              disabled={packBusy !== null}
+              feedback="button"
               accessibilityRole="button"
               accessibilityLabel="一键彻底卸载"
               onPress={uninstall}
               style={styles.dangerButton}
             >
-              <Text style={styles.dangerText}>{busy === '卸载' ? '卸载中…' : '一键彻底卸载'}</Text>
+              <Text style={styles.dangerText}>{packBusy === 'uninstall' ? '卸载中…' : '一键彻底卸载'}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -302,17 +367,21 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
           <Text style={styles.label}>网络隔离</Text>
           <Text style={styles.hint}>沙箱仅支持离线运行，内核会阻止 IPv4 和 IPv6 连接。</Text>
           <Text style={[styles.label, styles.timeoutTitle]}>超时档位</Text>
+          {timeoutError ? (
+            <View style={styles.inlineError}>
+              <Text style={styles.errorText}>{timeoutError}</Text>
+            </View>
+          ) : null}
           <View style={styles.timeoutList}>
             {TIMEOUTS.map((item) => {
               const selected = timeout === item.value;
               return (
                 <Pressable
                   key={item.value}
-                  disabled={busy !== null}
                   feedback="button"
                   accessibilityRole="radio"
                   accessibilityState={{ selected }}
-                  onPress={() => void run('设置超时', () => sandboxClient.setTimeoutProfile(item.value))}
+                  onPress={() => selectTimeoutProfile(item.value)}
                   style={[styles.timeout, selected && styles.timeoutSelected]}
                 >
                   <View style={styles.timeoutHead}>
@@ -333,15 +402,22 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         <SectionLabel text="自检与执行日志" />
         <View style={styles.card}>
           <Pressable
-            disabled={busy !== null}
+            disabled={selfTestBusy}
             feedback="button"
             accessibilityRole="button"
             accessibilityLabel="一键自检"
             onPress={handleSelfTest}
             style={styles.secondaryButton}
           >
-            <Text style={styles.secondaryText}>{busy === '自检' ? '自检中…' : '一键自检'}</Text>
+            <Text style={styles.secondaryText}>{selfTestBusy ? '自检中…' : '一键自检'}</Text>
           </Pressable>
+          {selfTestFeedback ? (
+            <View style={selfTestFeedback.tone === 'error' ? styles.inlineError : styles.inlineNotice}>
+              <Text style={selfTestFeedback.tone === 'error' ? styles.errorText : styles.noticeText}>
+                {selfTestFeedback.text}
+              </Text>
+            </View>
+          ) : null}
           {logs.length === 0 ? (
             <Text style={styles.hint}>暂无执行记录</Text>
           ) : (
@@ -448,6 +524,22 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: type.sm,
       fontFamily: 'monospace',
     },
+    manifestInputAttention: {
+      borderWidth: 1.2,
+      borderColor: C.warning,
+    },
+    inlineError: {
+      borderRadius: radius.md,
+      paddingHorizontal: space.md,
+      paddingVertical: space.sm + 2,
+      backgroundColor: C.dangerWash,
+    },
+    inlineNotice: {
+      borderRadius: radius.md,
+      paddingHorizontal: space.md,
+      paddingVertical: space.sm + 2,
+      backgroundColor: C.brandWash,
+    },
     progressBox: { gap: space.xs },
     progressTrack: { height: 6, borderRadius: 3, backgroundColor: C.fillControl, overflow: 'hidden' },
     progressFill: { height: 6, borderRadius: 3, backgroundColor: C.brand },
@@ -469,6 +561,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: space.md,
+    },
+    secondaryActionButton: {
+      flex: 1,
+      minHeight: 46,
+      borderRadius: radius.md,
+      backgroundColor: C.fillControl,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: space.sm,
     },
     secondaryFlex: {
       flex: 1,

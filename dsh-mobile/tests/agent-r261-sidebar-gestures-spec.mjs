@@ -25,12 +25,16 @@ test('rubberBand provides smooth asymptotic over-drag without hitting a hard wal
   assert.equal(physics.rubberBand(-40, 100), -physics.rubberBand(40, 100));
 });
 
-test('sidebar edge gesture yields to Android system edge back, vertical scroll, and right-half swipes', () => {
+test('sidebar open gesture supports full-width content drag while yielding to system edges, vertical scroll, and blocked horizontal children', () => {
   const screenW = 411;
   // System back edge (< 24dp) rejected
   assert.equal(physics.isSidebarOpenGesture(12, 40, 2, screenW, false), false);
-  // Right half of screen rejected
-  assert.equal(physics.isSidebarOpenGesture(240, 40, 2, screenW, false), false);
+  // Right system edge (> screenW - 24dp) rejected
+  assert.equal(physics.isSidebarOpenGesture(396, 40, 2, screenW, false), false);
+  // Mid/right content area right-swipe accepted (R27.9.2 full-width drag)
+  assert.equal(physics.isSidebarOpenGesture(240, 40, 2, screenW, false), true);
+  // Blocked horizontal child (e.g. welcome card / code block) yields cleanly
+  assert.equal(physics.isSidebarOpenGesture(240, 40, 2, screenW, false, true), false);
   // Vertical scroll rejected
   assert.equal(physics.isSidebarOpenGesture(48, 18, 25, screenW, false), false);
   // Already open rejected

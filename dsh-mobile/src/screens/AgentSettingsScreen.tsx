@@ -461,15 +461,18 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   );
 
   const chooseApprovalMode = useCallback(async (nextMode: AgentApprovalMode) => {
+    const previousMode = approvalMode;
     setError(null);
+    setApprovalMode(nextMode);
     try {
       const next = await agentClient.setApprovalMode(nextMode);
       setProfilesState(next);
       setApprovalMode(next.approvalMode);
     } catch (failure) {
+      setApprovalMode(previousMode);
       setError(String((failure as Error)?.message ?? failure));
     }
-  }, []);
+  }, [approvalMode]);
 
   const toggleWeChatFileTransfer = useCallback(async (allowed: boolean) => {
     setSavingWeChatPermission(true);

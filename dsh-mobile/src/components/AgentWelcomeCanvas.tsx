@@ -38,6 +38,7 @@ import { RUREA_STARTER_PROMPTS } from '../core/agentUi';
 import { greeting } from '../core/onboarding';
 import { pickNextAvatarWhisper, RUREA_AVATAR_TIMING } from '../core/rureaAvatarMotion';
 import { useDisplayName } from '../core/useBrand';
+import { useHorizontalGestureYield } from '../core/horizontalGestureYield';
 import {
   computeWelcomeOpticalTopPadding,
   isWelcomeCardDismissGesture,
@@ -77,6 +78,7 @@ function SwipeableWelcomeCard({
   const dragX = useRef(new Animated.Value(0)).current;
   const opacity = useRef(new Animated.Value(animateEnter ? 0 : 1)).current;
   const enterScale = useRef(new Animated.Value(animateEnter && !reduceMotion ? 0.96 : 1)).current;
+  const notifyHorizontalChild = useHorizontalGestureYield();
   const widthRef = useRef(320);
   const dismissedRef = useRef(false);
   const reduceRef = useRef(reduceMotion);
@@ -284,6 +286,7 @@ function SwipeableWelcomeCard({
         }
       }}
       style={{ opacity }}
+      onTouchStart={() => notifyHorizontalChild?.()}
       {...pan.panHandlers}
     >
       <Animated.View

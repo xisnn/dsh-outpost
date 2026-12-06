@@ -434,7 +434,7 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
               return (
                 <Pressable
                   key={option}
-                  onPress={() => { if (!selected) { animateListEdit(reduced); setFilterKind(option); } }}
+                  onPress={() => { if (!selected) { setFilterKind(option); } }}
                   accessibilityRole="button"
                   accessibilityLabel={`筛选 ${text}`}
                   style={[styles.chip, selected ? styles.chipSelected : null]}

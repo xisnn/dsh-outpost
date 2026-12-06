@@ -65,7 +65,10 @@ export function Header({
 
         <View
           style={styles.right}
-          onLayout={event => setSideWidth(Math.max(44, event.nativeEvent.layout.width))}
+          onLayout={event => {
+            const next = Math.max(44, Math.round(event.nativeEvent.layout.width));
+            setSideWidth(prev => (prev === next ? prev : next));
+          }}
         >
           {right}
         </View>
