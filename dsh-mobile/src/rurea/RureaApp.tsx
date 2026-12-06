@@ -23,7 +23,7 @@ import { themeLabels, type ThemeMode } from '../design/tokens';
 import { localConfiguration } from '../core/localConfiguration';
 import { hydrateBrand } from '../core/brand';
 import { agentClient } from '../core/agent';
-import { RUREA_SPLASH_PALETTE } from '../core/rureaSplash';
+import { resolveSplashStatusBar } from '../core/brandSplash';
 import { NavHost, type Screen } from '../nav/NavHost';
 import { RureaSplashOverlay } from './RureaSplashOverlay';
 import { CallBanner } from './CallBanner';
@@ -153,13 +153,19 @@ function renderScreen(screen: Screen, active: boolean) {
 
 function ThemedStatusBar({ splashActive }: { splashActive: boolean }) {
   const tv = useTheme();
+  const statusBar = resolveSplashStatusBar({
+    splashActive,
+    brand: tv.brand,
+    isDark: tv.isDark,
+    themeBg: tv.colors.bg,
+  });
   useEffect(() => {
     void agentClient.setOverlayTheme(tv.resolvedMode).catch(() => {});
   }, [tv.resolvedMode, tv.brand]);
   return (
     <StatusBar
-      barStyle={splashActive || !tv.isDark ? 'dark-content' : 'light-content'}
-      backgroundColor={splashActive ? RUREA_SPLASH_PALETTE.bg : tv.colors.bg}
+      barStyle={statusBar.barStyle}
+      backgroundColor={statusBar.backgroundColor}
     />
   );
 }

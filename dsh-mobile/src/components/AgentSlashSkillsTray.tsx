@@ -1,15 +1,24 @@
 /**
- * Rurea × CDS 输入区上方 `/` 快捷技能浮层（B1）：
- * - 输入 `/` 或点击底部 Chin 胶囊时浮现，展示匹配的离线手机技能与工具标签；
- * - 零独立边框重叠：遵循 CDS 单线围框 + 品牌陶土 `/slug` 胶囊 + 一键直达管理入口。
+ * 输入区上方 `/` 快捷技能浮层：
+ * - 输入 `/` 或点击底部技能入口时浮现，展示当前伙伴可见的启用技能；
+ * - 严格对齐 Apple HIG Inset Grouped 卡片、OpticalCapsule 光学胶囊与 R27.8.4 暗夜表面层级。
  */
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
+import { OpticalCapsule } from './OpticalCapsule';
+import {
+  HIG_GROUP_RADIUS,
+  HIG_INSET_MARGIN,
+  HIG_ROW_COMPACT_MIN_HEIGHT,
+  HIG_ROW_PADDING_H,
+  HIG_SECTION_HEADER_SIZE,
+  higDividerInset,
+} from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import type { AgentSkill } from '../core/agent';
-import { SKILL_CATEGORY_LABELS, filterSkillsByQuery } from '../core/agentSkills';
+import { filterSkillsByQuery } from '../core/agentSkills';
 
 export function AgentSlashSkillsTray({
   visible,
@@ -32,6 +41,7 @@ export function AgentSlashSkillsTray({
     () => filterSkillsByQuery(skills, query, { onlyEnabled: true }),
     [skills, query],
   );
+  const visibleMatches = useMemo(() => matches.slice(0, 6), [matches]);
 
   if (!visible) return null;
 
@@ -39,22 +49,24 @@ export function AgentSlashSkillsTray({
     <View style={styles.wrap} accessibilityLabel="快捷技能面板">
       <View style={styles.card}>
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>
-            快捷技能 {query ? `· /${query}` : '· 输入 / 检索'}
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            技能{query ? ` · /${query}` : ''}
           </Text>
           <View style={styles.headerActions}>
             <Pressable
               onPress={onOpenManage}
               accessibilityRole="button"
               accessibilityLabel="管理全部技能"
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               style={styles.headerBtn}
             >
-              <Text style={styles.headerBtnBrand}>管理 / 新建</Text>
+              <Text style={styles.headerBtnBrand}>管理</Text>
             </Pressable>
             <Pressable
               onPress={onClose}
               accessibilityRole="button"
               accessibilityLabel="收起技能面板"
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               style={styles.headerBtn}
             >
               <Text style={styles.headerBtnText}>收起</Text>
@@ -62,17 +74,21 @@ export function AgentSlashSkillsTray({
           </View>
         </View>
 
-        {matches.length === 0 ? (
+        {visibleMatches.length === 0 ? (
           <View style={styles.emptyBox}>
-            <Text style={styles.emptyText}>没有匹配的启用技能，可在工作台创建自定义技能。</Text>
-            <Pressable
+            <Text style={styles.emptyText}>没有匹配的技能</Text>
+            <OpticalCapsule
+              label="新建技能"
+              leadingGlyph="＋"
+              height={34}
+              fontSize={tv.type.xs}
+              hitSlop={{ top: 5, bottom: 5 }}
               onPress={onOpenManage}
-              accessibilityRole="button"
               accessibilityLabel="新建技能"
               style={styles.emptyBtn}
-            >
-              <Text style={styles.emptyBtnText}>＋ 新建技能</Text>
-            </Pressable>
+              textStyle={styles.emptyBtnText}
+              glyphStyle={styles.emptyBtnText}
+            />
           </View>
         ) : (
           <ScrollView
@@ -80,36 +96,38 @@ export function AgentSlashSkillsTray({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {matches.slice(0, 6).map((skill) => (
-              <Pressable
-                key={skill.id}
-                onPress={() => onSelectSkill(skill)}
-                accessibilityRole="button"
-                accessibilityLabel={`选择技能 ${skill.title}`}
-                style={({ pressed }: { pressed: boolean }) => [
-                  styles.itemRow,
-                  pressed ? { backgroundColor: tv.colors.bgCard } : null,
-                ]}
-              >
-                <View style={styles.slugPill}>
-                  <Text style={styles.slugText}>/{skill.slug}</Text>
-                </View>
-                <View style={styles.itemMain}>
-                  <View style={styles.itemTitleLine}>
+            {visibleMatches.map((skill, index) => (
+              <React.Fragment key={skill.id}>
+                <Pressable
+                  onPress={() => onSelectSkill(skill)}
+                  feedback="row"
+                  accessibilityRole="button"
+                  accessibilityLabel={`选择技能 ${skill.title}`}
+                  style={({ pressed }: { pressed: boolean }) => [
+                    styles.itemRow,
+                    pressed ? { backgroundColor: tv.colors.bgCard } : null,
+                  ]}
+                >
+                  <OpticalCapsule
+                    label={`/${skill.slug}`}
+                    height={26}
+                    fontSize={tv.type.xs}
+                    style={styles.slugCapsule}
+                    textStyle={styles.slugText}
+                  />
+                  <View style={styles.itemMain}>
                     <Text style={styles.itemTitle} numberOfLines={1}>
-                      {skill.title}
+                      {skill.name ?? skill.title}
                     </Text>
-                    <Text style={styles.catLabel}>
-                      {SKILL_CATEGORY_LABELS[skill.category] ?? '自定义'}
-                    </Text>
+                    {skill.description ? (
+                      <Text style={styles.itemDesc} numberOfLines={1}>
+                        {skill.description}
+                      </Text>
+                    ) : null}
                   </View>
-                  {skill.description ? (
-                    <Text style={styles.itemDesc} numberOfLines={1}>
-                      {skill.description}
-                    </Text>
-                  ) : null}
-                </View>
-              </Pressable>
+                </Pressable>
+                {index < visibleMatches.length - 1 ? <View style={styles.rowDivider} /> : null}
+              </React.Fragment>
             ))}
           </ScrollView>
         )}
@@ -118,121 +136,118 @@ export function AgentSlashSkillsTray({
   );
 }
 
+const SLUG_CAPSULE_MIN_WIDTH = 74;
+
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
     wrap: {
-      paddingHorizontal: tv.layout.screenPadding,
+      paddingHorizontal: HIG_INSET_MARGIN,
       marginBottom: tv.space.xs,
     },
     card: {
-      borderRadius: tv.radius.md,
+      borderRadius: HIG_GROUP_RADIUS,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.borderStrong,
+      borderColor: C.border,
       overflow: 'hidden',
     },
     header: {
+      minHeight: 40,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: tv.space.md,
-      paddingVertical: 8,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: 6,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: C.border,
-      backgroundColor: C.surfaceElevated,
     },
     headerTitle: {
-      color: C.textSecondary,
-      fontSize: tv.type.xs,
-      fontWeight: '600',
+      flex: 1,
+      color: C.textTertiary,
+      fontSize: HIG_SECTION_HEADER_SIZE,
+      fontWeight: '500',
+      letterSpacing: 0.2,
     },
     headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
+      gap: 12,
     },
     headerBtn: {
-      minHeight: 28,
+      minHeight: 32,
       justifyContent: 'center',
       paddingHorizontal: 4,
     },
     headerBtnBrand: {
       color: C.brand,
-      fontSize: tv.type.xs,
+      fontSize: tv.type.sm,
       fontWeight: '600',
     },
     headerBtnText: {
       color: C.textTertiary,
-      fontSize: tv.type.xs,
+      fontSize: tv.type.sm,
     },
     listScroll: {
-      maxHeight: 210,
+      maxHeight: 240,
     },
     itemRow: {
+      minHeight: HIG_ROW_COMPACT_MIN_HEIGHT + 6,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      paddingHorizontal: tv.space.md,
+      paddingHorizontal: HIG_ROW_PADDING_H,
       paddingVertical: 10,
+    },
+    rowDivider: {
+      marginLeft: higDividerInset({
+        paddingLeft: HIG_ROW_PADDING_H,
+        leadingWidth: SLUG_CAPSULE_MIN_WIDTH,
+        gap: 10,
+      }),
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: C.border,
     },
-    slugPill: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: tv.radius.pill,
+    slugCapsule: {
+      minWidth: SLUG_CAPSULE_MIN_WIDTH,
       backgroundColor: C.brandWash,
     },
     slugText: {
       color: C.brand,
-      fontSize: tv.type.micro + 1,
-      fontWeight: '700',
+      fontWeight: '600',
     },
     itemMain: {
       flex: 1,
       minWidth: 0,
-    },
-    itemTitleLine: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
+      gap: 2,
     },
     itemTitle: {
-      flex: 1,
       color: C.text,
-      fontSize: tv.type.xs + 0.5,
+      fontSize: tv.type.base,
       fontWeight: '600',
-    },
-    catLabel: {
-      color: C.textTertiary,
-      fontSize: tv.type.micro,
     },
     itemDesc: {
       color: C.textSecondary,
-      fontSize: tv.type.micro + 0.5,
-      marginTop: 2,
+      fontSize: tv.type.xs + 1,
     },
     emptyBox: {
-      padding: tv.space.md,
-      alignItems: 'flex-start',
-      gap: 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: 12,
+      gap: 12,
     },
     emptyText: {
+      flex: 1,
       color: C.textSecondary,
-      fontSize: tv.type.xs,
+      fontSize: tv.type.sm,
     },
     emptyBtn: {
-      minHeight: 32,
-      paddingHorizontal: 12,
-      borderRadius: tv.radius.sm,
       backgroundColor: C.brandWash,
-      justifyContent: 'center',
     },
     emptyBtnText: {
       color: C.brand,
-      fontSize: tv.type.xs,
       fontWeight: '600',
     },
   });

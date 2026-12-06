@@ -16,6 +16,7 @@ import {
   RUREA_SPLASH_TIMING,
   resolveRureaSplashWhisper,
 } from '../core/rureaSplash';
+import { resolveBrandSplashSurface } from '../core/brandSplash';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { brandArt } from '../core/brandArt';
 import { useBrandIdentity, useDisplayName } from '../core/useBrand';
@@ -35,8 +36,9 @@ export function RureaSplashOverlay({
   const { brand } = useBrandIdentity();
   const displayName = useDisplayName();
   const { isDark } = useTheme();
-  // The splash sits above the themed tree, so it paints its own paper tone per brand/scheme.
-  const splashBg = isDark ? (brand === 'hotaru' ? '#171219' : '#131118') : (brand === 'hotaru' ? '#FDF7F8' : RUREA_SPLASH_PALETTE.bg);
+  // Scheme A: always match each brand's native light paper art edge even in dark mode (0px seam, zero flash).
+  const splashSurface = resolveBrandSplashSurface(brand, isDark);
+  const splashBg = splashSurface.bg;
   const splashArt = brandArt[brand].splash;
   const enteredAt = useRef(Date.now()).current;
   const [displayReady, setDisplayReady] = useState(false);
@@ -196,6 +198,7 @@ export function RureaSplashOverlay({
 
   return (
     <Animated.View
+      needsOffscreenAlphaCompositing
       style={[
         styles.root,
         {
@@ -302,8 +305,16 @@ export function RureaSplashOverlay({
             },
           ]}
         >
-          <Text style={styles.tagline}>萤火微明 · 并肩随行</Text>
-          <View style={styles.pill}>
+          <Text style={[styles.tagline, { color: splashSurface.subtitle }]}>萤火微明 · 并肩随行</Text>
+          <View
+            style={[
+              styles.pill,
+              {
+                backgroundColor: splashSurface.pillBg,
+                borderColor: splashSurface.pillBorder,
+              },
+            ]}
+          >
             <Animated.View
               style={[
                 styles.pillDot,
@@ -315,7 +326,7 @@ export function RureaSplashOverlay({
                 },
               ]}
             />
-            <Text style={styles.pillText}>{whisper}</Text>
+            <Text style={[styles.pillText, { color: splashSurface.subtitle }]}>{whisper}</Text>
           </View>
         </Animated.View>
       </Pressable>

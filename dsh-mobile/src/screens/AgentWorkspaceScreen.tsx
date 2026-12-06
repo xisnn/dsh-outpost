@@ -21,7 +21,12 @@ import { AgentScheduledTasksPanel } from '../components/AgentScheduledTasksPanel
 import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
 import { Header } from '../components/Header';
 import { MarkdownView } from '../components/MarkdownView';
-import { MotionModal as Modal } from '../components/MotionModal';
+import {
+  MotionModal as Modal,
+  SheetContentScrollView,
+  SheetPanel,
+  SheetScrim,
+} from '../components/MotionModal';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { OpticalCapsule } from '../components/OpticalCapsule';
 import { SlideSegmented, type SegmentOption } from '../components/SlideSegmented';
@@ -31,8 +36,15 @@ import {
   HIG_ACTION_ROW,
   HIG_GROUP_RADIUS,
   HIG_ICON_ROW_DIVIDER_INSET,
+  HIG_ICON_TILE_RADIUS,
+  HIG_ICON_TILE_SIZE,
   HIG_INSET_MARGIN,
   HIG_ROW_MIN_HEIGHT,
+  HIG_ROW_PADDING_H,
+  HIG_ROW_TITLE_SIZE,
+  HIG_ROW_VALUE_SIZE,
+  HIG_SECTION_HEADER_SIZE,
+  higConcentricRadius,
 } from '../design/higLayout';
 import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 import { useNav } from '../nav/NavHost';
@@ -73,6 +85,20 @@ const TAB_OPTIONS: Array<SegmentOption<WorkspaceTab>> = [
   { value: 'reminders', label: '定时任务' },
   { value: 'tools', label: '自测' },
 ];
+
+const SKILL_IMPORT_MODE_OPTIONS: Array<SegmentOption<'markdown' | 'zip' | 'github'>> = [
+  { value: 'markdown', label: 'SKILL.md' },
+  { value: 'zip', label: 'ZIP 包' },
+  { value: 'github', label: 'GitHub' },
+];
+
+const SKILL_SCOPE_OPTIONS: Array<SegmentOption<'global' | 'buddy'>> = [
+  { value: 'global', label: '全局可用' },
+  { value: 'buddy', label: '绑定伙伴' },
+];
+
+const SHEET_OUTER_RADIUS = 28;
+const SHEET_INNER_RADIUS = higConcentricRadius(SHEET_OUTER_RADIUS, HIG_INSET_MARGIN);
 
 const REMINDER_PRESETS = [
   { label: '10 秒测试', seconds: 10 },
@@ -653,6 +679,25 @@ export function AgentWorkspaceScreen({
     currentVisibleSkillIds.has(detailSkill.id) &&
     canUseSkillInBuddy(detailSkill, currentBuddyId),
   );
+  const buddyTitleMap = useMemo(
+    () => new Map(skillBuddies.map((buddy) => [buddy.id, buddy.title])),
+    [skillBuddies],
+  );
+  const customSkills = useMemo(() => skills.filter((skill) => !skill.builtin), [skills]);
+  const builtinSkills = useMemo(() => skills.filter((skill) => skill.builtin), [skills]);
+  const skillSections = useMemo(() => {
+    const groups: Array<{ key: string; title: string; items: AgentSkill[] }> = [];
+    if (customSkills.length > 0) {
+      groups.push({ key: 'installed', title: '已安装', items: customSkills });
+    }
+    if (builtinSkills.length > 0) {
+      groups.push({ key: 'builtin', title: '内置技能', items: builtinSkills });
+    }
+    return groups;
+  }, [builtinSkills, customSkills]);
+  const detailScopeLabel = detailSkill?.scope === 'buddy'
+    ? (detailSkill.buddyId ? buddyTitleMap.get(detailSkill.buddyId) : undefined) ?? '伙伴专属'
+    : '全局可用';
 
   return (
     <View style={styles.root}>
@@ -664,6 +709,7 @@ export function AgentWorkspaceScreen({
               onPress={openNewFile}
               accessibilityRole="button"
               accessibilityLabel="新建工作区笔记"
+              hitSlop={{ top: 4, bottom: 4 }}
               style={styles.headerActionBtn}
             >
               <Text style={styles.headerActionText}>＋ 新建</Text>
@@ -673,8 +719,9 @@ export function AgentWorkspaceScreen({
               <OpticalCapsule
                 label="导入"
                 leadingGlyph="↓"
-                height={38}
+                height={34}
                 fontSize={tv.type.xs}
+                hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
                 onPress={() => {
                   setSkillImportMode('markdown');
                   setSkillImportPreview(null);
@@ -682,18 +729,22 @@ export function AgentWorkspaceScreen({
                   setError(null);
                 }}
                 accessibilityLabel="导入标准技能"
-                style={{backgroundColor: tv.colors.brandWash}}
-                textStyle={{color: tv.colors.brand, fontWeight: '600'}}
-                glyphStyle={{color: tv.colors.brand, fontWeight: '600'}}
+                style={styles.headerCapsuleTinted}
+                textStyle={styles.headerCapsuleTintedText}
+                glyphStyle={styles.headerCapsuleTintedText}
               />
-              <Pressable
+              <OpticalCapsule
+                label="新建"
+                leadingGlyph="＋"
+                height={34}
+                fontSize={tv.type.xs}
+                hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
                 onPress={() => openSkillEditor()}
-                accessibilityRole="button"
                 accessibilityLabel="新建快捷技能"
-                style={styles.headerActionBtn}
-              >
-                <Text style={styles.headerActionText}>＋ 技能</Text>
-              </Pressable>
+                style={styles.headerCapsuleNeutral}
+                textStyle={styles.headerCapsuleNeutralText}
+                glyphStyle={styles.headerCapsuleNeutralText}
+              />
             </View>
           ) : null
         }
@@ -808,38 +859,102 @@ export function AgentWorkspaceScreen({
         ) : null}
 
         {tab === 'skills' ? (
-          <View style={styles.section}>
-            {skills.length ? (
-              <View style={styles.skillListGroup}>
-                {skills.map((skill, index) => (
-                  <React.Fragment key={skill.id}>
-                    <Pressable
-                      onPress={() => void openSkillPreview(skill)}
-                      disabled={skillPreviewBusy}
-                      accessibilityRole="button"
-                      accessibilityLabel={`查看技能 ${skill.name ?? skill.title}`}
-                      accessibilityHint="打开技能正文与管理操作"
-                      style={styles.skillRow}
-                    >
-                      <View style={styles.skillRowIcon}>
-                        <Text style={styles.skillRowGlyph}>✦</Text>
-                      </View>
-                      <View style={styles.skillRowMain}>
-                        <Text style={styles.skillRowTitle} numberOfLines={1}>{skill.name ?? skill.title}</Text>
-                        <Text style={styles.skillRowMeta} numberOfLines={1}>
-                          /{skill.slug} · {skill.enabled ? '已启用' : '已停用'}
-                        </Text>
-                      </View>
-                      <Text style={styles.chevron}>›</Text>
-                    </Pressable>
-                    {index < skills.length - 1 ? <View style={styles.skillRowDivider} /> : null}
-                  </React.Fragment>
-                ))}
-              </View>
+          <View style={styles.skillsWrap}>
+            {skillSections.length ? (
+              skillSections.map((group, groupIndex) => {
+                const enabledCount = group.items.filter((item) => item.enabled).length;
+                return (
+                  <View key={group.key} style={groupIndex > 0 ? styles.skillSectionSpaced : undefined}>
+                    <View style={styles.skillSectionHeader}>
+                      <Text style={styles.skillSectionTitle}>{group.title}</Text>
+                      <Text style={styles.skillSectionCount}>
+                        {enabledCount}/{group.items.length}
+                      </Text>
+                    </View>
+                    <View style={styles.skillListGroup}>
+                      {group.items.map((skill, index) => {
+                        const scopeBuddyLabel =
+                          skill.scope === 'buddy' && skill.buddyId
+                            ? buddyTitleMap.get(skill.buddyId) ?? '伙伴专属'
+                            : null;
+                        return (
+                          <React.Fragment key={skill.id}>
+                            <Pressable
+                              onPress={() => void openSkillPreview(skill)}
+                              disabled={skillPreviewBusy}
+                              feedback="row"
+                              accessibilityRole="button"
+                              accessibilityLabel={`查看技能 ${skill.name ?? skill.title}`}
+                              accessibilityHint="打开技能正文与管理操作"
+                              style={styles.skillRow}
+                            >
+                              <View
+                                style={[
+                                  styles.skillRowIcon,
+                                  skill.enabled ? styles.skillRowIconActive : null,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.skillRowGlyph,
+                                    !skill.enabled ? styles.skillRowGlyphMuted : null,
+                                  ]}
+                                  accessible={false}
+                                >
+                                  ✦
+                                </Text>
+                              </View>
+                              <View style={styles.skillRowMain}>
+                                <Text
+                                  style={[
+                                    styles.skillRowTitle,
+                                    !skill.enabled ? styles.skillRowTitleMuted : null,
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {skill.name ?? skill.title}
+                                </Text>
+                                <Text style={styles.skillRowMeta} numberOfLines={1}>
+                                  /{skill.slug}
+                                  {scopeBuddyLabel ? ` · ${scopeBuddyLabel}` : ''}
+                                </Text>
+                              </View>
+                              {!skill.enabled ? (
+                                <Text style={styles.skillRowValue}>已停用</Text>
+                              ) : null}
+                              <Text style={styles.chevron} accessible={false}>›</Text>
+                            </Pressable>
+                            {index < group.items.length - 1 ? <View style={styles.skillRowDivider} /> : null}
+                          </React.Fragment>
+                        );
+                      })}
+                    </View>
+                  </View>
+                );
+              })
             ) : (
-              <View style={styles.skillListGroup}>
-                <View style={styles.emptyCard}>
-                  <Text style={styles.emptyTitle}>{skillPreviewBusy ? '正在读取…' : '没有可显示的技能'}</Text>
+              <View style={styles.skillEmptyCard}>
+                <Text style={styles.skillEmptyTitle}>
+                  {skillPreviewBusy ? '正在读取…' : '还没有技能'}
+                </Text>
+                <View style={HIG_ACTION_ROW}>
+                  <OpticalCapsule
+                    label="导入技能"
+                    leadingGlyph="↓"
+                    height={36}
+                    fontSize={tv.type.xs}
+                    hitSlop={{ top: 4, bottom: 4 }}
+                    onPress={() => {
+                      setSkillImportMode('markdown');
+                      setSkillImportPreview(null);
+                      setSkillImportOpen(true);
+                      setError(null);
+                    }}
+                    accessibilityLabel="导入技能"
+                    style={styles.headerCapsuleTinted}
+                    textStyle={styles.headerCapsuleTintedText}
+                    glyphStyle={styles.headerCapsuleTintedText}
+                  />
                 </View>
               </View>
             )}
@@ -1167,59 +1282,70 @@ export function AgentWorkspaceScreen({
         </View>
       </Modal>
 
-      {/* 技能编辑 Modal */}
+      {/* 技能编辑 Sheet */}
       <Modal
         visible={skillModalOpen}
+        sheet
         transparent
         animationType="fade"
         statusBarTranslucent
         onRequestClose={() => setSkillModalOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+        <View style={styles.sheetBackdrop}>
+          <SheetScrim color={tv.colors.scrim} />
+          <Pressable
+            feedback="none"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSkillModalOpen(false)}
+            accessible={false}
+          />
+          <SheetPanel style={styles.sheetCard}>
+            <View style={styles.sheetHandle} />
             <View style={styles.modalHead}>
-              <Text style={styles.modalTitle}>
-                {editingSkill ? `编辑 /${editingSkill.slug}` : '新建快捷技能'}
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {editingSkill ? `编辑 /${editingSkill.slug}` : '新建技能'}
               </Text>
               <Pressable
                 onPress={() => setSkillModalOpen(false)}
                 accessibilityRole="button"
                 accessibilityLabel="关闭技能编辑"
+                style={styles.modalCloseBtn}
               >
                 <Text style={styles.modalClose}>关闭</Text>
               </Pressable>
             </View>
 
-            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+            <SheetContentScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
               <View style={styles.modalFields}>
                 <TextInput
                   value={skillSlug}
                   onChangeText={setSkillSlug}
                   editable={!editingSkill?.builtin}
-                  placeholder="命令触发词（英文数字，如 summary）"
+                  placeholder="命令标识，如 summary"
                   placeholderTextColor={tv.colors.textTertiary}
-                  style={styles.input}
+                  style={styles.sheetInput}
                   autoCapitalize="none"
                 />
                 <TextInput
                   value={skillTitle}
                   onChangeText={setSkillTitle}
-                  placeholder="技能标题"
+                  placeholder="技能名称"
                   placeholderTextColor={tv.colors.textTertiary}
-                  style={styles.input}
+                  style={styles.sheetInput}
                 />
                 <TextInput
                   value={skillDesc}
                   onChangeText={setSkillDesc}
                   placeholder="简短说明（可选）"
                   placeholderTextColor={tv.colors.textTertiary}
-                  style={styles.input}
+                  style={styles.sheetInput}
                 />
                 <View style={styles.presetRow}>
                   {SKILL_CATEGORIES.map((cat) => (
                     <Pressable
                       key={cat}
                       onPress={() => setSkillCategory(cat)}
+                      hitSlop={{ top: 5, bottom: 5 }}
                       style={[styles.presetChip, skillCategory === cat ? styles.presetChipActive : null]}
                     >
                       <Text
@@ -1238,31 +1364,42 @@ export function AgentWorkspaceScreen({
                   onChangeText={setSkillPrompt}
                   multiline
                   textAlignVertical="top"
-                  placeholder="选择该技能时填充给 Rurea 的执行指令…"
+                  placeholder="执行指令…"
                   placeholderTextColor={tv.colors.textTertiary}
-                  style={styles.editorInput}
+                  style={styles.sheetEditorInput}
                 />
               </View>
-            </ScrollView>
+            </SheetContentScrollView>
 
-            <View style={styles.modalFooter}>
+            <View style={[styles.modalFooter, HIG_ACTION_ROW]}>
+              <Pressable
+                onPress={() => setSkillModalOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel="取消编辑技能"
+                style={styles.sheetSecondaryBtn}
+              >
+                <Text style={styles.sheetSecondaryBtnText}>取消</Text>
+              </Pressable>
               <Pressable
                 onPress={() => void saveSkill()}
                 disabled={skillBusy}
-                hitSlop={{ top: 4, bottom: 4 }}
-                style={styles.primaryMiniBtn}
+                accessibilityRole="button"
+                accessibilityLabel="保存技能"
+                style={[styles.sheetPrimaryBtn, skillBusy ? styles.muted : null]}
               >
-                <Text style={styles.primaryMiniText}>
+                <Text style={styles.sheetPrimaryBtnText}>
                   {skillBusy ? '保存中…' : '保存技能'}
                 </Text>
               </Pressable>
             </View>
-          </View>
+          </SheetPanel>
         </View>
       </Modal>
 
+      {/* 三路导入技能 Sheet */}
       <Modal
         visible={skillImportOpen}
+        sheet
         transparent
         animationType="fade"
         statusBarTranslucent
@@ -1271,267 +1408,373 @@ export function AgentWorkspaceScreen({
           setSkillImportPreview(null);
         }}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+        <View style={styles.sheetBackdrop}>
+          <SheetScrim color={tv.colors.scrim} />
+          <Pressable
+            feedback="none"
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              setSkillImportOpen(false);
+              setSkillImportPreview(null);
+            }}
+            accessible={false}
+          />
+          <SheetPanel style={styles.sheetCard}>
+            <View style={styles.sheetHandle} />
             <View style={styles.modalHead}>
-              <Text style={styles.modalTitle}>导入技能</Text>
-              <Pressable onPress={() => { setSkillImportOpen(false); setSkillImportPreview(null); }} accessibilityRole="button" accessibilityLabel="关闭导入技能">
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {skillImportPreview ? '确认安装' : '导入技能'}
+              </Text>
+              <Pressable
+                onPress={() => { setSkillImportOpen(false); setSkillImportPreview(null); }}
+                accessibilityRole="button"
+                accessibilityLabel="关闭导入技能"
+                style={styles.modalCloseBtn}
+              >
                 <Text style={styles.modalClose}>关闭</Text>
               </Pressable>
             </View>
             {skillImportPreview ? (
               <View style={styles.importPreview}>
-                <Text style={styles.skillIntroTitle}>{skillImportPreview.name}</Text>
-                {skillImportPreview.description ? <Text style={styles.importHint}>{skillImportPreview.description}</Text> : null}
-                <View style={styles.filePills}>
-                  {skillImportPreview.files.map((file) => <Text key={file} style={styles.filePill}>{file}</Text>)}
+                <View style={styles.importPreviewHeader}>
+                  <Text style={styles.importPreviewTitle} numberOfLines={1}>{skillImportPreview.name}</Text>
+                  {skillImportPreview.description ? (
+                    <Text style={styles.importHint} numberOfLines={2}>{skillImportPreview.description}</Text>
+                  ) : null}
                 </View>
-                <ScrollView style={styles.previewBody}>
-                  <Text selectable style={styles.skillMarkdownText}>{skillImportPreview.markdown}</Text>
-                </ScrollView>
+                {skillImportPreview.files.length ? (
+                  <View style={styles.filePills}>
+                    {skillImportPreview.files.map((file) => (
+                      <OpticalCapsule
+                        key={file}
+                        label={file}
+                        leadingGlyph="◇"
+                        height={26}
+                        fontSize={tv.type.xs}
+                        style={styles.fileCapsule}
+                        textStyle={styles.fileCapsuleText}
+                        glyphStyle={styles.fileCapsuleGlyph}
+                      />
+                    ))}
+                  </View>
+                ) : null}
+                <SheetContentScrollView style={styles.previewBody}>
+                  <View style={styles.markdownBox}>
+                    <Text selectable style={styles.skillMarkdownText}>{skillImportPreview.markdown}</Text>
+                  </View>
+                </SheetContentScrollView>
               </View>
             ) : (
-            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
-              <View style={styles.modalFields}>
-                <View style={styles.presetRow}>
-                  {([
-                    ['markdown', 'SKILL.md'],
-                    ['zip', 'ZIP 包'],
-                    ['github', 'GitHub'],
-                  ] as const).map(([mode, label]) => (
-                    <Pressable
-                      key={mode}
-                      onPress={() => { setSkillImportMode(mode); setSkillImportPreview(null); }}
-                      accessibilityRole="button"
-                      accessibilityState={{selected: skillImportMode === mode}}
-                      style={[styles.presetChip, skillImportMode === mode ? styles.presetChipActive : null]}
-                    >
-                      <Text style={[styles.presetText, skillImportMode === mode ? styles.presetTextActive : null]}>
-                        {label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-
-                {skillImportMode === 'github' ? (
-                  <TextInput
-                    value={skillImportUrl}
-                    onChangeText={setSkillImportUrl}
-                    placeholder="粘贴 GitHub 技能链接"
-                    placeholderTextColor={tv.colors.textTertiary}
-                    style={styles.input}
-                    autoCapitalize="none"
-                    keyboardType="url"
-                    accessibilityLabel="GitHub 技能链接"
+              <SheetContentScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+                <View style={styles.modalFields}>
+                  <SlideSegmented<'markdown' | 'zip' | 'github'>
+                    compact
+                    options={SKILL_IMPORT_MODE_OPTIONS}
+                    value={skillImportMode}
+                    onChange={(mode) => {
+                      setSkillImportMode(mode);
+                      setSkillImportPreview(null);
+                    }}
+                    accessibilityLabel="选择导入方式"
                   />
-                ) : (
-                  <Text style={styles.importHint}>
-                    {skillImportMode === 'zip' ? '选择包含 SKILL.md 的 ZIP 包' : '选择标准 SKILL.md 文件'}
-                  </Text>
-                )}
 
-                <Text style={styles.formHeading}>可见范围</Text>
-                <View style={styles.presetRow}>
-                  {(['global', 'buddy'] as const).map((scope) => (
-                    <Pressable
-                      key={scope}
-                      onPress={() => {
-                        setSkillScope(scope);
-                        if (scope === 'buddy' && !skillBuddyId) setSkillBuddyId(skillBuddies[0]?.id ?? '');
-                      }}
-                      accessibilityRole="button"
-                      accessibilityState={{selected: skillScope === scope}}
-                      style={[styles.presetChip, skillScope === scope ? styles.presetChipActive : null]}
-                    >
-                      <Text style={[styles.presetText, skillScope === scope ? styles.presetTextActive : null]}>
-                        {scope === 'global' ? '全局可用' : '绑定伙伴'}
-                      </Text>
-                    </Pressable>
-                  ))}
+                  {skillImportMode === 'github' ? (
+                    <TextInput
+                      value={skillImportUrl}
+                      onChangeText={setSkillImportUrl}
+                      placeholder="粘贴 GitHub 技能链接"
+                      placeholderTextColor={tv.colors.textTertiary}
+                      style={styles.sheetInput}
+                      autoCapitalize="none"
+                      keyboardType="url"
+                      accessibilityLabel="GitHub 技能链接"
+                    />
+                  ) : (
+                    <Text style={styles.importHint}>
+                      {skillImportMode === 'zip' ? '选择包含 SKILL.md 的 ZIP 包' : '选择标准 SKILL.md 文件'}
+                    </Text>
+                  )}
+
+                  <Text style={styles.sheetSectionLabel}>可见范围</Text>
+                  <SlideSegmented<'global' | 'buddy'>
+                    compact
+                    options={SKILL_SCOPE_OPTIONS}
+                    value={skillScope}
+                    onChange={(scope) => {
+                      setSkillScope(scope);
+                      if (scope === 'buddy' && !skillBuddyId) setSkillBuddyId(skillBuddies[0]?.id ?? '');
+                    }}
+                    accessibilityLabel="选择技能可见范围"
+                  />
+                  {skillScope === 'buddy' ? (
+                    skillBuddies.length ? (
+                      <View style={styles.sheetGroup}>
+                        {skillBuddies.map((buddy, idx) => {
+                          const selected = skillBuddyId === buddy.id;
+                          return (
+                            <React.Fragment key={buddy.id}>
+                              {idx > 0 ? <View style={styles.sheetGroupDivider} /> : null}
+                              <Pressable
+                                onPress={() => setSkillBuddyId(buddy.id)}
+                                feedback="row"
+                                accessibilityRole="button"
+                                accessibilityState={{ selected }}
+                                style={[styles.scopeRow, selected ? styles.scopeRowSelected : null]}
+                              >
+                                <Text style={styles.scopeRowLabel} numberOfLines={1}>{buddy.title}</Text>
+                                {selected ? <Text style={styles.scopeCheck} accessible={false}>✓</Text> : null}
+                              </Pressable>
+                            </React.Fragment>
+                          );
+                        })}
+                      </View>
+                    ) : <Text style={styles.importHint}>还没有可绑定的伙伴</Text>
+                  ) : null}
                 </View>
-                {skillScope === 'buddy' ? (
-                  skillBuddies.length ? (
-                    <View style={styles.presetRow}>
-                      {skillBuddies.map((buddy) => (
-                        <Pressable
-                          key={buddy.id}
-                          onPress={() => setSkillBuddyId(buddy.id)}
-                          accessibilityRole="button"
-                          accessibilityState={{selected: skillBuddyId === buddy.id}}
-                          style={[styles.presetChip, skillBuddyId === buddy.id ? styles.presetChipActive : null]}
-                        >
-                          <Text style={[styles.presetText, skillBuddyId === buddy.id ? styles.presetTextActive : null]}>
-                            {buddy.title}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  ) : <Text style={styles.importHint}>还没有可绑定的伙伴</Text>
-                ) : null}
-              </View>
-            </ScrollView>
+              </SheetContentScrollView>
             )}
             <View style={[styles.modalFooter, HIG_ACTION_ROW]}>
               {skillImportPreview ? (
                 <>
-                  <Pressable onPress={() => setSkillImportPreview(null)} style={styles.secondaryMiniBtn}>
-                    <Text style={styles.secondaryMiniText}>返回</Text>
+                  <Pressable onPress={() => setSkillImportPreview(null)} style={styles.sheetSecondaryBtn}>
+                    <Text style={styles.sheetSecondaryBtnText}>返回</Text>
                   </Pressable>
-                  <Pressable onPress={() => void installPreparedSkill()} disabled={skillBusy} style={styles.primaryMiniBtn}>
-                    <Text style={styles.primaryMiniText}>{skillBusy ? '安装中…' : '安装技能'}</Text>
+                  <Pressable
+                    onPress={() => void installPreparedSkill()}
+                    disabled={skillBusy}
+                    style={[styles.sheetPrimaryBtn, skillBusy ? styles.muted : null]}
+                  >
+                    <Text style={styles.sheetPrimaryBtnText}>{skillBusy ? '安装中…' : '安装技能'}</Text>
                   </Pressable>
                 </>
               ) : (
                 <>
-                  <Pressable onPress={() => { setSkillImportOpen(false); setSkillImportPreview(null); }} style={styles.secondaryMiniBtn}>
-                    <Text style={styles.secondaryMiniText}>取消</Text>
+                  <Pressable
+                    onPress={() => { setSkillImportOpen(false); setSkillImportPreview(null); }}
+                    style={styles.sheetSecondaryBtn}
+                  >
+                    <Text style={styles.sheetSecondaryBtnText}>取消</Text>
                   </Pressable>
                   {skillImportMode === 'github' ? (
-                    <Pressable onPress={importSkillFromUrl} disabled={skillBusy} style={styles.primaryMiniBtn}>
-                      <Text style={styles.primaryMiniText}>{skillBusy ? '读取中…' : '预览技能'}</Text>
+                    <Pressable
+                      onPress={importSkillFromUrl}
+                      disabled={skillBusy}
+                      style={[styles.sheetPrimaryBtn, skillBusy ? styles.muted : null]}
+                    >
+                      <Text style={styles.sheetPrimaryBtnText}>{skillBusy ? '读取中…' : '预览技能'}</Text>
                     </Pressable>
                   ) : (
-                    <Pressable onPress={() => void importSkillFromFile()} disabled={skillBusy} style={styles.primaryMiniBtn}>
-                      <Text style={styles.primaryMiniText}>{skillBusy ? '读取中…' : '选择文件'}</Text>
+                    <Pressable
+                      onPress={() => void importSkillFromFile()}
+                      disabled={skillBusy}
+                      style={[styles.sheetPrimaryBtn, skillBusy ? styles.muted : null]}
+                    >
+                      <Text style={styles.sheetPrimaryBtnText}>{skillBusy ? '读取中…' : '选择文件'}</Text>
                     </Pressable>
                   )}
                 </>
               )}
             </View>
-          </View>
+          </SheetPanel>
         </View>
       </Modal>
 
+      {/* 伙伴可见范围 Sheet */}
       <Modal
         visible={Boolean(skillScopeTarget)}
+        sheet
         transparent
         animationType="fade"
         statusBarTranslucent
         onRequestClose={() => setSkillScopeTarget(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+        <View style={styles.sheetBackdrop}>
+          <SheetScrim color={tv.colors.scrim} />
+          <Pressable
+            feedback="none"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSkillScopeTarget(null)}
+            accessible={false}
+          />
+          <SheetPanel style={styles.sheetCard}>
+            <View style={styles.sheetHandle} />
             <View style={styles.modalHead}>
-              <Text style={styles.modalTitle}>技能可见范围</Text>
-              <Pressable onPress={() => setSkillScopeTarget(null)} accessibilityRole="button" accessibilityLabel="关闭技能范围">
+              <Text style={styles.modalTitle} numberOfLines={1}>可见范围</Text>
+              <Pressable
+                onPress={() => setSkillScopeTarget(null)}
+                accessibilityRole="button"
+                accessibilityLabel="关闭技能范围"
+                style={styles.modalCloseBtn}
+              >
                 <Text style={styles.modalClose}>关闭</Text>
               </Pressable>
             </View>
             <View style={styles.modalFields}>
-              <Pressable
-                onPress={() => void saveSkillScope('global')}
-                disabled={skillBusy}
-                accessibilityRole="button"
-                style={[styles.scopeChoice, skillScope === 'global' ? styles.scopeChoiceSelected : null]}
-              >
-                <Text style={styles.skillIntroTitle}>全局可用</Text>
-              </Pressable>
-              <Text style={styles.importHint}>伙伴专属技能只会出现在所选伙伴的对话中。</Text>
-              {skillBuddies.length ? skillBuddies.map((buddy) => (
+              <View style={styles.sheetGroup}>
                 <Pressable
-                  key={buddy.id}
-                  onPress={() => {
-                    setSkillScope('buddy');
-                    setSkillBuddyId(buddy.id);
-                  }}
+                  onPress={() => setSkillScope('global')}
+                  disabled={skillBusy}
+                  feedback="row"
                   accessibilityRole="button"
-                  accessibilityState={{selected: skillScope === 'buddy' && skillBuddyId === buddy.id}}
-                  style={[styles.scopeChoice, skillScope === 'buddy' && skillBuddyId === buddy.id ? styles.scopeChoiceSelected : null]}
+                  accessibilityState={{ selected: skillScope === 'global' }}
+                  style={[styles.scopeRow, skillScope === 'global' ? styles.scopeRowSelected : null]}
                 >
-                  <Text style={styles.skillIntroTitle}>{buddy.title}</Text>
+                  <Text style={styles.scopeRowLabel}>全局可用</Text>
+                  {skillScope === 'global' ? <Text style={styles.scopeCheck} accessible={false}>✓</Text> : null}
                 </Pressable>
-              )) : <Text style={styles.importHint}>还没有可绑定的伙伴</Text>}
+                {skillBuddies.map((buddy) => {
+                  const selected = skillScope === 'buddy' && skillBuddyId === buddy.id;
+                  return (
+                    <React.Fragment key={buddy.id}>
+                      <View style={styles.sheetGroupDivider} />
+                      <Pressable
+                        onPress={() => {
+                          setSkillScope('buddy');
+                          setSkillBuddyId(buddy.id);
+                        }}
+                        disabled={skillBusy}
+                        feedback="row"
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        style={[styles.scopeRow, selected ? styles.scopeRowSelected : null]}
+                      >
+                        <Text style={styles.scopeRowLabel} numberOfLines={1}>{buddy.title}</Text>
+                        {selected ? <Text style={styles.scopeCheck} accessible={false}>✓</Text> : null}
+                      </Pressable>
+                    </React.Fragment>
+                  );
+                })}
+              </View>
+              {!skillBuddies.length ? (
+                <Text style={styles.importHint}>还没有可绑定的伙伴</Text>
+              ) : null}
             </View>
             <View style={[styles.modalFooter, HIG_ACTION_ROW]}>
-              <Pressable onPress={() => setSkillScopeTarget(null)} style={styles.secondaryMiniBtn}>
-                <Text style={styles.secondaryMiniText}>取消</Text>
+              <Pressable onPress={() => setSkillScopeTarget(null)} style={styles.sheetSecondaryBtn}>
+                <Text style={styles.sheetSecondaryBtnText}>取消</Text>
               </Pressable>
               <Pressable
-                onPress={() => void saveSkillScope('buddy', skillBuddyId)}
-                disabled={skillBusy || !skillBuddies.length}
-                style={styles.primaryMiniBtn}
+                onPress={() => void saveSkillScope(skillScope, skillBuddyId)}
+                disabled={skillBusy || (skillScope === 'buddy' && !skillBuddyId)}
+                style={[
+                  styles.sheetPrimaryBtn,
+                  (skillBusy || (skillScope === 'buddy' && !skillBuddyId)) ? styles.muted : null,
+                ]}
               >
-                <Text style={styles.primaryMiniText}>{skillBusy ? '保存中…' : '绑定伙伴'}</Text>
+                <Text style={styles.sheetPrimaryBtnText}>{skillBusy ? '保存中…' : '保存'}</Text>
               </Pressable>
             </View>
-          </View>
+          </SheetPanel>
         </View>
       </Modal>
 
+      {/* 技能详情与附带文件 Sheet */}
       <Modal
         visible={skillPreviewOpen}
+        sheet
         transparent
         animationType="fade"
         statusBarTranslucent
         onRequestClose={() => setSkillPreviewOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+        <View style={styles.sheetBackdrop}>
+          <SheetScrim color={tv.colors.scrim} />
+          <Pressable
+            feedback="none"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSkillPreviewOpen(false)}
+            accessible={false}
+          />
+          <SheetPanel style={styles.sheetCard}>
+            <View style={styles.sheetHandle} />
             <View style={styles.modalHead}>
-              <Text style={styles.modalTitle} numberOfLines={1}>{skillPreview?.skill.name ?? skillPreview?.skill.title ?? '技能'}</Text>
-              <Pressable onPress={() => setSkillPreviewOpen(false)} accessibilityRole="button" accessibilityLabel="关闭技能预览">
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {skillPreview?.skill.name ?? skillPreview?.skill.title ?? '技能'}
+              </Text>
+              <Pressable
+                onPress={() => setSkillPreviewOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel="关闭技能预览"
+                style={styles.modalCloseBtn}
+              >
                 <Text style={styles.modalClose}>关闭</Text>
               </Pressable>
             </View>
             {detailSkill ? (
               <View style={styles.skillDetailMeta}>
-                <Text style={styles.importHint}>/{detailSkill.slug}</Text>
-                <Text style={styles.importHint}>
-                  {detailSkill.scope === 'buddy'
-                    ? skillBuddies.find((buddy) => buddy.id === detailSkill.buddyId)?.title ?? '伙伴专属'
-                    : '全局可用'}
-                </Text>
+                <OpticalCapsule
+                  label={`/${detailSkill.slug}`}
+                  height={26}
+                  fontSize={tv.type.xs}
+                  style={styles.metaCapsuleBrand}
+                  textStyle={styles.metaCapsuleBrandText}
+                />
+                <OpticalCapsule
+                  label={detailScopeLabel}
+                  leadingGlyph={detailSkill.scope === 'buddy' ? '◎' : '✦'}
+                  height={26}
+                  fontSize={tv.type.xs}
+                  style={styles.metaCapsuleNeutral}
+                  textStyle={styles.metaCapsuleNeutralText}
+                  glyphStyle={styles.metaCapsuleNeutralGlyph}
+                />
+                {!detailSkill.enabled ? (
+                  <OpticalCapsule
+                    label="已停用"
+                    height={26}
+                    fontSize={tv.type.xs}
+                    style={styles.metaCapsuleNeutral}
+                    textStyle={styles.metaCapsuleNeutralText}
+                  />
+                ) : null}
               </View>
             ) : null}
-            <ScrollView style={styles.previewBody}>
-              {skillPreview?.markdown ? (
-                <Text selectable style={styles.skillMarkdownText}>{skillPreview.markdown}</Text>
-              ) : <Text style={styles.importHint}>没有可预览的技能正文</Text>}
+            <SheetContentScrollView style={styles.previewBody} keyboardShouldPersistTaps="handled">
+              <View style={styles.markdownBox}>
+                {skillPreview?.markdown ? (
+                  <Text selectable style={styles.skillMarkdownText}>{skillPreview.markdown}</Text>
+                ) : (
+                  <Text style={styles.importHint}>暂无技能正文</Text>
+                )}
+              </View>
               {detailSkill?.format !== 'standard' && detailSkill?.prompt.includes('{{value}}') ? (
                 <TextInput
                   accessibilityLabel="本次技能参数"
                   placeholder="本次参数"
+                  placeholderTextColor={tv.colors.textTertiary}
                   maxLength={130}
-                  style={styles.input}
+                  style={[styles.sheetInput, styles.detailParamInput]}
                   value={skillParameters[detailSkill.id] ?? ''}
                   onChangeText={(value) => setSkillParameters((current) => ({...current, [detailSkill.id]: value}))}
                 />
               ) : null}
               {skillPreview?.files.length ? (
                 <View style={styles.detailFiles}>
-                  <Text style={styles.formHeading}>附带文件</Text>
-                  {skillPreview.files.map((file) => <Text key={file} style={styles.filePill}>{file}</Text>)}
+                  <Text style={styles.sheetSectionLabel}>附带文件</Text>
+                  <View style={styles.filePills}>
+                    {skillPreview.files.map((file) => (
+                      <OpticalCapsule
+                        key={file}
+                        label={file}
+                        leadingGlyph="◇"
+                        height={28}
+                        fontSize={tv.type.xs}
+                        style={styles.fileCapsule}
+                        textStyle={styles.fileCapsuleText}
+                        glyphStyle={styles.fileCapsuleGlyph}
+                      />
+                    ))}
+                  </View>
                 </View>
               ) : null}
-            </ScrollView>
+            </SheetContentScrollView>
             {detailSkill ? (
               <View style={styles.skillDetailActions}>
-                <View style={styles.skillDetailPrimaryRow}>
-                  <Pressable
-                    onPress={() => void openSkillRoutineModal(detailSkill)}
-                    disabled={!detailSkillUsable || skillBusy}
-                    accessibilityRole="button"
-                    accessibilityLabel={`定时执行技能 ${detailSkill.name ?? detailSkill.title}`}
-                    style={[styles.secondaryMiniBtn, !detailSkillUsable ? styles.disabledAction : null]}
-                  >
-                    <Text style={styles.secondaryMiniText}>定时</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void useSkillInChat(detailSkill)}
-                    disabled={!detailSkillUsable || skillBusy}
-                    accessibilityRole="button"
-                    accessibilityLabel={`填入对话 ${detailSkill.name ?? detailSkill.title}`}
-                    style={[styles.primaryBtn, styles.detailUseButton, !detailSkillUsable ? styles.disabledAction : null]}
-                  >
-                    <Text style={styles.primaryBtnText}>
-                      {detailSkillUsable ? '在当前对话使用' : '当前对话不可用'}
-                    </Text>
-                  </Pressable>
-                </View>
                 <View style={styles.skillDetailSecondaryRow}>
                   <Pressable
                     onPress={() => void toggleSkillEnabled(detailSkill)}
                     disabled={skillBusy}
+                    hitSlop={{ top: 4, bottom: 4 }}
                     accessibilityRole="button"
                     accessibilityLabel={`${detailSkill.enabled ? '停用' : '启用'}技能 ${detailSkill.name ?? detailSkill.title}`}
                     style={styles.secondaryMiniBtn}
@@ -1546,6 +1789,7 @@ export function AgentWorkspaceScreen({
                         setSkillBuddyId(detailSkill.buddyId ?? skillBuddies[0]?.id ?? '');
                         setSkillPreviewOpen(false);
                       }}
+                      hitSlop={{ top: 4, bottom: 4 }}
                       accessibilityRole="button"
                       accessibilityLabel={`设置技能范围 ${detailSkill.name ?? detailSkill.title}`}
                       style={styles.secondaryMiniBtn}
@@ -1556,6 +1800,7 @@ export function AgentWorkspaceScreen({
                   {detailSkill.format !== 'standard' ? (
                     <Pressable
                       onPress={() => openSkillEditor(detailSkill)}
+                      hitSlop={{ top: 4, bottom: 4 }}
                       accessibilityRole="button"
                       accessibilityLabel={`编辑技能 ${detailSkill.name ?? detailSkill.title}`}
                       style={styles.secondaryMiniBtn}
@@ -1566,6 +1811,7 @@ export function AgentWorkspaceScreen({
                   {!detailSkill.builtin ? (
                     <Pressable
                       onPress={() => removeSkill(detailSkill)}
+                      hitSlop={{ top: 4, bottom: 4 }}
                       accessibilityRole="button"
                       accessibilityLabel={`卸载技能 ${detailSkill.name ?? detailSkill.title}`}
                       style={styles.dangerMiniBtn}
@@ -1574,22 +1820,53 @@ export function AgentWorkspaceScreen({
                     </Pressable>
                   ) : null}
                 </View>
+                <View style={styles.skillDetailPrimaryRow}>
+                  <Pressable
+                    onPress={() => void openSkillRoutineModal(detailSkill)}
+                    disabled={!detailSkillUsable || skillBusy}
+                    accessibilityRole="button"
+                    accessibilityLabel={`定时执行技能 ${detailSkill.name ?? detailSkill.title}`}
+                    style={[styles.sheetSecondaryBtn, !detailSkillUsable ? styles.disabledAction : null]}
+                  >
+                    <Text style={styles.sheetSecondaryBtnText}>定时</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void useSkillInChat(detailSkill)}
+                    disabled={!detailSkillUsable || skillBusy}
+                    accessibilityRole="button"
+                    accessibilityLabel={`填入对话 ${detailSkill.name ?? detailSkill.title}`}
+                    style={[styles.sheetPrimaryBtn, !detailSkillUsable ? styles.disabledAction : null]}
+                  >
+                    <Text style={styles.sheetPrimaryBtnText}>
+                      {detailSkillUsable ? '在当前对话使用' : '当前对话不可用'}
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
             ) : null}
-          </View>
+          </SheetPanel>
         </View>
       </Modal>
 
-      {/* 定时执行 /技能 Modal */}
+      {/* 定时执行 /技能 Sheet */}
       <Modal
         visible={Boolean(routineSkill)}
+        sheet
         transparent
         animationType="fade"
         statusBarTranslucent
         onRequestClose={() => setRoutineSkill(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+        <View style={styles.sheetBackdrop}>
+          <SheetScrim color={tv.colors.scrim} />
+          <Pressable
+            feedback="none"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setRoutineSkill(null)}
+            accessible={false}
+          />
+          <SheetPanel style={styles.sheetCard}>
+            <View style={styles.sheetHandle} />
             <View style={styles.modalHead}>
               <Text style={styles.modalTitle} numberOfLines={1}>
                 {routineSkill ? `定时运行 /${routineSkill.slug}` : '定时运行技能'}
@@ -1598,18 +1875,18 @@ export function AgentWorkspaceScreen({
                 onPress={() => setRoutineSkill(null)}
                 accessibilityRole="button"
                 accessibilityLabel="关闭技能定时设置"
+                style={styles.modalCloseBtn}
               >
                 <Text style={styles.modalClose}>关闭</Text>
               </Pressable>
             </View>
 
             <View style={styles.modalFields}>
-              <Text style={styles.skillDesc}>
-                到点后系统会推送离线通知；点开通知即可自动填入该技能指令并一键执行。
-              </Text>
+              <Text style={styles.importHint}>到点推送本机通知，点开即可执行。</Text>
               <View style={styles.presetRow}>
                 <Pressable
                   onPress={() => setRoutineDaily(true)}
+                  hitSlop={{ top: 5, bottom: 5 }}
                   accessibilityRole="button"
                   accessibilityLabel="设为每日重复"
                   style={[styles.presetChip, routineDaily ? styles.presetChipActive : null]}
@@ -1620,6 +1897,7 @@ export function AgentWorkspaceScreen({
                 </Pressable>
                 <Pressable
                   onPress={() => setRoutineDaily(false)}
+                  hitSlop={{ top: 5, bottom: 5 }}
                   accessibilityRole="button"
                   accessibilityLabel="设为单次延时 5 分钟"
                   style={[styles.presetChip, !routineDaily ? styles.presetChipActive : null]}
@@ -1634,9 +1912,9 @@ export function AgentWorkspaceScreen({
                 <TextInput
                   value={routineTimeText}
                   onChangeText={setRoutineTimeText}
-                  placeholder="24 小时制时间，如 08:30 或 21:00"
+                  placeholder="24 小时制时间，如 08:30"
                   placeholderTextColor={tv.colors.textTertiary}
-                  style={styles.input}
+                  style={styles.sheetInput}
                   keyboardType="numbers-and-punctuation"
                   maxLength={8}
                   accessibilityLabel="每日触发时间 HH:mm"
@@ -1644,31 +1922,29 @@ export function AgentWorkspaceScreen({
               ) : null}
             </View>
 
-            <View style={styles.modalFooter}>
+            <View style={[styles.modalFooter, HIG_ACTION_ROW]}>
               <Pressable
                 onPress={() => void submitSkillRoutine(10)}
                 disabled={routineBusy}
                 accessibilityRole="button"
                 accessibilityLabel="10 秒后测试技能通知"
-                hitSlop={{ top: 4, bottom: 4 }}
-                style={styles.secondaryMiniBtn}
+                style={styles.sheetSecondaryBtn}
               >
-                <Text style={styles.secondaryMiniText}>10 秒测试</Text>
+                <Text style={styles.sheetSecondaryBtnText}>10 秒测试</Text>
               </Pressable>
               <Pressable
                 onPress={() => void submitSkillRoutine()}
                 disabled={routineBusy}
                 accessibilityRole="button"
                 accessibilityLabel="确认保存技能定时"
-                hitSlop={{ top: 4, bottom: 4 }}
-                style={styles.primaryMiniBtn}
+                style={[styles.sheetPrimaryBtn, routineBusy ? styles.muted : null]}
               >
-                <Text style={styles.primaryMiniText}>
+                <Text style={styles.sheetPrimaryBtnText}>
                   {routineBusy ? '安排中…' : routineDaily ? '开启每日定时' : '5 分钟后触发'}
                 </Text>
               </Pressable>
             </View>
-          </View>
+          </SheetPanel>
         </View>
       </Modal>
     </View>
@@ -1684,7 +1960,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.brandWash,
     },
     headerActionText: { ...capsuleTextStyle(tv.type.xs), color: C.brand, fontWeight: '600' },
-    headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    headerCapsuleTinted: { backgroundColor: C.brandWash },
+    headerCapsuleTintedText: { color: C.brand, fontWeight: '600' },
+    headerCapsuleNeutral: { backgroundColor: C.fillControl },
+    headerCapsuleNeutralText: { color: C.text, fontWeight: '600' },
     segmentWrap: {
       paddingHorizontal: tv.layout.screenPadding,
       paddingTop: tv.space.sm,
@@ -1715,11 +1995,42 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingBottom: tv.space.xxl,
       gap: tv.space.sm,
     },
-    skillScrollContent: { paddingHorizontal: HIG_INSET_MARGIN },
+    skillScrollContent: { paddingHorizontal: HIG_INSET_MARGIN, paddingTop: tv.space.md },
     section: { gap: tv.space.sm },
-    skillIntroTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
-    importHint: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.45 },
-    importPreview: { gap: tv.space.sm, maxHeight: '72%' },
+    skillsWrap: { gap: 0 },
+    skillSectionSpaced: { marginTop: tv.space.xl },
+    skillSectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 4,
+      marginBottom: tv.space.sm,
+    },
+    skillSectionTitle: {
+      color: C.textTertiary,
+      fontSize: HIG_SECTION_HEADER_SIZE,
+      fontWeight: '500',
+      letterSpacing: 0.2,
+    },
+    skillSectionCount: {
+      color: C.textTertiary,
+      fontSize: HIG_SECTION_HEADER_SIZE,
+      fontWeight: '500',
+      fontVariant: ['tabular-nums'],
+    },
+    skillEmptyCard: {
+      borderRadius: HIG_GROUP_RADIUS,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      padding: HIG_INSET_MARGIN,
+      gap: tv.space.md,
+    },
+    skillEmptyTitle: { color: C.textSecondary, fontSize: HIG_ROW_TITLE_SIZE, fontWeight: '500' },
+    importHint: { color: C.textSecondary, fontSize: tv.type.sm - 0.5, lineHeight: (tv.type.sm - 0.5) * 1.45 },
+    importPreview: { gap: 10, maxHeight: '72%' },
+    importPreviewHeader: { gap: 4 },
+    importPreviewTitle: { color: C.text, fontSize: tv.type.base, fontWeight: '600' },
     pathBar: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1780,44 +2091,173 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       overflow: 'hidden',
     },
     skillRow: {
-      minHeight: HIG_ROW_MIN_HEIGHT + 12,
+      minHeight: HIG_ROW_MIN_HEIGHT + 10,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: HIG_INSET_MARGIN,
-      paddingVertical: tv.space.sm,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: 10,
       gap: 12,
     },
     skillRowIcon: {
-      width: 30,
-      height: 30,
-      borderRadius: 8,
+      width: HIG_ICON_TILE_SIZE,
+      height: HIG_ICON_TILE_SIZE,
+      borderRadius: HIG_ICON_TILE_RADIUS,
       backgroundColor: C.fillControl,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    skillRowGlyph: { color: C.brand, fontSize: 15, fontWeight: '600' },
-    skillRowMain: { flex: 1, minWidth: 0, gap: 3 },
-    skillRowTitle: { color: C.text, fontSize: 15, fontWeight: '600' },
-    skillRowMeta: { color: C.textTertiary, fontSize: tv.type.micro + 0.5 },
+    skillRowIconActive: {
+      backgroundColor: C.brandWash,
+    },
+    skillRowGlyph: {
+      color: C.brand,
+      fontSize: 14,
+      fontWeight: '600',
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
+    skillRowGlyphMuted: { color: C.textTertiary },
+    skillRowMain: { flex: 1, minWidth: 0, gap: 2 },
+    skillRowTitle: { color: C.text, fontSize: HIG_ROW_TITLE_SIZE, fontWeight: '600' },
+    skillRowTitleMuted: { color: C.textSecondary },
+    skillRowMeta: { color: C.textTertiary, fontSize: tv.type.xs + 1 },
+    skillRowValue: { color: C.textTertiary, fontSize: HIG_ROW_VALUE_SIZE },
     skillRowDivider: {
       marginLeft: HIG_ICON_ROW_DIVIDER_INSET,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: C.border,
     },
-    skillDesc: { color: C.textSecondary, fontSize: tv.type.xs },
-    skillDetailMeta: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+    skillDetailMeta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+    metaCapsuleBrand: { backgroundColor: C.brandWash },
+    metaCapsuleBrandText: { color: C.brand, fontWeight: '600' },
+    metaCapsuleNeutral: { backgroundColor: C.fillControl },
+    metaCapsuleNeutralText: { color: C.textSecondary, fontWeight: '500' },
+    metaCapsuleNeutralGlyph: { color: C.brand, fontWeight: '600' },
+    markdownBox: {
+      borderRadius: SHEET_INNER_RADIUS,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      padding: 12,
+    },
     skillMarkdownText: {
       color: C.text,
-      fontSize: tv.type.xs + 0.5,
-      lineHeight: (tv.type.xs + 0.5) * 1.5,
+      fontSize: tv.type.xs + 1,
+      lineHeight: (tv.type.xs + 1) * 1.55,
       fontFamily: 'monospace',
     },
-    skillDetailActions: { gap: 8 },
+    detailParamInput: { marginTop: 10 },
+    skillDetailActions: {
+      gap: 10,
+      paddingTop: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.border,
+    },
     skillDetailPrimaryRow: { ...HIG_ACTION_ROW },
-    detailUseButton: { flex: 1 },
     skillDetailSecondaryRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-    detailFiles: { gap: 8, paddingTop: tv.space.sm },
-    disabledAction: { opacity: 0.5 },
+    detailFiles: { gap: 8, paddingTop: 12 },
+    disabledAction: { opacity: 0.45 },
+    sheetBackdrop: {
+      flex: 1,
+      justifyContent: 'flex-end',
+    },
+    sheetCard: {
+      maxHeight: '86%',
+      borderTopLeftRadius: SHEET_OUTER_RADIUS,
+      borderTopRightRadius: SHEET_OUTER_RADIUS,
+      backgroundColor: C.surfaceElevated,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      paddingHorizontal: HIG_INSET_MARGIN,
+      paddingTop: 10,
+      paddingBottom: tv.space.xxl,
+      gap: 12,
+    },
+    sheetHandle: {
+      alignSelf: 'center',
+      width: 36,
+      height: 4,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.borderStrong,
+      marginBottom: 2,
+    },
+    sheetSectionLabel: {
+      color: C.textTertiary,
+      fontSize: HIG_SECTION_HEADER_SIZE,
+      fontWeight: '500',
+      letterSpacing: 0.2,
+      marginTop: 4,
+    },
+    sheetGroup: {
+      borderRadius: SHEET_INNER_RADIUS,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      overflow: 'hidden',
+    },
+    sheetGroupDivider: {
+      marginLeft: HIG_ROW_PADDING_H,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: C.border,
+    },
+    scopeRow: {
+      minHeight: HIG_ROW_MIN_HEIGHT,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      gap: 12,
+    },
+    scopeRowSelected: {
+      backgroundColor: C.brandWash,
+    },
+    scopeRowLabel: {
+      flex: 1,
+      color: C.text,
+      fontSize: HIG_ROW_TITLE_SIZE,
+      fontWeight: '500',
+    },
+    scopeCheck: {
+      color: C.brand,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    sheetInput: {
+      minHeight: 44,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      borderRadius: SHEET_INNER_RADIUS,
+      color: C.text,
+      fontSize: tv.type.sm + 1,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    sheetEditorInput: {
+      minHeight: 150,
+      backgroundColor: C.bgRaised,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      borderRadius: SHEET_INNER_RADIUS,
+      color: C.text,
+      fontSize: tv.type.xs + 1,
+      lineHeight: (tv.type.xs + 1) * 1.5,
+      fontFamily: 'monospace',
+      padding: 12,
+    },
+    sheetPrimaryBtn: {
+      ...capsuleContainerStyle({ height: 44, kind: 'text-only', fontSize: tv.type.sm }),
+      backgroundColor: C.brand,
+    },
+    sheetPrimaryBtnText: { ...capsuleTextStyle(tv.type.sm), color: C.onBrand, fontWeight: '600' },
+    sheetSecondaryBtn: {
+      ...capsuleContainerStyle({ height: 44, kind: 'text-only', fontSize: tv.type.sm }),
+      backgroundColor: C.fillControl,
+    },
+    sheetSecondaryBtnText: { ...capsuleTextStyle(tv.type.sm), color: C.text, fontWeight: '500' },
+    fileCapsule: { backgroundColor: C.fillControl },
+    fileCapsuleText: { color: C.textSecondary, fontWeight: '500' },
+    fileCapsuleGlyph: { color: C.brand, fontWeight: '600' },
     primaryMiniBtn: {
       ...capsuleContainerStyle({ height: 36, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.brand,
@@ -1917,11 +2357,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 10,
     },
     modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-    modalTitle: { flex: 1, color: C.text, fontSize: tv.type.base, fontWeight: '700' },
-    modalClose: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '600' },
+    modalTitle: { flex: 1, color: C.text, fontSize: tv.type.lg, fontWeight: '700' },
+    modalCloseBtn: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
+    modalClose: { color: C.textSecondary, fontSize: tv.type.sm, fontWeight: '500' },
     modeRow: { flexDirection: 'row', gap: 8 },
-    modalBody: { maxHeight: 360 },
-    modalFields: { gap: 8 },
+    modalBody: { maxHeight: 380 },
+    modalFields: { gap: 10 },
     editorInput: {
       minHeight: 160,
       backgroundColor: C.bg,
@@ -1935,34 +2376,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       padding: 10,
     },
     modalFooter: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'flex-end',
-      gap: 8,
+      ...HIG_ACTION_ROW,
+      paddingTop: 4,
     },
-    scopeChoice: {
-      minHeight: 48,
-      paddingHorizontal: HIG_INSET_MARGIN,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
-      justifyContent: 'center',
-    },
-    scopeChoiceSelected: {
-      backgroundColor: C.brandWash,
-      borderColor: C.brand,
-    },
-    filePills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-    filePill: {
-      color: C.textSecondary,
-      fontSize: tv.type.micro,
-      paddingHorizontal: 9,
-      paddingVertical: 5,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.fillControl,
-    },
-    previewBody: { maxHeight: 480, paddingVertical: 4 },
-    muted: { opacity: 0.5 },
+    filePills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    previewBody: { maxHeight: 420 },
+    muted: { opacity: 0.45 },
   });
 }
