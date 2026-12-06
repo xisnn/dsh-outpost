@@ -13,6 +13,7 @@ import { MotionPressable as Pressable } from './MotionPressable';
 import { SectionLabel } from './ui';
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { useDialog } from './RureaDialog';
+import { HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import { brandIds, brandNames, brandPalettes, type BrandId } from '../design/tokens';
 import {
@@ -201,7 +202,7 @@ export function BrandSettingsPanel() {
           })}
         </View>
         <Text style={styles.hint}>
-          切换后欢迎页头像、顶栏胶囊、助手消息头像、全屏语音通话背景与主题配色一并更新，并同步切换系统桌面主图标与软件名。
+          同步更新头像、配色、通话背景与桌面图标。
         </Text>
       </View>
 
@@ -219,9 +220,6 @@ export function BrandSettingsPanel() {
           style={styles.input}
         />
         <View style={styles.actionRow}>
-          <Pressable accessibilityRole="button" accessibilityLabel="保存自定义名称" feedback="button" onPress={applyName} style={[styles.actionBtn, { backgroundColor: C.brand }]}>
-            <Text style={[styles.actionText, { color: C.onBrand }]}>保存名称</Text>
-          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="恢复当前主题默认名"
@@ -233,9 +231,12 @@ export function BrandSettingsPanel() {
           >
             <Text style={[styles.actionText, { color: C.text }]}>恢复默认名</Text>
           </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="保存自定义名称" feedback="button" onPress={applyName} style={[styles.actionBtn, { backgroundColor: C.brand }]}>
+            <Text style={[styles.actionText, { color: C.onBrand }]}>保存名称</Text>
+          </Pressable>
         </View>
         <Text style={styles.hint}>
-          当前显示名：{displayName}。保存后欢迎页问候、输入框引导、语音通话页标题与后台常驻通知标题同步更新，最多 {CUSTOM_NAME_MAX} 个字符。
+          当前显示名：{displayName}（最多 {CUSTOM_NAME_MAX} 字）。
         </Text>
       </View>
 
@@ -244,22 +245,11 @@ export function BrandSettingsPanel() {
         <View style={styles.previewRow}>
           <Image accessible={false} source={previewAvatar} style={styles.previewAvatar} />
           <View style={{ flex: 1, gap: 3 }}>
-            <Text style={styles.capTitle}>{identity.customIcon ? '已使用自选图片' : `当前使用 ${brandNames[identity.brand]} 官方头像`}</Text>
-            <Text style={styles.capSub}>自选图片会安全缩放并保存在应用私有目录，仅本应用可读。</Text>
+            <Text style={styles.capTitle}>{identity.customIcon ? '已使用自选图片' : `${brandNames[identity.brand]} 官方头像`}</Text>
+            <Text style={styles.capSub}>支持 JPG / PNG / WebP，单张不超过 12 MB。</Text>
           </View>
         </View>
         <View style={styles.actionRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="从相册选择自定义头像"
-            accessibilityState={{ disabled: busy }}
-            disabled={busy}
-            feedback="button"
-            onPress={chooseImage}
-            style={[styles.actionBtn, { backgroundColor: C.brand }]}
-          >
-            <Text style={[styles.actionText, { color: C.onBrand }]}>选择图片</Text>
-          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="恢复默认头像"
@@ -271,8 +261,18 @@ export function BrandSettingsPanel() {
           >
             <Text style={[styles.actionText, { color: C.text }]}>恢复默认</Text>
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="从相册选择自定义头像"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            feedback="button"
+            onPress={chooseImage}
+            style={[styles.actionBtn, { backgroundColor: C.brand }]}
+          >
+            <Text style={[styles.actionText, { color: C.onBrand }]}>选择图片</Text>
+          </Pressable>
         </View>
-        <Text style={styles.hint}>支持 JPG / PNG / WebP 等常见图片格式，单张不超过 12 MB。</Text>
       </View>
 
       <SectionLabel text="聊天页悬浮人物头像" />
@@ -308,22 +308,21 @@ export function BrandSettingsPanel() {
       <View style={styles.card}>
         <Text style={styles.capTitle}>用自定义图片和名字生成专属桌面入口</Text>
         <Text style={[styles.capSub, { marginTop: 4 }]}>
-          内置预设可以直接换主图标；自选图片或任意名字，则可以一键生成一个专属桌面入口。系统不允许应用在运行期改写主图标本身，所以这是官方提供的替代方式。
+          内置预设可以直接换主图标；自定义名称「{displayName}」或自选头像可发送为专属桌面入口。
         </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="发送专属图标到桌面"
-          accessibilityState={{ disabled: busy }}
-          disabled={busy}
-          feedback="button"
-          onPress={pinShortcut}
-          style={[styles.actionBtn, { backgroundColor: C.brand, marginTop: space.md }]}
-        >
-          <Text style={[styles.actionText, { color: C.onBrand }]}>发送专属图标到桌面</Text>
-        </Pressable>
-        <Text style={styles.hint}>
-          名称取当前显示名「{displayName}」，图标取{identity.customIcon ? '自选图片' : `${brandNames[identity.brand]} 官方头像`}。添加后点击桌面图标即可直接进入应用。
-        </Text>
+        <View style={styles.actionRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="发送专属图标到桌面"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            feedback="button"
+            onPress={pinShortcut}
+            style={[styles.actionBtn, { backgroundColor: C.brand }]}
+          >
+            <Text style={[styles.actionText, { color: C.onBrand }]}>发送专属图标到桌面</Text>
+          </Pressable>
+        </View>
       </View>
     </>
   );
@@ -333,9 +332,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
     card: {
-      marginHorizontal: tv.layout.screenPadding,
+      marginHorizontal: HIG_INSET_MARGIN,
       padding: tv.space.md,
-      borderRadius: tv.radius.lg,
+      borderRadius: HIG_GROUP_RADIUS,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
@@ -373,8 +372,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
-    actionRow: { flexDirection: 'row', gap: tv.space.sm, marginTop: tv.space.md },
-    actionBtn: { flex: 1, minHeight: 44, borderRadius: tv.radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+    actionRow: { ...HIG_ACTION_ROW, marginTop: tv.space.md },
+    actionBtn: { minHeight: 44, borderRadius: tv.radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
     actionText: { fontSize: tv.type.sm, fontWeight: '600' },
     previewRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.md },
     toggleRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.md },

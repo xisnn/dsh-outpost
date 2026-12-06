@@ -25,7 +25,7 @@ import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { ScanSheet } from '../components/ScanSheet';
 import { SectionLabel } from '../components/ui';
-import { useDisplayName } from '../core/useBrand';
+import { HIG_ACTION_ROW } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import { useNav } from '../nav/NavHost';
 import {
@@ -60,7 +60,6 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
   const showDialog = useDialog();
   const nav = useNav();
   const tv = useTheme();
-  const displayName = useDisplayName();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(tv), [tv]);
 
@@ -350,7 +349,6 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header
         title="远程 MCP 服务"
-        subtitle={displayName}
         right={
           <View style={styles.headerActions}>
             <Pressable
@@ -400,7 +398,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
             </View>
           </View>
           <Text style={styles.overviewSub}>
-            Rurea 手机本地功能始终独立可用；接入电脑或远端 Streamable HTTP MCP 后，模型可在任务中按需调用电脑侧工作区与代码工具。所有远端写入与高危动作仍受逐次审批门保护。
+            接入电脑或远端 MCP 后可在任务中调用其工具，写操作仍逐次审批。
           </Text>
           <View style={styles.quickImportRow}>
             <Pressable onPress={() => nav.push('McpCallLog')} accessibilityRole="button" style={styles.softBtn}>
@@ -599,13 +597,13 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
 
               <View style={styles.formActions}>
                 <Pressable
-                  onPress={() => void saveNode(true)}
+                  onPress={closeForm}
                   disabled={busy}
                   accessibilityRole="button"
-                  accessibilityLabel="保存并测试 MCP 节点"
-                  style={[styles.primaryBtn, busy ? styles.muted : null]}
+                  accessibilityLabel="取消编辑节点"
+                  style={styles.secondaryBtn}
                 >
-                  <Text style={styles.primaryText}>{busy ? '连接中…' : '保存并发现工具'}</Text>
+                  <Text style={styles.secondaryText}>取消</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => void saveNode(false)}
@@ -617,13 +615,13 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                   <Text style={styles.secondaryText}>仅保存</Text>
                 </Pressable>
                 <Pressable
-                  onPress={closeForm}
+                  onPress={() => void saveNode(true)}
                   disabled={busy}
                   accessibilityRole="button"
-                  accessibilityLabel="取消编辑节点"
-                  style={styles.secondaryBtn}
+                  accessibilityLabel="保存并测试 MCP 节点"
+                  style={[styles.primaryBtn, busy ? styles.muted : null]}
                 >
-                  <Text style={styles.secondaryText}>取消</Text>
+                  <Text style={styles.primaryText}>{busy ? '连接中…' : '保存并发现工具'}</Text>
                 </Pressable>
               </View>
             </View>
@@ -636,18 +634,9 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>尚未添加任何电脑或 MCP 节点</Text>
             <Text style={styles.emptyBody}>
-              在电脑上启动任意支持 MCP Streamable HTTP（POST /mcp）的服务后，点击右上角「＋ 添加」填入地址，即可让手机端的 Rurea 直接查看电脑仓库、跑测试或协助处理任务。
+              在电脑启动 MCP 服务后，点击右上角「＋ 添加」或扫码即可接入。
             </Text>
-            <View style={styles.quickImportRow}>
-              <Pressable
-                onPress={() => setScanOpen(true)}
-                disabled={downgradeBlocked}
-                accessibilityRole="button"
-                accessibilityLabel="扫码添加第一个电脑节点"
-                style={styles.primaryBtn}
-              >
-                <Text style={styles.primaryText}>扫码添加节点</Text>
-              </Pressable>
+            <View style={styles.formActions}>
               <Pressable
                 onPress={openCreateForm}
                 disabled={downgradeBlocked}
@@ -656,6 +645,15 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                 style={styles.secondaryBtn}
               >
                 <Text style={styles.secondaryText}>手动填写</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setScanOpen(true)}
+                disabled={downgradeBlocked}
+                accessibilityRole="button"
+                accessibilityLabel="扫码添加第一个电脑节点"
+                style={styles.primaryBtn}
+              >
+                <Text style={styles.primaryText}>扫码添加节点</Text>
               </Pressable>
             </View>
           </View>
@@ -1010,7 +1008,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     switchTextWrap: { flex: 1 },
     switchTitle: { color: C.text, fontSize: tv.type.xs + 0.5, fontWeight: '600' },
     switchHint: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, marginTop: 2, lineHeight: 16 },
-    formActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: tv.space.lg },
+    formActions: { ...HIG_ACTION_ROW, marginTop: tv.space.lg },
     primaryBtn: {
       minHeight: 44,
       paddingHorizontal: 16,

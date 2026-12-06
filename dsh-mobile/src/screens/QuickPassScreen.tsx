@@ -10,6 +10,7 @@ import { SlideSegmented, type SegmentOption } from '../components/SlideSegmented
 import { copyTextToClipboard, readTextFromClipboard } from '../components/clipboard';
 import { agentClient } from '../core/agent';
 import { quickPassClient, type QuickPassRule, type QuickPassScope, type QuickPassState } from '../core/quickPass';
+import { HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 
 const scopes: SegmentOption<QuickPassScope>[] = [
@@ -205,9 +206,9 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
               {toggle('启用新规则', draft.enabled, (enabled) => setDraft({ ...draft, enabled }))}
             </View>
             {draftError ? <Text accessibilityRole="alert" style={styles.danger}>{draftError}</Text> : null}
-            <View style={styles.actions}>
-              {action('保存规则', saveDraft, { primary: true, disabled: !draft.name.trim() || !draft.target.trim() })}
+            <View style={styles.formActions}>
               {action('取消编辑', () => setDraft(null))}
+              {action('保存规则', saveDraft, { primary: true, disabled: !draft.name.trim() || !draft.target.trim() })}
             </View>
           </View> : null}
           {jsonMode ? <View style={styles.item}>
@@ -216,11 +217,12 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
               <TextInput accessibilityLabel="规则 JSON" value={json} onChangeText={(value) => { setJson(value); setJsonFeedback(null); }}
                 multiline autoCapitalize="none" autoCorrect={false} maxLength={128000} style={[styles.input, styles.jsonInput]} />}
             {jsonFeedback ? <Text accessibilityRole="alert" style={jsonFeedback.failed ? styles.danger : styles.count}>{jsonFeedback.text}</Text> : null}
-            <View style={styles.actions}>
+            <View style={styles.formActions}>
+              {action('关闭 JSON 面板', () => setJsonMode(null))}
               {jsonMode === 'export' ? action('复制 JSON', () => {
                 const copied = copyTextToClipboard(json);
                 setJsonFeedback({ text: copied ? '已复制' : '复制失败', failed: !copied });
-              }) : <>
+              }, { primary: true }) : <>
                 {action('从剪贴板粘贴', () => void perform(async () => {
                   setJson(await readTextFromClipboard());
                   setJsonFeedback(null);
@@ -230,7 +232,6 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
                   setJsonFeedback({ text: '导入成功 · ' + imported + ' 条规则' });
                 }, (reason) => setJsonFeedback({ text: reason, failed: true })), { primary: true, disabled: !json.trim() })}
               </>}
-              {action('关闭 JSON 面板', () => setJsonMode(null))}
             </View>
           </View> : null}
           {state.customRules.length === 0 ? <Text style={styles.body}>暂无自定义规则</Text> : null}
@@ -301,9 +302,9 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
 function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bg },
-    content: { padding: layout.screenPadding, paddingBottom: space.xxxl, gap: space.md },
+    content: { padding: HIG_INSET_MARGIN, paddingBottom: space.xxxl, gap: space.md },
     card: { backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
-      borderRadius: radius.lg + 2, padding: space.lg, gap: space.md },
+      borderRadius: HIG_GROUP_RADIUS, padding: space.lg, gap: space.md },
     hero: { borderColor: colors.brand },
     row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
     flex: { flex: 1, gap: space.xs },
@@ -320,6 +321,7 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
     json: { color: colors.text, fontSize: type.xs + 0.5, fontFamily: 'monospace', backgroundColor: colors.bg, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, padding: space.md, borderRadius: radius.md },
     jsonInput: { minHeight: 96, textAlignVertical: 'top', fontFamily: 'monospace' },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+    formActions: { ...HIG_ACTION_ROW },
     button: { alignSelf: 'flex-start', justifyContent: 'center', alignItems: 'center', minHeight: 44, paddingHorizontal: 14,
       backgroundColor: colors.fillControl, borderRadius: radius.md },
     buttonText: { color: colors.text, fontSize: type.sm, fontWeight: weight.semibold },

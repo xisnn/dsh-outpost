@@ -402,7 +402,6 @@ export function AgentDemoScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header
         title="Agent 内核"
-        subtitle="P6-1 云端模型"
         right={
           <Pressable
             onPress={() => nav.push('AgentSettings')}

@@ -78,16 +78,7 @@ export function AgentMemoryDraftCard({
         multiline
         accessibilityLabel="快捷存记忆内容"
       />
-      <View style={styles.actions}>
-        <Pressable
-          onPress={onSubmit}
-          disabled={saving}
-          accessibilityRole="button"
-          accessibilityLabel="确认保存到记忆"
-          style={[styles.brandBtn, saving ? styles.muted : null]}
-        >
-          <Text style={styles.brandBtnText}>{saving ? '保存中…' : '保存到记忆'}</Text>
-        </Pressable>
+      <View style={[styles.actions, { justifyContent: 'flex-end' }]}>
         <Pressable
           onPress={onCancel}
           disabled={saving}
@@ -96,6 +87,15 @@ export function AgentMemoryDraftCard({
           style={styles.secondaryBtn}
         >
           <Text style={styles.secondaryText}>取消</Text>
+        </Pressable>
+        <Pressable
+          onPress={onSubmit}
+          disabled={saving}
+          accessibilityRole="button"
+          accessibilityLabel="确认保存到记忆"
+          style={[styles.brandBtn, saving ? styles.muted : null]}
+        >
+          <Text style={styles.brandBtnText}>{saving ? '保存中…' : '保存到记忆'}</Text>
         </Pressable>
       </View>
     </View>

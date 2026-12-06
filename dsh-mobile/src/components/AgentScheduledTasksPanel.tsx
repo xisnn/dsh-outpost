@@ -4,6 +4,7 @@ import { animateListEdit, useMotionPreference } from '../design/motion';
 import { switchColors } from '../design/switchColors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
+import { HIG_ACTION_ROW } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import { agentClient, type AgentScheduledCondition, type AgentScheduledTask, type AgentTaskSchedule } from '../core/agent';
 import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
@@ -123,7 +124,7 @@ export function AgentScheduledTasksPanel({ visible }: { visible: boolean }) {
           <TextInput accessibilityLabel={key === 'start' ? '安静开始时间' : '安静结束时间'} value={hours[key]} style={styles.input}
             maxLength={5} editable={!busy} onChangeText={v => setHours({...hours, [key]: v})} />
         </View>)}
-      </View>{action('保存时段', () => void saveHours(hours))}</>}
+      </View><View style={styles.formActions}>{action('保存时段', () => void saveHours(hours), busy, 'primary')}</View></>}
     </View>}
     {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
     {tasks.length === 0 && <Text style={styles.secondary}>{loading ? '正在读取计划…' : '暂无计划。你也可以在聊天中说出目标和时间。'}</Text>}
@@ -299,7 +300,7 @@ function ScheduleEditor({ task, onClose, onSaved }: {
           </>}
           {error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
         </SheetContentScrollView>
-        <View style={styles.options}>
+        <View style={styles.formActions}>
           {choice('取消', false, onClose)}
           <Pressable accessibilityRole="button" onPress={() => void save()} disabled={busy} style={[styles.button, styles.primary, busy && styles.disabled]}>
             <Text style={[styles.buttonText, styles.onPrimary]}>{busy ? '正在保存…' : '保存计划'}</Text>
@@ -316,6 +317,7 @@ function makeStyles(theme: ReturnType<typeof useTheme>) {
     section: { gap: 12 },
     row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    formActions: { ...HIG_ACTION_ROW },
     flex: { flex: 1 },
     heading: { color: colors.text, fontSize: type.lg, fontWeight: '700' },
     title: { color: colors.text, fontSize: type.base, fontWeight: '700' },

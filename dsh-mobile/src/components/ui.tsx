@@ -6,6 +6,7 @@
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { HIG_INSET_MARGIN, HIG_SECTION_HEADER_SIZE } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 
@@ -211,15 +212,16 @@ export function Divider({ style }: { style?: object }) {
   );
 }
 
-/** 带标题的区块分隔 */
-export function SectionLabel({ text }: { text: string }) {
+/** 带标题的分组外上方轻标题（Apple HIG Inset Grouped：13sp 轻置卡片外上方，去横线噪音） */
+export function SectionLabel({ text, right }: { text: string; right?: string }) {
   const t = useTheme();
   return (
     <View
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: t.layout.screenPadding,
+        justifyContent: 'space-between',
+        paddingHorizontal: HIG_INSET_MARGIN + 4,
         marginTop: t.space.xl,
         marginBottom: t.space.sm,
       }}
@@ -227,16 +229,25 @@ export function SectionLabel({ text }: { text: string }) {
       <Text
         style={{
           color: t.colors.textTertiary,
-          fontSize: t.type.micro,
-          fontWeight: t.weight.semibold,
-          letterSpacing: 0.8,
-          textTransform: 'uppercase',
-          marginRight: 10,
+          fontSize: HIG_SECTION_HEADER_SIZE,
+          fontWeight: t.weight.medium,
+          letterSpacing: 0.2,
         }}
       >
         {text}
       </Text>
-      <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: t.colors.border }} />
+      {right ? (
+        <Text
+          style={{
+            color: t.colors.textTertiary,
+            fontSize: HIG_SECTION_HEADER_SIZE,
+            fontWeight: t.weight.medium,
+            fontVariant: ['tabular-nums'],
+          }}
+        >
+          {right}
+        </Text>
+      ) : null}
     </View>
   );
 }

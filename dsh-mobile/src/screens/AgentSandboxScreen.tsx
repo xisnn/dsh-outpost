@@ -5,6 +5,7 @@ import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useDialog } from '../components/RureaDialog';
 import { ThemedTextInput } from '../components/ThemedTextInput';
 import { SectionLabel } from '../components/ui';
+import { HIG_ACTION_ROW } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import {
   sandboxClient,
@@ -147,7 +148,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
 
   return (
     <View style={styles.root}>
-      <Header title="本地 Linux 沙箱" subtitle="免 Root · 按需扩展包" showBack />
+      <Header title="本地 Linux 沙箱" showBack />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={[styles.heroCard, installed && styles.heroCardReady]}>
           <View style={styles.heroTop}>
@@ -243,33 +244,24 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             <Pressable
               disabled={busy !== null}
               accessibilityRole="button"
-              accessibilityLabel="按需下载"
-              onPress={handleDownload}
-              style={styles.primaryButton}
-            >
-              <Text style={styles.primaryText}>{busy === '下载' ? '下载中…' : '按需下载'}</Text>
-            </Pressable>
-            <Pressable
-              disabled={busy !== null}
-              accessibilityRole="button"
               accessibilityLabel="从文件导入"
               onPress={handleImport}
               style={styles.secondaryButton}
             >
               <Text style={styles.secondaryText}>{busy === '导入' ? '导入中…' : '从文件导入'}</Text>
             </Pressable>
-          </View>
-
-          <View style={styles.actions}>
             <Pressable
               disabled={busy !== null}
               accessibilityRole="button"
-              accessibilityLabel="保存清单配置"
-              onPress={handleSaveManifest}
-              style={styles.secondaryFlex}
+              accessibilityLabel="按需下载"
+              onPress={handleDownload}
+              style={styles.primaryButton}
             >
-              <Text style={styles.secondaryText}>{busy === '保存清单' ? '保存中…' : '保存清单配置'}</Text>
+              <Text style={styles.primaryText}>{busy === '下载' ? '下载中…' : '按需下载'}</Text>
             </Pressable>
+          </View>
+
+          <View style={styles.actions}>
             {busy === '下载' ? (
               <Pressable
                 accessibilityRole="button"
@@ -280,6 +272,15 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
                 <Text style={styles.dangerText}>取消下载</Text>
               </Pressable>
             ) : null}
+            <Pressable
+              disabled={busy !== null}
+              accessibilityRole="button"
+              accessibilityLabel="保存清单配置"
+              onPress={handleSaveManifest}
+              style={styles.secondaryFlex}
+            >
+              <Text style={styles.secondaryText}>{busy === '保存清单' ? '保存中…' : '保存清单配置'}</Text>
+            </Pressable>
           </View>
 
           {installed ? (
@@ -450,7 +451,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     progressBox: { gap: space.xs },
     progressTrack: { height: 6, borderRadius: 3, backgroundColor: C.fillControl, overflow: 'hidden' },
     progressFill: { height: 6, borderRadius: 3, backgroundColor: C.brand },
-    actions: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
+    actions: { ...HIG_ACTION_ROW, marginTop: space.xs },
     primaryButton: {
       flex: 1,
       minHeight: 46,

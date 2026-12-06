@@ -48,8 +48,11 @@ export function loadSource(file, modules = {}) {
 }
 const tokens = loadSource('design/tokens.ts');
 export function componentHarness(file, exported, initialProps, extraModules = {}) {
-  const slots = [], refs = [], effects = [];
-  let cursor = 0, refCursor = 0, props = { ...initialProps }, tree;
+  const rootState = { slots: [], refs: [], cursor: 0, refCursor: 0 };
+  const childStates = new Map();
+  let activeState = rootState;
+  const effects = [];
+  let props = { ...initialProps }, tree;
   const react = {
     Fragment: 'Fragment',
     createContext: (initial) => ({ _currentValue: initial, Provider: 'Context.Provider' }),
@@ -57,11 +60,12 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
     useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => effects.push(fn),
     memo: component => component,
-    useRef(value) { const index = refCursor++; return refs[index] ??= { current: value }; },
+    useRef(value) { const index = activeState.refCursor++; return activeState.refs[index] ??= { current: value }; },
     useState(initial) {
-      const index = cursor++;
-      slots[index] ??= { value: initial };
-      return [slots[index].value, value => { slots[index].value = typeof value === 'function' ? value(slots[index].value) : value; }];
+      const state = activeState;
+      const index = state.cursor++;
+      state.slots[index] ??= { value: initial };
+      return [state.slots[index].value, value => { state.slots[index].value = typeof value === 'function' ? value(state.slots[index].value) : value; }];
     },
     // External stores (brand identity) are read synchronously in this harness.
     useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
@@ -83,7 +87,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     NativeModules: {},
     PanResponder: { create: config => ({ panHandlers: config }) },
     StatusBar: { currentHeight: 24 },
-    Easing: { linear: x => x, inOut: fn => fn, out: fn => fn, in: fn => fn, sin: x => x, cubic: x => x },
+    Easing: { linear: x => x, inOut: fn => fn, out: fn => fn, in: fn => fn, sin: x => x, quad: x => x, cubic: x => x },
     Animated: {
       Value: class {
         constructor(v = 0) { this._value = v; }
@@ -92,6 +96,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
       },
       View: 'Animated.View',
       Image: 'Animated.Image',
+      multiply: (a) => a,
       timing: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
       spring: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
       sequence: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
@@ -102,7 +107,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     setInterval: () => 0,
   };
   const modules = { react, 'react-native': native, '../design/theme': { useTheme: () => theme },
-    '../design/motion': { useMotionPreference: () => true, MOTION: { toggle: 200 } },
+    '../design/motion': { useMotionPreference: () => true, animateListEdit: () => undefined, MOTION: { toggle: 200 } },
     '../design/useReduceMotion': { useReduceMotion: () => false },
     './MotionCollapse': { MotionCollapse: 'Collapse' },
     './MotionModal': { MotionModal: 'MotionModal', SheetPanel: 'SheetPanel', SheetScrim: 'SheetScrim', DialogPanel: 'DialogPanel' },
@@ -113,14 +118,38 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
   modules['./FileTypeBadge'] = loadSource('components/FileTypeBadge.tsx', modules);
   modules['./CredentialText'] = loadSource('components/CredentialText.tsx', modules);
   const Component = loadSource(file, modules)[exported];
-  function nodes(node) {
+  function nodes(node, pathKey = '0') {
     if (!node || typeof node !== 'object') return [];
-    if (typeof node.type === 'function') return nodes(node.type({ ...node.props, children: node.children }));
+    if (typeof node.type === 'function') {
+      const key = `${pathKey}:${node.type.name || 'fn'}:${node.props?.key ?? node.props?.testID ?? ''}`;
+      let state = childStates.get(key);
+      if (!state) {
+        state = { slots: [], refs: [], cursor: 0, refCursor: 0 };
+        childStates.set(key, state);
+      }
+      const prev = activeState;
+      activeState = state;
+      state.cursor = 0;
+      state.refCursor = 0;
+      try {
+        return nodes(node.type({ ...node.props, children: node.children }), key);
+      } finally {
+        activeState = prev;
+      }
+    }
     if (node.type === 'Collapse' && !node.props.open) return [];
     if (node.type === 'MotionModal' && !node.props.visible) return [];
-    return [node, ...node.children.flat(Infinity).flatMap(nodes)];
+    return [node, ...node.children.flat(Infinity).flatMap((child, idx) => nodes(child, `${pathKey}.${idx}`))];
   }
-  const render = (patch = {}) => { props = { ...props, ...patch }; cursor = 0; refCursor = 0; effects.length = 0; tree = Component(props); return tree; };
+  const render = (patch = {}) => {
+    props = { ...props, ...patch };
+    activeState = rootState;
+    rootState.cursor = 0;
+    rootState.refCursor = 0;
+    effects.length = 0;
+    tree = Component(props);
+    return tree;
+  };
   render();
   return { render, theme, effects, nodes: () => nodes(tree),
     find: predicate => nodes(tree).find(predicate),

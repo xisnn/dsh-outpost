@@ -324,7 +324,7 @@ export function ButlerTasksScreen({ cwd: cwdProp }: { cwd?: string }) {
   return (
     <View style={styles.root}>
       <View style={{ flex: 1 }} importantForAccessibility={detailActive ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={detailActive}>
-      <Header title="管家任务" subtitle={`${tasks.length} 个`} showBack />
+      <Header title="管家任务" showBack />
 
       <FlatList
         data={filteredTasks}

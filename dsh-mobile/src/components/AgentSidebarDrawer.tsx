@@ -359,7 +359,7 @@ export function AgentSidebarDrawer({
   renameTitle,
   running,
   configured,
-  modelLabel,
+  modelLabel: _modelLabel,
   backgroundConnected = false,
   onClose,
   onCreate,
@@ -623,11 +623,6 @@ export function AgentSidebarDrawer({
             <Text style={styles.drawerBrandName} numberOfLines={1}>
               {displayName}
             </Text>
-            {configured && modelLabel ? (
-              <Text style={styles.drawerBrandModel} numberOfLines={1}>
-                {modelLabel}
-              </Text>
-            ) : null}
           </View>
           <Pressable
             onPress={onCreate}
@@ -944,17 +939,15 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     drawerBrandCol: {
       flex: 1,
       minWidth: 0,
+      justifyContent: 'center',
     },
     drawerBrandName: {
       color: C.text,
       fontSize: tv.type.lg,
       fontWeight: '700',
       letterSpacing: 0.2,
-    },
-    drawerBrandModel: {
-      color: C.textTertiary,
-      fontSize: tv.type.micro,
-      marginTop: 1,
+      includeFontPadding: false,
+      textAlignVertical: 'center',
     },
     newChatHit: {
       width: 44,

@@ -476,7 +476,6 @@ export function AgentWorkspaceScreen({
     <View style={styles.root}>
       <Header
         title="手机工作台"
-        subtitle="离线本机文件 · 技能 · 提醒 · 工具自测"
         right={
           tab === 'files' ? (
             <Pressable
@@ -735,17 +734,19 @@ export function AgentWorkspaceScreen({
                   );
                 })}
               </View>
-              <Pressable
-                onPress={() => void createReminder()}
-                disabled={reminderBusy}
-                accessibilityRole="button"
-                accessibilityLabel="创建本地提醒"
-                style={[styles.primaryBtn, reminderBusy ? styles.muted : null]}
-              >
-                <Text style={styles.primaryBtnText}>
-                  {reminderBusy ? '安排中…' : '创建本地通知提醒'}
-                </Text>
-              </Pressable>
+              <View style={styles.modalFooter}>
+                <Pressable
+                  onPress={() => void createReminder()}
+                  disabled={reminderBusy}
+                  accessibilityRole="button"
+                  accessibilityLabel="创建本地提醒"
+                  style={[styles.primaryBtn, reminderBusy ? styles.muted : null]}
+                >
+                  <Text style={styles.primaryBtnText}>
+                    {reminderBusy ? '安排中…' : '创建本地通知提醒'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
 
           </View>

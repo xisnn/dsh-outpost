@@ -25,7 +25,7 @@ export function McpCallLogScreen({ active }: { active: boolean }) {
   }, [active, refreshCount]);
   return (
     <View style={styles.root}>
-      <Header title="MCP 调用日志" subtitle="最近 200 次调用记录" right={
+      <Header title="MCP 调用日志" right={
         <Pressable accessibilityRole="button" accessibilityLabel="刷新调用日志" feedback="button"
           onPress={() => setRefreshCount(n => n + 1)} style={styles.refreshPill}>
           <Text style={styles.refreshText}>刷新</Text>

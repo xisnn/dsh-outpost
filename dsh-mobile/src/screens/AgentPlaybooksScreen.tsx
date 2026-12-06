@@ -8,6 +8,7 @@ import { AppPlaybookIcon } from '../components/AppPlaybookIcon';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { SlideSegmented, type SegmentOption } from '../components/SlideSegmented';
 import { agentClient, type AgentAppCatalogRow, type AgentAppPlaybook, type AgentAppPlaybookLearning, type AgentPlaybookRule } from '../core/agent';
+import { HIG_ACTION_ROW } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 
 type Tab = 'playbooks' | 'catalog';
@@ -349,10 +350,10 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
                 '此手册由你编辑。移除后可重新学习。' : '只读踩点约 6～10 步，不点赞不发消息不付费。'}
             </Text>
             <View style={styles.actions}>
+              {action('手动编辑', () => openCatalogBook(app), { name: app.label })}
               {!learningBlocked ? action('在副屏自主学习', () => startLearning(app), {
                 name: app.label, primary: true, disabled: learningActive,
               }) : null}
-              {action('手动编辑', () => openCatalogBook(app), { name: app.label })}
             </View>
           </View>
         ) : null}
@@ -422,8 +423,8 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
               remove={() => setDraft(current => current && { ...current, steps: current.steps.filter((_, i) => i !== index) })} />)}
             {action('添加关键步骤', () => setDraft(current => current && { ...current, steps: [...current.steps, emptyRule()] }), { disabled: draft.steps.length >= 40 })}
             <View style={styles.actions}>
-              {action('保存手册', save)}
               {action('取消', () => { setDraft(null); setActionError(null); })}
+              {action('保存手册', save, { primary: true })}
             </View>
           </View>
         </ScrollView>
@@ -553,7 +554,7 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
       minHeight: 44, paddingHorizontal: space.md, paddingVertical: space.sm,
     },
     multiline: { minHeight: 64, textAlignVertical: 'top' },
-    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+    actions: { ...HIG_ACTION_ROW },
     button: {
       alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44, paddingHorizontal: space.md,
       backgroundColor: colors.bgCard, borderRadius: radius.md,

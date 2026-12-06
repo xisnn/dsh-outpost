@@ -17,6 +17,7 @@ import { LocalRuntimePanel } from '../components/LocalRuntimePanel';
 import { SlideSegmented } from '../components/SlideSegmented';
 import { SectionLabel } from '../components/ui';
 import { useLocalRuntime } from '../components/useLocalRuntime';
+import { HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import {
   DesktopMemoryClient,
@@ -194,7 +195,7 @@ export function ButlerMemoryScreen({ active = true }: { active?: boolean }) {
 
   return (
     <View style={styles.root}>
-      <Header title="管家记忆" subtitle={`${target}管家`} />
+      <Header title="记忆" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {location === 'local' && !ready ? (
           <>
@@ -257,15 +258,6 @@ export function ButlerMemoryScreen({ active = true }: { active?: boolean }) {
                 />
                 <View style={styles.formActions}>
                   <Pressable
-                    onPress={() => void save()}
-                    disabled={busy}
-                    accessibilityRole="button"
-                    accessibilityLabel="保存记忆"
-                    style={[styles.primaryBtn, busy ? styles.muted : null]}
-                  >
-                    <Text style={styles.primaryText}>{busy ? '保存中…' : '保存'}</Text>
-                  </Pressable>
-                  <Pressable
                     onPress={() => setEditing(null)}
                     disabled={busy}
                     accessibilityRole="button"
@@ -273,6 +265,15 @@ export function ButlerMemoryScreen({ active = true }: { active?: boolean }) {
                     style={styles.secondaryBtn}
                   >
                     <Text style={styles.secondaryText}>取消</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void save()}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel="保存记忆"
+                    style={[styles.primaryBtn, busy ? styles.muted : null]}
+                  >
+                    <Text style={styles.primaryText}>{busy ? '保存中…' : '保存'}</Text>
                   </Pressable>
                 </View>
               </View>
@@ -384,24 +385,24 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: tv.type.sm,
     },
     valueInput: { minHeight: 96 },
-    formActions: { flexDirection: 'row', gap: 8, marginTop: tv.space.md },
+    formActions: { ...HIG_ACTION_ROW, marginTop: tv.space.md },
     primaryBtn: {
-      minHeight: 44, paddingHorizontal: 16, borderRadius: tv.radius.sm,
-      backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center',
+      minHeight: 44, paddingHorizontal: 18, borderRadius: tv.radius.md,
+      backgroundColor: C.brand, alignItems: 'center', justifyContent: 'center',
     },
-    primaryText: { color: C.onAccent, fontSize: tv.type.sm, fontWeight: '600' },
+    primaryText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
     secondaryBtn: {
-      minHeight: 44, paddingHorizontal: 16, borderRadius: tv.radius.sm,
-      borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,
+      minHeight: 44, paddingHorizontal: 16, borderRadius: tv.radius.md,
+      backgroundColor: C.fillControl,
       alignItems: 'center', justifyContent: 'center',
     },
     secondaryText: { color: C.text, fontSize: tv.type.sm },
     muted: { opacity: 0.55 },
     card: {
-      marginHorizontal: tv.layout.screenPadding,
+      marginHorizontal: HIG_INSET_MARGIN,
       paddingHorizontal: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
+      borderRadius: HIG_GROUP_RADIUS,
+      backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },

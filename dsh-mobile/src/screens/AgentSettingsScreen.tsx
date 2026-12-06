@@ -44,6 +44,23 @@ import {
 import { SlideSegmented } from '../components/SlideSegmented';
 import { OpticalCapsule } from '../components/OpticalCapsule';
 import { SectionLabel } from '../components/ui';
+import {
+  HIG_ACTION_ROW,
+  HIG_DOT_GAP,
+  HIG_DOT_ROW_DIVIDER_INSET,
+  HIG_DOT_SIZE,
+  HIG_GROUP_RADIUS,
+  HIG_ICON_GAP,
+  HIG_ICON_ROW_DIVIDER_INSET,
+  HIG_ICON_TILE_RADIUS,
+  HIG_ICON_TILE_SIZE,
+  HIG_INSET_MARGIN,
+  HIG_ROW_MIN_HEIGHT,
+  HIG_ROW_PADDING_H,
+  HIG_ROW_TITLE_SIZE,
+  HIG_ROW_VALUE_SIZE,
+  higConcentricRadius,
+} from '../design/higLayout';
 import { useDisplayName } from '../core/useBrand';
 import { useTheme } from '../design/theme';
 import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
@@ -934,121 +951,162 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const configured = hasKey && model.trim().length > 0;
 
   const health = settingsHealth(modelReady, phone?.accessibilityConnected ?? null, backgroundReady, phone?.ignoringBatteryOptimizations ?? null);
+  const readyCount = health.items.filter(i => i.ready).length;
   const summaries: Record<SettingsPage, string> = {
-    model: modelReady ? model : '待配置', phone: phone?.accessibilityConnected ? '已开启' : '待设置',
-    packs: '按需加载', persona: '称呼与口吻',
-    safety: APPROVAL_MODE_OPTIONS.find(option => option.value === approvalMode)?.label ?? '', access: '管理名单',
-    appearance: THEME_OPTIONS.find(option => option.value === tv.mode)?.label ?? '', advanced: '版本与自检',
+    model: modelReady ? model : '待配置',
+    phone: phone?.accessibilityConnected ? '已开启' : '待设置',
+    packs: '',
+    persona: '',
+    safety: APPROVAL_MODE_OPTIONS.find(option => option.value === approvalMode)?.label ?? '',
+    access: '',
+    appearance: THEME_OPTIONS.find(option => option.value === tv.mode)?.label ?? '',
+    advanced: '',
   };
-  const groupLink = (key: SettingsPage, idx: number) => (
-    <Pressable key={key} onPress={() => nav.push('AgentSettings', { page: key })} accessibilityRole="button"
-      feedback="row" accessibilityLabel={settingsGroups[key][1]} style={[styles.groupRow, (idx > 0 || showDshEntry) && styles.groupRowSep]}>
-      <Text style={styles.groupIcon}>{settingsGroups[key][0]}</Text>
-      <Text style={[styles.capTitle, { flex: 1 }]}>{settingsGroups[key][1]}</Text>
-      <Text style={[styles.hint, { maxWidth: '38%', marginTop: 0 }]} numberOfLines={1}>{summaries[key]}  ›</Text>
-    </Pressable>
-  );
-  if (!page) return <View style={styles.root}>
-    <Header title="设置" subtitle={displayName} />
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <LocalConfigurationPanel />
-      <View style={[styles.card, { marginTop: tv.space.md }]}>
-        <View style={styles.healthCardHead}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.label, { marginTop: 0, marginBottom: 0 }]}>系统健康</Text>
-            <Text style={[styles.capTitle, { color: health.ready ? tv.colors.success : tv.colors.text }]}>
-              {health.ready ? '一切就绪' : '查看手机准备情况'}
-            </Text>
-          </View>
-          <View style={[styles.healthSummaryPill, { backgroundColor: health.ready ? tv.colors.successWash : tv.colors.warningWash }]}>
-            <Text style={[styles.healthSummaryText, { color: health.ready ? tv.colors.success : tv.colors.warning }]}>
-              {health.items.filter(i => i.ready).length} / {health.items.length}
-            </Text>
-          </View>
+  const renderInsetRow = (opts: {
+    key: string;
+    icon: string;
+    title: string;
+    value?: string;
+    accessibilityLabel?: string;
+    onPress: () => void;
+    divider: boolean;
+  }) => (
+    <React.Fragment key={opts.key}>
+      {opts.divider ? <View style={styles.insetIconDivider} /> : null}
+      <Pressable
+        onPress={opts.onPress}
+        accessibilityRole="button"
+        feedback="row"
+        accessibilityLabel={opts.accessibilityLabel ?? opts.title}
+        style={styles.groupRow}
+      >
+        <View style={styles.groupIconTile}>
+          <Text style={styles.groupIcon}>{opts.icon}</Text>
         </View>
-        {health.items.map((item, idx) => (
-          <Pressable key={item.label} accessibilityRole="button" feedback="row"
-            onPress={() => item.label === '后台保活（电池无限制）' && !item.ready ? void agentClient.openBatteryOptimizationSettings().catch(e => showDialog('电池设置', String(e))) : item.label === '无障碍开关' && !item.ready ? openAccessibility() : nav.push('AgentSettings', { page: item.page })}
-            style={[styles.healthRow, idx > 0 && styles.groupRowSep]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-              <View style={[styles.statusDot, { backgroundColor: item.ready ? tv.colors.success : tv.colors.warning }]} />
-              <Text style={styles.capTitle}>{item.label}</Text>
-            </View>
-            <View style={[styles.healthTag, { backgroundColor: item.ready ? tv.colors.successWash : tv.colors.warningWash }]}>
-              <Text style={{ color: item.ready ? tv.colors.success : tv.colors.warning, fontSize: 12, fontWeight: '600' }}>
-                {item.ready === null ? '检查中' : item.ready ? '✓ 就绪' : '去设置 ›'}
-              </Text>
-            </View>
-          </Pressable>
-        ))}
+        <Text style={styles.groupTitle} numberOfLines={1}>{opts.title}</Text>
+        {opts.value ? (
+          <Text style={styles.groupValue} numberOfLines={1}>{opts.value}</Text>
+        ) : null}
+        <Text style={styles.groupChevron} accessible={false}>›</Text>
+      </Pressable>
+    </React.Fragment>
+  );
+  if (!page) {
+    const primaryRows: Array<{
+      key: string;
+      icon: string;
+      title: string;
+      value?: string;
+      accessibilityLabel?: string;
+      onPress: () => void;
+    }> = [
+      ...(showDshEntry
+        ? [{
+            key: 'speech',
+            icon: '♪',
+            title: '语音与通话',
+            onPress: () => nav.push('SpeechSettings'),
+          }]
+        : []),
+      ...(Object.keys(settingsGroups) as SettingsPage[]).map((key) => ({
+        key,
+        icon: settingsGroups[key][0],
+        title: settingsGroups[key][1],
+        value: summaries[key],
+        onPress: () => nav.push('AgentSettings', { page: key }),
+      })),
+      {
+        key: 'reminders',
+        icon: '◷',
+        title: '定时任务',
+        onPress: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }),
+      },
+    ];
+    const dataRows: Array<{
+      key: string;
+      icon: string;
+      title: string;
+      accessibilityLabel: string;
+      onPress: () => void;
+    }> = [
+      { key: 'memory', icon: '❖', title: '记忆', accessibilityLabel: `打开 ${displayName} 记忆`, onPress: () => nav.push('AgentMemory') },
+      { key: 'playbooks', icon: '▤', title: '应用手册', accessibilityLabel: '打开应用手册', onPress: () => nav.push('AgentPlaybooks') },
+      { key: 'history', icon: '◴', title: '任务历史', accessibilityLabel: '打开任务历史', onPress: () => nav.push('AgentHistory') },
+      { key: 'nodes', icon: '⌘', title: '远程 MCP', accessibilityLabel: '打开电脑节点与 MCP 管理', onPress: () => nav.push('AgentNodes') },
+      { key: 'sandbox', icon: '▢', title: 'Linux 沙箱', accessibilityLabel: '打开本地 Linux 沙箱', onPress: () => nav.push('AgentSandbox') },
+      { key: 'workspace', icon: '▦', title: '手机工作台', accessibilityLabel: '打开手机工作台', onPress: () => nav.push('AgentWorkspace') },
+    ];
+    return (
+      <View style={styles.root}>
+        <Header title="设置" />
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <LocalConfigurationPanel />
+          <SectionLabel text={`手机准备  ${readyCount}/${health.items.length}`} />
+          <View style={styles.groupedCard}>
+            {health.items.map((item, idx) => (
+              <React.Fragment key={item.key}>
+                {idx > 0 ? <View style={styles.insetDotDivider} /> : null}
+                <Pressable
+                  accessibilityRole="button"
+                  feedback="row"
+                  accessibilityLabel={`${item.label} ${item.ready === null ? '检查中' : item.ready ? '已就绪' : '去设置'}`}
+                  onPress={() =>
+                    item.key === 'battery' && !item.ready
+                      ? void agentClient.openBatteryOptimizationSettings().catch((e) => showDialog('电池设置', String(e)))
+                      : item.key === 'accessibility' && !item.ready
+                        ? openAccessibility()
+                        : nav.push('AgentSettings', { page: item.page })
+                  }
+                  style={styles.healthRow}
+                >
+                  <View style={[styles.healthDot, { backgroundColor: item.ready ? tv.colors.success : tv.colors.warning }]} />
+                  <Text style={styles.groupTitle} numberOfLines={1}>{item.label}</Text>
+                  <Text
+                    style={[
+                      styles.healthStatusText,
+                      item.ready === null
+                        ? null
+                        : item.ready
+                          ? styles.healthStatusReady
+                          : styles.healthStatusAction,
+                    ]}
+                  >
+                    {item.ready === null ? '检查中' : item.ready ? '已就绪' : '去设置'}
+                  </Text>
+                  {!item.ready && item.ready !== null ? (
+                    <Text style={styles.groupChevron} accessible={false}>›</Text>
+                  ) : null}
+                </Pressable>
+              </React.Fragment>
+            ))}
+          </View>
+          <SectionLabel text="偏好与能力" />
+          <View style={styles.groupedCard}>
+            {primaryRows.map((row, idx) => renderInsetRow({ ...row, divider: idx > 0 }))}
+          </View>
+          <SectionLabel text="数据与扩展" />
+          <View style={styles.groupedCard}>
+            {dataRows.map((row, idx) => renderInsetRow({ ...row, divider: idx > 0 }))}
+          </View>
+        </ScrollView>
       </View>
-      <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
-        {showDshEntry && <Pressable onPress={() => nav.push('SpeechSettings')} accessibilityRole="button" feedback="row" accessibilityLabel="语音与通话" style={styles.groupRow}>
-          <Text style={styles.groupIcon}>♪</Text>
-          <Text style={[styles.capTitle, {flex: 1}]}>语音与通话</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>通话与离线包  ›</Text>
-        </Pressable>}
-        {(Object.keys(settingsGroups) as SettingsPage[]).map((key, idx) => groupLink(key, idx))}
-        <Pressable onPress={() => nav.push('AgentWorkspace', { initialTab: 'reminders' })}
-          accessibilityRole="button" feedback="row" accessibilityLabel="定时任务" style={[styles.groupRow, styles.groupRowSep]}>
-          <Text style={styles.groupIcon}>◷</Text>
-          <Text style={[styles.capTitle, { flex: 1 }]}>定时任务</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>提醒与计划  ›</Text>
-        </Pressable>
-      </View>
-      <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
-        <Pressable onPress={() => nav.push('AgentMemory')} accessibilityRole="button" feedback="row"
-          accessibilityLabel={`打开 ${displayName} 记忆`} style={styles.groupRow}>
-          <Text style={styles.groupIcon}>❖</Text>
-          <Text style={[styles.capTitle, { flex: 1 }]}>{displayName} 记忆</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>偏好与事实  ›</Text>
-        </Pressable>
-        <Pressable onPress={() => nav.push('AgentPlaybooks')} accessibilityRole="button" feedback="row"
-          accessibilityLabel="打开应用手册" style={[styles.groupRow, styles.groupRowSep]}>
-          <Text style={styles.groupIcon}>▤</Text>
-          <Text style={[styles.capTitle, { flex: 1 }]}>应用手册</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>已学能力  ›</Text>
-        </Pressable>
-        <Pressable onPress={() => nav.push('AgentHistory')} accessibilityRole="button" feedback="row"
-          accessibilityLabel="打开任务历史" style={[styles.groupRow, styles.groupRowSep]}>
-          <Text style={styles.groupIcon}>◴</Text>
-          <Text style={[styles.capTitle, { flex: 1 }]}>任务历史与核对</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>时间线与恢复  ›</Text>
-        </Pressable>
-        <Pressable onPress={() => nav.push('AgentNodes')} accessibilityRole="button" feedback="row"
-          accessibilityLabel="打开电脑节点与 MCP 管理" style={[styles.groupRow, styles.groupRowSep]}>
-          <Text style={styles.groupIcon}>⌘</Text>
-          <Text style={[styles.capTitle, { flex: 1 }]}>连接电脑（远程 MCP）</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>节点与工具  ›</Text>
-        </Pressable>
-        <Pressable onPress={() => nav.push('AgentSandbox')} accessibilityRole="button" feedback="row"
-          accessibilityLabel="打开本地 Linux 沙箱" style={[styles.groupRow, styles.groupRowSep]}>
-          <Text style={styles.groupIcon}>▢</Text>
-          <Text style={[styles.capTitle, { flex: 1 }]}>本地 Linux 沙箱</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>脚本与隔离  ›</Text>
-        </Pressable>
-        <Pressable onPress={() => nav.push('AgentWorkspace')} accessibilityRole="button" feedback="row"
-          accessibilityLabel="打开手机工作台" style={[styles.groupRow, styles.groupRowSep]}>
-          <Text style={styles.groupIcon}>▦</Text>
-          <Text style={[styles.capTitle, { flex: 1 }]}>手机工作台</Text>
-          <Text style={[styles.hint, { marginTop: 0 }]}>文件 · 技能 · 自测  ›</Text>
-        </Pressable>
-      </View>
-    </ScrollView>
-  </View>;
+    );
+  }
   const guided = Boolean(onModelSaved);
   return <View style={styles.root}>
     {!guided && <Header title={settingsGroups[page][1]} />}
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       {page === 'packs' && <ToolPackPanel />}
       {page === 'persona' && <>
-        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
-          <Pressable accessibilityRole="button" feedback="row" accessibilityLabel={`打开 ${displayName} 记忆`}
-            onPress={() => nav.push('AgentMemory')} style={styles.groupRow}>
-            <Text style={styles.groupIcon}>❖</Text>
-            <Text style={[styles.capTitle, { flex: 1 }]}>{displayName} 记忆</Text>
-            <Text style={[styles.hint, { marginTop: 0 }]}>偏好与事实  ›</Text>
-          </Pressable>
+        <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
+          {renderInsetRow({
+            key: 'persona-memory',
+            icon: '❖',
+            title: '记忆',
+            accessibilityLabel: `打开 ${displayName} 记忆`,
+            onPress: () => nav.push('AgentMemory'),
+            divider: false,
+          })}
         </View>
         <SoulPersonaEditor />
       </>}
@@ -1057,7 +1115,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <View style={styles.noticeBox}>
           <View style={styles.noticeDot} />
           <Text style={styles.notice}>
-            密钥加密保存在这台手机上，保存后无法在设置中查看原文。仅在你发起对话或主动点击「测试连接」时才会请求模型服务商。
+            密钥仅加密保存在本机，仅在对话或自检时请求服务商。
           </Text>
         </View>
 
@@ -1305,7 +1363,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
                     </>
                   ) : null}
 
-                  <Text style={styles.label}>自定义请求头（JSON，选填，加密保存）</Text>
+                  <Text style={styles.label}>自定义请求头（选填）</Text>
                   <TextInput
                     style={styles.input}
                     value={customHeaders}
@@ -1419,7 +1477,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
         {(catalogFallback || availableModels.length === 0 || advancedOpen) ? (
           <>
-            <SectionLabel text={catalogFallback ? '手动填写模型（兜底）' : '默认模型'} />
+            <SectionLabel text="默认模型" />
             <View style={styles.card}>
               <Text style={[styles.label, { marginTop: 0 }]}>模型名</Text>
               <TextInput
@@ -1604,16 +1662,17 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         ) : null}
 
         <View style={styles.actions}>
-          <Pressable
-            onPress={() => void save()}
-            disabled={busy || fetchingCatalog}
-            accessibilityRole="button"
-            accessibilityLabel="保存模型设置"
-            accessibilityState={{ disabled: busy || fetchingCatalog }}
-            style={[styles.primaryBtn, busy || fetchingCatalog ? styles.muted : null]}
-          >
-            <Text style={styles.primaryText}>{busy ? '保存中…' : guided ? '保存并继续' : '保存设置'}</Text>
-          </Pressable>
+          {!guided && (
+            <Pressable
+              onPress={confirmClear}
+              disabled={busy || fetchingCatalog}
+              accessibilityRole="button"
+              accessibilityLabel="清除模型设置"
+              style={[styles.dangerBtn, busy || fetchingCatalog ? styles.muted : null]}
+            >
+              <Text style={styles.dangerText}>清除</Text>
+            </Pressable>
+          )}
           <Pressable
             onPress={() => void testConnection()}
             disabled={probing || busy || fetchingCatalog}
@@ -1624,22 +1683,21 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           >
             <Text style={styles.secondaryText}>{probing ? '自检中…' : '能力自检'}</Text>
           </Pressable>
-      {!guided && <>
           <Pressable
-            onPress={confirmClear}
+            onPress={() => void save()}
             disabled={busy || fetchingCatalog}
             accessibilityRole="button"
-            accessibilityLabel="清除模型设置"
-            style={[styles.dangerBtn, busy || fetchingCatalog ? styles.muted : null]}
+            accessibilityLabel="保存模型设置"
+            accessibilityState={{ disabled: busy || fetchingCatalog }}
+            style={[styles.primaryBtn, busy || fetchingCatalog ? styles.muted : null]}
           >
-            <Text style={styles.dangerText}>清除</Text>
+            <Text style={styles.primaryText}>{busy ? '保存中…' : guided ? '保存并继续' : '保存设置'}</Text>
           </Pressable>
-      </>}
         </View>
       {!guided && <>
-        <SectionLabel text="联网搜索与网页精读（Web Search）" />
+        <SectionLabel text="联网搜索" />
         <View style={styles.card}>
-          <Text style={[styles.label, { marginTop: 0 }]}>触发模式（也可在聊天点模型胶囊快速切换）</Text>
+          <Text style={[styles.label, { marginTop: 0 }]}>触发模式</Text>
           <View style={styles.effortRow}>
             {WEB_SEARCH_MODE_OPTIONS.map((opt) => {
               const selected = webMode === opt.value;
@@ -1808,24 +1866,6 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           ) : null}
 
           <View style={[styles.actions, { marginHorizontal: 0, marginTop: tv.space.md }]}>
-            <Pressable
-              onPress={() => void saveWebSearch(false)}
-              disabled={webBusy}
-              accessibilityRole="button"
-              accessibilityLabel="保存联网设置"
-              style={[styles.primaryBtn, webBusy ? styles.muted : null]}
-            >
-              <Text style={styles.primaryText}>{webBusy ? '保存中…' : '保存联网设置'}</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void probeWebSearch()}
-              disabled={webProbing || webBusy}
-              accessibilityRole="button"
-              accessibilityLabel="测试联网搜索"
-              style={[styles.secondaryBtn, webProbing || webBusy ? styles.muted : null]}
-            >
-              <Text style={styles.secondaryText}>{webProbing ? '测试中…' : '测试搜索'}</Text>
-            </Pressable>
             {webHasKey ? (
               <Pressable
                 onPress={() => void saveWebSearch(true)}
@@ -1837,6 +1877,24 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
                 <Text style={styles.dangerText}>清 Key</Text>
               </Pressable>
             ) : null}
+            <Pressable
+              onPress={() => void probeWebSearch()}
+              disabled={webProbing || webBusy}
+              accessibilityRole="button"
+              accessibilityLabel="测试联网搜索"
+              style={[styles.secondaryBtn, webProbing || webBusy ? styles.muted : null]}
+            >
+              <Text style={styles.secondaryText}>{webProbing ? '测试中…' : '测试搜索'}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void saveWebSearch(false)}
+              disabled={webBusy}
+              accessibilityRole="button"
+              accessibilityLabel="保存联网设置"
+              style={[styles.primaryBtn, webBusy ? styles.muted : null]}
+            >
+              <Text style={styles.primaryText}>{webBusy ? '保存中…' : '保存联网设置'}</Text>
+            </Pressable>
           </View>
         </View>
       </>}
@@ -1852,7 +1910,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             onChange={(next) => tv.setMode(next)}
             accessibilityLabel="选择应用外观主题"
           />
-          <Text style={styles.hint}>暖白采用宣纸微粉底色与紫藤墨调，与 Rurea 开屏视觉同源，长时间阅读更柔和；切换到 Hotaru 后，暖白与纯白共用浅樱宣纸，深色为樱夜深紫。</Text>
+          <Text style={styles.hint}>暖白柔和护眼，深色适配暗夜阅读。</Text>
         </View>
 
         <SectionLabel text="交互手感" />
@@ -1886,19 +1944,21 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
               />
             </View>
           ) : null}
-          <Text style={styles.hint}>开关、按钮、审批与副屏拖动采用分级触感；可按机型马达手感选轻柔、标准或清晰，关闭后不影响视觉反馈。</Text>
+          <Text style={styles.hint}>按机型马达手感调节震动强度。</Text>
         </View>
       </>}
       {page === 'safety' && <>
-        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
-          <Pressable accessibilityRole="button" feedback="row" accessibilityLabel="打开任务历史"
-            onPress={() => nav.push('AgentHistory')} style={styles.groupRow}>
-            <Text style={styles.groupIcon}>◴</Text>
-            <Text style={[styles.capTitle, { flex: 1 }]}>任务历史与核对</Text>
-            <Text style={[styles.hint, { marginTop: 0 }]}>运行记录  ›</Text>
-          </Pressable>
+        <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
+          {renderInsetRow({
+            key: 'safety-history',
+            icon: '◴',
+            title: '任务历史',
+            accessibilityLabel: '打开任务历史',
+            onPress: () => nav.push('AgentHistory'),
+            divider: false,
+          })}
         </View>
-        <SectionLabel text="自主决策与审批策略" />
+        <SectionLabel text="审批策略" />
         <View style={styles.card}>
           <View style={styles.approvalList}>
             {APPROVAL_MODE_OPTIONS.map((option) => {
@@ -1953,18 +2013,23 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
       </>}
       {page === 'access' && <>
-        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
-          <Pressable accessibilityRole="button" feedback="row" onPress={() => nav.push('QuickPass')} style={styles.groupRow}>
-            <Text style={styles.groupIcon}>✓</Text>
-            <Text style={[styles.capTitle, { flex: 1 }]}>管理快捷通过</Text>
-            <Text style={[styles.hint, { marginTop: 0 }]}>›</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" feedback="row" accessibilityLabel="打开应用手册"
-            onPress={() => nav.push('AgentPlaybooks')} style={[styles.groupRow, styles.groupRowSep]}>
-            <Text style={styles.groupIcon}>▤</Text>
-            <Text style={[styles.capTitle, { flex: 1 }]}>应用手册</Text>
-            <Text style={[styles.hint, { marginTop: 0 }]}>已学能力  ›</Text>
-          </Pressable>
+        <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
+          {renderInsetRow({
+            key: 'access-quickpass',
+            icon: '✓',
+            title: '快捷通过',
+            accessibilityLabel: '管理快捷通过',
+            onPress: () => nav.push('QuickPass'),
+            divider: false,
+          })}
+          {renderInsetRow({
+            key: 'access-playbooks',
+            icon: '▤',
+            title: '应用手册',
+            accessibilityLabel: '打开应用手册',
+            onPress: () => nav.push('AgentPlaybooks'),
+            divider: true,
+          })}
         </View>
         <AppAccessPanel />
       </>}
@@ -1989,13 +2054,13 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
       </>}
       {page === 'advanced' && <>
-        <SectionLabel text="电脑协同（MCP 节点）" />
+        <SectionLabel text="电脑协同" />
         <View style={styles.card}>
           <View style={styles.capRow}>
             <View style={styles.capMain}>
               <Text style={styles.capTitle}>远程 MCP 服务</Text>
               <Text style={styles.capSub}>
-                按需挂载局域网、Tailscale 或 HTTPS 的电脑 MCP 节点；写操作仍逐次审批。
+                挂载电脑 MCP 节点，写操作仍逐次审批。
               </Text>
             </View>
             <Pressable
@@ -2013,7 +2078,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             <View style={styles.capMain}>
               <Text style={styles.capTitle}>内核闭环与灵动岛自检</Text>
               <Text style={styles.capSub}>
-                无需配置云端 Key，离线验证读写审批闭环与顶部悬浮灵动岛状态胶囊
+                离线验证读写审批闭环与悬浮胶囊。
               </Text>
             </View>
             <Pressable
@@ -2029,9 +2094,9 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <View style={[styles.card, { marginTop: tv.space.sm }]}>
           <View style={styles.capRow}>
             <View style={styles.capMain}>
-              <Text style={styles.capTitle}>本地 Linux 沙箱</Text>
+              <Text style={styles.capTitle}>Linux 沙箱</Text>
               <Text style={styles.capSub}>
-                按需下载或导入隔离扩展包，在受控的 /workspace 中执行脚本并登记产出文件。
+                按需导入隔离扩展包运行本地脚本。
               </Text>
             </View>
             <Pressable
@@ -2049,7 +2114,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <SectionLabel text="浏览器工具" />
           <View style={styles.card}>
             <Text style={styles.capTitle}>内置后台浏览器</Text>
-            <Text style={styles.hint}>在受控标签页中浏览网页，支持安全的登录接管与工作区文件联动。</Text>
+            <Text style={styles.hint}>受控浏览网页，支持登录接管与工作区联动。</Text>
             <View style={styles.refreshRow}>
               <Pressable
                 onPress={() => nav.push('Browser')}
@@ -2067,9 +2132,9 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <>
             <SectionLabel text="其它入口" />
             <View style={styles.card}>
-              <Text style={styles.capTitle}>dsh 客户端（旧版）</Text>
+              <Text style={styles.capTitle}>旧版 dsh 客户端</Text>
               <Text style={styles.hint}>
-                Rurea 默认直接在手机本地运行。需要连接旧版 dsh 电脑工作区时从这里进入。
+                需要连接旧版电脑工作区时从这里进入。
               </Text>
               <View style={styles.refreshRow}>
                 <Pressable
@@ -2086,14 +2151,17 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         ) : null}
 
         <Text style={styles.footnote}>
-          当前状态：{configured ? `已配置（${model.trim()}），可运行云端任务` : '尚未完成模型与 Key 配置'}。
+          当前状态：{configured ? `已配置（${model.trim()}）` : '尚未完成模型与 Key 配置'}。
         </Text>
-        <View style={[styles.card, { marginTop: tv.space.md, paddingVertical: 4 }]}>
-          <Pressable accessibilityRole="button" feedback="row" onPress={() => nav.push('BackgroundDisplay', { diagnostics: true })} style={styles.groupRow}>
-            <Text style={styles.groupIcon}>▣</Text>
-            <Text style={[styles.capTitle, { flex: 1 }]}>查看副屏连接参数与诊断</Text>
-            <Text style={[styles.hint, { marginTop: 0 }]}>›</Text>
-          </Pressable>
+        <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
+          {renderInsetRow({
+            key: 'advanced-diag',
+            icon: '▣',
+            title: '副屏连接参数与诊断',
+            accessibilityLabel: '查看副屏连接参数与诊断',
+            onPress: () => nav.push('BackgroundDisplay', { diagnostics: true }),
+            divider: false,
+          })}
         </View>
         <Text style={styles.footnote}>界面版本 {require('../../package.json').version}</Text>
       </>}
@@ -2104,24 +2172,100 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
-    groupRow: { flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 12, paddingVertical: 6 },
-    groupRowSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
-    groupIcon: { color: C.brand, backgroundColor: C.brandWash, width: 32, height: 32, lineHeight: 32, textAlign: 'center', borderRadius: 10, fontSize: 16, overflow: 'hidden' },
-    healthCardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border },
-    healthSummaryPill: { ...capsuleContainerStyle({ height: 24, kind: 'text-only', fontSize: 12 }) },
-    healthSummaryText: { ...capsuleTextStyle(12), fontWeight: '700', fontVariant: ['tabular-nums'] },
-    healthTag: { ...capsuleContainerStyle({ height: 26, kind: 'text-only', fontSize: 12 }) },
-    healthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 46, gap: 8 },
+    groupedCard: {
+      marginHorizontal: HIG_INSET_MARGIN,
+      borderRadius: HIG_GROUP_RADIUS,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      overflow: 'hidden',
+    },
+    groupRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: HIG_ROW_MIN_HEIGHT,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: 10,
+      gap: HIG_ICON_GAP,
+    },
+    groupIconTile: {
+      width: HIG_ICON_TILE_SIZE,
+      height: HIG_ICON_TILE_SIZE,
+      borderRadius: HIG_ICON_TILE_RADIUS,
+      backgroundColor: C.brandWash,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    groupIcon: {
+      color: C.brand,
+      fontSize: 15,
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
+    groupTitle: {
+      flex: 1,
+      minWidth: 0,
+      color: C.text,
+      fontSize: HIG_ROW_TITLE_SIZE,
+      fontWeight: '500',
+    },
+    groupValue: {
+      color: C.textTertiary,
+      fontSize: HIG_ROW_VALUE_SIZE,
+      maxWidth: '38%',
+      textAlign: 'right',
+    },
+    groupChevron: {
+      color: C.textFaint,
+      fontSize: 18,
+      fontWeight: '400',
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
+    insetIconDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: C.border,
+      marginLeft: HIG_ICON_ROW_DIVIDER_INSET,
+    },
+    insetDotDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: C.border,
+      marginLeft: HIG_DOT_ROW_DIVIDER_INSET,
+    },
+    healthRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: HIG_ROW_MIN_HEIGHT,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: 10,
+      gap: HIG_DOT_GAP,
+    },
+    healthDot: {
+      width: HIG_DOT_SIZE,
+      height: HIG_DOT_SIZE,
+      borderRadius: HIG_DOT_SIZE / 2,
+    },
+    healthStatusText: {
+      color: C.textTertiary,
+      fontSize: HIG_ROW_VALUE_SIZE,
+      fontWeight: '500',
+    },
+    healthStatusReady: {
+      color: C.success,
+    },
+    healthStatusAction: {
+      color: C.brand,
+    },
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
     noticeBox: {
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: 10,
-      marginHorizontal: tv.layout.screenPadding,
+      marginHorizontal: HIG_INSET_MARGIN,
       marginTop: tv.space.md,
       padding: tv.space.md,
-      borderRadius: tv.radius.md,
+      borderRadius: higConcentricRadius(HIG_GROUP_RADIUS, 4),
       backgroundColor: C.brandWash,
     },
     noticeDot: {
@@ -2138,9 +2282,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       lineHeight: tv.type.xs * 1.55,
     },
     card: {
-      marginHorizontal: tv.layout.screenPadding,
-      padding: tv.space.md,
-      borderRadius: tv.radius.lg,
+      marginHorizontal: HIG_INSET_MARGIN,
+      padding: HIG_ROW_PADDING_H,
+      borderRadius: HIG_GROUP_RADIUS,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
@@ -2432,10 +2576,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: tv.space.sm,
     },
     actions: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-      marginHorizontal: tv.layout.screenPadding,
+      ...HIG_ACTION_ROW,
+      marginHorizontal: HIG_INSET_MARGIN,
       marginTop: tv.space.lg,
     },
     primaryBtn: {
@@ -2490,7 +2632,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       justifyContent: 'center',
     },
     softCardBtnText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500' },
-    refreshRow: { flexDirection: 'row', marginTop: tv.space.md },
+    refreshRow: { ...HIG_ACTION_ROW, marginTop: tv.space.md },
     profileRowHeader: {
       flexDirection: 'row',
       alignItems: 'center',

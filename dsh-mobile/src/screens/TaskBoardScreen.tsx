@@ -62,7 +62,7 @@ export function TaskBoardScreen({ sessionId }: { sessionId: string }) {
 
   return (
     <View style={styles.root}>
-      <Header title="任务板" subtitle={`${tasks.length} 项`} showBack />
+      <Header title="任务板" showBack />
       <ScrollView contentContainerStyle={styles.content}>
         {GROUPS.map((g) => {
           const list = tasks.filter((t) => t.status === g.status);

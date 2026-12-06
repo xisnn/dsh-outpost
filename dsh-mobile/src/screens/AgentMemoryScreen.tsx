@@ -2,16 +2,25 @@ import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { useDialog } from '../components/RureaDialog';
 import { animateListEdit, useMotionPreference } from '../design/motion';
 /**
- * Rurea C3 本机显式用户记忆：只接受用户主动保存的 key/value，不会自动
- * 从聊天或屏幕提取；支持偏好/项目/事实分类、置顶优先级、停用开关与 2400 字注入预算视图。
+ * 本机显式用户记忆：支持偏好/项目/事实分类、置顶优先级、启停开关、
+ * 闲时/一键整理与 2400 字额度视图。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
-import { useDisplayName } from '../core/useBrand';
+import { SectionLabel } from '../components/ui';
+import {
+  HIG_ACTION_ROW,
+  HIG_GROUP_RADIUS,
+  HIG_INSET_MARGIN,
+  HIG_ROW_PADDING_H,
+  HIG_ROW_TITLE_SIZE,
+  higConcentricRadius,
+} from '../design/higLayout';
 import { useTheme } from '../design/theme';
+import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 import {
   agentClient,
   type AgentMemoryBudget,
@@ -34,7 +43,6 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   useEffect(() => () => { mayAnimate.current = false; }, []);
   const showDialog = useDialog();
   const tv = useTheme();
-  const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [entries, setEntries] = useState<AgentMemoryEntry[]>([]);
   const [review, setReview] = useState<import('../core/agent').MemoryReview | null>(null);
@@ -194,44 +202,94 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
 
   return (
     <View style={styles.root}>
-      <Header title={`${displayName} 记忆`} subtitle="显式偏好与事实笔记" />
+      <Header title="记忆" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>当前对话的项目{budget?.project ? ' · ' + budget.project : ''}</Text>
-          {budget?.project ? <Text style={styles.hint}>切换对话可进入其他项目。</Text> : <>
-            <Text style={styles.hint}>同名项目共享限定记忆。每个对话可绑定一个项目。</Text>
-            <TextInput accessibilityLabel="项目名称" placeholder="项目名称" placeholderTextColor={tv.colors.textFaint} maxLength={80}
-              style={styles.input} value={projectName} onChangeText={setProjectName} />
-            <Pressable style={styles.smallBtn} accessibilityRole="button" accessibilityLabel="绑定项目" disabled={busy || downgradeBlocked || !projectName.trim() || !budget?.sessionId}
-              onPress={async () => { if (!budget?.sessionId) return; setBusy(true); try {
-                await agentClient.bindMemoryProject(budget.sessionId, projectName.trim()); await load();
-              } catch (e) { setError(String(e)); } finally { setBusy(false); } }}><Text style={styles.smallBtnText}>绑定项目</Text></Pressable>
-          </>}
+          <Text style={styles.cardTitle}>当前项目{budget?.project ? ` · ${budget.project}` : ''}</Text>
+          {budget?.project ? (
+            <Text style={styles.hint}>切换对话可进入其他项目。</Text>
+          ) : (
+            <>
+              <Text style={styles.hint}>同名项目共享限定记忆。</Text>
+              <TextInput
+                accessibilityLabel="项目名称"
+                placeholder="项目名称"
+                placeholderTextColor={tv.colors.textFaint}
+                maxLength={80}
+                style={styles.input}
+                value={projectName}
+                onChangeText={setProjectName}
+              />
+              <View style={styles.actions}>
+                <Pressable
+                  style={[styles.secondaryBtn, (busy || downgradeBlocked || !projectName.trim() || !budget?.sessionId) ? styles.muted : null]}
+                  accessibilityRole="button"
+                  accessibilityLabel="绑定项目"
+                  disabled={busy || downgradeBlocked || !projectName.trim() || !budget?.sessionId}
+                  onPress={async () => {
+                    if (!budget?.sessionId) return;
+                    setBusy(true);
+                    try {
+                      await agentClient.bindMemoryProject(budget.sessionId, projectName.trim());
+                      await load();
+                    } catch (e) {
+                      setError(String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <Text style={styles.secondaryText}>绑定项目</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </View>
-        {review && <View style={styles.card}>
-          <View style={styles.budgetHeader}>
-            <Text style={styles.cardTitle}>记忆整理 · {review.scope}</Text>
-            <View style={[styles.chip, review.idle ? styles.chipSelected : null]}>
-              <Text style={[styles.chipText, review.idle ? styles.chipTextSelected : null]}>
-                {review.idle ? '闲时自动整理中' : '手动整理'}
-              </Text>
+
+        {review ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>记忆整理</Text>
+            <Text style={styles.hint}>
+              {review.pending.length ? review.pending.join('\n') : '当前没有待整理条目'}
+            </Text>
+            {review.last.length > 0 ? (
+              <Text style={styles.budgetHint}>上次变更{'\n'}{review.last.join('\n')}</Text>
+            ) : null}
+            <View style={styles.actions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={review.idle ? '关闭闲时整理' : '开启闲时整理'}
+                disabled={busy || downgradeBlocked}
+                onPress={() => void tidy(review.idle ? 'disable' : 'enable')}
+                style={[styles.secondaryBtn, busy || downgradeBlocked ? styles.muted : null]}
+              >
+                <Text style={styles.secondaryText}>
+                  {review.idle ? '关闭闲时整理' : '开启闲时整理'}
+                </Text>
+              </Pressable>
+              {review.canUndo ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="恢复快照"
+                  disabled={busy || downgradeBlocked}
+                  onPress={() => void tidy('undo')}
+                  style={[styles.secondaryBtn, busy || downgradeBlocked ? styles.muted : null]}
+                >
+                  <Text style={styles.secondaryText}>恢复快照</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="一键整理"
+                disabled={busy || downgradeBlocked}
+                onPress={() => void tidy('tidy')}
+                style={[styles.primaryBtn, busy || downgradeBlocked ? styles.muted : null]}
+              >
+                <Text style={styles.primaryText}>一键整理</Text>
+              </Pressable>
             </View>
           </View>
-          <Text style={styles.hint}>{review.pending.length ? review.pending.join('\n') : '当前没有待整理条目'}</Text>
-          {review.last.length > 0 && <Text style={styles.budgetHint}>上次变更{'\n'}{review.last.join('\n')}</Text>}
-          <View style={styles.chipRow}>{[
-            ['tidy', '一键整理'], ...(review.canUndo ? [['undo', '恢复快照']] : []),
-            [review.idle ? 'disable' : 'enable', review.idle ? '关闭闲时整理' : '开启闲时整理'],
-          ].map(([action, label]) => <Pressable key={action} accessibilityRole="button" disabled={busy || downgradeBlocked} onPress={() => void tidy(action)} style={action === 'tidy' ? styles.primaryBtn : styles.secondaryBtn}>
-            <Text style={action === 'tidy' ? styles.primaryText : styles.secondaryText}>{label}</Text>
-          </Pressable>)}</View>
-        </View>}
-        <View style={styles.noticeBox}>
-          <View style={styles.noticeDot} />
-          <Text style={styles.notice}>
-            只保存你主动写下的偏好、项目与事实；不会从聊天、屏幕或工具结果自动提取。已启用的条目会按置顶与更新时间附带给配置好的模型服务商。
-          </Text>
-        </View>
+        ) : null}
 
         {storageNotice ? (
           <View
@@ -245,10 +303,14 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
           </View>
         ) : null}
 
-        <View style={styles.card}>
+        <View style={styles.budgetCard}>
           <View style={styles.budgetHeader}>
-            <Text style={styles.cardTitle}>提示词注入预算</Text>
-            <Text style={styles.budgetMeta}>{budgetView.summaryText}</Text>
+            <Text style={styles.budgetLine}>
+              已用额度 {budgetView.usedChars} / {budgetView.maxChars} 字
+            </Text>
+            {budgetView.overBudget ? (
+              <Text style={styles.budgetWarn}>{budgetView.truncatedCount} 条超出额度</Text>
+            ) : null}
           </View>
           <View style={styles.budgetTrack}>
             <View
@@ -259,9 +321,6 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
               ]}
             />
           </View>
-          <Text style={styles.budgetHint}>
-            注入顺序：已启用条目中「置顶」优先，其次按最近更新时间排序；单次上限 {budgetView.maxChars} 字符。
-          </Text>
         </View>
 
         <View style={styles.card}>
@@ -290,17 +349,17 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
               style={[styles.chip, pinned ? styles.chipPinned : null]}
             >
               <Text style={[styles.chipText, pinned ? styles.chipTextPinned : null]}>
-                {pinned ? '★ 已置顶' : '☆ 置顶优先'}
+                {pinned ? '★ 已置顶' : '☆ 置顶'}
               </Text>
             </Pressable>
             <Pressable
               onPress={() => setEnabled((prev) => !prev)}
               accessibilityRole="button"
-              accessibilityLabel={enabled ? '停用此条记忆注入' : '启用此条记忆注入'}
+              accessibilityLabel={enabled ? '停用此条记忆' : '启用此条记忆'}
               style={[styles.chip, enabled ? styles.chipSelected : null]}
             >
               <Text style={[styles.chipText, enabled ? styles.chipTextSelected : null]}>
-                {enabled ? '参与注入' : '暂不注入'}
+                {enabled ? '已启用' : '已停用'}
               </Text>
             </Pressable>
           </View>
@@ -308,9 +367,21 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
             {([['全局使用', undefined], ['仅本项目', budget?.project]] as const).map(([label, project]) => {
               const disabled = label === '仅本项目' && !project;
               const selected = !disabled && project === scopeProject;
-              return <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected, disabled}}
-                disabled={disabled} onPress={() => setScopeProject(project)} style={[styles.smallBtn, selected && styles.chipSelected]}>
-                <Text style={styles.smallBtnText}>{label}</Text></Pressable>;
+              return (
+                <Pressable
+                  key={label}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected, disabled }}
+                  disabled={disabled}
+                  onPress={() => setScopeProject(project)}
+                  style={[styles.chip, selected ? styles.chipSelected : null, disabled ? styles.muted : null]}
+                >
+                  <Text style={[styles.chipText, selected ? styles.chipTextSelected : null]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
             })}
           </View>
           {!!scopeProject && <Text style={styles.hint}>范围 · {scopeProject}</Text>}
@@ -335,6 +406,11 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
           />
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <View style={styles.actions}>
+            {editing ? (
+              <Pressable onPress={reset} accessibilityRole="button" accessibilityLabel="取消编辑" style={styles.secondaryBtn}>
+                <Text style={styles.secondaryText}>取消编辑</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => void save()}
               disabled={busy || downgradeBlocked}
@@ -346,17 +422,10 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
                 {busy ? '保存中…' : editing ? '保存修改' : '保存记忆'}
               </Text>
             </Pressable>
-            {editing ? (
-              <Pressable onPress={reset} style={styles.secondaryBtn}>
-                <Text style={styles.secondaryText}>取消编辑</Text>
-              </Pressable>
-            ) : null}
           </View>
         </View>
 
-        <Text style={styles.label}>
-          已保存（{visibleEntries.length}/{entries.length}）
-        </Text>
+        <SectionLabel text="已保存" right={`${visibleEntries.length}/${entries.length}`} />
         <View style={styles.filterWrap}>
           <View style={styles.chipRow}>
             {(['all', ...MEMORY_KINDS] as const).map((option) => {
@@ -390,17 +459,19 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
         <View style={styles.card}>
           {visibleEntries.length === 0 ? (
             <Text style={styles.hint}>
-              {entries.length === 0 ? '还没有记忆。' : '当前筛选条件下没有匹配的记忆。'}
+              {entries.length === 0 ? '还没有记忆。' : '没有匹配的记忆。'}
             </Text>
           ) : visibleEntries.map((entry, idx) => {
             const status = budgetView.statusOf(entry.id);
             const entryKind = entry.kind ?? 'fact';
             const statusLabel =
-              entry.scope === 'project' && entry.project !== budget?.project ? '当前项目不使用' : status === 'disabled'
-                ? '已停用'
-                : status === 'truncated'
-                  ? '超额未注入'
-                  : '已注入';
+              entry.scope === 'project' && entry.project !== budget?.project
+                ? '其他项目'
+                : status === 'disabled'
+                  ? '已停用'
+                  : status === 'truncated'
+                    ? '超出额度'
+                    : '生效中';
             return (
               <View key={entry.id} style={[styles.row, idx === 0 ? styles.rowFirst : null]}>
                 <Pressable
@@ -418,7 +489,11 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
                   style={styles.entryBody}
                 >
                   <View style={styles.badgeRow}>
-                    <View style={[styles.tag, styles.chipSelected]}><Text style={styles.tagText}>{entry.scope === 'project' ? '仅项目 · ' + entry.project : '全局使用'}</Text></View>
+                    <View style={[styles.tag, styles.chipSelected]}>
+                      <Text style={styles.tagText}>
+                        {entry.scope === 'project' ? `仅项目 · ${entry.project}` : '全局'}
+                      </Text>
+                    </View>
                     <View style={styles.tag}>
                       <Text style={styles.tagText}>{MEMORY_KIND_LABELS[entryKind]}</Text>
                     </View>
@@ -496,60 +571,55 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
+  const innerBtnRadius = higConcentricRadius(HIG_GROUP_RADIUS, 4);
+  const innerInputRadius = higConcentricRadius(HIG_GROUP_RADIUS, 6);
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
-    noticeBox: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: 10,
-      marginHorizontal: tv.layout.screenPadding,
-      marginTop: tv.space.md,
-      padding: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.brandWash,
-    },
-    noticeDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
-      backgroundColor: C.brand,
-      marginTop: 6,
-    },
-    notice: {
-      flex: 1,
-      color: C.textSecondary,
-      fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.55,
-    },
     card: {
-      marginHorizontal: tv.layout.screenPadding,
+      marginHorizontal: HIG_INSET_MARGIN,
       marginTop: tv.space.md,
-      padding: tv.space.lg,
-      borderRadius: tv.radius.lg,
+      padding: HIG_ROW_PADDING_H,
+      borderRadius: HIG_GROUP_RADIUS,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+    },
+    budgetCard: {
+      marginHorizontal: HIG_INSET_MARGIN,
+      marginTop: tv.space.md,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: 14,
+      borderRadius: HIG_GROUP_RADIUS,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },
     warningBorder: { borderColor: C.warning },
     dangerBorder: { borderColor: C.danger },
-    storageTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', marginBottom: 4 },
-    cardTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
+    storageTitle: { color: C.text, fontSize: HIG_ROW_TITLE_SIZE, fontWeight: '600', marginBottom: 4 },
+    cardTitle: { color: C.text, fontSize: HIG_ROW_TITLE_SIZE, fontWeight: '600' },
     budgetHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      flexWrap: 'wrap',
-      gap: 6,
+      gap: 8,
     },
-    budgetMeta: {
+    budgetLine: {
       color: C.textSecondary,
+      fontSize: tv.type.sm,
+      fontWeight: '500',
+      fontVariant: ['tabular-nums'],
+    },
+    budgetWarn: {
+      color: C.warning,
       fontSize: tv.type.xs,
+      fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
     budgetTrack: {
-      height: 6,
-      borderRadius: 3,
+      height: 5,
+      borderRadius: 2.5,
       backgroundColor: C.fillControl,
       overflow: 'hidden',
       marginTop: tv.space.sm,
@@ -558,39 +628,27 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     budgetFillWarn: { backgroundColor: C.warning },
     budgetHint: {
       color: C.textTertiary,
-      fontSize: tv.type.micro,
+      fontSize: tv.type.xs,
       marginTop: 6,
-      lineHeight: tv.type.micro * 1.45,
+      lineHeight: 18,
       fontVariant: ['tabular-nums'],
     },
-    label: {
-      color: C.textTertiary,
-      fontSize: tv.type.micro,
-      fontWeight: '600',
-      letterSpacing: 0.6,
-      marginHorizontal: tv.layout.screenPadding,
-      marginTop: tv.space.lg,
-      marginBottom: tv.space.xs,
-      fontVariant: ['tabular-nums'],
-    },
-    filterWrap: { marginHorizontal: tv.layout.screenPadding },
+    filterWrap: { marginHorizontal: HIG_INSET_MARGIN },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: tv.space.sm },
     chip: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: tv.radius.pill,
+      ...capsuleContainerStyle({ height: 30, kind: 'text-only', fontSize: tv.type.xs }),
       backgroundColor: C.fillControl,
     },
     chipSelected: { backgroundColor: C.brandWash },
     chipPinned: { backgroundColor: C.warningWash },
-    chipText: { color: C.textSecondary, fontSize: tv.type.xs },
+    chipText: { ...capsuleTextStyle(tv.type.xs), color: C.textSecondary },
     chipTextSelected: { color: C.brand, fontWeight: '600' },
     chipTextPinned: { color: C.warning, fontWeight: '600' },
     input: {
       backgroundColor: C.bg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
-      borderRadius: tv.radius.sm,
+      borderRadius: innerInputRadius,
       color: C.text,
       fontSize: tv.type.sm,
       paddingHorizontal: tv.space.md,
@@ -600,27 +658,27 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     searchInput: { marginTop: tv.space.sm },
     valueInput: { minHeight: 90, textAlignVertical: 'top' },
     error: { color: C.danger, fontSize: tv.type.xs, marginTop: tv.space.sm },
-    actions: { flexDirection: 'row', gap: 8, marginTop: tv.space.md },
+    actions: { ...HIG_ACTION_ROW, marginTop: tv.space.md },
     primaryBtn: {
-      minHeight: 42,
-      paddingHorizontal: 16,
-      borderRadius: tv.radius.md,
+      minHeight: 44,
+      paddingHorizontal: 18,
+      borderRadius: innerBtnRadius,
       backgroundColor: C.brand,
       alignItems: 'center',
       justifyContent: 'center',
     },
     primaryText: { color: C.onBrand, fontSize: tv.type.sm, fontWeight: '600' },
     secondaryBtn: {
-      minHeight: 42,
+      minHeight: 44,
       paddingHorizontal: 14,
-      borderRadius: tv.radius.md,
+      borderRadius: innerBtnRadius,
       backgroundColor: C.fillControl,
       alignItems: 'center',
       justifyContent: 'center',
     },
     secondaryText: { color: C.text, fontSize: tv.type.sm, fontWeight: '500' },
     muted: { opacity: 0.55 },
-    hint: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5 },
+    hint: { color: C.textTertiary, fontSize: tv.type.sm - 0.5, lineHeight: 19, marginTop: 4 },
     row: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -646,12 +704,18 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     tagWarnText: { color: C.warning, fontWeight: '600' },
     tagMuted: { opacity: 0.7 },
     tagText: { color: C.textSecondary, fontSize: tv.type.micro },
-    entryKey: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
-    entryValue: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5, marginTop: 3 },
+    entryKey: { color: C.text, fontSize: tv.type.base, fontWeight: '600' },
+    entryValue: { color: C.textSecondary, fontSize: tv.type.sm, lineHeight: 20, marginTop: 3 },
     rowActions: { alignItems: 'flex-end', gap: 4, marginLeft: tv.space.sm },
-    smallBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: tv.radius.pill, backgroundColor: C.fillControl },
-    smallBtnText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '500' },
-    deleteBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: tv.radius.pill, backgroundColor: C.dangerWash },
-    deleteText: { color: C.danger, fontSize: tv.type.xs },
+    smallBtn: {
+      ...capsuleContainerStyle({ height: 34, kind: 'text-only', fontSize: tv.type.xs }),
+      backgroundColor: C.fillControl,
+    },
+    smallBtnText: { ...capsuleTextStyle(tv.type.xs), color: C.accentBright, fontWeight: '500' },
+    deleteBtn: {
+      ...capsuleContainerStyle({ height: 34, kind: 'text-only', fontSize: tv.type.xs }),
+      backgroundColor: C.dangerWash,
+    },
+    deleteText: { ...capsuleTextStyle(tv.type.xs), color: C.danger },
   });
 }

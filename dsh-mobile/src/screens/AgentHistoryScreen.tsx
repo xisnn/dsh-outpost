@@ -10,7 +10,6 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AgentDeliverableList } from '../components/AgentDeliverableCard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
-import { useDisplayName } from '../core/useBrand';
 import { useTheme } from '../design/theme';
 import { useNav } from '../nav/NavHost';
 import {
@@ -35,7 +34,6 @@ import {
 export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
   const tv = useTheme();
   const nav = useNav();
-  const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [items, setItems] = useState<AgentHistoryItem[]>([]);
   const [storage, setStorage] = useState<AgentStorageStatus | null>(null);
@@ -102,7 +100,6 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header
         title="任务历史"
-        subtitle={displayName}
         right={
           <Pressable
             onPress={() => void load()}

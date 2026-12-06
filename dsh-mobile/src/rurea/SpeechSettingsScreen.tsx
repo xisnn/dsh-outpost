@@ -7,6 +7,7 @@ import {useDialog} from '../components/RureaDialog';
 import {SlideSegmented} from '../components/SlideSegmented';
 import {ThemedTextInput} from '../components/ThemedTextInput';
 import {useTheme} from '../design/theme';
+import {HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN} from '../design/higLayout';
 import {capsuleContainerStyle, capsuleTextStyle} from './capsuleOptics';
 
 type Profile = {
@@ -428,7 +429,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
 
   return (
     <View style={{flex: 1, backgroundColor: colors.bg}}>
-      <Header title="语音与通话" subtitle="选一种模式即可直接开聊" />
+      <Header title="语音与通话" />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
         {!!status && (
           <View style={[s.statusBanner, {backgroundColor: colors.brandWash, borderColor: colors.accentDim}]}>
@@ -468,16 +469,16 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
             </View>
           </MotionPressable>
 
-          <View style={s.row}>
-            {!isFreeActive && button('切换到免费模式', () => choose('system', ''), {tone: 'primary'})}
-            {button('轻点试听', () => {
-              setStatus('正在试听…');
-              void perform(() => api.audition());
-            })}
+          <View style={s.actionRow}>
             {!needOfflinePack &&
               button(offlineExpanded ? '收起离线语音包' : '离线中文语音包', () =>
                 setOfflineExpanded(v => !v),
               )}
+            {button('轻点试听', () => {
+              setStatus('正在试听…');
+              void perform(() => api.audition());
+            })}
+            {!isFreeActive && button('切换到免费模式', () => choose('system', ''), {tone: 'primary'})}
           </View>
 
           {showOfflineArea && (
@@ -506,9 +507,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                   {button('取消下载', () => api.cancelPack(), {tone: 'danger'})}
                 </View>
               ) : (
-                <View style={s.row}>
-                  {button('下载离线中文语音包', () => install(false), {tone: 'primary'})}
-                  {button('本地导入', () => install(true))}
+                <View style={s.actionRow}>
                   {!!pack?.installed &&
                     button(
                       '卸载',
@@ -525,6 +524,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                         ]),
                       {tone: 'danger'},
                     )}
+                  {button('本地导入', () => install(true))}
+                  {button('下载离线中文语音包', () => install(false), {tone: 'primary'})}
                 </View>
               )}
               <SlideSegmented
@@ -601,16 +602,15 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
             <View style={[s.cardBody, {borderTopColor: colors.border}]}>
               {keyReusePicker(reuseNaturalId, setReuseNaturalId)}
               {voicePillsView}
-              <View style={s.row}>
-                {button(isNaturalActive ? '保存并应用音色' : '启用拟人音色', applyNaturalVoice, {
-                  tone: 'primary',
-                  full: true,
-                })}
+              <View style={s.actionRow}>
                 {isNaturalActive &&
                   button('试听当前音色', () => {
                     setStatus('正在试听…');
                     void perform(() => api.audition());
                   })}
+                {button(isNaturalActive ? '保存并应用音色' : '启用拟人音色', applyNaturalVoice, {
+                  tone: 'primary',
+                })}
               </View>
               <MotionPressable
                 accessibilityRole="button"
@@ -676,10 +676,11 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
             <View style={[s.cardBody, {borderTopColor: colors.border}]}>
               {keyReusePicker(reuseRealtimeId, setReuseRealtimeId)}
               {voicePillsView}
-              {button(isRealtimeActive ? '更新实时通话配置' : '启用低延迟实时通话', applyRealtimeCall, {
-                tone: 'primary',
-                full: true,
-              })}
+              <View style={s.actionRow}>
+                {button(isRealtimeActive ? '更新实时通话配置' : '启用低延迟实时通话', applyRealtimeCall, {
+                  tone: 'primary',
+                })}
+              </View>
               <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel={realtimeAdvanced ? '收起实时通话高级参数' : '展开实时通话高级参数'}
@@ -716,7 +717,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
 }
 
 const s = StyleSheet.create({
-  content: {padding: 18, gap: 14, paddingBottom: 56},
+  content: {padding: HIG_INSET_MARGIN, gap: 14, paddingBottom: 56},
   statusBanner: {
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -725,7 +726,7 @@ const s = StyleSheet.create({
   },
   statusText: {fontSize: 13.5, fontWeight: '600', lineHeight: 20},
   card: {
-    borderRadius: 18,
+    borderRadius: HIG_GROUP_RADIUS,
     padding: 16,
     gap: 12,
   },
@@ -777,6 +778,7 @@ const s = StyleSheet.create({
   fieldWrap: {gap: 4},
   fieldLabel: {fontSize: 12, fontWeight: '600'},
   row: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  actionRow: {...HIG_ACTION_ROW},
   button: {
     minHeight: 44,
     minWidth: 44,

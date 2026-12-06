@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Platform, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {agentClient, type AgentSessionsState, type AgentSessionSummary} from '../core/agent';
 import {switchColors} from '../design/switchColors';
+import { HIG_ACTION_ROW } from '../design/higLayout';
 import {useTheme} from '../design/theme';
 import {BuddyAvatar, avatars} from './BuddyAvatar';
 import {MotionModal, SheetPanel, SheetScrim} from './MotionModal';
@@ -279,28 +280,30 @@ export function BuddyPanel({
                         }),
                       )}
                   </View>
-                  {button(
-                    creating ? '创建伙伴' : '保存档案',
-                    () =>
-                      void work(async () => {
-                        const result = await agentClient.buddy<AgentSessionsState>(
-                          id,
-                          creating ? 'create' : 'edit',
-                          {name, avatar},
-                        );
-                        onSessions(result);
-                        onClose();
-                      }),
-                    {primary: true, full: true},
-                  )}
+                  <View style={styles.formActions}>
+                    {button(
+                      creating ? '创建伙伴' : '保存档案',
+                      () =>
+                        void work(async () => {
+                          const result = await agentClient.buddy<AgentSessionsState>(
+                            id,
+                            creating ? 'create' : 'edit',
+                            {name, avatar},
+                          );
+                          onSessions(result);
+                          onClose();
+                        }),
+                      {primary: true},
+                    )}
+                  </View>
                 </View>
 
                 {!creating && id && (
                   <>
                     <View style={styles.sectionCard}>
                       <View style={styles.cardHeaderRow}>
-                        <Text style={styles.cardTitle}>独立人格（SOUL.md）</Text>
-                        {button(persona ? '收起编辑器' : '编辑 SOUL.md 人格', () => setPersona(!persona), {
+                        <Text style={styles.cardTitle}>独立人格</Text>
+                        {button(persona ? '收起编辑器' : '编辑人格', () => setPersona(!persona), {
                           selected: persona,
                         })}
                       </View>
@@ -353,9 +356,9 @@ export function BuddyPanel({
               <>
                 <View style={styles.sectionCard}>
                   {toggleRow('dream', '闲时做梦', '空闲时自动沉淀与去重对话事实，并预生成空会话建议卡')}
-                  <View style={styles.group}>
-                    {button('立即整理', () => tidy('dream'), {primary: true})}
+                  <View style={styles.formActions}>
                     {data?.canUndo && button('撤销上次整理', () => tidy('undo'))}
+                    {button('立即整理', () => tidy('dream'), {primary: true})}
                   </View>
                   {!!data?.summary && <Text style={styles.hint}>{data.summary}</Text>}
                 </View>
@@ -377,16 +380,18 @@ export function BuddyPanel({
                       {field('主题名称', card.title, title => setCard({...card, title}))}
                       {field('Markdown 正文', card.body, body => setCard({...card, body}), true)}
                       {field('置顶偏好（选填）', card.pin, pin => setCard({...card, pin}))}
-                      {button(
-                        '保存主题卡',
-                        () =>
-                          void work(async () => {
-                            await agentClient.buddy(id, 'card', card);
-                            await reload();
-                            setCard(null);
-                          }),
-                        {primary: true, full: true},
-                      )}
+                      <View style={styles.formActions}>
+                        {button(
+                          '保存主题卡',
+                          () =>
+                            void work(async () => {
+                              await agentClient.buddy(id, 'card', card);
+                              await reload();
+                              setCard(null);
+                            }),
+                          {primary: true},
+                        )}
+                      </View>
                     </View>
                   )}
                 </View>
@@ -413,14 +418,16 @@ export function BuddyPanel({
                           true,
                         ),
                       )}
-                      {button(
-                        '保存搭话节奏',
-                        () =>
-                          configure(
-                            Object.fromEntries(pace.map(([key]) => [key, Number(draftPace[key])])),
-                          ),
-                        {primary: true, full: true},
-                      )}
+                      <View style={styles.formActions}>
+                        {button(
+                          '保存搭话节奏',
+                          () =>
+                            configure(
+                              Object.fromEntries(pace.map(([key]) => [key, Number(draftPace[key])])),
+                            ),
+                          {primary: true},
+                        )}
+                      </View>
                     </View>
                     <View style={styles.sectionCard}>
                       <Text style={styles.cardTitle}>演练测试</Text>
@@ -534,6 +541,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     bodyText: {color: c.text, fontSize: tv.type.sm, lineHeight: 21},
     hint: {color: c.textSecondary, fontSize: tv.type.xs, lineHeight: 18},
     group: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8},
+    formActions: {...HIG_ACTION_ROW},
     stack: {gap: 8},
     fieldWrap: {gap: 5},
     fieldLabel: {color: c.textSecondary, fontSize: tv.type.xs, fontWeight: '600'},

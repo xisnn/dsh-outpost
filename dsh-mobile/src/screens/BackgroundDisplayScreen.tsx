@@ -482,7 +482,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
   const Container = embedded ? View : ScrollView;
   return (
     <View style={styles.root}>
-      {!embedded && <Header title="后台副屏" subtitle="无线配对与后台小窗" />}
+      {!embedded && <Header title="后台副屏" />}
       <Container {...(embedded ? {} : { contentContainerStyle: styles.content })}>
         {authNotice ? (
           <View style={styles.card}>

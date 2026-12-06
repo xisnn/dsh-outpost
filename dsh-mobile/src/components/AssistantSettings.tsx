@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {AppState, NativeModules, StyleSheet, Text, View} from 'react-native';
+import {HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN} from '../design/higLayout';
 import {useTheme} from '../design/theme';
 import {useDialog} from './RureaDialog';
 import {MotionPressable} from './MotionPressable';
@@ -33,12 +34,12 @@ export function AssistantSettings({active}: {active: boolean}) {
   return <>
     <SectionLabel text="默认数字助理" />
     <View style={{
-      marginHorizontal: layout.screenPadding,
+      marginHorizontal: HIG_INSET_MARGIN,
       backgroundColor: colors.surfaceElevated,
       borderColor: colors.border,
       borderWidth: StyleSheet.hairlineWidth,
       padding: space.lg,
-      borderRadius: radius.lg + 2,
+      borderRadius: HIG_GROUP_RADIUS,
       gap: space.sm + 2,
     }}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
@@ -47,13 +48,14 @@ export function AssistantSettings({active}: {active: boolean}) {
           <Text style={{color: badgeInk, fontSize: 12.5, fontWeight: '600'}}>{status}</Text>
         </View>
       </View>
-      <Text style={{color: colors.textSecondary, fontSize: 13.5, lineHeight: 20}}>选中 Rurea 后，使用手机的助理手势即可打开对话。部分手机支持长按电源键或从底角上滑。</Text>
-      <Text style={{color: colors.textTertiary, fontSize: 12.5, lineHeight: 19}}>允许系统提供屏幕内容时，普通页面的文字会放入草稿，点发送才会交给模型。银行、支付、禁用的应用、含输入框或受保护的页面会跳过。</Text>
-      <MotionPressable accessibilityRole="button" accessibilityLabel="打开系统默认助理设置" feedback="button" onPress={() => void bridge.openAssistantSettings().catch(() =>
-        showDialog('默认数字助理', '系统没有提供可打开的助理设置入口，请在系统默认应用中选择 Rurea。'))}
-        style={{alignSelf: 'flex-start', minHeight: 44, paddingHorizontal: 16, borderRadius: radius.md, backgroundColor: colors.brandWash, justifyContent: 'center', alignItems: 'center'}}>
-        <Text style={{color: colors.brand, fontSize: 13.5, fontWeight: '600'}}>打开系统默认助理设置  ›</Text>
-      </MotionPressable>
+      <Text style={{color: colors.textSecondary, fontSize: 13.5, lineHeight: 20}}>设为默认助理后，可通过系统手势快速唤起对话，敏感与受保护页面会自动跳过。</Text>
+      <View style={HIG_ACTION_ROW}>
+        <MotionPressable accessibilityRole="button" accessibilityLabel="打开系统默认助理设置" feedback="button" onPress={() => void bridge.openAssistantSettings().catch(() =>
+          showDialog('默认数字助理', '系统没有提供可打开的助理设置入口，请在系统默认应用中选择 Rurea。'))}
+          style={{minHeight: 44, paddingHorizontal: 16, borderRadius: radius.md, backgroundColor: colors.brandWash, justifyContent: 'center', alignItems: 'center'}}>
+          <Text style={{color: colors.brand, fontSize: 13.5, fontWeight: '600'}}>打开系统设置  ›</Text>
+        </MotionPressable>
+      </View>
     </View>
   </>;
 }

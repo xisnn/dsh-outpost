@@ -238,6 +238,7 @@ export function makeAgentButlerStyles(tv: Theme) {
     },
     scroll: { flex: 1 },
     messages: { paddingTop: tv.space.xs, paddingBottom: tv.space.xl },
+    messagesWelcome: { flexGrow: 1 },
     systemCardWrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md },
     bubbleSaveBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: tv.radius.xs },
     bubbleSaveText: { color: C.textTertiary, fontSize: tv.type.micro + 0.5, fontWeight: '500' },

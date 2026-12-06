@@ -46,7 +46,7 @@ export function MiniAppRunner({id, title}: {id: string; title: string}) {
   const reduced = useMotionPreference();
   const {bottom} = useSafeAreaInsets();
   const page = useMemo(() => ({id, dark: isDark, reduced, bg: colors.bg, surface: colors.surfaceElevated, text: colors.text, accent: colors.brand}), [id, isDark, reduced, colors]);
-  return <View style={{flex: 1, backgroundColor: colors.bg, paddingBottom: bottom}}><Header title={title} subtitle="离线小工具" />
+  return <View style={{flex: 1, backgroundColor: colors.bg, paddingBottom: bottom}}><Header title={title} />
     <Runner page={page} style={{flex: 1}} />
   </View>;
 }
@@ -71,7 +71,7 @@ export function MiniAppsScreen({active}: {active: boolean}) {
   };
   const importPack = () => run(async () => { if (await miniApps.transfer(null)) { await refresh(); setNotice('已导入小工具'); } });
   return <View style={{flex: 1, backgroundColor: colors.bg}}>
-    <Header title="小工具" subtitle={apps.length ? `${apps.length} 个离线小工具` : '本地独立运行'} right={
+    <Header title="小工具" right={
       <MotionPressable accessibilityRole="button" accessibilityLabel="导入定义包" feedback="button" onPress={importPack}
         style={[styles.headerPill, {backgroundColor: colors.brandWash}]}>
         <Text style={[styles.headerPillText, {color: colors.brand}]}>＋ 导入</Text>

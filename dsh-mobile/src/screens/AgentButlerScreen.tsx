@@ -1998,7 +1998,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         <ScrollView
           ref={scroll}
           style={styles.scroll}
-          contentContainerStyle={styles.messages}
+          contentContainerStyle={[styles.messages, showWelcome ? styles.messagesWelcome : null]}
           keyboardShouldPersistTaps="handled"
           scrollEventThrottle={32}
           onLayout={(event) => {
@@ -2107,6 +2107,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               configured={configured}
               buddySession={activeSession?.buddyId ? activeSession : null}
               welcomeCache={welcomeCache}
+              viewportHeight={chatBounds?.height ?? 0}
+              sessionKey={activeSession?.id ?? ''}
               scrollOffsetRef={scrollOffsetRef}
               onSelectPrompt={setDraft}
               onSendSuggestion={(prompt) => submitGoal(prompt, false)}

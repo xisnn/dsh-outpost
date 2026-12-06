@@ -448,17 +448,13 @@ test('R26 only the sanctioned built-in brand identifier appears; no other extern
 });
 
 test('R26 custom display name reaches every user-visible surface (no hardcoded brand label left)', () => {
-  // 欢迎页问候、输入框引导、通话页标题、更多菜单、记忆页与设置页副标题
+  // 欢迎页问候、输入框引导、通话页标题、更多菜单与暂停开关（R27.8.3 起二级子页顶栏统一单行去冗余品牌副标题）
   const wired = [
     ['src/components/AgentWelcomeCanvas.tsx', /我是 \{displayName\}/],
     ['src/screens/AgentButlerScreen.tsx', /告诉 \$\{displayName\} 想做什么/],
     ['src/rurea/VoiceCallScreen.tsx', /\{displayName\}/],
     ['src/components/AgentMoreMenuSheet.tsx', /\{displayName\} 工作台/],
     ['src/components/AgentMoreMenuSheet.tsx', /\{displayName\} 记忆/],
-    ['src/screens/AgentMemoryScreen.tsx', /\$\{displayName\} 记忆/],
-    ['src/screens/AgentSettingsScreen.tsx', /subtitle=\{displayName\}/],
-    ['src/screens/AgentHistoryScreen.tsx', /subtitle=\{displayName\}/],
-    ['src/screens/AgentNodesScreen.tsx', /subtitle=\{displayName\}/],
     ['src/components/LocalConfigurationPanel.tsx', /一键暂停 \$\{displayName\}/],
     ['src/components/AgentThreadMessageRow.tsx', /\{displayName\}/],
   ];

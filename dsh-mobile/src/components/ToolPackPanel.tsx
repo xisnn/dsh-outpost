@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {agentClient, type PackMode, type ToolPack} from '../core/agent';
+import {HIG_GROUP_RADIUS, HIG_INSET_MARGIN} from '../design/higLayout';
 import {useTheme} from '../design/theme';
 import {capsuleContainerStyle, capsuleTextStyle} from '../rurea/capsuleOptics';
 import {SlideSegmented} from './SlideSegmented';
@@ -55,7 +56,7 @@ export function ToolPackPanel() {
       <View style={styles.noticeBox}>
         <View style={styles.noticeDot} />
         <Text style={styles.noticeText}>
-          常驻包随每轮对话加载；清单包由助手按当前对话需要装卸，可显著节省 Token；关闭后立即禁止调用。
+          常驻随对话加载，清单按需装卸，关闭后立即停用。
         </Text>
       </View>
       {error ? (
@@ -103,7 +104,7 @@ export function ToolPackPanel() {
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
-    wrap: {padding: tv.layout.screenPadding, gap: tv.space.md},
+    wrap: {padding: HIG_INSET_MARGIN, gap: tv.space.md},
     noticeBox: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -133,7 +134,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       padding: tv.space.md + 2,
       gap: tv.space.sm + 2,
       backgroundColor: C.surfaceElevated,
-      borderRadius: tv.radius.lg,
+      borderRadius: HIG_GROUP_RADIUS,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
     },

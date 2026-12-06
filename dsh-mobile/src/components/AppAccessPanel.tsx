@@ -3,6 +3,7 @@ import { MotionPressable as Pressable } from './MotionPressable';
 import { switchColors } from '../design/switchColors';
 import React, { useEffect, useMemo, useState } from 'react';
 import { NativeModules, StyleSheet, Switch, Text, View } from 'react-native';
+import { HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 
 const arcTitles = { CAPTURE: '收集本屏', VOICE: '语音对讲', MINI_APPS: '打开小工具', TASK: '查看当前任务' } as const;
@@ -67,12 +68,12 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
     [slots[index], slots[index + by]] = [slots[index + by], slots[index]];
     void saveArc({ ...arc, slots });
   };
-  return <View style={[styles.card, { marginHorizontal: tv.layout?.screenPadding ?? 18, backgroundColor: tv.colors.surfaceElevated, borderColor: tv.colors.border }]}>
+  return <View style={[styles.card, { marginHorizontal: HIG_INSET_MARGIN, backgroundColor: tv.colors.surfaceElevated, borderColor: tv.colors.border }]}>
     {section === 'phone' ? <>
     {native?.setFloatingCapsule && <View style={styles.toggleRow}>
       <View style={styles.info}>
         <Text style={[styles.title, { color: tv.colors.text }]}>全局悬浮胶囊</Text>
-        <Text style={[styles.body, { color: tv.colors.textSecondary }]}>启用无障碍服务后，胶囊会显示在其他应用的屏幕边缘。点开查看任务，双击把经过校验的屏幕摘要加入草稿。</Text>
+        <Text style={[styles.body, { color: tv.colors.textSecondary }]}>贴边常驻，点开看任务，双击收集当前屏幕。</Text>
       </View>
       <Switch accessibilityLabel="全局悬浮胶囊" value={capsule} {...switchColors(tv.colors, capsule)} disabled={capsuleSaving} onValueChange={value => void saveCapsule(value)} />
     </View>}
@@ -80,7 +81,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
       <View style={styles.toggleRow}>
         <View style={styles.info}>
           <Text style={[styles.title, { color: tv.colors.text }]}>弧形快捷盘</Text>
-          <Text style={[styles.body, { color: tv.colors.textSecondary }]}>从胶囊下方的小箭头向屏幕内拉，滑到动作上松手。滑回箭头可取消。也可以点箭头打开，点空白处收起。</Text>
+          <Text style={[styles.body, { color: tv.colors.textSecondary }]}>从胶囊下拉展开快捷动作，滑回即可取消。</Text>
         </View>
         <Switch accessibilityLabel="弧形快捷盘" style={{minHeight: 44}} value={arc.enabled} {...switchColors(tv.colors, arc.enabled)} disabled={arcSaving} onValueChange={enabled => void saveArc({ ...arc, enabled })} />
       </View>
@@ -100,8 +101,8 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
     </View>}
     <View style={[styles.sectionBlock, styles.toggleRow, { borderTopColor: tv.colors.border }]}>
       <View style={styles.info}>
-        <Text style={[styles.title, { color: tv.colors.text }]}>自动重连已授权的无障碍服务</Text>
-        <Text style={[styles.body, { color: tv.colors.textSecondary }]}>请先在 Android 无障碍设置中允许 Rurea。内置助手在线时，服务断开后会等待 3 秒，再尝试重连，最多两次。若系统撤销或限制授权，请回到系统设置确认。</Text>
+        <Text style={[styles.title, { color: tv.colors.text }]}>自动重连无障碍服务</Text>
+        <Text style={[styles.body, { color: tv.colors.textSecondary }]}>内置助手在线时，服务断开后自动尝试重连。</Text>
       </View>
       <Switch accessibilityLabel="自动重连已授权的无障碍服务" value={repair} {...switchColors(tv.colors, repair)} onValueChange={value => void saveSwitch('repair', value)} />
     </View>
@@ -122,7 +123,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
         <Text style={{ color: tv.colors.textSecondary, fontSize: 12, fontWeight: '600' }}>已禁用 {apps.filter(app => app.blocked).length}</Text>
       </View>
     </View>
-    <Text style={[styles.body, { color: tv.colors.textSecondary }]}>禁用的 App 不会被读取或操作；支付与银行 App 原本就始终禁止。可随时返回其他 App 或按返回键离开。</Text>
+    <Text style={[styles.body, { color: tv.colors.textSecondary }]}>禁用的应用不会被读取或操作，支付与银行应用始终受保护。</Text>
     {apps.some(app => app.recommended && !app.blocked) && <Pressable feedback="button" style={[styles.action, { backgroundColor: tv.colors.brandWash }]} accessibilityRole="button" onPress={() => void blockRecommended().catch(reason => setError(String(reason)))}>
       <Text style={{ color: tv.colors.brand, fontWeight: '600', fontSize: 13.5 }}>禁用所有建议禁用的应用</Text>
     </Pressable>}
@@ -140,7 +141,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   </View>;
 }
 const styles = StyleSheet.create({
-  card: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 12, marginTop: 12 },
+  card: { borderRadius: HIG_GROUP_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 12, marginTop: 12 },
   sectionBlock: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 10 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   countPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
