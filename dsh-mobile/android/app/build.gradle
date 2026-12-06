@@ -125,6 +125,9 @@ android {
     if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r277') {
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r277-instrumentation')
     }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r279') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r279-instrumentation')
+    }
     if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r276') {
         sourceSets.androidTest.java.srcDir('../../tests/acceptance/r276-instrumentation')
     }

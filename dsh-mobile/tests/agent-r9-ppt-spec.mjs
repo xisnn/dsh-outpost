@@ -271,6 +271,7 @@ test('Workspace routes a case-insensitive PPTX file to the same preview on filen
     '../components/MarkdownView': { MarkdownView: 'MarkdownView' },
     '../components/MotionModal': { MotionModal: 'Modal' },
     '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/OpticalCapsule': { OpticalCapsule: 'OpticalCapsule' },
     '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
     '../components/clipboard': {},
     '../design/theme': { useTheme: () => ({ ...palettes, colors: palettes.lightPalette }) },

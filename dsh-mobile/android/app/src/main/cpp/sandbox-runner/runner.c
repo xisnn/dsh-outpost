@@ -20,7 +20,7 @@ enum { SETUP_FAILED = 125, TIMEOUT = 124 };
 static volatile sig_atomic_t stopped;
 struct options {
     long timeout, nice, procs, file_mb;
-    bool test, pty;
+    bool test, pty, readonly_guest;
     struct winsize size;
     const char *size_path;
     char **command;
@@ -44,6 +44,7 @@ static bool parse(int argc, char **argv, struct options *o) {
     for (int i = 1; i < argc; i++) {
         const char *key = argv[i];
         if (!strcmp(key, "--pty")) { o->pty = true; continue; }
+        if (!strcmp(key, "--readonly-guest")) { o->readonly_guest = true; continue; }
         if (++i == argc) return false;
         const char *v = argv[i];
         if (!strcmp(key, "--")) { o->command = argv + i; return true; }
@@ -256,6 +257,7 @@ static int run_child(const struct options *o, pid_t owner, int api) {
     if (setpriority(PRIO_PROCESS, 0, o->nice)) return failure("priority");
     if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L)) return failure("no_new_privs");
     if (install_offline_filter() || check_offline()) return failure("sandbox policy");
+    if (o->readonly_guest && install_readonly_guest_filter()) return failure("read-only guest policy");
     if (o->test) {
         struct winsize actual;
         if (!isatty(0) || !isatty(1) || tcgetpgrp(0) != getpgrp() || ioctl(0, TIOCGWINSZ, &actual) ||

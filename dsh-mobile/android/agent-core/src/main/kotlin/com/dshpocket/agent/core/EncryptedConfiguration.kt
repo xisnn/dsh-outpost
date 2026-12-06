@@ -8,7 +8,8 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 object EncryptedConfiguration {
-    const val MAX_BYTES = 4 * 1024 * 1024
+    // Covers the bounded skill library, its Base64 transport and legacy settings.
+    const val MAX_BYTES = 16 * 1024 * 1024
     private val magic = "RUREA-BACKUP".toByteArray(Charsets.US_ASCII)
     private val headerSize = magic.size + 1 + 16 + 12
     private fun cipher(mode: Int, password: CharArray, header: ByteArray): Cipher {

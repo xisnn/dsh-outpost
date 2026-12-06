@@ -358,9 +358,30 @@ export interface AgentWorkspaceFileContent {
 }
 
 export type AgentSkillCategory = 'daily' | 'note' | 'phone' | 'custom';
+export type AgentSkillScope = 'global' | 'buddy';
+
+export interface AgentSkillPreview {
+  skill: AgentSkill;
+  markdown: string;
+  files: string[];
+}
+
+export interface SkillImportPreview {
+  token: string;
+  name: string;
+  description: string;
+  files: string[];
+  markdown: string;
+}
 
 export interface AgentSkill {
   source?: 'demonstrated';
+  format?: 'legacy' | 'standard';
+  name?: string;
+  metadata?: Record<string, string>;
+  scope?: AgentSkillScope;
+  buddyId?: string | null;
+  files?: string[];
   id: string;
   slug: string;
   title: string;
@@ -910,6 +931,13 @@ interface NativeAgent {
   writeWorkspaceFile(relativePath: string, content: string): Promise<string>;
   deleteWorkspaceFile(relativePath: string): Promise<boolean>;
   listSkills(): Promise<string>;
+  listSkillsForBuddy(buddyId: string | null): Promise<string>;
+  previewSkill(id: string): Promise<string>;
+  previewSkillFile(uri: string): Promise<string>;
+  previewSkillUrl(url: string): Promise<string>;
+  installPreparedSkill(token: string, scope: AgentSkillScope, buddyId: string | null): Promise<string>;
+  setSkillEnabled(id: string, enabled: boolean): Promise<string>;
+  setSkillScope(id: string, scope: AgentSkillScope, buddyId: string | null): Promise<string>;
   saveSkill(
     id: string | null,
     slug: string,
@@ -1242,6 +1270,20 @@ export const agentClient = {
   deleteWorkspaceFile: async (relativePath: string) =>
     native().deleteWorkspaceFile(relativePath),
   listSkills: async () => JSON.parse(await native().listSkills()) as AgentSkill[],
+  listSkillsForBuddy: async (buddyId?: string | null) =>
+    JSON.parse(await native().listSkillsForBuddy(buddyId ?? null)) as AgentSkill[],
+  previewSkill: async (id: string) =>
+    JSON.parse(await native().previewSkill(id)) as AgentSkillPreview,
+  previewSkillFile: async (uri: string) =>
+    JSON.parse(await native().previewSkillFile(uri)) as SkillImportPreview,
+  previewSkillUrl: async (url: string) =>
+    JSON.parse(await native().previewSkillUrl(url)) as SkillImportPreview,
+  installPreparedSkill: async (token: string, scope: AgentSkillScope, buddyId?: string) =>
+    JSON.parse(await native().installPreparedSkill(token, scope, buddyId ?? null)) as AgentSkill,
+  setSkillEnabled: async (id: string, enabled: boolean) =>
+    JSON.parse(await native().setSkillEnabled(id, enabled)) as AgentSkill,
+  setSkillScope: async (id: string, scope: AgentSkillScope, buddyId?: string) =>
+    JSON.parse(await native().setSkillScope(id, scope, buddyId ?? null)) as AgentSkill,
   saveSkill: async (input: {
     id?: string | null;
     slug: string;

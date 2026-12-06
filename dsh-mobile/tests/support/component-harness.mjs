@@ -29,6 +29,14 @@ export function loadSource(file, modules = {}) {
         removeItem: async key => { store.delete(key); },
       } };
     }
+    if (name === '@react-native-documents/picker') {
+      return {
+        pick: async () => [],
+        types: { allFiles: '*/*' },
+        errorCodes: { OPERATION_CANCELED: 'OPERATION_CANCELED' },
+        isErrorWithCode: (err) => Boolean(err && typeof err === 'object' && 'code' in err),
+      };
+    }
     if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
       if (!assetIds.has(name)) assetIds.set(name, assetIds.size + 1);
       return assetIds.get(name);

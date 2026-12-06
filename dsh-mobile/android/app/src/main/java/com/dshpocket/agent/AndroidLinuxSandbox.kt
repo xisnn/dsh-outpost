@@ -229,6 +229,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         val seconds = (timeout.coerceIn(1L, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS) + 999) / 1000
         require(!spec.networkAllowed) { SandboxPackPolicy.SANDBOX_NETWORK_DENIED }
         val argv = listOf(runner.absolutePath, "--timeout", seconds.toString(), "--net", "off") +
+            (if (spec.readOnlyGuest) listOf("--readonly-guest") else emptyList()) +
             pty + listOf("--", proot.absolutePath) + spec.argv
         return ProcessBuilder(argv).directory(directory.toFile()).apply {
             environment().clear()
@@ -290,7 +291,12 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
             val deadline = android.os.SystemClock.elapsedRealtime() + timeout
             val active = { !closed() && !isPaused() && android.os.SystemClock.elapsedRealtime() < deadline }
             val guestRoot = SandboxPackPolicy.privateRoot(root, pack, control.resolve("guest"))
-            val base = SandboxPackPolicy.launchSpec(pack, guestRoot, dir, listOf("/bin/sh", "-i"), false, control.resolve("tmp"))
+            val guestRootfs = guestRoot.resolve(pack.rootfs).normalize()
+            val visibleSkills = lane.visibleSkillPackageMounts(sessionId)
+            val readOnlyGuest = SandboxPackPolicy.snapshotSkills(guestRootfs, visibleSkills)
+            if (readOnlyGuest) SandboxPackPolicy.sealGuestReadOnly(guestRootfs.resolve("skills").normalize())
+            val base = SandboxPackPolicy.launchSpec(pack, guestRoot, dir, listOf("/bin/sh", "-i"), false,
+                control.resolve("tmp"), readOnlyGuest = readOnlyGuest)
             bridge(sessionId, dir, active, { output("\r\n$it\r\n") }, publish, lane.outputs.storageFor("sandbox-outputs/").root).use { bridge ->
                 val spec = base.copy(env = base.env + bridge.environment + mapOf("TERM" to "dumb", "PS1" to "$ ", "HISTFILE" to "/dev/null"))
                 val p = startNative(spec, timeout, dir, listOf("--pty", "--pty-cols", columns.toString(), "--pty-rows", rows.toString(), "--pty-size", size.path))

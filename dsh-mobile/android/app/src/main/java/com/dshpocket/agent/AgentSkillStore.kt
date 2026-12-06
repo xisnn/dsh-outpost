@@ -6,7 +6,11 @@ import com.dshpocket.agent.core.StorageMigrator
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Atomic persistent repository for standalone mobile slash skills (/brief, /clip, etc.).
@@ -14,9 +18,18 @@ import java.util.UUID
  */
 class AgentSkillStore(context: Context) {
     private val file = File(context.applicationContext.filesDir, SKILLS_FILE)
+    private val packageRoot = File(context.applicationContext.filesDir, PACKAGE_DIRECTORY)
+    private val storageLock = STORE_LOCKS.computeIfAbsent(packageRoot.absoluteFile.toPath().normalize().toString()) { Any() }
 
-    @Synchronized
-    fun list(): JSONArray {
+    init {
+        synchronized(storageLock) { cleanupInterruptedPackageOperations() }
+    }
+
+    internal fun <T> withStorageLock(body: () -> T): T = synchronized(storageLock, body)
+
+    fun list(): JSONArray = synchronized(storageLock) { listLocked() }
+
+    private fun listLocked(): JSONArray {
         val skills = loadAndSeedLocked()
         val sorted = skills.sortedWith(
             compareByDescending<JSONObject> { it.optBoolean("enabled", true) }
@@ -29,7 +42,235 @@ class AgentSkillStore(context: Context) {
         }
     }
 
-    @Synchronized
+    fun listForBuddy(buddyId: String?): JSONArray = synchronized(storageLock) { listForBuddyLocked(buddyId) }
+
+    private fun listForBuddyLocked(buddyId: String?): JSONArray {
+        val visible = loadAndSeedLocked().filter { it.optBoolean("enabled", true) && canSee(it, buddyId) }
+        return JSONArray().apply { visible.forEach { put(JSONObject(it.toString())) } }
+    }
+
+    fun visiblePackageDirectories(buddyId: String?): List<File> = synchronized(storageLock) { visiblePackageDirectoriesLocked(buddyId) }
+
+    private fun visiblePackageDirectoriesLocked(buddyId: String?): List<File> = loadAndSeedLocked()
+        .asSequence()
+        .filter { it.optString("format") == STANDARD_FORMAT && it.optBoolean("enabled", true) && canSee(it, buddyId) }
+        .sortedBy { it.optString("slug") }
+        .mapNotNull { row ->
+            val slug = runCatching { com.dshpocket.agent.core.SkillNamePolicy.normalize(row.optString("slug")) }.getOrNull()
+                ?: return@mapNotNull null
+            if (row.optString("packageDir") != slug || Files.isSymbolicLink(packageRoot.toPath())) return@mapNotNull null
+            val directory = File(packageRoot, slug)
+            if (Files.isSymbolicLink(directory.toPath()) || !directory.isDirectory) return@mapNotNull null
+            val canonical = directory.canonicalFile
+            canonical.takeIf { it.parentFile == packageRoot.canonicalFile }
+        }
+        .toList()
+
+    fun visiblePackageMounts(buddyId: String?): List<com.dshpocket.agent.core.SandboxSkillMount> = synchronized(storageLock) {
+        var totalBytes = 0L
+        loadAndSeedLocked()
+            .asSequence()
+            .filter { it.optString("format") == STANDARD_FORMAT && it.optBoolean("enabled", true) && canSee(it, buddyId) }
+            .sortedBy { it.optString("slug") }
+            .mapNotNull { row ->
+                val slug = runCatching { com.dshpocket.agent.core.SkillNamePolicy.normalize(row.optString("slug")) }.getOrNull()
+                    ?: return@mapNotNull null
+                if (row.optString("packageDir") != slug || Files.isSymbolicLink(packageRoot.toPath())) return@mapNotNull null
+                val listed = row.optJSONArray("files") ?: return@mapNotNull null
+                if (listed.length() !in 1..MAX_PACKAGE_FILES) return@mapNotNull null
+                val files = linkedMapOf<String, ByteArray>()
+                for (index in 0 until listed.length()) {
+                    val path = runCatching { com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(listed.getString(index)) }.getOrNull()
+                        ?: return@mapNotNull null
+                    val bytes = runCatching { readPackageBytes(row, path) }.getOrNull() ?: return@mapNotNull null
+                    totalBytes += bytes.size
+                    if (totalBytes > MAX_INSTALLED_PACKAGE_BYTES) return@mapNotNull null
+                    files[path] = bytes.copyOf()
+                }
+                com.dshpocket.agent.core.SandboxSkillMount(slug, files.toMap())
+            }
+            .toList()
+    }
+
+    fun indexEntries(buddyId: String?): List<com.dshpocket.agent.core.SkillIndexEntry> = synchronized(storageLock) { indexEntriesLocked(buddyId) }
+
+    private fun indexEntriesLocked(buddyId: String?): List<com.dshpocket.agent.core.SkillIndexEntry> = loadAndSeedLocked()
+        .asSequence()
+        .filter { it.optBoolean("enabled", true) && canSee(it, buddyId) }
+        .map { row ->
+            com.dshpocket.agent.core.SkillIndexEntry(
+                slug = row.optString("slug"),
+                name = row.optString("name").ifBlank { row.optString("title") },
+                description = row.optString("description"),
+            )
+        }
+        .sortedBy { it.slug }
+        .toList()
+
+    fun preview(id: String): JSONObject = synchronized(storageLock) { previewLocked(id) }
+
+    private fun previewLocked(id: String): JSONObject {
+        val row = loadAndSeedLocked().firstOrNull { it.optString("id") == id.trim() }
+            ?: throw IllegalArgumentException("skill not found")
+        val markdown = if (row.optString("format") == STANDARD_FORMAT) {
+            readPackageFile(row, "SKILL.md")
+        } else {
+            row.optString("prompt")
+        }
+        return JSONObject()
+            .put("skill", JSONObject(row.toString()))
+            .put("markdown", markdown)
+            .put("files", JSONArray(row.optJSONArray("files")?.let { array ->
+                (0 until array.length()).map { array.optString(it) }.sorted()
+            } ?: emptyList<String>()))
+    }
+
+    fun readSkill(name: String, path: String?, buddyId: String?): String = synchronized(storageLock) { readSkillLocked(name, path, buddyId) }
+
+    private fun readSkillLocked(name: String, path: String?, buddyId: String?): String {
+        val cleanName = name.trim().removePrefix("/")
+        val slug = runCatching { com.dshpocket.agent.core.SkillNamePolicy.normalize(cleanName) }.getOrNull()
+            ?: runCatching { SkillSlugPolicy.normalize(cleanName) }.getOrNull()
+        val candidates = loadAndSeedLocked().filter { row ->
+            row.optBoolean("enabled", true) && canSee(row, buddyId) &&
+                (row.optString("slug") == slug || row.optString("name").equals(name.trim(), ignoreCase = true))
+        }
+        val row = candidates.singleOrNull() ?: throw SecurityException("skill is unavailable")
+        if (row.optString("format") != STANDARD_FORMAT) {
+            if (path != null) throw SecurityException("legacy slash skills do not include package files")
+            return row.optString("prompt")
+        }
+        val relativePath = com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(path ?: "SKILL.md")
+        return readPackageFile(row, relativePath)
+    }
+
+    fun setScope(id: String, scope: String, buddyId: String?): JSONObject = synchronized(storageLock) { setScopeLocked(id, scope, buddyId) }
+
+    fun setEnabled(id: String, enabled: Boolean): JSONObject = synchronized(storageLock) {
+        val rows = loadAndSeedLocked()
+        val targetId = id.trim()
+        val target = rows.firstOrNull { it.optString("id") == targetId }
+            ?: throw IllegalArgumentException("skill not found")
+        val updated = JSONObject(target.toString())
+            .put("enabled", enabled)
+            .put("updatedAt", System.currentTimeMillis())
+        writeLocked(rows.map { if (it.optString("id") == targetId) updated else it })
+        JSONObject(updated.toString())
+    }
+
+    private fun setScopeLocked(id: String, scope: String, buddyId: String?): JSONObject {
+        require(scope == GLOBAL_SCOPE || scope == BUDDY_SCOPE) { "invalid skill scope" }
+        val cleanBuddyId = if (scope == BUDDY_SCOPE) buddyId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException("a buddy must be selected") else null
+        val rows = loadAndSeedLocked()
+        val target = rows.firstOrNull { it.optString("id") == id.trim() }
+            ?: throw IllegalArgumentException("skill not found")
+        val updated = JSONObject(target.toString())
+            .put("scope", scope)
+            .put("buddyId", cleanBuddyId ?: JSONObject.NULL)
+            .put("updatedAt", System.currentTimeMillis())
+        writeLocked(rows.map { if (it.optString("id") == id.trim()) updated else it })
+        return JSONObject(updated.toString())
+    }
+
+    fun installStandardPackage(
+        markdown: String,
+        files: Map<String, ByteArray>,
+        source: String?,
+        scope: String,
+        buddyId: String?,
+    ): JSONObject = synchronized(storageLock) {
+        installStandardPackageLocked(markdown, files, source, scope, buddyId)
+    }
+
+    private fun installStandardPackageLocked(
+        markdown: String,
+        files: Map<String, ByteArray>,
+        source: String?,
+        scope: String,
+        buddyId: String?,
+    ): JSONObject {
+        require(scope == GLOBAL_SCOPE || scope == BUDDY_SCOPE) { "invalid skill scope" }
+        val cleanBuddyId = if (scope == BUDDY_SCOPE) buddyId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException("a buddy must be selected") else null
+        val manifest = com.dshpocket.agent.core.SkillManifestParser.parse(markdown)
+        val slug = com.dshpocket.agent.core.SkillNamePolicy.normalize(manifest.name)
+        val rows = loadAndSeedLocked()
+        require(rows.none { it.optString("slug") == slug }) { "skill slug already exists" }
+        require(rows.size < MAX_SKILLS) { "skill limit reached" }
+        require(files.size in 1..MAX_PACKAGE_FILES) { "skill package entry limit exceeded" }
+
+        val normalizedFiles = linkedMapOf<String, ByteArray>()
+        var packageBytes = 0L
+        for ((rawPath, bytes) in files) {
+            val relativePath = com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(rawPath)
+            require(bytes.size <= MAX_PACKAGE_FILE_BYTES) { "skill package file is too large" }
+            packageBytes += bytes.size
+            require(packageBytes <= MAX_PACKAGE_TOTAL_BYTES) { "skill package is too large" }
+            require(normalizedFiles.put(relativePath, bytes) == null) { "duplicate skill package path" }
+        }
+        val markdownBytes = markdown.toByteArray(Charsets.UTF_8)
+        val suppliedMarkdown = normalizedFiles["SKILL.md"]
+        require(suppliedMarkdown == null || suppliedMarkdown.contentEquals(markdownBytes)) { "skill package document mismatch" }
+        normalizedFiles["SKILL.md"] = markdownBytes
+        require(normalizedFiles.size <= MAX_PACKAGE_FILES) { "skill package entry limit exceeded" }
+        packageBytes = normalizedFiles.values.sumOf { it.size.toLong() }
+        require(packageBytes <= MAX_PACKAGE_TOTAL_BYTES) { "skill package is too large" }
+        require(installedPackageBytes(rows) + packageBytes <= MAX_INSTALLED_PACKAGE_BYTES) { "installed skills storage limit reached" }
+
+        if (!packageRoot.exists()) require(packageRoot.mkdirs()) { "could not create skill package storage" }
+        require(!Files.isSymbolicLink(packageRoot.toPath())) { "invalid skill package storage" }
+        val rootPath = packageRoot.canonicalFile.toPath()
+        val targetPath = rootPath.resolve(slug)
+        val target = targetPath.toFile()
+        require(targetPath.parent == rootPath && !Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+            "skill package already exists"
+        }
+        val staging = File(rootPath.toFile(), "$PACKAGE_STAGE_PREFIX$slug-${UUID.randomUUID()}")
+        try {
+            require(staging.mkdir()) { "could not create skill package staging directory" }
+            for ((relativePath, bytes) in normalizedFiles) {
+                val output = File(staging, relativePath)
+                require(output.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath())) { "invalid skill package path" }
+                require(!Files.isSymbolicLink(output.parentFile.toPath())) { "symbolic link in skill package" }
+                output.parentFile?.mkdirs()
+                output.outputStream().use { it.write(bytes) }
+            }
+            Files.move(staging.toPath(), targetPath, StandardCopyOption.ATOMIC_MOVE)
+            val now = System.currentTimeMillis()
+            val row = JSONObject()
+                .put("id", UUID.randomUUID().toString())
+                .put("slug", slug)
+                .put("name", manifest.name)
+                .put("title", manifest.name.take(60))
+                .put("description", manifest.description)
+                .put("prompt", "Use the /$slug skill.")
+                .put("category", DEFAULT_CATEGORY)
+                .put("toolHints", JSONArray())
+                .put("builtin", false)
+                .put("format", STANDARD_FORMAT)
+                .put("metadata", JSONObject(manifest.metadata))
+                .put("packageDir", slug)
+                .put("files", JSONArray(normalizedFiles.keys.sorted()))
+                .put("source", source?.takeIf { it in ALLOWED_SOURCES })
+                .put("scope", scope)
+                .put("buddyId", cleanBuddyId ?: JSONObject.NULL)
+                .put("enabled", true)
+                .put("createdAt", now)
+                .put("updatedAt", now)
+            try {
+                writeLocked(rows + row)
+            } catch (error: Exception) {
+                target.deleteRecursively()
+                throw error
+            }
+            return JSONObject(row.toString())
+        } catch (error: Exception) {
+            staging.deleteRecursively()
+            throw error
+        }
+    }
+
     fun save(
         id: String?,
         slug: String,
@@ -41,12 +282,13 @@ class AgentSkillStore(context: Context) {
         enabled: Boolean = true,
         source: String? = null,
     ): JSONObject {
+        return synchronized(storageLock) {
         val cleanSlug = SkillSlugPolicy.normalize(slug)
         val cleanTitle = title.trim()
         val cleanDesc = description.trim()
         val cleanPrompt = prompt.trim()
         require(cleanTitle.isNotEmpty() && cleanTitle.length <= 60) { "skill title must be 1-60 characters" }
-        require(cleanDesc.length <= 160) { "skill description must be at most 160 characters" }
+        require(cleanDesc.length <= 1024) { "skill description must be at most 1024 characters" }
         require(cleanPrompt.isNotEmpty() && cleanPrompt.length <= 2000) { "skill prompt must be 1-2000 characters" }
 
         val cleanCategory = normalizeCategory(category)
@@ -61,6 +303,14 @@ class AgentSkillStore(context: Context) {
             val rowId = row.optString("id")
             val rowSlug = row.optString("slug")
             if (editId != null && rowId == editId) {
+                if (row.optString("format") == STANDARD_FORMAT) {
+                    require(cleanSlug == rowSlug && cleanTitle == row.optString("title") &&
+                        cleanDesc == row.optString("description") && cleanPrompt == row.optString("prompt")) {
+                        "standard skill files are managed separately"
+                    }
+                } else {
+                    require(cleanDesc.length <= 160) { "skill description must be at most 160 characters" }
+                }
                 val updated = JSONObject(row.toString())
                     .put("slug", cleanSlug)
                     .put("title", cleanTitle)
@@ -83,6 +333,7 @@ class AgentSkillStore(context: Context) {
             throw IllegalArgumentException("skill not found")
         }
         if (editId == null) {
+            require(cleanDesc.length <= 160) { "skill description must be at most 160 characters" }
             if (rows.size >= MAX_SKILLS) throw IllegalArgumentException("skill limit reached")
             val created = JSONObject()
                 .put("id", UUID.randomUUID().toString())
@@ -102,28 +353,35 @@ class AgentSkillStore(context: Context) {
         }
 
         writeLocked(rows)
-        return JSONObject(saved!!.toString())
+        JSONObject(saved!!.toString())
+        }
     }
 
-    @Synchronized
     fun delete(id: String): Boolean {
+        return synchronized(storageLock) {
         val cleanId = id.trim()
-        if (cleanId.isEmpty()) return false
+        if (cleanId.isEmpty()) return@synchronized false
         val existing = loadAndSeedLocked()
         val rows = mutableListOf<JSONObject>()
         var removed = false
+        var removedPackage: String? = null
         for (row in existing) {
             if (row.optString("id") == cleanId) {
                 if (row.optBoolean("builtin", false)) {
                     throw IllegalArgumentException("builtin skill cannot be deleted; disable it instead")
                 }
                 removed = true
+                removedPackage = row.optString("packageDir").takeIf { it.isNotBlank() && it != "null" }
             } else {
                 rows += row
             }
         }
-        if (removed) writeLocked(rows)
-        return removed
+        if (removed) {
+            writeLocked(rows)
+            removedPackage?.let(::deletePackageDirectory)
+        }
+        removed
+        }
     }
 
     private fun loadAndSeedLocked(): List<JSONObject> {
@@ -156,16 +414,28 @@ class AgentSkillStore(context: Context) {
             }
         }
 
+        cleanupOrphanPackagesLocked(rows)
+
         if (dirty) writeLocked(rows)
         return rows
     }
 
     private fun normalizeSkill(row: JSONObject, now: Long): JSONObject? {
         val id = row.optString("id").trim().takeIf { it.isNotEmpty() } ?: return null
-        val slug = runCatching { SkillSlugPolicy.normalize(row.optString("slug")) }.getOrNull() ?: return null
+        val format = row.optString("format").takeIf { it == STANDARD_FORMAT } ?: LEGACY_FORMAT
+        val slug = if (format == STANDARD_FORMAT) {
+            runCatching { com.dshpocket.agent.core.SkillNamePolicy.normalize(row.optString("slug")) }.getOrNull()
+        } else {
+            runCatching { SkillSlugPolicy.normalize(row.optString("slug")) }.getOrNull()
+        } ?: return null
         val title = row.optString("title").trim().takeIf { it.isNotEmpty() } ?: return null
         val prompt = row.optString("prompt").trim().takeIf { it.isNotEmpty() } ?: return null
-        val description = row.optString("description").trim().take(160)
+        val description = row.optString("description").trim().take(if (format == STANDARD_FORMAT) 1024 else 160)
+        val name = row.optString("name").trim().takeIf { it.isNotEmpty() } ?: title.take(60)
+        if (format == STANDARD_FORMAT && (runCatching { com.dshpocket.agent.core.SkillNamePolicy.normalize(name) }.getOrNull() != slug || row.optString("packageDir") != slug)) return null
+        val scope = normalizeScope(row) ?: return null
+        val scopedBuddyId = normalizedBuddyId(row).takeIf { scope == BUDDY_SCOPE }
+        if (scope == BUDDY_SCOPE && scopedBuddyId.isNullOrBlank()) return null
         val category = normalizeCategory(row.optString("category", DEFAULT_CATEGORY))
         val hintsArr = row.optJSONArray("toolHints")
         val hints = mutableListOf<String>()
@@ -188,10 +458,131 @@ class AgentSkillStore(context: Context) {
             .put("category", category)
             .put("toolHints", JSONArray(hints.take(6)))
             .put("builtin", builtin)
-            .put("source", row.optString("source").takeIf { it == "demonstrated" })
+            .put("source", row.optString("source").takeIf { it in ALLOWED_SOURCES })
+            .put("format", format)
+            .put("name", name)
+            .put("metadata", JSONObject(row.optJSONObject("metadata")?.toString() ?: "{}"))
+            .put("packageDir", row.optString("packageDir").takeIf { it == slug && row.optString("format") == STANDARD_FORMAT })
+            .put("files", normalizedFiles(row, row.optString("format") == STANDARD_FORMAT))
+            .put("scope", scope)
+            .put("buddyId", scopedBuddyId ?: JSONObject.NULL)
             .put("enabled", enabled)
             .put("createdAt", createdAt)
             .put("updatedAt", updatedAt)
+    }
+
+    private fun normalizedFiles(row: JSONObject, standard: Boolean): JSONArray {
+        if (!standard) return JSONArray()
+        val values = row.optJSONArray("files") ?: return JSONArray(listOf("SKILL.md"))
+        val normalized = sortedSetOf("SKILL.md")
+        for (index in 0 until values.length()) {
+            val path = runCatching { com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(values.optString(index)) }.getOrNull()
+                ?: continue
+            normalized += path
+        }
+        return JSONArray(normalized)
+    }
+
+    private fun normalizeScope(row: JSONObject): String? {
+        return when (row.optString("scope")) {
+            "", "null", GLOBAL_SCOPE -> GLOBAL_SCOPE
+            BUDDY_SCOPE -> BUDDY_SCOPE.takeIf { !normalizedBuddyId(row).isNullOrBlank() }
+            else -> null
+        }
+    }
+
+    private fun normalizedBuddyId(row: JSONObject): String? = row.optString("buddyId")
+        .trim()
+        .takeIf { it.isNotEmpty() && it != "null" && row.optString("scope") == BUDDY_SCOPE }
+
+    private fun canSee(row: JSONObject, buddyId: String?): Boolean = when (normalizeScope(row)) {
+        GLOBAL_SCOPE -> true
+        BUDDY_SCOPE -> buddyId != null && normalizedBuddyId(row) == buddyId
+        else -> false
+    }
+
+    private fun readPackageFile(row: JSONObject, rawPath: String): String = String(readPackageBytes(row, rawPath), Charsets.UTF_8)
+
+    private fun readPackageBytes(row: JSONObject, rawPath: String): ByteArray {
+        val relativePath = com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(rawPath)
+        val packageDir = row.optString("packageDir")
+        require(packageDir == row.optString("slug")) { "skill package is unavailable" }
+        require(!Files.isSymbolicLink(packageRoot.toPath())) { "skill package is unavailable" }
+        val root = File(packageRoot, packageDir)
+        require(!Files.isSymbolicLink(root.toPath()) && root.isDirectory) { "skill package is unavailable" }
+        val canonicalRoot = root.canonicalFile.toPath()
+        var current = root
+        for (part in relativePath.split('/')) {
+            current = File(current, part)
+            require(!Files.isSymbolicLink(current.toPath())) { "symbolic links are not readable" }
+        }
+        val canonicalFile = current.canonicalFile.toPath()
+        require(canonicalFile.startsWith(canonicalRoot) && current.isFile) { "skill file was not found" }
+        require(current.length() <= MAX_SKILL_READ_BYTES) { "skill file is too large to read" }
+        return current.readBytes()
+    }
+
+    private fun installedPackageBytes(rows: List<JSONObject>): Long {
+        var total = 0L
+        for (row in rows.filter { it.optString("format") == STANDARD_FORMAT }) {
+            val files = row.optJSONArray("files") ?: throw IllegalArgumentException("skill package file list is missing")
+            for (index in 0 until files.length()) {
+                val bytes = readPackageBytes(row, files.getString(index))
+                total += bytes.size
+                require(total <= MAX_INSTALLED_PACKAGE_BYTES) { "installed skills storage limit exceeded" }
+            }
+        }
+        return total
+    }
+
+    private fun writePackageFiles(root: File, packageFiles: JSONObject) {
+        val keys = packageFiles.keys().asSequence().toList().sorted()
+        for (rawPath in keys) {
+            val path = com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(rawPath)
+            val bytes = android.util.Base64.decode(packageFiles.getString(rawPath), android.util.Base64.DEFAULT)
+            val target = File(root, path)
+            require(target.canonicalFile.toPath().startsWith(root.canonicalFile.toPath())) { "invalid skill package path" }
+            target.parentFile?.mkdirs()
+            target.outputStream().use { it.write(bytes) }
+        }
+    }
+
+    private fun deletePackageDirectory(packageDir: String) {
+        if (!packageRoot.isDirectory || Files.isSymbolicLink(packageRoot.toPath())) return
+        val target = File(packageRoot, packageDir)
+        if (target.canonicalFile.parentFile == packageRoot.canonicalFile && !Files.isSymbolicLink(target.toPath())) {
+            target.deleteRecursively()
+        }
+    }
+
+    private fun cleanupInterruptedPackageOperations() {
+        val parent = packageRoot.parentFile ?: return
+        if (!parent.isDirectory || Files.isSymbolicLink(parent.toPath())) return
+        val stagedRoots = parent.listFiles { child -> child.name.startsWith(PACKAGE_RESTORE_STAGE_PREFIX) }.orEmpty()
+            .filterNot { Files.isSymbolicLink(it.toPath()) }
+        stagedRoots.forEach { it.deleteRecursively() }
+        val previousRoots = parent.listFiles { child -> child.name.startsWith(PACKAGE_RESTORE_OLD_PREFIX) }.orEmpty()
+            .filterNot { Files.isSymbolicLink(it.toPath()) }
+        if (!packageRoot.exists() && !Files.isSymbolicLink(packageRoot.toPath())) {
+            previousRoots.maxByOrNull { it.lastModified() }?.let { previous ->
+                runCatching { Files.move(previous.toPath(), packageRoot.toPath(), StandardCopyOption.ATOMIC_MOVE) }
+            }
+        }
+        previousRoots.filter { it.exists() }.forEach { it.deleteRecursively() }
+        if (!packageRoot.isDirectory || Files.isSymbolicLink(packageRoot.toPath())) return
+        packageRoot.listFiles { child -> child.name.startsWith(PACKAGE_STAGE_PREFIX) }.orEmpty()
+            .filterNot { Files.isSymbolicLink(it.toPath()) }
+            .forEach { it.deleteRecursively() }
+    }
+
+    private fun cleanupOrphanPackagesLocked(rows: List<JSONObject>) {
+        if (!packageRoot.isDirectory || Files.isSymbolicLink(packageRoot.toPath())) return
+        val registered = rows.filter { it.optString("format") == STANDARD_FORMAT }
+            .mapNotNullTo(hashSetOf()) { it.optString("packageDir").takeIf { value -> value.isNotBlank() } }
+        packageRoot.listFiles().orEmpty()
+            .filterNot { Files.isSymbolicLink(it.toPath()) }
+            .filter { it.name.startsWith(PACKAGE_STAGE_PREFIX) || it.name !in registered }
+            .forEach { it.deleteRecursively() }
     }
 
     private fun normalizeCategory(raw: String?): String =
@@ -213,7 +604,128 @@ class AgentSkillStore(context: Context) {
         }
     }
 
-    @Synchronized internal fun restoreCustom(rows: List<JSONObject>) = writeLocked(rows.map { requireNotNull(normalizeSkill(it, System.currentTimeMillis())) })
+    internal fun exportCustomForBackup(): JSONArray = synchronized(storageLock) { exportCustomForBackupLocked() }
+
+    private fun exportCustomForBackupLocked(): JSONArray {
+        val rows = loadAndSeedLocked().filterNot { it.optBoolean("builtin", false) }
+        require(installedPackageBytes(rows) <= MAX_INSTALLED_PACKAGE_BYTES) { "installed skills storage limit exceeded" }
+        return JSONArray().apply {
+            for (row in rows) {
+                val copy = JSONObject(row.toString())
+                if (copy.optString("format") == STANDARD_FORMAT) {
+                    val packageFiles = JSONObject()
+                    val fileNames = copy.optJSONArray("files") ?: JSONArray()
+                    for (index in 0 until fileNames.length()) {
+                        val path = com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(fileNames.getString(index))
+                        val bytes = readPackageBytes(copy, path)
+                        packageFiles.put(path, android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                    }
+                    copy.put("packageFiles", packageFiles)
+                }
+                put(copy)
+            }
+        }
+    }
+
+    internal fun validateBackup(rows: List<JSONObject>): List<JSONObject> = synchronized(storageLock) { validateBackupLocked(rows) }
+
+    private fun validateBackupLocked(rows: List<JSONObject>): List<JSONObject> {
+        require(rows.size <= MAX_SKILLS) { "skill limit reached" }
+        val seenIds = hashSetOf<String>()
+        val seenSlugs = hashSetOf<String>()
+        var allPackageBytes = 0L
+        return rows.map { input ->
+            val id = input.optString("id").trim()
+            require(id.isNotEmpty() && seenIds.add(id)) { "duplicate or empty skill id" }
+            val format = input.optString("format").takeIf { it.isNotEmpty() && it != "null" } ?: LEGACY_FORMAT
+            require(format == LEGACY_FORMAT || format == STANDARD_FORMAT) { "invalid skill format" }
+            val rawSlug = input.optString("slug")
+            val slug = if (format == STANDARD_FORMAT) {
+                com.dshpocket.agent.core.SkillNamePolicy.normalize(rawSlug)
+            } else {
+                SkillSlugPolicy.normalize(rawSlug)
+            }
+            require(seenSlugs.add(slug)) { "duplicate skill name" }
+            val scope = input.optString("scope").takeIf { it.isNotEmpty() && it != "null" } ?: GLOBAL_SCOPE
+            require(scope == GLOBAL_SCOPE || scope == BUDDY_SCOPE) { "invalid skill scope" }
+            if (scope == BUDDY_SCOPE) require(input.optString("buddyId").trim().isNotEmpty() && input.optString("buddyId") != "null") {
+                "buddy-scoped skills must name a buddy"
+            }
+            val normalized = requireNotNull(normalizeSkill(input, System.currentTimeMillis())) { "invalid skill data" }
+            val copy = JSONObject(normalized.toString())
+            if (format == STANDARD_FORMAT) {
+                val packageFilesInput = input.optJSONObject("packageFiles")
+                    ?: throw IllegalArgumentException("skill backup is missing package files")
+                require(packageFilesInput.length() in 1..MAX_PACKAGE_FILES) { "skill package entry limit exceeded" }
+                val packageFiles = JSONObject()
+                var packageBytes = 0L
+                val keys = packageFilesInput.keys().asSequence().toList().sorted()
+                for (rawPath in keys) {
+                    val path = com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(rawPath)
+                    val encoded = packageFilesInput.optString(rawPath)
+                    val bytes = try {
+                        android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                    } catch (error: IllegalArgumentException) {
+                        throw IllegalArgumentException("invalid skill backup file", error)
+                    }
+                    require(bytes.size <= MAX_PACKAGE_FILE_BYTES) { "skill package file is too large" }
+                    packageBytes += bytes.size
+                    allPackageBytes += bytes.size
+                    require(packageBytes <= MAX_PACKAGE_TOTAL_BYTES && allPackageBytes <= MAX_INSTALLED_PACKAGE_BYTES) {
+                        "skill backup package budget exceeded"
+                    }
+                    packageFiles.put(path, android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                }
+                require(packageFiles.has("SKILL.md")) { "skill backup is missing SKILL.md" }
+                val markdown = String(android.util.Base64.decode(packageFiles.getString("SKILL.md"), android.util.Base64.DEFAULT), Charsets.UTF_8)
+                val manifest = com.dshpocket.agent.core.SkillManifestParser.parse(markdown)
+                require(manifest.name == slug && manifest.description == input.optString("description")) {
+                    "skill backup metadata does not match SKILL.md"
+                }
+                copy.put("name", manifest.name)
+                    .put("description", manifest.description)
+                    .put("metadata", JSONObject(manifest.metadata))
+                    .put("format", STANDARD_FORMAT)
+                    .put("packageDir", slug)
+                    .put("files", JSONArray(keys.map { com.dshpocket.agent.core.SkillPathPolicy.normalizeRelativePath(it) }.sorted()))
+                    .put("packageFiles", packageFiles)
+            } else {
+                require(!input.has("packageFiles")) { "legacy skill backup cannot contain package files" }
+                copy.put("format", LEGACY_FORMAT)
+            }
+            copy
+        }
+    }
+
+    internal fun restoreCustom(rows: List<JSONObject>) = synchronized(storageLock) {
+        val validated = validateBackup(rows)
+        val persistedRows = validated.map { row -> JSONObject(row.toString()).also { it.remove("packageFiles") } }
+        val parent = packageRoot.parentFile ?: throw IllegalStateException("invalid skill storage path")
+        require(!Files.isSymbolicLink(packageRoot.toPath())) { "invalid skill storage path" }
+        val stagingRoot = File(parent, ".agent-skill-packages-stage-${UUID.randomUUID()}")
+        val previousRoot = File(parent, ".agent-skill-packages-old-${UUID.randomUUID()}")
+        require(stagingRoot.mkdir()) { "could not stage skill package restore" }
+        try {
+            for (row in validated.filter { it.optString("format") == STANDARD_FORMAT }) {
+                val packageDir = File(stagingRoot, row.getString("packageDir"))
+                require(packageDir.mkdir()) { "could not restore skill package" }
+                writePackageFiles(packageDir, row.getJSONObject("packageFiles"))
+            }
+            val hadOldRoot = packageRoot.exists()
+            if (hadOldRoot) Files.move(packageRoot.toPath(), previousRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            try {
+                Files.move(stagingRoot.toPath(), packageRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                writeLocked(persistedRows.map { requireNotNull(normalizeSkill(it, System.currentTimeMillis())) })
+            } catch (error: Exception) {
+                packageRoot.deleteRecursively()
+                if (hadOldRoot && previousRoot.exists()) Files.move(previousRoot.toPath(), packageRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                throw error
+            }
+            check(previousRoot.deleteRecursively() || !previousRoot.exists()) { "could not remove previous skill packages" }
+        } finally {
+            stagingRoot.deleteRecursively()
+        }
+    }
 
     private fun writeLocked(rows: List<JSONObject>) {
         val payload = JSONObject()
@@ -250,9 +762,24 @@ class AgentSkillStore(context: Context) {
     }
 
     companion object {
+        private val STORE_LOCKS = ConcurrentHashMap<String, Any>()
         private const val SKILLS_FILE = "agent-skills.json"
+        private const val PACKAGE_DIRECTORY = "agent-skill-packages"
+        private const val PACKAGE_STAGE_PREFIX = ".skill-stage-"
+        private const val PACKAGE_RESTORE_STAGE_PREFIX = ".agent-skill-packages-stage-"
+        private const val PACKAGE_RESTORE_OLD_PREFIX = ".agent-skill-packages-old-"
         private const val MAX_SKILLS = 40
+        private const val MAX_PACKAGE_FILES = 128
+        private const val MAX_PACKAGE_FILE_BYTES = 512 * 1024
+        private const val MAX_PACKAGE_TOTAL_BYTES = 4L * 1024 * 1024
+        private const val MAX_INSTALLED_PACKAGE_BYTES = 8L * 1024 * 1024
+        private const val MAX_SKILL_READ_BYTES = 512L * 1024
         private const val DEFAULT_CATEGORY = "custom"
+        private const val STANDARD_FORMAT = "standard"
+        private const val LEGACY_FORMAT = "legacy"
+        private const val GLOBAL_SCOPE = "global"
+        private const val BUDDY_SCOPE = "buddy"
+        private val ALLOWED_SOURCES = setOf("demonstrated", "local", "zip", "github")
         private val VALID_CATEGORIES = setOf("daily", "note", "phone", "custom")
 
         private val BUILTIN_SEEDS = listOf(

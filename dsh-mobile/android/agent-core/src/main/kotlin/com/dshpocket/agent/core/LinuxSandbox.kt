@@ -10,6 +10,10 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.FileVisitResult
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
@@ -122,7 +126,10 @@ data class SandboxLaunchSpec(
     val tmpDir: Path,
     val rootfsDir: Path,
     val networkAllowed: Boolean,
+    val readOnlyGuest: Boolean = false,
 )
+
+data class SandboxSkillMount(val slug: String, val files: Map<String, ByteArray>)
 
 /** Pure validation and launch policy shared by the JVM and Android adapters. */
 object SandboxPackPolicy {
@@ -252,6 +259,7 @@ object SandboxPackPolicy {
         command: List<String>,
         networkAllowed: Boolean,
         tempDir: Path = root.resolve("tmp"),
+        readOnlyGuest: Boolean = false,
     ): SandboxLaunchSpec {
         require(!networkAllowed) { SANDBOX_NETWORK_DENIED }
         require(command.isNotEmpty()) { "empty sandbox command" }
@@ -275,8 +283,98 @@ object SandboxPackPolicy {
             "HOME" to "/workspace", "TMPDIR" to "/tmp", "LANG" to "C.UTF-8", "TZ" to "UTC",
             "PROOT_TMP_DIR" to tempDir.toString(),
         )
-        return SandboxLaunchSpec(args, env, mounts, "/workspace", tempDir, rootfs, networkAllowed)
+        return SandboxLaunchSpec(args, env, mounts, "/workspace", tempDir, rootfs, networkAllowed, readOnlyGuest)
     }
+
+    /** Copies visible skill packages into the per-run guest before it is sealed. */
+    fun snapshotSkills(rootfs: Path, mounts: List<SandboxSkillMount>): Boolean {
+        if (mounts.isEmpty()) return false
+        require(mounts.size <= MAX_MOUNTED_SKILLS) { SANDBOX_POLICY_DENIED }
+        require(Files.isDirectory(rootfs, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(rootfs)) { SANDBOX_POLICY_DENIED }
+        val targetRoot = rootfs.resolve("skills")
+        if (Files.exists(targetRoot, LinkOption.NOFOLLOW_LINKS)) {
+            require(Files.isDirectory(targetRoot, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(targetRoot)) { SANDBOX_POLICY_DENIED }
+            Files.newDirectoryStream(targetRoot).use { require(!it.iterator().hasNext()) { SANDBOX_POLICY_DENIED } }
+        } else {
+            Files.createDirectory(targetRoot)
+        }
+
+        val seen = HashSet<String>()
+        var totalBytes = 0L
+        var fileCount = 0
+        for (mount in mounts) {
+            val slug = SkillNamePolicy.normalize(mount.slug)
+            require(slug == mount.slug && seen.add(slug)) { SANDBOX_POLICY_DENIED }
+            require(mount.files.containsKey("SKILL.md") && mount.files.size in 1..MAX_FILES_PER_SKILL) { SANDBOX_POLICY_DENIED }
+            val frontmatter = decodeSkillMarkdown(mount.files.getValue("SKILL.md"))
+            require(SkillManifestParser.parse(frontmatter).name == slug) { SANDBOX_POLICY_DENIED }
+            val destination = targetRoot.resolve(slug)
+            Files.createDirectory(destination)
+            val seenPaths = HashSet<String>()
+            for ((rawPath, content) in mount.files.toSortedMap()) {
+                val relative = SkillPathPolicy.normalizeRelativePath(rawPath)
+                require(seenPaths.add(relative.lowercase(Locale.ROOT))) { SANDBOX_POLICY_DENIED }
+                require(content.size.toLong() <= MAX_MOUNTED_SKILL_FILE_BYTES) { SANDBOX_POLICY_DENIED }
+                totalBytes += content.size
+                fileCount += 1
+                require(totalBytes <= MAX_MOUNTED_SKILL_BYTES && fileCount <= MAX_MOUNTED_SKILL_FILES) { SANDBOX_POLICY_DENIED }
+                val output = destination.resolve(relative)
+                Files.createDirectories(output.parent)
+                Files.write(output, content.copyOf())
+                if (relative.startsWith("scripts/")) check(output.toFile().setExecutable(true, true))
+            }
+        }
+        return true
+    }
+
+    /** Removes write permission from the complete private root without following links. */
+    fun sealGuestReadOnly(rootfs: Path) {
+        require(rootfs.isAbsolute && rootfs.normalize() == rootfs &&
+            Files.isDirectory(rootfs, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(rootfs)) { SANDBOX_POLICY_DENIED }
+        Files.walkFileTree(rootfs, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (Files.isSymbolicLink(file)) return FileVisitResult.CONTINUE
+                require(attrs.isRegularFile || attrs.isDirectory) { SANDBOX_POLICY_DENIED }
+                makeReadOnly(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, error: java.io.IOException?): FileVisitResult {
+                if (error != null) throw error
+                require(!Files.isSymbolicLink(dir)) { SANDBOX_POLICY_DENIED }
+                makeReadOnly(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
+    private fun decodeSkillMarkdown(bytes: ByteArray): String = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+    } catch (error: java.nio.charset.CharacterCodingException) {
+        throw IllegalArgumentException(SANDBOX_POLICY_DENIED, error)
+    }
+
+    private fun makeReadOnly(path: Path) {
+        val permissions = try { Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS) }
+            catch (e: UnsupportedOperationException) { throw IllegalStateException(SANDBOX_POLICY_DENIED, e) }
+        Files.setPosixFilePermissions(path, permissions - WRITE_PERMISSIONS)
+        check(Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in WRITE_PERMISSIONS }) { SANDBOX_POLICY_DENIED }
+    }
+
+    private val WRITE_PERMISSIONS = setOf(
+        PosixFilePermission.OWNER_WRITE,
+        PosixFilePermission.GROUP_WRITE,
+        PosixFilePermission.OTHERS_WRITE,
+    )
+
+    private const val MAX_MOUNTED_SKILLS = 40
+    private const val MAX_FILES_PER_SKILL = 128
+    private const val MAX_MOUNTED_SKILL_FILE_BYTES = 512L * 1024L
+    private const val MAX_MOUNTED_SKILL_BYTES = 8L * 1024L * 1024L
+    private const val MAX_MOUNTED_SKILL_FILES = MAX_MOUNTED_SKILLS * MAX_FILES_PER_SKILL
 
 
 }
@@ -620,6 +718,7 @@ data class SandboxExecRequest(
     val timeoutMs: Long = 30_000L,
     val networkAllowed: Boolean = false,
     val unattended: Boolean = false,
+    val skillMounts: List<SandboxSkillMount> = emptyList(),
 )
 
 data class SandboxExecResult(
@@ -682,7 +781,13 @@ class LinuxSandboxExecutor(
         try {
             return openBridge?.invoke(workspace, request).use { bridge ->
                 val guest = SandboxPackPolicy.privateRoot(root, manifest, tmpDir.resolve("guest"))
-                executeProcess(request, started, launch, manifest, guest, tmpDir.resolve("tmp"), bridge)
+                val guestRootfs = guest.resolve(manifest.rootfs).normalize()
+                require(guestRootfs.startsWith(guest) && Files.isDirectory(guestRootfs, LinkOption.NOFOLLOW_LINKS)) {
+                    SandboxPackPolicy.SANDBOX_POLICY_DENIED
+                }
+                val readOnlyGuest = SandboxPackPolicy.snapshotSkills(guestRootfs, request.skillMounts)
+                if (readOnlyGuest) SandboxPackPolicy.sealGuestReadOnly(guestRootfs.resolve("skills").normalize())
+                executeProcess(request, started, launch, manifest, guest, tmpDir.resolve("tmp"), bridge, readOnlyGuest)
             }
         } finally {
             SandboxPackPolicy.removeTree(tmpDir)
@@ -690,7 +795,8 @@ class LinuxSandboxExecutor(
     }
 
     private fun executeProcess(request: SandboxExecRequest, started: Long, launch: (SandboxLaunchSpec, SandboxExecRequest, Path) -> Process,
-                               manifest: SandboxPackManifest, root: Path, tmpDir: Path, bridge: SandboxRunBridge?): SandboxExecResult {
+                               manifest: SandboxPackManifest, root: Path, tmpDir: Path, bridge: SandboxRunBridge?,
+                               readOnlyGuest: Boolean): SandboxExecResult {
         val spec = SandboxPackPolicy.launchSpec(
             manifest = manifest,
             root = root,
@@ -698,6 +804,7 @@ class LinuxSandboxExecutor(
             command = listOf("/bin/sh", "-c", request.command),
             networkAllowed = request.networkAllowed,
             tempDir = tmpDir,
+            readOnlyGuest = readOnlyGuest,
         )
         val beforeSnapshot = snapshotWorkspace(workspace)
         val process = launch(if (bridge == null) spec else spec.copy(env = spec.env + bridge.environment), request, workspace)
@@ -837,6 +944,7 @@ class SandboxExecTool(
     private val timeoutLimitMs: () -> Long = { 120_000L },
     private val unattended: Boolean = false,
     private val onExecuted: (String, SandboxExecResult) -> OfficeDeliverable? = { _, _ -> null },
+    private val skillMounts: () -> List<SandboxSkillMount> = { emptyList() },
 ) : AgentTool {
     override val risk = ToolRisk.WRITE
     override val spec = ToolSpec(
@@ -858,7 +966,13 @@ class SandboxExecTool(
         val requestedTimeout = (call.arguments["timeoutMs"] as? Number)?.toLong() ?: timeoutLimitMs()
         val effectiveTimeout = minOf(requestedTimeout.coerceAtLeast(1L), timeoutLimitMs().coerceAtLeast(1L))
         val requestedNetwork = call.arguments["networkAllowed"] as? Boolean ?: false
-        val result = executor.execute(SandboxExecRequest(command, effectiveTimeout, requestedNetwork, unattended))
+        val result = executor.execute(SandboxExecRequest(
+            command = command,
+            timeoutMs = effectiveTimeout,
+            networkAllowed = requestedNetwork,
+            unattended = unattended,
+            skillMounts = skillMounts(),
+        ))
         val deliverable = runCatching { onExecuted(command, result) }.getOrNull()
         return ToolOutput(result.status, sandboxExecJson(result), deliverable = deliverable)
     }

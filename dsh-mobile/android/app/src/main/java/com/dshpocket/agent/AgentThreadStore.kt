@@ -381,6 +381,20 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
     fun buddyOf(id: String): String? = metadata()[id]?.owner
 
     @Synchronized fun ownerSessions(owner: String?): List<String> = metadata().filterValues { it.owner == owner }.keys.toList()
+
+    /** Restore just the identities needed for private skill bindings on a new device. */
+    @Synchronized internal fun restoreSkillOwners(owners: Map<String, String>) {
+        if (owners.isEmpty()) return
+        val state = loadState()
+        val missing = owners.filterKeys { id -> state.sessions.none { it.id == id } }
+        if (missing.isEmpty()) return
+        val now = System.currentTimeMillis()
+        missing.forEach { (id, name) ->
+            state.sessions += SessionRecord(id = id, buddyId = id, title = name, avatar = "leaf", createdAt = now,
+                updatedAt = now, messages = mutableListOf())
+        }
+        saveState(state)
+    }
     @Synchronized fun mainlines(): List<String> = metadata().filterValues { it.owner != null && it.parent == null }.keys.toList()
     @Synchronized fun parentOf(id: String): String? = metadata()[id]?.parent
     @Synchronized fun editBuddy(id: String, name: String, avatar: String): JSONObject {

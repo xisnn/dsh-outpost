@@ -47,8 +47,9 @@ class SessionToolPacks(
         if (specs === previousSpecs && state == previousSelection) return previousOrder
         val groups = specs.groupBy { ToolPacks.owner(it.name) }
         val order = buildList {
-            addAll(groups[null].orEmpty())
+            addAll(groups[null].orEmpty().filterNot { it.name == "read_skill" })
             addAll(specs.filter { spec -> ToolPacks.owner(spec.name)?.let { state.mode(it) == "always" } == true })
+            addAll(groups[null].orEmpty().filter { it.name == "read_skill" })
             for (pack in state.mounted.distinct()) if (state.mode(pack) == "catalog") addAll(groups[pack].orEmpty())
         }
         previousSpecs = specs

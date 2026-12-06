@@ -889,6 +889,78 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun listSkillsForBuddy(buddyId: String?, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).listSkillsForBuddy(buddyId).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun previewSkill(id: String, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).previewSkill(id).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun previewSkillFile(fileUri: String, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentRuntime.get(react).previewSkillFile(fileUri).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun previewSkillUrl(url: String, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentRuntime.get(react).previewSkillUrl(url).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun installPreparedSkill(token: String, scope: String, buddyId: String?, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentRuntime.get(react).installPreparedSkill(token, scope, buddyId).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun importSkillMarkdown(markdown: String, scope: String, buddyId: String?, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).importSkillMarkdown(markdown, scope, buddyId).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setSkillScope(id: String, scope: String, buddyId: String?, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).setSkillScope(id, scope, buddyId).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
+    fun setSkillEnabled(id: String, enabled: Boolean, promise: Promise) {
+        try {
+            promise.resolve(AgentRuntime.get(react).setSkillEnabled(id, enabled).toString())
+        } catch (error: Exception) {
+            fail(promise, error)
+        }
+    }
+
+    @ReactMethod
     fun saveSkill(
         id: String?,
         slug: String,

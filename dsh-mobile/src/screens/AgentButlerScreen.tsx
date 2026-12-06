@@ -120,8 +120,12 @@ import { workspaceDocument, openDocument } from '../core/useDocumentViewer';
 
 import {
   applySkillToDraft,
+  canUseSkillInBuddy,
+  commitLatestSkillLoad,
+  createSkillLoadCoordinator,
   consumePendingSkillDraft,
   parseSlashSkillQuery,
+  visibleSkillsForBuddy,
 } from '../core/agentSkills';
 import {
   applyStreamEvent,
@@ -238,6 +242,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [sessionBusy, setSessionBusy] = useState(false);
   const [storageStatus, setStorageStatus] = useState<AgentStorageStatus | null>(null);
   const [skills, setSkills] = useState<AgentSkill[]>([]);
+  const skillLoadCoordinator = useRef(createSkillLoadCoordinator()).current;
   const [slashTrayOpen, setSlashTrayOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [teachOpen, setTeachOpen] = useState(false);
@@ -485,11 +490,19 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
 
   const refreshSkills = useCallback(async () => {
     try {
-      setSkills(await agentClient.listSkills());
+      await commitLatestSkillLoad(
+        skillLoadCoordinator,
+        async () => {
+          const state = await agentClient.sessions();
+          const active = state.sessions.find((session) => session.id === state.activeSessionId);
+          return agentClient.listSkillsForBuddy(active?.buddyId ?? null);
+        },
+        setSkills,
+      );
     } catch {
       // Optional slash skills list when native bridge is unavailable.
     }
-  }, []);
+  }, [skillLoadCoordinator]);
 
   const ensureAutoStart = useCallback(async () => {
     if (autoStartRef.current) return;
@@ -559,7 +572,6 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     void refreshSessions();
     void refreshStorage();
     void refreshBackground();
-    void refreshSkills();
     void checkPendingSkillLaunch();
     void ensureAutoStart();
     return () => {
@@ -660,10 +672,42 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     }
   }, []);
 
-  const handleSelectSkill = useCallback((skill: AgentSkill) => {
-    setDraft((prev) => applySkillToDraft(skill, prev));
-    setSlashTrayOpen(false);
-  }, []);
+  const handleSelectSkill = useCallback(async (skill: AgentSkill) => {
+    const threadId = selectedThread.current;
+    if (!threadId) {
+      await refreshSessions();
+      void refreshSkills();
+      return;
+    }
+    try {
+      const state = await agentClient.sessions();
+      if (state.activeSessionId !== threadId || selectedThread.current !== threadId) {
+        void refreshSkills();
+        return;
+      }
+      const active = state.sessions.find((session) => session.id === state.activeSessionId);
+      const buddyId = active?.buddyId ?? null;
+      const visible = await agentClient.listSkillsForBuddy(buddyId);
+      if (state.activeSessionId !== threadId || selectedThread.current !== threadId) {
+        void refreshSkills();
+        return;
+      }
+      const currentSkill = visible.find((row) => row.id === skill.id);
+      if (!currentSkill || !canUseSkillInBuddy(currentSkill, buddyId)) {
+        void refreshSkills();
+        reportError('action', new Error('此技能未启用，或当前对话不可见'));
+        return;
+      }
+      const nextDraft = applySkillToDraft(currentSkill, liveComposer.current.text);
+      const nextComposer = {...liveComposer.current, text: nextDraft};
+      liveComposer.current = nextComposer;
+      if (threadId) composers.current.set(threadId, nextComposer);
+      setDraft(nextDraft);
+      setSlashTrayOpen(false);
+    } catch (failure) {
+      reportError('action', failure);
+    }
+  }, [refreshSessions, refreshSkills, reportError]);
 
   const stagePickedItems = useCallback(
     async (items: PickedAgentAttachmentItem[]) => {
@@ -1231,6 +1275,17 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     () =>
       sessions.find((s) => s.id === sessionsState?.activeSessionId) ?? sessions[0] ?? null,
     [sessions, sessionsState?.activeSessionId],
+  );
+  useEffect(() => {
+    skillLoadCoordinator.invalidate();
+    setSkills([]);
+    if (!visible) return;
+    void refreshSkills();
+    return () => skillLoadCoordinator.invalidate();
+  }, [activeSession?.id, activeSession?.buddyId, refreshSkills, skillLoadCoordinator, visible]);
+  const traySkills = useMemo(
+    () => visibleSkillsForBuddy(skills, activeSession?.buddyId ?? null),
+    [activeSession?.buddyId, skills],
   );
   const sessionControlsLocked = sessionBusy || downgradeBlocked;
   const pending = snapshot?.pendingApproval ?? null;
@@ -2459,11 +2514,11 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         <AgentSlashSkillsTray
           visible={showSlashTray}
           query={slashQuery}
-          skills={skills}
+          skills={traySkills}
           onSelectSkill={handleSelectSkill}
           onOpenManage={() => {
             setSlashTrayOpen(false);
-            nav.push('AgentWorkspace', { initialTab: 'skills' });
+            nav.push('AgentWorkspace', { initialTab: 'skills', manageAllSkills: false });
           }}
           onClose={() => setSlashTrayOpen(false)}
         />
@@ -2556,7 +2611,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onSaved={() => {
           setTeachOpen(false);
           void refreshSkills();
-          nav.push('AgentWorkspace', { initialTab: 'skills' });
+          nav.push('AgentWorkspace', { initialTab: 'skills', manageAllSkills: false });
         }} />}
 
       <AgentSessionInfoSheet
@@ -2657,8 +2712,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         onDelete={confirmDeleteSession}
         onOpenMiniApps={() => nav.push('MiniApps')}
         onOpenBrowser={() => nav.push('Browser')}
-        onOpenFiles={() => nav.push('AgentWorkspace', { initialTab: 'files' })}
-        onOpenReminders={() => nav.push('AgentWorkspace', { initialTab: 'reminders' })}
+        onOpenFiles={() => nav.push('AgentWorkspace', { initialTab: 'files', manageAllSkills: false })}
+        onOpenReminders={() => nav.push('AgentWorkspace', { initialTab: 'reminders', manageAllSkills: false })}
         onOpenBackgroundScreens={() => nav.push('BackgroundDisplay')}
         onOpenSettings={() => nav.push('AgentSettings')}
       />

@@ -68,7 +68,9 @@ test('only review saves a demonstrated skill and save or discard clears transien
   assert.match(recorder, /DemonstrationDraftBuilder\.edit[\s\S]*saveDemonstratedSkill\(draft\)[\s\S]*review = null/);
   assert.match(recorder, /fun discard\(\) \{\s*review = null[\s\S]*recorder\.clear\(\)/);
   assert.match(native('AgentRuntime'), /source = draft\.source/);
-  assert.match(native('AgentSkillStore'), /put\("source", row\.optString\("source"\)\.takeIf \{ it == "demonstrated" \}\)/);
+  const store = native('AgentSkillStore');
+  assert.match(store, /put\("source", row\.optString\("source"\)\.takeIf \{ it in ALLOWED_SOURCES \}\)/);
+  assert.match(store, /ALLOWED_SOURCES = setOf\([^)]*"demonstrated"/);
   const sheet = source('src/components/TeachRureaSheet.tsx');
   assert.match(sheet, /删除步骤/);
   assert.match(sheet, /确认收下/);

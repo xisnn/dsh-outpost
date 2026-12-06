@@ -1675,6 +1675,7 @@ function renderScreen(screen: Screen, active: boolean) {
             (screen.params?.initialTab as 'files' | 'skills' | 'reminders' | 'tools' | undefined) ??
             'files'
           }
+          manageAllSkills={screen.params?.manageAllSkills !== false}
         />
       );
     case 'BackgroundDisplay':

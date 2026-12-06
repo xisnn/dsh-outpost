@@ -166,6 +166,9 @@ const EXPECTED = {
   'VerifiedPhoneStepsTest.kt': 8,
   'R278MinimalConfigAndCardsTest.kt': 8,
   'R2781CapsuleOpticsAndCleanCopyTest.kt': 2,
+  'SkillManifestTest.kt': 6,
+  'SkillPackageImporterTest.kt': 5,
+  'ReadSkillToolTest.kt': 3,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

@@ -44,7 +44,7 @@ test('assistant runs use unattended approval and handoff safeguards', () => {
 
 test('chat and settings lead to the shared workbench management panel', () => {
   for (const screen of ['AgentButlerScreen', 'AgentSettingsScreen']) {
-    assert.match(read('src/screens/' + screen + '.tsx'), /nav\.push\('AgentWorkspace', \{ initialTab: 'reminders' \}\)/);
+    assert.match(read('src/screens/' + screen + '.tsx'), /nav\.push\('AgentWorkspace', \{ initialTab: 'reminders'(?:, manageAllSkills: (?:true|false))? \}\)/);
   }
   assert.match(read('src/screens/AgentWorkspaceScreen.tsx'), /<AgentScheduledTasksPanel visible=\{remindersVisible\}/);
   const panel = read('src/components/AgentScheduledTasksPanel.tsx');

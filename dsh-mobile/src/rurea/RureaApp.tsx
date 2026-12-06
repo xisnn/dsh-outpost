@@ -120,6 +120,7 @@ function renderScreen(screen: Screen, active: boolean) {
         <AgentWorkspaceScreen
           active={active}
           initialTab={(screen.params?.initialTab as WorkspaceTab | undefined) ?? 'files'}
+          manageAllSkills={screen.params?.manageAllSkills !== false}
         />
       );
     }

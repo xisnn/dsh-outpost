@@ -1034,7 +1034,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       { key: 'history', icon: '◴', title: '任务历史', accessibilityLabel: '打开任务历史', onPress: () => nav.push('AgentHistory') },
       { key: 'nodes', icon: '⌘', title: '远程 MCP', accessibilityLabel: '打开电脑节点与 MCP 管理', onPress: () => nav.push('AgentNodes') },
       { key: 'sandbox', icon: '▢', title: 'Linux 沙箱', accessibilityLabel: '打开本地 Linux 沙箱', onPress: () => nav.push('AgentSandbox') },
-      { key: 'workspace', icon: '▦', title: '手机工作台', accessibilityLabel: '打开手机工作台', onPress: () => nav.push('AgentWorkspace') },
+      { key: 'skills', icon: '✦', title: '技能', accessibilityLabel: '管理技能', onPress: () => nav.push('AgentWorkspace', { initialTab: 'skills', manageAllSkills: true }) },
+      { key: 'workspace', icon: '▦', title: '手机工作台', accessibilityLabel: '打开手机工作台', onPress: () => nav.push('AgentWorkspace', { manageAllSkills: true }) },
     ];
     return (
       <View style={styles.root}>

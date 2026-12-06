@@ -22,6 +22,54 @@ export const SKILL_CATEGORY_LABELS: Record<AgentSkillCategory, string> = {
   custom: '自定义',
 };
 
+export interface SkillLoadCoordinator {
+  begin: () => number;
+  invalidate: () => void;
+  isCurrent: (requestId: number) => boolean;
+}
+
+export function createSkillLoadCoordinator(): SkillLoadCoordinator {
+  let currentRequest = 0;
+  return {
+    begin: () => ++currentRequest,
+    invalidate: () => { currentRequest += 1; },
+    isCurrent: (requestId) => requestId === currentRequest,
+  };
+}
+
+export async function commitLatestSkillLoad<T>(
+  coordinator: SkillLoadCoordinator,
+  load: () => Promise<T>,
+  commit: (value: T) => void,
+): Promise<boolean> {
+  const requestId = coordinator.begin();
+  const value = await load();
+  if (!coordinator.isCurrent(requestId)) return false;
+  commit(value);
+  return true;
+}
+
+export function isSkillVisibleForBuddy(
+  skill: Pick<AgentSkill, 'scope' | 'buddyId'>,
+  buddyId?: string | null,
+): boolean {
+  return skill.scope !== 'buddy' || Boolean(buddyId && skill.buddyId === buddyId);
+}
+
+export function visibleSkillsForBuddy<T extends Pick<AgentSkill, 'scope' | 'buddyId'>>(
+  skills: readonly T[],
+  buddyId?: string | null,
+): T[] {
+  return skills.filter((skill) => isSkillVisibleForBuddy(skill, buddyId));
+}
+
+export function canUseSkillInBuddy(
+  skill: Pick<AgentSkill, 'scope' | 'buddyId' | 'enabled'>,
+  buddyId?: string | null,
+): boolean {
+  return skill.enabled && isSkillVisibleForBuddy(skill, buddyId);
+}
+
 let pendingSkillDraft: string | null = null;
 
 export function setPendingSkillDraft(text: string): void {
@@ -64,8 +112,15 @@ export function filterSkillsByQuery(
   });
 }
 
-export function applySkillToDraft(skill: Pick<AgentSkill, 'prompt'>, existingDraft = ''): string {
+export function applySkillToDraft(
+  skill: Pick<AgentSkill, 'prompt'> & Partial<Pick<AgentSkill, 'slug' | 'format'>>,
+  existingDraft = '',
+): string {
   const trimmed = existingDraft.trim();
+  if (skill.format === 'standard') {
+    const command = `/${skill.slug ?? ''}`;
+    return trimmed && parseSlashSkillQuery(existingDraft) === null ? `${command} ${trimmed}` : command;
+  }
   if (!trimmed || parseSlashSkillQuery(existingDraft) !== null) {
     return skill.prompt;
   }

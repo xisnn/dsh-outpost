@@ -19,12 +19,21 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         require(raw.getString("intensity") in setOf("standard", "gentle", "crisp") && raw.get("haptics") is Boolean)
         return JSONObject().put("theme", raw.getString("theme")).put("intensity", raw.getString("intensity")).put("haptics", raw.getBoolean("haptics"))
     }
-    private fun <T> locked(body: () -> T): T = synchronized(schedules.store) { synchronized(memory) { synchronized(skills) { synchronized(soul) { synchronized(miniApps) { body() } } } } }
+    private fun <T> locked(body: () -> T): T = synchronized(schedules.store) { synchronized(memory) {
+        skills.withStorageLock { synchronized(soul) { synchronized(miniApps) { body() } } }
+    } }
     fun export(style: JSONObject): ByteArray = locked {
         val persona = soul.read()
+        val rows = skills.list().rows()
+        val owners = rows.filter { it.optString("scope") == "buddy" }.map { it.getString("buddyId") }.distinct()
+        val builtinSettings = rows.filter { it.getBoolean("builtin") }.map { row ->
+            JSONObject().put("id", row.getString("id")).put("enabled", row.getBoolean("enabled"))
+                .put("scope", row.optString("scope", "global")).put("buddyId", row.opt("buddyId"))
+        }
         JSONObject().put("version", 1).put("appearance", appearance(style))
             .put("soul", JSONObject().put("enabled", persona.enabled).put("text", persona.text)).put("memory", memory.list())
-            .put("skills", JSONArray(skills.list().rows().filterNot { it.getBoolean("builtin") }))
+            .put("skills", skills.exportCustomForBackup()).put("builtinSkillSettings", JSONArray(builtinSettings))
+            .put("skillOwners", JSONObject(owners.mapNotNull { id -> thread.titleOf(id)?.let { id to it } }.toMap()))
             .put("schedules", JSONArray(schedules.store.list().map { JSONObject(ScheduledTaskJson.encode(it.copy(pending = null)).toString()) }))
             .put("miniApps", JSONObject(miniApps.snapshot()))
             .put("capsuleArc", JSONObject(settings.arcQuickConfig().encode()))
@@ -51,10 +60,25 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         notes.forEach { require(it.getString("key").trim().length in 1..80 && it.getString("value").trim().length in 1..2000 &&
             it.optString("scope", "global") in setOf("global", "project") && (it.optString("scope") != "project" || it.optString("project").length in 1..80)) }
         val custom = data.getJSONArray("skills").rows()
-        val builtin = skills.list().rows().filter { it.getBoolean("builtin") }
+        require(custom.none { it.getBoolean("builtin") })
+        val savedSettings = data.optJSONArray("builtinSkillSettings")?.rows().orEmpty()
+        val byId = savedSettings.associateBy { it.getString("id") }
+        val builtin = skills.list().rows().filter { it.getBoolean("builtin") }.map { row ->
+            byId[row.getString("id")]?.let { state ->
+                row.put("enabled", state.get("enabled") as Boolean).put("scope", state.getString("scope"))
+                    .put("buddyId", state.opt("buddyId"))
+            }
+            row
+        }
+        require(byId.size == savedSettings.size && builtin.map { it.getString("id") }.containsAll(byId.keys))
         val all = builtin + custom
-        require(all.size <= 40 && all.all { it.getString("id").isNotBlank() } && all.distinctBy { it.getString("id").trim() }.size == all.size && all.map { SkillSlugPolicy.normalize(it.getString("slug")) }.distinct().size == all.size)
-        custom.forEach { require(!it.getBoolean("builtin") && it.getString("title").trim().length in 1..60 && it.getString("prompt").trim().length in 1..2000 && it.optString("description").length <= 160) }
+        skills.validateBackup(all)
+        val ownerIds = all.filter { it.optString("scope") == "buddy" }.map { it.getString("buddyId") }.toSet()
+        val ownerNames = data.optJSONObject("skillOwners") ?: JSONObject()
+        val owners = ownerNames.keys().asSequence().associateWith { id ->
+            require(id in ownerIds && id.matches(Regex("buddy-[0-9a-fA-F-]{36}")) && (!thread.hasSession(id) || thread.buddyOf(id) == id))
+            ownerNames.getString(id).also { require(it.trim().length in 1..40) }
+        }
         val blocked = data.getJSONArray("blocked").let { arr -> (0 until arr.length()).map { requireNotNull(AppAccessPolicy.normalize(arr.getString(it))) }.toSet() }
         val plans = data.getJSONArray("schedules").rows().map {
             val plan = ScheduledTaskJson.decode(Json.parseToJsonElement(it.toString()).jsonObject)
@@ -63,6 +87,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         }
         require(plans.size <= 100 && plans.distinctBy { it.id }.size == plans.size)
         if (!recovering) StorageMigrator.atomicWriteBytes(journal.toPath(), settings.encrypt(data.toString()).toByteArray(), ".restore-", requireAtomicMove = true)
+        thread.restoreSkillOwners(owners)
         memory.restoreNotes(notes); skills.restoreCustom(all)
         persona?.let { soul.save(it.enabled, it.text) }
         apps?.let(miniApps::restore)
