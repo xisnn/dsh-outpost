@@ -182,15 +182,30 @@ export function DocumentViewer({
             ) : null}
           </View>
         ) : state.phase === 'md' ? (
-          <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
+          <ScrollView
+            style={styles.scroll}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+          >
             <MarkdownView text={state.text} />
           </ScrollView>
         ) : state.phase === 'text' ? (
-          <ScrollView contentContainerStyle={{ padding: tv.layout.screenPadding, paddingBottom: insets.bottom + 24 }}>
+          <ScrollView
+            style={styles.scroll}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            contentContainerStyle={{ padding: tv.layout.screenPadding, paddingBottom: insets.bottom + 24 }}
+          >
             <Text accessible accessibilityLabel={state.text || '文件为空'} selectable style={{ color: tv.colors.text, fontFamily: 'monospace', fontSize: tv.type.sm, lineHeight: 23 }}>{state.text || '文件为空'}</Text>
           </ScrollView>
         ) : state.phase === 'docx' ? (
-          <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
+          <ScrollView
+            style={styles.scroll}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+          >
             <DocxBlocksView blocks={state.blocks} />
           </ScrollView>
         ) : (
@@ -222,6 +237,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
+    scroll: { flex: 1 },
     topBar: {
       flexDirection: 'row',
       alignItems: 'center',

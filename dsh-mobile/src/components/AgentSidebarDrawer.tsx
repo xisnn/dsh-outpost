@@ -755,12 +755,12 @@ export function AgentSidebarDrawer({
                           <BuddyAvatar value={item.avatar} size={34} />
                           <View style={styles.buddyRowText}>
                             <Text
-                              style={[styles.sessionTitle, isBuddyActive ? styles.sessionTitleActive : null]}
+                              style={[styles.stackedRowTitle, isBuddyActive ? styles.sessionTitleActive : null]}
                               numberOfLines={1}
                             >
                               {item.title}
                             </Text>
-                            <Text style={styles.sessionMeta} numberOfLines={1}>
+                            <Text style={styles.stackedRowMeta} numberOfLines={1}>
                               {jobs.some(j => j.runPhase === 'waiting_user')
                                 ? '等待你确认'
                                 : jobs.length
@@ -828,10 +828,10 @@ export function AgentSidebarDrawer({
                 >
                   <View style={[styles.sessionDot, { backgroundColor: tv.colors.success }]} />
                   <View style={styles.liveScreenBannerText}>
-                    <Text style={styles.sessionTitle} numberOfLines={1}>
+                    <Text style={styles.stackedRowTitle} numberOfLines={1}>
                       后台副屏运行中
                     </Text>
-                    <Text style={styles.sessionMeta} numberOfLines={1}>
+                    <Text style={styles.stackedRowMeta} numberOfLines={1}>
                       点击查看实时画面与全屏缩放
                     </Text>
                   </View>
@@ -1107,6 +1107,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     liveScreenBannerText: {
       flex: 1,
       minWidth: 0,
+      justifyContent: 'center',
     },
     liveScreenChevron: {
       color: C.textTertiary,
@@ -1170,6 +1171,16 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: 2,
       marginLeft: 14,
     },
+    stackedRowTitle: {
+      color: C.text,
+      fontSize: tv.type.sm,
+      fontWeight: '600',
+    },
+    stackedRowMeta: {
+      color: C.textTertiary,
+      fontSize: tv.type.micro,
+      marginTop: 2,
+    },
     sectionActionPill: {
       backgroundColor: C.fillControl,
       borderWidth: StyleSheet.hairlineWidth,
@@ -1183,6 +1194,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     buddyRowText: {
       flex: 1,
       minWidth: 0,
+      justifyContent: 'center',
     },
     moreActionBtn: {
       minHeight: 44,

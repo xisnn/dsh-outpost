@@ -95,6 +95,7 @@ export function SheetView({
       {sheets.length > 1 ? (
         <ScrollView
           horizontal
+          nestedScrollEnabled
           showsHorizontalScrollIndicator={false}
           style={styles.sheetTabs}
           contentContainerStyle={{ paddingHorizontal: tv.layout.screenPadding, gap: 8 }}
@@ -131,8 +132,18 @@ export function SheetView({
           <Text style={styles.hint}>这个表格是空的</Text>
         </View>
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator>
-          <ScrollView contentContainerStyle={{ paddingBottom: bottomInset + 24 }}>
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          style={styles.sheetScroll}
+          showsHorizontalScrollIndicator
+        >
+          <ScrollView
+            nestedScrollEnabled
+            style={styles.sheetScroll}
+            showsVerticalScrollIndicator
+            contentContainerStyle={{ paddingBottom: bottomInset + 24 }}
+          >
             <View>
               {sheet.rows.map((r, ri) => (
                 <View key={ri} style={[styles.tr, ri === 0 ? styles.thead : null]}>
@@ -200,6 +211,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderColor: C.border,
     },
     sheetTabs: { flexGrow: 0, paddingVertical: 8 },
+    sheetScroll: { flex: 1 },
     sheetTab: {
       paddingHorizontal: 12,
       paddingVertical: 6,
