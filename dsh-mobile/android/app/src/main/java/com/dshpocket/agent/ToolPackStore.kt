@@ -22,7 +22,9 @@ internal class ToolPackStore(context: Context) {
     }
     @Synchronized fun mountAssistant(session: String, enabled: Boolean): PackSelection {
         val state = selection(session)
-        val next = if (enabled) state.mounted.filter { it != ToolPacks.SYSTEM_ASSISTANT } + ToolPacks.SYSTEM_ASSISTANT
+        // 自动挂载只对 catalog 模式生效：off 是用户的硬关闭，绝不能被会话启动重新打开。
+        val auto = enabled && state.mode(ToolPacks.SYSTEM_ASSISTANT) != "off"
+        val next = if (auto) state.mounted.filter { it != ToolPacks.SYSTEM_ASSISTANT } + ToolPacks.SYSTEM_ASSISTANT
             else state.mounted - ToolPacks.SYSTEM_ASSISTANT
         if (next != state.mounted) prefs.edit().putString("session.$session", next.joinToString(",")).commit()
         return selection(session)

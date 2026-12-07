@@ -262,3 +262,30 @@ test('native routes, self style bridge and overlay contracts are connected end t
   assert.match(reply, /管理风格与常聊对象/);
   assert.match(reply, /recordStyleObservation/);
 });
+
+test('quick card overlay closes on an outside touch and revalidates the reminder window', () => {
+  const overlay = read('android/app/src/main/java/com/dshpocket/agent/FloatingQuickCardOverlay.kt');
+  // FLAG_WATCH_OUTSIDE_TOUCH 必须真的被消费，否则悬浮层只能靠按钮收起。
+  assert.match(overlay, /FLAG_WATCH_OUTSIDE_TOUCH/);
+  assert.match(overlay, /override fun dispatchTouchEvent\(event: MotionEvent\): Boolean/);
+  assert.match(overlay, /event\.actionMasked == MotionEvent\.ACTION_OUTSIDE && isShowing/);
+  assert.match(overlay, /dismiss\(\)\s*\n\s*return true/);
+  assert.match(overlay, /import android\.view\.MotionEvent/);
+
+  // 设提醒的时间边界在 UI 侧再拦一次，不只依赖模型输出解析层。
+  assert.match(overlay, /takeIf \{ it in MIN_REMINDER_SECONDS\.\.MAX_REMINDER_SECONDS \}/);
+  assert.match(overlay, /const val MIN_REMINDER_SECONDS = 5L/);
+  assert.match(overlay, /const val MAX_REMINDER_SECONDS = 7L \* 24L \* 3600L/);
+  assert.match(overlay, /runCatching \{ reminders\.schedule\(/);
+
+  const policy = read('android/agent-core/src/main/kotlin/com/dshpocket/agent/core/LocalAssistantPolicy.kt');
+  assert.match(policy, /const val MIN_DELAY_SECONDS = 5L/);
+  assert.match(policy, /const val MAX_DELAY_SECONDS = 7L \* 24L \* 3600L/);
+});
+
+test('auto mounted system assistant never overrides a pack the user turned off', () => {
+  const store = read('android/app/src/main/java/com/dshpocket/agent/ToolPackStore.kt');
+  assert.match(store, /val auto = enabled && state\.mode\(ToolPacks\.SYSTEM_ASSISTANT\) != "off"/);
+  const packs = read('android/agent-core/src/main/kotlin/com/dshpocket/agent/core/ToolPacks.kt');
+  assert.match(packs, /state\.mode\(ToolPacks\.SYSTEM_ASSISTANT\) == "catalog" && ToolPacks\.SYSTEM_ASSISTANT in state\.mounted/);
+});

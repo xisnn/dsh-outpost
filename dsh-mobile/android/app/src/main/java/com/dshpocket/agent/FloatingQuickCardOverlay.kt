@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -82,7 +83,15 @@ internal class FloatingQuickCardOverlay(
         if (closed || phase == Phase.HIDDEN) return
         val height = service.resources.displayMetrics.heightPixels
         val width = ui.dp(336).coerceAtMost(service.resources.displayMetrics.widthPixels - ui.dp(24))
-        val host = window ?: FrameLayout(service)
+        val host = window ?: object : FrameLayout(service) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && isShowing) {
+                    dismiss()
+                    return true
+                }
+                return super.dispatchTouchEvent(event)
+            }
+        }
         host.removeAllViews()
         val card = ScrollView(service).apply {
             background = ui.rounded(fill = ui.paper, radius = 22, border = ui.line)
@@ -124,7 +133,7 @@ internal class FloatingQuickCardOverlay(
     private fun todoRow(content: LinearLayout, index: Int, todo: QuickCardTodo) {
         val row = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; setPadding(0, ui.dp(8), 0, ui.dp(6)) }
         row.addView(ui.label("• " + todo.title + todo.dueText?.let { "\n" + it }.orEmpty(), 14.5f).apply { setTextColor(ui.ink) })
-        val reminderSeconds = todo.remindAfterSeconds
+        val reminderSeconds = todo.remindAfterSeconds?.takeIf { it in MIN_REMINDER_SECONDS..MAX_REMINDER_SECONDS }
         if (reminderSeconds != null) row.addView(ui.button("设提醒") {
             runCatching { reminders.schedule(todo.title, todo.dueText.orEmpty(), reminderSeconds) }
                 .onSuccess { toast("已设本机提醒") }
@@ -144,4 +153,10 @@ internal class FloatingQuickCardOverlay(
         toast("已复制")
     }
     private fun toast(text: String) { Toast.makeText(service, text, Toast.LENGTH_SHORT).show() }
+
+    private companion object {
+        // 与 ReminderSchedulePolicy 的边界保持一致：UI 侧先拦一次，越界时间不渲染按钮。
+        const val MIN_REMINDER_SECONDS = 5L
+        const val MAX_REMINDER_SECONDS = 7L * 24L * 3600L
+    }
 }

@@ -52,6 +52,23 @@ class ToolPacksAndHistoryTest {
         assertEquals("", SystemAssistantMcp.routingPromptBlock(false, true, names()))
     }
 
+    @Test fun packModeOffKeepsAssistantToolsOutOfTheTableEvenWhenAutoMounted() {
+        val available = listOf(tool("workspace_read"), tool("web_search")) +
+            SystemAssistantTool.all { _, _ -> ToolOutput(ToolStatus.OK, "ok") }
+        // 用户把包设为 off 后，自动挂载仍然把 system_assistant 写进 mounted 列表。
+        val selection = PackSelection(mapOf(SystemAssistantMcp.PACK to "off"), listOf(SystemAssistantMcp.PACK))
+        val packs = SessionToolPacks(available, { selection }, { _, _ -> selection })
+        val registry = ToolRegistry(available + packs.controls(), packs)
+        val names = registry.specs.map { it.name }
+        // 工具表与 Prompt Cache 静态前缀都不得出现这 5 颗工具。
+        assertTrue(names.none { it.startsWith("assistant_") })
+        // 执行面同样拒绝：不能出现「看得见却一调就 PACK_OFF」。
+        assertEquals("PACK_OFF: ${SystemAssistantMcp.PACK}", registry.rejection("assistant_search"))
+        assertNull(registry.find("assistant_search"))
+        // 会话启动侧按「真的在工具表里」判定，所以 off 模式下不会注入路由提示。
+        assertEquals("", SystemAssistantMcp.routingPromptBlock(true, true, names))
+    }
+
     @Test fun originalConstraintSurvivesSeveralCompactions() {
         val quote = "必须保留  两个空格。"
         var summary = ContextCompactor.summarizeConversationTurns(listOf("user" to quote))

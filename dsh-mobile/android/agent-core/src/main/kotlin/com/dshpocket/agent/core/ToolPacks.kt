@@ -57,7 +57,10 @@ class SessionToolPacks(
             addAll(specs.filter { spec -> ToolPacks.owner(spec.name)?.let { state.mode(it) == "always" } == true })
             addAll(groups[null].orEmpty().filter { it.name == "read_skill" })
             for (pack in state.mounted.distinct()) if (state.mode(pack) == "catalog" && pack != ToolPacks.SYSTEM_ASSISTANT) addAll(groups[pack].orEmpty())
-            if (ToolPacks.SYSTEM_ASSISTANT in state.mounted) addAll(groups[ToolPacks.SYSTEM_ASSISTANT].orEmpty())
+            // 自动挂载只在 catalog 模式下把整包追加到末尾；off 模式下工具既不进工具表也不进静态前缀。
+            if (state.mode(ToolPacks.SYSTEM_ASSISTANT) == "catalog" && ToolPacks.SYSTEM_ASSISTANT in state.mounted) {
+                addAll(groups[ToolPacks.SYSTEM_ASSISTANT].orEmpty())
+            }
         }
         previousSpecs = specs
         previousSelection = state
