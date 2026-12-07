@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, Image, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, AppState, Easing, Image, StyleSheet, View } from 'react-native';
 
 import { MotionPressable } from './MotionPressable';
 import { RUREA_AVATAR_TIMING, resolveAvatarAuraTone } from '../core/rureaAvatarMotion';
@@ -12,6 +12,7 @@ export interface RureaLiveAvatarProps {
   variant?: 'hero' | 'compact';
   size?: number;
   active?: boolean;
+  visible?: boolean;
   unconfigured?: boolean;
   statusDotColor?: string;
   onTap?: () => void;
@@ -27,6 +28,7 @@ export function RureaLiveAvatar({
   variant = 'hero',
   size,
   active = false,
+  visible = true,
   unconfigured = false,
   statusDotColor,
   onTap,
@@ -76,95 +78,146 @@ export function RureaLiveAvatar({
   // Compact active aura driver
   const activePulse = useRef(new Animated.Value(0)).current;
 
+  // 前后台切换恢复节拍：Android Fabric 在后台切回或页面复现后可能丢失循环驱动，强制归零重启。
+  const [resumeTick, setResumeTick] = useState(0);
+  const appStateRef = useRef<string>(typeof AppState?.currentState === 'string' ? AppState.currentState : 'active');
   useEffect(() => {
-    if (!shouldAnimate) {
+    if (!shouldAnimate || typeof AppState?.addEventListener !== 'function') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const wasActive = appStateRef.current === 'active';
+      appStateRef.current = nextState;
+      if (!wasActive && nextState === 'active') {
+        setResumeTick((tick) => tick + 1);
+      }
+    });
+    return () => sub?.remove?.();
+  }, [shouldAnimate]);
+
+  // Hero 持续循环与 active 解耦：发消息/回复切换 running 时绝不中断旋转光环；每次启动前必须归零防卡死在 1。
+  useEffect(() => {
+    if (!isHero) return;
+    if (!shouldAnimate || !visible) {
+      floatDriver.stopAnimation?.();
+      orbitDriver.stopAnimation?.();
+      sparkDriver.stopAnimation?.();
+      petalDriver.stopAnimation?.();
       floatDriver.setValue(0);
       orbitDriver.setValue(0);
       sparkDriver.setValue(0);
       petalDriver.setValue(0);
-      tapBounce.setValue(1);
-      tapBlink.setValue(0);
-      tapRippleOpacity.setValue(0);
-      activePulse.setValue(0);
+      if (!shouldAnimate) {
+        tapBounce.setValue(1);
+        tapBlink.setValue(0);
+        tapRippleOpacity.setValue(0);
+      }
       return;
     }
 
-    const runningLoops: Animated.CompositeAnimation[] = [];
+    floatDriver.stopAnimation?.();
+    orbitDriver.stopAnimation?.();
+    sparkDriver.stopAnimation?.();
+    petalDriver.stopAnimation?.();
+    floatDriver.setValue(0);
+    orbitDriver.setValue(0);
+    sparkDriver.setValue(0);
+    petalDriver.setValue(0);
 
-    if (isHero) {
-      const floatLoop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(floatDriver, {
-            toValue: 1,
-            duration: RUREA_AVATAR_TIMING.floatCycleMs / 2,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true,
-          }),
-          Animated.timing(floatDriver, {
-            toValue: 0,
-            duration: RUREA_AVATAR_TIMING.floatCycleMs / 2,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true,
-          }),
-        ]),
-      );
-
-      const orbitLoop = Animated.loop(
-        Animated.timing(orbitDriver, {
+    const floatLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatDriver, {
           toValue: 1,
-          duration: RUREA_AVATAR_TIMING.orbitCycleMs,
-          easing: Easing.linear,
+          duration: RUREA_AVATAR_TIMING.floatCycleMs / 2,
+          easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
+          isInteraction: false,
         }),
-      );
+        Animated.timing(floatDriver, {
+          toValue: 0,
+          duration: RUREA_AVATAR_TIMING.floatCycleMs / 2,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+          isInteraction: false,
+        }),
+      ]),
+      { resetBeforeIteration: true },
+    );
 
-      const sparkLoop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(sparkDriver, {
-            toValue: 1,
-            duration: RUREA_AVATAR_TIMING.sparkCycleMs / 2,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true,
-          }),
-          Animated.timing(sparkDriver, {
-            toValue: 0,
-            duration: RUREA_AVATAR_TIMING.sparkCycleMs / 2,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: true,
-          }),
-        ]),
-      );
+    const orbitLoop = Animated.loop(
+      Animated.timing(orbitDriver, {
+        toValue: 1,
+        duration: RUREA_AVATAR_TIMING.orbitCycleMs,
+        easing: Easing.linear,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+      { resetBeforeIteration: true },
+    );
 
-      const petalLoop = Animated.loop(
-        Animated.timing(petalDriver, {
+    const sparkLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(sparkDriver, {
           toValue: 1,
-          duration: RUREA_AVATAR_TIMING.petalCycleMs,
-          easing: Easing.linear,
+          duration: RUREA_AVATAR_TIMING.sparkCycleMs / 2,
+          easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
+          isInteraction: false,
         }),
-      );
+        Animated.timing(sparkDriver, {
+          toValue: 0,
+          duration: RUREA_AVATAR_TIMING.sparkCycleMs / 2,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+          isInteraction: false,
+        }),
+      ]),
+      { resetBeforeIteration: true },
+    );
 
-      runningLoops.push(floatLoop, orbitLoop, sparkLoop, petalLoop);
-      for (const loop of runningLoops) loop.start();
-    } else if (active) {
-      const pulseLoop = Animated.loop(
-        Animated.timing(activePulse, {
-          toValue: 1,
-          duration: RUREA_AVATAR_TIMING.activePulseCycleMs,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      );
-      runningLoops.push(pulseLoop);
-      pulseLoop.start();
-    } else {
-      activePulse.setValue(0);
-    }
+    const petalLoop = Animated.loop(
+      Animated.timing(petalDriver, {
+        toValue: 1,
+        duration: RUREA_AVATAR_TIMING.petalCycleMs,
+        easing: Easing.linear,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+      { resetBeforeIteration: true },
+    );
+
+    const runningLoops = [floatLoop, orbitLoop, sparkLoop, petalLoop];
+    for (const loop of runningLoops) loop.start();
 
     return () => {
       for (const loop of runningLoops) loop.stop();
     };
-  }, [active, activePulse, floatDriver, isHero, orbitDriver, petalDriver, shouldAnimate, sparkDriver, tapBlink, tapBounce, tapRippleOpacity]);
+  }, [floatDriver, isHero, orbitDriver, petalDriver, resumeTick, shouldAnimate, sparkDriver, tapBlink, tapBounce, tapRippleOpacity, visible]);
+
+  // Compact 头像脉动独立管理，与 Hero 旋转完全隔离
+  useEffect(() => {
+    if (isHero) return;
+    if (!shouldAnimate || !visible || !active) {
+      activePulse.stopAnimation?.();
+      activePulse.setValue(0);
+      return;
+    }
+
+    activePulse.stopAnimation?.();
+    activePulse.setValue(0);
+    const pulseLoop = Animated.loop(
+      Animated.timing(activePulse, {
+        toValue: 1,
+        duration: RUREA_AVATAR_TIMING.activePulseCycleMs,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+      { resetBeforeIteration: true },
+    );
+    pulseLoop.start();
+    return () => {
+      pulseLoop.stop();
+    };
+  }, [active, activePulse, isHero, resumeTick, shouldAnimate, visible]);
 
   const handleHeroTap = () => {
     if (shouldAnimate) {

@@ -5,23 +5,21 @@ import {mergeCapsuleAttachments} from '../src/core/capsuleDraft.ts';
 import {receipt} from './acceptance/r239-model.mjs';
 import {componentHarness} from './support/component-harness.mjs';
 
-test('arc settings persist the selected order and retain slots when disabled', async () => {
-  let saved = {enabled: true, slots: ['CAPTURE', 'VOICE', 'MINI_APPS', 'TASK']};
-  const bridge = {getAppAccess: async () => JSON.stringify({apps: [], capsuleArc: saved}),
-    setFloatingCapsule: async () => true, setCapsuleArc: async raw => { saved = JSON.parse(raw); return true; }};
+test('phone access panel preserves floating capsule toggle and drops deprecated arc quick dial', async () => {
+  let capsuleEnabled = false;
+  const bridge = {getAppAccess: async () => JSON.stringify({apps: [], floatingCapsule: false, capsuleArc: {enabled: true, slots: ['CAPTURE', 'VOICE', 'MINI_APPS', 'TASK']}}),
+    setFloatingCapsule: async value => { capsuleEnabled = value; return true; }};
   const nativeUi = {NativeModules: {OutpostAgent: bridge}, Pressable: 'Pressable', Switch: 'Switch', Text: 'Text', View: 'View',
     StyleSheet: {create: styles => styles}, Platform: {OS: 'android', select: values => values.android}};
   const panel = componentHarness('components/AppAccessPanel.tsx', 'AppAccessPanel', {section: 'phone'}, {'react-native': nativeUi});
   panel.effects.forEach(effect => effect());
   await new Promise(resolve => setImmediate(resolve));
   panel.render();
-  panel.button('下移收集本屏').props.onPress();
+  assert.equal(panel.button('弧形快捷盘'), undefined);
+  assert.doesNotMatch(panel.text(), /弧形快捷盘/);
+  panel.button('全局悬浮胶囊').props.onValueChange(true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(saved.slots, ['VOICE', 'CAPTURE', 'MINI_APPS', 'TASK']);
-  panel.render();
-  panel.button('弧形快捷盘').props.onValueChange(false);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(saved, {enabled: false, slots: ['VOICE', 'CAPTURE', 'MINI_APPS', 'TASK']});
+  assert.equal(capsuleEnabled, true);
 });
 
 const native = name => readFileSync(new URL('../android/app/src/main/java/com/dshpocket/agent/'+name+'.kt', import.meta.url), 'utf8');

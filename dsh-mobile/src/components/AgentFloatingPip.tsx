@@ -41,9 +41,12 @@ import {
   type PipViewport,
 } from '../core/agentPip';
 import {
+  CLOSED_CAPSULE_DEFAULT_HEIGHT,
+  CLOSED_CAPSULE_DEFAULT_WIDTH,
   cornerPosition,
   pinchDistance,
   pipGlowState,
+  resolveClosedCapsuleBounds,
   resolveClosedPipCapsule,
   restingInsets,
   snapCorner,
@@ -243,6 +246,10 @@ export function AgentFloatingPip({
   const [frameAspect, setFrameAspect] = useState<number | null>(null);
   const [internalCorner, setInternalCorner] = useState<PipCorner>('bottomEnd');
   const [expandedScale, setExpandedScale] = useState(1);
+  const [capsuleSize, setCapsuleSize] = useState<{ width: number; height: number }>({
+    width: CLOSED_CAPSULE_DEFAULT_WIDTH,
+    height: CLOSED_CAPSULE_DEFAULT_HEIGHT,
+  });
 
   const corner = controlledCorner ?? internalCorner;
   const setCorner = (next: PipCorner) => {
@@ -255,9 +262,21 @@ export function AgentFloatingPip({
   const safeBottom = safeInsets?.bottom ?? 16;
 
   const isExpanded = model.mode === 'expanded';
+  const closedCapsule = resolveClosedPipCapsule({
+    pipVisible: model.visible,
+    pipMode: model.mode,
+    attention,
+  });
   const aspect = frameAspect ?? clampPipAspectRatio();
   const isLandscape = aspect < 1;
 
+  const collapsedInsets = restingInsets(
+    boundsViewport.top,
+    boundsViewport.bottom,
+    safeTop,
+    safeBottom,
+    1,
+  );
   const insets = restingInsets(
     boundsViewport.top,
     boundsViewport.bottom,
@@ -294,7 +313,22 @@ export function AgentFloatingPip({
     [boundsViewport.width, boundsViewport.height, pipWidth, pipHeight, insets.top, insets.bottom],
   );
 
-  const anchor = cornerPosition(corner, pipBounds);
+  const capsuleBounds: PipBounds = useMemo(
+    () =>
+      resolveClosedCapsuleBounds({
+        viewportWidth: boundsViewport.width,
+        viewportHeight: boundsViewport.height,
+        top: collapsedInsets.top,
+        bottom: collapsedInsets.bottom,
+        margin: PIP_EDGE_MARGIN,
+        capsuleWidth: capsuleSize.width,
+        capsuleHeight: capsuleSize.height,
+      }),
+    [boundsViewport.width, boundsViewport.height, collapsedInsets.top, collapsedInsets.bottom, capsuleSize.width, capsuleSize.height],
+  );
+
+  const activeBounds = closedCapsule.visible ? capsuleBounds : pipBounds;
+  const anchor = cornerPosition(corner, activeBounds);
 
   // 原生驱动绝对位移 / 缩放 / 暗幕 / 光晕，拖拽与捏合过程零每帧全树 setState 且四角落位零跳帧
   const dragX = useRef(new Animated.Value(anchor.x)).current;
@@ -317,9 +351,11 @@ export function AgentFloatingPip({
 
   const latest = useRef({
     pipBounds,
+    activeBounds,
     anchor,
     corner,
     isExpanded,
+    closedCapsule,
     expandedScale,
     reduce,
     attention,
@@ -330,9 +366,11 @@ export function AgentFloatingPip({
   });
   latest.current = {
     pipBounds,
+    activeBounds,
     anchor,
     corner,
     isExpanded,
+    closedCapsule,
     expandedScale,
     reduce,
     attention,
@@ -341,6 +379,20 @@ export function AgentFloatingPip({
     onChangeCorner,
     onChangeRect,
   };
+
+  // 模式在 compact / expanded / hidden 间切换时停止残余弹簧并立即原位对齐共享锚点
+  const prevModeRef = useRef(model.mode);
+  useEffect(() => {
+    if (prevModeRef.current !== model.mode) {
+      prevModeRef.current = model.mode;
+      dragSpringRef.current?.stop();
+      dragSpringRef.current = null;
+      gestureState.current.dragging = false;
+      gestureState.current.pinching = false;
+      dragX.setValue(anchor.x);
+      dragY.setValue(anchor.y);
+    }
+  }, [model.mode, anchor.x, anchor.y, dragX, dragY]);
 
   // 展开/收起 350ms 丝滑过渡（backdrop + 轻微弹性缩放，Reduce Motion 降为快速淡入）
   const prevExpandedRef = useRef(isExpanded);
@@ -564,28 +616,136 @@ export function AgentFloatingPip({
     }),
   ).current;
 
+  const capsulePanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_evt, g) => Math.hypot(g.dx, g.dy) > TOUCH_SLOP,
+      onMoveShouldSetPanResponderCapture: (_evt, g) => Math.hypot(g.dx, g.dy) > TOUCH_SLOP,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        dragSpringRef.current?.stop();
+        dragSpringRef.current = null;
+        gestureState.current = {
+          dragging: true,
+          pinching: false,
+          pinchStartDist: 0,
+          pinchLiveRatio: 1,
+          lastDx: 0,
+          lastDy: 0,
+        };
+        haptic('tick');
+      },
+      onPanResponderMove: (_evt, g) => {
+        const cur = latest.current;
+        const b = cur.activeBounds;
+        const minX = b.margin;
+        const maxX = Math.max(minX, b.width - b.pipWidth - b.margin);
+        const minY = b.top + b.margin;
+        const maxY = Math.max(minY, b.height - b.pipHeight - b.bottom - b.margin);
+        const rawX = cur.anchor.x + g.dx;
+        const rawY = cur.anchor.y + g.dy;
+        const clampedX = Math.min(maxX, Math.max(minX, rawX));
+        const clampedY = Math.min(maxY, Math.max(minY, rawY));
+        const displayX = cur.reduce ? clampedX : softenEdge(rawX, clampedX);
+        const displayY = cur.reduce ? clampedY : softenEdge(rawY, clampedY);
+        gestureState.current.lastDx = displayX - cur.anchor.x;
+        gestureState.current.lastDy = displayY - cur.anchor.y;
+        dragX.setValue(displayX);
+        dragY.setValue(displayY);
+      },
+      onPanResponderRelease: (_evt, g) => {
+        const cur = latest.current;
+        const gs = gestureState.current;
+        gs.dragging = false;
+        const releaseX = cur.anchor.x + gs.lastDx;
+        const releaseY = cur.anchor.y + gs.lastDy;
+        const vxDpSec = (g?.vx ?? 0) * 1000;
+        const vyDpSec = (g?.vy ?? 0) * 1000;
+        const targetCorner = snapCorner(releaseX, releaseY, vxDpSec, vyDpSec, cur.activeBounds);
+        const targetPos = cornerPosition(targetCorner, cur.activeBounds);
+
+        if (cur.reduce || typeof Animated.spring !== 'function') {
+          dragX.setValue(targetPos.x);
+          dragY.setValue(targetPos.y);
+          setCorner(targetCorner);
+          return;
+        }
+
+        const anim = Animated.parallel([
+          Animated.spring(dragX, {
+            toValue: targetPos.x,
+            velocity: g?.vx ?? 0,
+            stiffness: 300,
+            damping: 32,
+            mass: 0.9,
+            overshootClamping: true,
+            useNativeDriver: true,
+          }),
+          Animated.spring(dragY, {
+            toValue: targetPos.y,
+            velocity: g?.vy ?? 0,
+            stiffness: 300,
+            damping: 32,
+            mass: 0.9,
+            overshootClamping: true,
+            useNativeDriver: true,
+          }),
+        ]);
+        dragSpringRef.current = anim;
+        anim.start(({ finished }) => {
+          if (!finished) return;
+          dragSpringRef.current = null;
+          setCorner(targetCorner);
+        });
+      },
+      onPanResponderTerminate: () => {
+        const cur = latest.current;
+        gestureState.current.dragging = false;
+        dragX.setValue(cur.anchor.x);
+        dragY.setValue(cur.anchor.y);
+      },
+    }),
+  ).current;
+
   if (!model.visible) {
     return null;
   }
 
-  // 1. 关闭态（hidden）：右下角输入栏正上方毛玻璃圆角胶囊（「显示画面」/「等你处理」）
-  const closedCapsule = resolveClosedPipCapsule({
-    pipVisible: model.visible,
-    pipMode: model.mode,
-    attention,
-  });
-
+  // 1. 关闭态（hidden）：与 96dp/220dp 小窗共享同一四角可拖动锚点的毛玻璃胶囊（「显示画面」/「等你处理」）
   if (closedCapsule.visible) {
-    const capsuleBottom = boundsViewport.bottom + PIP_EDGE_MARGIN;
     return (
-      <View
-        style={[styles.closedAnchor, { bottom: capsuleBottom, right: PIP_EDGE_MARGIN }]}
+      <Animated.View
+        {...capsulePanResponder.panHandlers}
+        testID="pip-closed-capsule-anchor"
+        onLayout={(event) => {
+          const w = Math.round(event.nativeEvent.layout.width);
+          const h = Math.round(event.nativeEvent.layout.height);
+          if (w > 0 && h > 0) {
+            setCapsuleSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+          }
+        }}
+        style={[
+          styles.floatingAnchor,
+          {
+            top: 0,
+            left: 0,
+            transform: [
+              { translateX: dragX },
+              { translateY: dragY },
+            ],
+          },
+        ]}
         pointerEvents="box-none"
       >
         <Pressable
-          onPress={() => (closedCapsule.needsYou ? onOpenAttention?.() : onChangeMode('compact'))}
+          onPress={() => {
+            if (gestureState.current.dragging) return;
+            if (closedCapsule.needsYou) onOpenAttention?.();
+            else onChangeMode('compact');
+          }}
           accessibilityRole="button"
           accessibilityLabel={closedCapsule.accessibilityLabel}
+          accessibilityHint="轻点展开副屏小窗，拖动可吸附到任意角落"
           hitSlop={4}
           style={[
             styles.closedCapsule,
@@ -614,7 +774,7 @@ export function AgentFloatingPip({
             {closedCapsule.label}
           </Text>
         </Pressable>
-      </View>
+      </Animated.View>
     );
   }
 

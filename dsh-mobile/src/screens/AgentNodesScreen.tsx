@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { readTextFromClipboard } from '../components/clipboard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { OpticalCapsule } from '../components/OpticalCapsule';
 import { ScanSheet } from '../components/ScanSheet';
 import { SectionLabel } from '../components/ui';
 import { HIG_ACTION_ROW } from '../design/higLayout';
@@ -351,26 +352,30 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
         title="远程 MCP 服务"
         right={
           <View style={styles.headerActions}>
-            <Pressable
+            <OpticalCapsule
+              label="扫码"
+              height={34}
+              fontSize={tv.type.xs}
+              hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
               onPress={() => setScanOpen(true)}
               disabled={downgradeBlocked}
-              accessibilityRole="button"
               accessibilityLabel="扫码导入电脑节点"
-              hitSlop={6}
-              style={[styles.headerSoftBtn, downgradeBlocked ? styles.muted : null]}
-            >
-              <Text style={styles.headerSoftText}>扫码</Text>
-            </Pressable>
-            <Pressable
+              style={[styles.headerCapsuleNeutral, downgradeBlocked ? styles.muted : null]}
+              textStyle={styles.headerCapsuleNeutralText}
+            />
+            <OpticalCapsule
+              label={formOpen ? '收起' : '添加'}
+              leadingGlyph={formOpen ? undefined : '＋'}
+              height={34}
+              fontSize={tv.type.xs}
+              hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
               onPress={formOpen ? closeForm : openCreateForm}
               disabled={downgradeBlocked}
-              accessibilityRole="button"
               accessibilityLabel={formOpen ? '收起添加表单' : '添加电脑 MCP 节点'}
-              hitSlop={6}
-              style={[styles.headerBtn, downgradeBlocked ? styles.muted : null]}
-            >
-              <Text style={styles.headerBtnText}>{formOpen ? '收起' : '＋ 添加'}</Text>
-            </Pressable>
+              style={[styles.headerCapsuleTinted, downgradeBlocked ? styles.muted : null]}
+              textStyle={styles.headerCapsuleTintedText}
+              glyphStyle={styles.headerCapsuleTintedText}
+            />
           </View>
         }
       />
@@ -850,24 +855,10 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
     headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    headerSoftBtn: {
-      minHeight: 44,
-      paddingHorizontal: 10,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.fillControl,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    headerSoftText: { color: C.text, fontSize: tv.type.xs, fontWeight: '500' },
-    headerBtn: {
-      minHeight: 44,
-      paddingHorizontal: 11,
-      borderRadius: tv.radius.pill,
-      backgroundColor: C.brandWash,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    headerBtnText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600' },
+    headerCapsuleTinted: { backgroundColor: C.brandWash },
+    headerCapsuleTintedText: { color: C.brand, fontWeight: '600' },
+    headerCapsuleNeutral: { backgroundColor: C.fillControl },
+    headerCapsuleNeutralText: { color: C.text, fontWeight: '600' },
     quickImportRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
     formImportRow: {
       flexDirection: 'row',

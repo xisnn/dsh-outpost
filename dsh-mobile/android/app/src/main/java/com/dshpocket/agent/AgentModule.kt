@@ -91,18 +91,26 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun openAssistantSettings(promise: Promise) {
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val roles = react.getSystemService(android.app.role.RoleManager::class.java)
-                val role = android.app.role.RoleManager.ROLE_ASSISTANT
-                val activity = react.currentActivity
-                if (activity != null && roles?.isRoleAvailable(role) == true && !roles.isRoleHeld(role) &&
-                    runCatching { activity.startActivity(roles.createRequestRoleIntent(role)) }.isSuccess) {
-                    promise.resolve(null)
-                    return
-                }
+            // Android RoleManager.createRequestRoleIntent 必须走 startActivityForResult；
+            // 在小米 HyperOS 上直接 startActivity 会静默吞掉点击导致页面无响应。
+            // 改按可靠优先级校验 resolveActivity 后直接打开系统默认数字助理设置页。
+            val candidates = listOf(
+                Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+                Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", react.packageName, null),
+                ),
+            )
+            val host = react.currentActivity
+            val pm = react.packageManager
+            val opened = candidates.any { candidate ->
+                if (candidate.resolveActivity(pm) == null) return@any false
+                runCatching {
+                    if (host != null) host.startActivity(candidate)
+                    else react.startActivity(candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.isSuccess
             }
-            val opened = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-                .any { action -> runCatching { react.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
             check(opened) { "无法打开默认数字助理设置" }
             promise.resolve(null)
         } catch (e: Exception) { fail(promise, e) }

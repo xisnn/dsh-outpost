@@ -53,6 +53,10 @@ class MainActivity : ReactActivity() {
     // even when MainActivity's original launch intent was an ordinary launcher intent.
     ShareInbox.capture(this, intent)
     captureSkillLaunch(intent)
+    if (intent.hasExtra(com.dshpocket.agent.RureaOverlayInbox.EXTRA_OVERLAY_ROUTE)) {
+      intent.removeExtra(com.dshpocket.agent.RureaOverlayInbox.EXTRA_OVERLAY_ROUTE)
+      PhoneBridge.notifyCapabilitiesChanged("r21_overlay_open")
+    }
   }
 
   private fun captureSkillLaunch(incoming: Intent?) {

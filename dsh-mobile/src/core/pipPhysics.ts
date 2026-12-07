@@ -134,6 +134,32 @@ export function snapCorner(
   return best;
 }
 
+export const CLOSED_CAPSULE_DEFAULT_WIDTH = 108;
+export const CLOSED_CAPSULE_DEFAULT_HEIGHT = 38;
+
+/** 计算最小化胶囊（「显示画面」/「等你处理」）的四角落位边界，与 96dp/220dp 小窗共享同一角落锚点体系。 */
+export function resolveClosedCapsuleBounds(input: {
+  viewportWidth: number;
+  viewportHeight: number;
+  top: number;
+  bottom: number;
+  margin: number;
+  capsuleWidth?: number;
+  capsuleHeight?: number;
+}): PipBounds {
+  const width = Math.max(1, Math.round(input.capsuleWidth ?? CLOSED_CAPSULE_DEFAULT_WIDTH));
+  const height = Math.max(1, Math.round(input.capsuleHeight ?? CLOSED_CAPSULE_DEFAULT_HEIGHT));
+  return {
+    width: input.viewportWidth,
+    height: input.viewportHeight,
+    pipWidth: width,
+    pipHeight: height,
+    margin: input.margin,
+    top: input.top,
+    bottom: input.bottom,
+  };
+}
+
 /** 关掉小窗后任务未结束时保留胶囊，任务完成瞬态收尾不再强占右下角。 */
 export interface ClosedPipCapsuleState {
   visible: boolean;

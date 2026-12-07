@@ -13,6 +13,7 @@ import {
   Dimensions,
   Keyboard,
   KeyboardAvoidingView,
+  PermissionsAndroid,
   Platform,
   ScrollView,
   Text,
@@ -906,6 +907,12 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       else if (next.route === 'mini_apps') nav.push('MiniApps');
       else if (next.route === 'arc_voice') openVoiceCall();
       else if (next.route === 'voice_settings') nav.push('SpeechSettings');
+      else if (next.route === 'voice_permission') {
+        if (Platform.OS === 'android') {
+          void PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).catch(() => undefined);
+        }
+        setComposerFocus(value => (value ?? 0) + 1);
+      }
       else if (next.route === 'voice_draft' || next.route === 'voice_send') voiceResult(next.text, next.route === 'voice_send');
       else if (next.route === 'compose') setComposerFocus(value => (value ?? 0) + 1);
       else if (next.route === 'assistant') {
@@ -2056,6 +2063,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               variant="hero"
               size={FLOATING_AVATAR_SIZE}
               active={running}
+              visible={visible}
               unconfigured={!configured}
               avatarValue={activeSession?.buddyId ? activeBuddySession?.avatar : undefined}
               onTap={() => {
@@ -2573,6 +2581,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
           maxLength={MAX_DRAFT}
           sendScope={snapshot?.threadId}
           attachmentsEnabled={false}
+          showStopButton={false}
           brandSend
           enabled={consent !== null}
           placeholder={

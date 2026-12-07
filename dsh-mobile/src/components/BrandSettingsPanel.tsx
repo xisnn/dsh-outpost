@@ -7,13 +7,14 @@
  *   3. 自定义本地图片头像（系统选择器安全导入）与「发送专属图标到桌面」。
  */
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
 import { SectionLabel } from './ui';
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { useDialog } from './RureaDialog';
 import { HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
+import { switchColors } from '../design/switchColors';
 import { useTheme } from '../design/theme';
 import { brandIds, brandNames, brandPalettes, type BrandId } from '../design/tokens';
 import {
@@ -296,21 +297,15 @@ export function BrandSettingsPanel() {
             <Text style={styles.capTitle}>聊天页悬浮人物头像</Text>
             <Text style={styles.capSub}>在标题下方悬浮圆形头像，关闭后恢复全高消息区。</Text>
           </View>
-          {/* 自绘主题开关：品牌面板不使用系统原生开关控件，颜色全走主题 token。 */}
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel="聊天页悬浮人物头像"
-            accessibilityState={{ checked: floatingAvatar }}
+          <Switch
             testID="chat-floating-avatar"
-            feedback="button"
-            onPress={() => {
-              const next = !floatingAvatar;
+            accessibilityLabel="聊天页悬浮人物头像"
+            value={floatingAvatar}
+            {...switchColors(C, floatingAvatar)}
+            onValueChange={(next) => {
               void setFloatingAvatarEnabled(next).then(() => haptic('tick'));
             }}
-            style={[styles.switchTrack, { backgroundColor: floatingAvatar ? C.brand : C.fillControl, borderColor: floatingAvatar ? C.brand : C.borderStrong }]}
-          >
-            <View style={[styles.switchThumb, { backgroundColor: floatingAvatar ? C.onBrand : C.textTertiary, alignSelf: floatingAvatar ? 'flex-end' : 'flex-start' }]} />
-          </Pressable>
+          />
         </View>
 
         <View style={styles.rowDivider} />
@@ -320,20 +315,15 @@ export function BrandSettingsPanel() {
             <Text style={styles.capTitle}>精简模式</Text>
             <Text style={styles.capSub}>隐藏思考过程与工具步骤，保留回复、文件、审批与人工接管。</Text>
           </View>
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel="精简模式"
-            accessibilityState={{ checked: compactMode }}
+          <Switch
             testID="chat-compact-mode"
-            feedback="button"
-            onPress={() => {
-              const next = !compactMode;
+            accessibilityLabel="精简模式"
+            value={compactMode}
+            {...switchColors(C, compactMode)}
+            onValueChange={(next) => {
               void setCompactModeEnabled(next).then(() => haptic('tick'));
             }}
-            style={[styles.switchTrack, { backgroundColor: compactMode ? C.brand : C.fillControl, borderColor: compactMode ? C.brand : C.borderStrong }]}
-          >
-            <View style={[styles.switchThumb, { backgroundColor: compactMode ? C.onBrand : C.textTertiary, alignSelf: compactMode ? 'flex-end' : 'flex-start' }]} />
-          </Pressable>
+          />
         </View>
       </View>
 
@@ -415,16 +405,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.border,
       marginVertical: tv.space.md,
     },
-    // 自绘主题开关：热区 ≥44dp，颜色全走主题 token（不用系统原生开关控件）。
-    switchTrack: {
-      width: 52,
-      height: 44,
-      paddingHorizontal: 4,
-      justifyContent: 'center',
-      borderRadius: tv.radius.pill,
-      borderWidth: StyleSheet.hairlineWidth,
-    },
-    switchThumb: { width: 20, height: 20, borderRadius: 10 },
     previewAvatar: { width: 56, height: 56, borderRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: C.borderStrong },
     capTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
     capSub: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5 },

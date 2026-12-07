@@ -97,8 +97,26 @@ internal class VoiceRecognitionRouter(private val context: Context) {
         if (source == VoiceAsrRoute.SYSTEM) {
             fun failed(code: Int) {
                 if (id != serial) return
-                if (packs.available() && code !in setOf(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)) {
-                    systemRetry = SystemClock.elapsedRealtime() + 60000; listen(level, transcript, error)
+                val hasFallback = packs.available() || (SystemClock.elapsedRealtime() >= cloudRetry && selection() != null)
+                val nonSpeechError = code !in setOf(
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                    SpeechRecognizer.ERROR_NO_MATCH,
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                )
+                if (hasFallback && nonSpeechError) {
+                    systemRetry = SystemClock.elapsedRealtime() + 60000
+                    listen(level, transcript, error)
+                } else if (!hasFallback && code in setOf(
+                        SpeechRecognizer.ERROR_CLIENT,
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                        SpeechRecognizer.ERROR_SERVER,
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                    )
+                ) {
+                    // 国产 ROM 缺少可用系统语音识别服务且未装离线语音包时，引导安装离线语音包而非死胡同报错
+                    error(NEEDS_PACK)
                 } else error(code)
             }
             try { system.listen(level, transcript, ::failed, recorded) } catch (_: Exception) { failed(SpeechRecognizer.ERROR_CLIENT) }; return

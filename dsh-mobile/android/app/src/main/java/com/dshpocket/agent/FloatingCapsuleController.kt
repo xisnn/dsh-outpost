@@ -444,18 +444,19 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 })
                 content.addView(row)
             }
-            val actions = listOf("总结要点", "提炼待办", "帮我拟回复", "带素材进草稿")
+            val actions = listOf("总结要点", "提炼待办", "帮我拟回复")
             for (pair in actions.chunked(2)) {
                 val row = LinearLayout(service)
                 for (label in pair) row.addView(ui.button(label) {
-                    val draft = label == "带素材进草稿"
-                    dispatch(if (draft) "" else label, draft)
+                    dispatch(label, draft = false)
                 }.apply { setTextColor(ui.accent); textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
                 content.addView(row)
             }
         }
         if (approval || takeover) addAction(ui.button(if (approval) "查看审批" else "打开接管入口") { open("attention") })
-        addAction(ui.button(if (running) "快捷插话" else "写条消息") { open("compose") })
+        addAction(ui.button(if (running) "快捷插话" else "写条消息") {
+            if (tray.items.isNotEmpty()) dispatch("", draft = true) else open("compose")
+        })
         addAction(voiceButton())
         if (running) addAction(ui.button("停止当前任务") { worker.execute { AgentRuntime.get(service).stop() } }, true)
         if (!running && !learning) addAction(ui.button("教 Rurea") { open("teach") })
@@ -466,7 +467,9 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }, true)
     }
 
-    private fun voiceButton() = ui.button("按住说话") { open("compose") }.apply {
+    private fun voiceButton() = ui.button("按住说话") {
+        if (tray.items.isNotEmpty()) dispatch("", draft = true) else open("compose")
+    }.apply {
         setOnTouchListener { view, event ->
             if (!dispatching) when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -492,17 +495,27 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         voiceHint()
         voice.start({}, { reason ->
-            usingVoice = false
-            setExpanded(false)
-            if (reason == VoiceRecognitionRouter.INSTALL_MESSAGE) open("voice_settings")
-            explain(reason)
+            main.post {
+                if (closed) return@post
+                usingVoice = false
+                if (reason == VoiceRecognitionRouter.INSTALL_MESSAGE) {
+                    explain("未检测到可用语音识别，正在打开语音设置…", 3500, ui.amber)
+                    open("voice_settings", keepNotice = true)
+                } else if (reason.contains("麦克风权限")) {
+                    explain("需要麦克风权限，正在打开 Rurea 授权…", 3500, ui.amber)
+                    if (tray.items.isNotEmpty()) dispatch("", draft = true, keepNotice = true)
+                    else open("voice_permission", keepNotice = true)
+                } else {
+                    explain(reason, 3500, ui.amber)
+                }
+            }
         }, { message -> explain(message, 1800, ui.accent) })
     }
 
     private fun voiceHint() {
         val count = tray.items.size
         val action = when (zone) {
-            Zone.DRAFT -> "正在聆听"
+            Zone.DRAFT -> "正在聆听 · 上滑发送"
             Zone.SEND -> "松手发送"
             Zone.CANCEL -> "松手取消"
         }
@@ -524,17 +537,32 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         val duration = SystemClock.uptimeMillis() - voiceAt
         val target = zone
         removeNotice()
-        if (cancelled || duration < 400 || target == Zone.CANCEL) {
+        if (cancelled || target == Zone.CANCEL) {
             usingVoice = false
             voice.cancel()
-            setExpanded(false)
+            explain("已取消语音输入", 1600, ui.amber)
             return
         }
+        if (duration < 400) {
+            usingVoice = false
+            voice.cancel()
+            explain("请按住「按住说话」不松手说话，松开后自动识别", 2400, ui.accent)
+            return
+        }
+        explain("正在识别语音…", 0, ui.accent)
         voice.stop { transcript ->
             usingVoice = false
+            removeNotice()
             if (window != null && !closed) {
                 when (CapsuleGesture.outcome(target, duration, transcript)) {
-                    Zone.CANCEL -> setExpanded(false)
+                    Zone.CANCEL -> {
+                        val hint = if (tray.items.isNotEmpty()) {
+                            "未识别到语音，可点「写条消息」带 ${tray.items.size} 张图继续输入"
+                        } else {
+                            "没有听清，请再按住说一次，或点「写条消息」输入"
+                        }
+                        explain(hint, 3600, ui.amber)
+                    }
                     Zone.DRAFT -> dispatch(transcript, true)
                     Zone.SEND -> dispatch(transcript, false)
                 }
@@ -628,7 +656,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         tray.clear()
     }
 
-    private fun dispatch(text: String, draft: Boolean) {
+    private fun dispatch(text: String, draft: Boolean, keepNotice: Boolean = false) {
         if (dispatching || closed) return
         if (pendingCaptures > 0) { explain("正在校验屏幕，完成后即可处理"); return }
         if (!draft && !settings.overlayDataConsent()) { explain("请先在 Rurea 中确认发送数据说明"); return }
@@ -660,8 +688,14 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 }
                 if (draft) {
                     launchUntil = SystemClock.uptimeMillis() + 1000
-                    hide()
-                    RureaOverlayInbox.open(service, "tray_draft", text, attachments, runtime.threadId, ::complete)
+                    hide(keepNotice = keepNotice)
+                    RureaOverlayInbox.open(service, "tray_draft", text, attachments, runtime.threadId, ::complete, onLaunchBlocked = {
+                        if (closed) return@open
+                        launchUntil = 0L
+                        dispatching = false
+                        update()
+                        explain("系统拦截后台拉起，请点顶部通知进入，或在应用权限开启「后台弹出界面」", 5000, ui.amber)
+                    })
                 } else {
                     val result = runCatching {
                         AgentService.launchCloud(service, text, attachments.toString(), threadId = runtime.threadId)
@@ -684,12 +718,21 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         else -> "无法验证当前屏幕，未添加附件"
     })
 
-    private fun open(route: String) {
+    private fun open(route: String, keepNotice: Boolean = false) {
         if (dispatching) return
         // Foreground accessibility events arrive after startActivity returns.
         launchUntil = SystemClock.uptimeMillis() + 1_000
-        hide()
-        RureaOverlayInbox.open(service, route)
+        hide(keepNotice = keepNotice)
+        RureaOverlayInbox.open(
+            service,
+            route,
+            onLaunchBlocked = {
+                if (closed) return@open
+                launchUntil = 0L
+                update()
+                explain("系统拦截后台拉起，请点顶部通知进入，或在应用权限开启「后台弹出界面」", 5000, ui.amber)
+            },
+        )
     }
 
     private fun explain(text: String, duration: Long = 3500, color: Int = ui.amber) {
@@ -722,7 +765,17 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     }
 
     private fun clearTap() { lastTap = null; tapPackage = null; main.removeCallbacks(singleTap) }
-    private fun hide() { main.removeCallbacks(hold); gesture.release(); clearTap(); expanded = false; dragging = false; usingVoice = false; voice.cancel(); removeWindow(); removeNotice() }
+    private fun hide(keepNotice: Boolean = false) {
+        main.removeCallbacks(hold)
+        gesture.release()
+        clearTap()
+        expanded = false
+        dragging = false
+        usingVoice = false
+        voice.cancel()
+        removeWindow()
+        if (!keepNotice) removeNotice()
+    }
     private fun removeWindow() {
         dismissArc()
         animator?.removeAllListeners()

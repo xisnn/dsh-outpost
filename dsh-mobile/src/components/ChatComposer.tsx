@@ -37,7 +37,7 @@ export function composerScreenBadge(name: string): string {
 export function ChatComposer({
   value, attachments, sending, uploading, running, maxLength, sendScope, enabled = true,
   onChangeText, onAddAttachment, onRemoveAttachment, onSend, onStop, selection, onSelectionChange, focusRequest,
-  attachmentsEnabled = true, placeholder = '发消息…',
+  attachmentsEnabled = true, showStopButton = true, placeholder = '发消息…',
   brandSend = false, footerLeft, tools, onVoiceResult, onVoiceCall, onInstallPack,
 }: {
   value: string;
@@ -51,6 +51,8 @@ export function ChatComposer({
   enabled?: boolean;
   /** 本机管家暂不支持附件上传。 */
   attachmentsEnabled?: boolean;
+  /** 是否在输入栏内渲染「打断」胶囊；Rurea 主聊天页由会话流内停止按钮承担，设为 false 避免重复拥挤。 */
+  showStopButton?: boolean;
   placeholder?: string;
   /** CDS 品牌主发送键与抬升输入终端底色 */
   brandSend?: boolean;
@@ -297,7 +299,7 @@ export function ChatComposer({
               {expanded ? <Text style={styles.addText}>添加</Text> : null}
             </Pressable>
           ) : null}
-          {running ? (
+          {running && showStopButton ? (
             <Pressable onPress={onStop} style={styles.stop} accessibilityRole="button" accessibilityLabel="打断当前回复">
               <View style={styles.stopDot} />
               <Text style={styles.stopText}>打断</Text>

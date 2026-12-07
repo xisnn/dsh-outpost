@@ -1009,7 +1009,7 @@ export function AgentWorkspaceScreen({
                   style={[styles.primaryBtn, reminderBusy ? styles.muted : null]}
                 >
                   <Text style={styles.primaryBtnText}>
-                    {reminderBusy ? '安排中…' : '创建本地通知提醒'}
+                    {reminderBusy ? '创建中…' : '创建'}
                   </Text>
                 </Pressable>
               </View>
@@ -2302,6 +2302,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     presetTextActive: { color: C.brand, fontWeight: '600' },
     primaryBtn: {
       minHeight: 44,
+      minWidth: 88,
+      paddingHorizontal: 22,
       borderRadius: tv.radius.md,
       backgroundColor: C.brand,
       alignItems: 'center',

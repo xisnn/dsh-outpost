@@ -6,9 +6,6 @@ import { NativeModules, StyleSheet, Switch, Text, View } from 'react-native';
 import { HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 
-const arcTitles = { CAPTURE: '收集本屏', VOICE: '语音对讲', MINI_APPS: '打开小工具', TASK: '查看当前任务' } as const;
-type ArcSlot = keyof typeof arcTitles;
-type ArcConfig = { enabled: boolean; slots: ArcSlot[] };
 type AppRow = { packageName: string; name: string; blocked: boolean; recommended: boolean };
 export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps' }) {
   const tv = useTheme();
@@ -17,14 +14,11 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   const [repair, setRepair] = useState(false);
   const [mute, setMute] = useState(true);
   const [capsule, setCapsule] = useState(false);
-  const [arc, setArc] = useState<ArcConfig | null>(null);
-  const [arcSaving, setArcSaving] = useState(false);
-  const arcLock = React.useRef(false);
   const [capsuleSaving, setCapsuleSaving] = useState(false);
   const [error, setError] = useState('');
   const native = NativeModules.OutpostAgent;
   useEffect(() => { void native?.getAppAccess().then((raw: string) => {
-    const value = JSON.parse(raw); setApps(value.apps); setRepair(value.repairEnabled); setMute(value.autoMute); setCapsule(Boolean(value.floatingCapsule)); setArc(value.capsuleArc ?? null);
+    const value = JSON.parse(raw); setApps(value.apps); setRepair(value.repairEnabled); setMute(value.autoMute); setCapsule(Boolean(value.floatingCapsule));
   }).catch((reason: Error) => setError(reason.message)); }, [native]);
   const filtered = useMemo(() => apps.filter(app => `${app.name} ${app.packageName}`.toLowerCase().includes(query.trim().toLowerCase())), [apps, query]);
   const toggle = async (packageName: string, blocked: boolean) => {
@@ -51,23 +45,6 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
     } catch (reason) { setError(String(reason)); }
     finally { setCapsuleSaving(false); }
   };
-  const saveArc = async (next: ArcConfig) => {
-    if (arcLock.current) return;
-    arcLock.current = true;
-    setArcSaving(true);
-    try {
-      if (!(await native.setCapsuleArc(JSON.stringify(next)))) throw new Error('快捷盘设置保存失败');
-      setArc(next);
-      setError('');
-    } catch (reason) { setError(String(reason)); }
-    finally { arcLock.current = false; setArcSaving(false); }
-  };
-  const moveSlot = (index: number, by: number) => {
-    if (!arc) return;
-    const slots = [...arc.slots];
-    [slots[index], slots[index + by]] = [slots[index + by], slots[index]];
-    void saveArc({ ...arc, slots });
-  };
   return <View style={[styles.card, { marginHorizontal: HIG_INSET_MARGIN, backgroundColor: tv.colors.surfaceElevated, borderColor: tv.colors.border }]}>
     {section === 'phone' ? <>
     {native?.setFloatingCapsule && <View style={styles.toggleRow}>
@@ -76,28 +53,6 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
         <Text style={[styles.body, { color: tv.colors.textSecondary }]}>贴边常驻，点开看任务，双击收集当前屏幕。</Text>
       </View>
       <Switch accessibilityLabel="全局悬浮胶囊" value={capsule} {...switchColors(tv.colors, capsule)} disabled={capsuleSaving} onValueChange={value => void saveCapsule(value)} />
-    </View>}
-    {arc && <View style={[styles.sectionBlock, { borderTopColor: tv.colors.border }]}>
-      <View style={styles.toggleRow}>
-        <View style={styles.info}>
-          <Text style={[styles.title, { color: tv.colors.text }]}>弧形快捷盘</Text>
-          <Text style={[styles.body, { color: tv.colors.textSecondary }]}>从胶囊下拉展开快捷动作，滑回即可取消。</Text>
-        </View>
-        <Switch accessibilityLabel="弧形快捷盘" style={{minHeight: 44}} value={arc.enabled} {...switchColors(tv.colors, arc.enabled)} disabled={arcSaving} onValueChange={enabled => void saveArc({ ...arc, enabled })} />
-      </View>
-      {arc.enabled && <View style={[styles.slotList, { backgroundColor: tv.colors.bgRaised, borderColor: tv.colors.border }]}>
-        {arc.slots.map((slot, index) => <View key={slot} style={[styles.row, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tv.colors.border }]}>
-          <Text style={[styles.info, {color: tv.colors.text, fontWeight: '500'}]}>{index + 1} · {arcTitles[slot]}</Text>
-          {([-1, 1] as const).map(by => {
-            const disabled = arcSaving || index + by < 0 || index + by >= arc.slots.length;
-            const label = by < 0 ? '上移' : '下移';
-            return <Pressable key={by} feedback="button" accessibilityRole="button" accessibilityLabel={label + arcTitles[slot]} accessibilityState={{disabled}} disabled={disabled} onPress={() => moveSlot(index, by)}
-              style={[styles.slotButton, { backgroundColor: tv.colors.fillControl, opacity: disabled ? 0.4 : 1 }]}>
-              <Text style={{color: disabled ? tv.colors.textFaint : tv.colors.brand, fontSize: 12.5, fontWeight: '600'}}>{label}</Text>
-            </Pressable>;
-          })}
-        </View>)}
-      </View>}
     </View>}
     <View style={[styles.sectionBlock, styles.toggleRow, { borderTopColor: tv.colors.border }]}>
       <View style={styles.info}>
@@ -145,8 +100,6 @@ const styles = StyleSheet.create({
   sectionBlock: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 10 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   countPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-  slotList: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12 },
-  slotButton: { minWidth: 48, minHeight: 44, paddingHorizontal: 10, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   action: { alignSelf: 'flex-start', minHeight: 44, paddingHorizontal: 16, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   title: { fontSize: 15, fontWeight: '600' },
   body: { fontSize: 13, lineHeight: 19, marginTop: 3 },

@@ -358,10 +358,11 @@ test('R26 custom icon import requires the R25.8 external-document guard and reus
   assert.ok(guardCall > 0 && guardCall < openInput, 'SAF guard must run before any stream is opened');
 });
 
-test('R26 brand panel keeps zero Alert.alert, no native teal Switch and >=44dp primary actions', () => {
+test('R26 brand panel keeps zero Alert.alert, themed Switch via switchColors and >=44dp primary actions', () => {
   const panel = read('src/components/BrandSettingsPanel.tsx');
   assert.doesNotMatch(panel, /\bAlert\s*\.\s*alert\b/);
-  assert.doesNotMatch(panel, /\bSwitch\b/);
+  assert.match(panel, /<Switch[\s\S]*?\{\.\.\.switchColors\(C,\s*floatingAvatar\)\}/);
+  assert.match(panel, /<Switch[\s\S]*?\{\.\.\.switchColors\(C,\s*compactMode\)\}/);
   assert.match(panel, /MotionPressable/);
   assert.match(panel, /useDialog/);
   // 所有主操作按钮 ≥ 44dp
