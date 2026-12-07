@@ -1441,9 +1441,60 @@ class OutpostAccessibilityService : AccessibilityService() {
         return matches
     }
 
+    /**
+     * R27.9.8.2 系统助手专用窗口查找：不限于 TYPE_APPLICATION，按 layer 从高到低遍历
+     * 目标 [displayId] 上的所有窗口类型（覆盖小米超级小爱等悬浮层 / TYPE_SYSTEM / 应用窗），
+     * 排除自身 Rurea 窗口；当 [packages] 非空时严格锁定目标包名最高层窗口，避免误读底层普通 App。
+     */
+    private fun assistantRootFor(
+        displayId: Int,
+        packages: Collection<String> = emptyList(),
+    ): AccessibilityNodeInfo? {
+        val windowList = try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                windowsOnAllDisplays.get(displayId).orEmpty()
+            } else if (displayId == Display.DEFAULT_DISPLAY) {
+                windows.orEmpty()
+            } else {
+                emptyList()
+            }
+        } catch (error: Throwable) {
+            Log.w("DshPhoneA11y", "assistantRootFor failed display=$displayId", error)
+            emptyList()
+        }
+        val selfPkg = this.packageName
+        val allowed = packages.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val roots = windowList.asSequence()
+            .sortedByDescending { it.layer }
+            .mapNotNull { it.root }
+            .filter { it.packageName?.toString() != selfPkg }
+            .toList()
+        if (allowed.isNotEmpty()) {
+            val matched = roots.filter { it.packageName?.toString() in allowed }
+            val chosen = matched.firstOrNull { it.childCount > 0 } ?: matched.firstOrNull()
+            if (chosen != null) return chosen
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                val active = rootInActiveWindow
+                if (active?.packageName?.toString() in allowed) return active
+            }
+            return null
+        }
+        return roots.firstOrNull { it.childCount > 0 }
+            ?: roots.firstOrNull()
+            ?: if (displayId == Display.DEFAULT_DISPLAY) {
+                rootInActiveWindow?.takeIf { it.packageName?.toString() != selfPkg }
+            } else {
+                null
+            }
+    }
+
     /** 读取某个 resource-id 节点的可见文本（含子节点文本），多张卡片时优先最新可见一张，找不到返回 null。 */
-    fun resourceText(resourceId: String, displayId: Int = Display.DEFAULT_DISPLAY): String? {
-        val root = rootFor(displayId) ?: return null
+    fun resourceText(
+        resourceId: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        packages: Collection<String> = emptyList(),
+    ): String? {
+        val root = assistantRootFor(displayId, packages) ?: return null
         val matches = findAllByResourceId(root, resourceId)
         if (matches.isEmpty()) return null
         fun collectText(node: AccessibilityNodeInfo): String? {
@@ -1463,24 +1514,57 @@ class OutpostAccessibilityService : AccessibilityService() {
         return ordered.firstNotNullOfOrNull(::collectText)
     }
 
-    /** 某个 resource-id 节点当前是否存在且可见 —— 用于判断系统助手窗口是否真的拉起。 */
-    fun hasResource(resourceId: String, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
-        val root = rootFor(displayId) ?: return false
+    /** 某个 resource-id 节点当前是否存在且可见 —— 用于判断系统助手悬浮窗是否真的拉起。 */
+    fun hasResource(
+        resourceId: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        packages: Collection<String> = emptyList(),
+    ): Boolean {
+        val root = assistantRootFor(displayId, packages) ?: return false
         return findByResourceId(root, resourceId)?.isVisibleToUser == true
     }
 
-    /** 点击某个 resource-id 节点。返回与 [tap] 相同的回执约定。 */
-    fun tapResource(resourceId: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
-        val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+    /** 点击某个 resource-id 节点。支持 clickableAncestor 与 dispatchTouch 兜底，确保自定义 View 可点中。 */
+    fun tapResource(
+        resourceId: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        packages: Collection<String> = emptyList(),
+    ): String {
+        if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
+        val root = assistantRootFor(displayId, packages) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         val node = findByResourceId(root, resourceId) ?: return "RESOURCE_NOT_FOUND"
         if (!node.isVisibleToUser) return "RESOURCE_NOT_VISIBLE"
-        return if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "OK" else "TAP_FAILED"
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "OK"
+        val ancestor = clickableAncestor(node)
+        if (ancestor != null && ancestor.isVisibleToUser && ancestor.isEnabled && !ancestor.isPassword &&
+            ancestor.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        ) {
+            return "OK"
+        }
+        val bounds = Rect().also(node::getBoundsInScreen)
+        if (bounds.width() > 0 && bounds.height() > 0) {
+            val touched = dispatchTouch(
+                bounds.exactCenterX(),
+                bounds.exactCenterY(),
+                bounds.exactCenterX(),
+                bounds.exactCenterY(),
+                60,
+                displayId,
+            )
+            if (touched == "OK_GESTURE") return "OK"
+        }
+        return "TAP_FAILED"
     }
 
     /** 对某个 resource-id 节点执行 ACTION_SET_TEXT。返回与 [type] 相同的回执约定。 */
-    fun setTextResource(resourceId: String, text: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+    fun setTextResource(
+        resourceId: String,
+        text: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        packages: Collection<String> = emptyList(),
+    ): String {
         if (text.length > MAX_TYPE_CHARS) return "TEXT_TOO_LONG"
-        val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        val root = assistantRootFor(displayId, packages) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         val node = findByResourceId(root, resourceId) ?: return "RESOURCE_NOT_FOUND"
         if (!node.isEditable) return "ELEMENT_NOT_EDITABLE"
         return if (setTextOnNode(node, text)) "OK" else "SET_TEXT_FAILED"
@@ -1508,8 +1592,11 @@ class OutpostAccessibilityService : AccessibilityService() {
     }
 
     /** 目标 [displayId] 的系统助手窗口中是否已展开可见、可编辑、非密码的输入框。 */
-    fun hasActiveEditText(displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
-        val root = rootFor(displayId) ?: return false
+    fun hasActiveEditText(
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        packages: Collection<String> = emptyList(),
+    ): Boolean {
+        val root = assistantRootFor(displayId, packages) ?: return false
         return findAssistantEditText(root) != null
     }
 
@@ -1522,9 +1609,10 @@ class OutpostAccessibilityService : AccessibilityService() {
         text: String,
         displayId: Int = Display.DEFAULT_DISPLAY,
         inputId: String? = null,
+        packages: Collection<String> = emptyList(),
     ): String {
         if (text.length > MAX_TYPE_CHARS) return "TEXT_TOO_LONG"
-        val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        val root = assistantRootFor(displayId, packages) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         val direct = inputId?.takeIf { it.isNotBlank() }
             ?.let { findByResourceId(root, it) }
             ?.takeIf { it.isVisibleToUser && it.isEnabled && it.isEditable && !it.isPassword }
@@ -1579,18 +1667,29 @@ class OutpostAccessibilityService : AccessibilityService() {
      * （匹配 content-desc / text 含「发送」或 resource-id 含 `send`），
      * 若无独立发送按钮则对当前 EditText 执行 ACTION_IME_ENTER（API 30+）兜底。
      */
-    fun submitAssistantInput(displayId: Int = Display.DEFAULT_DISPLAY): String {
-        var root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+    fun submitAssistantInput(
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        packages: Collection<String> = emptyList(),
+    ): String {
+        if (displayId > Display.DEFAULT_DISPLAY) PhoneBridge.markBackgroundAction(this)
+        var root = assistantRootFor(displayId, packages) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
         var sendButton = findAssistantSendButton(root)
         if (sendButton == null) {
             // 填字后语音键切「发送」键可能有短暂重绘窗口，稍等一次再查。
             runCatching { Thread.sleep(200L) }
-            root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+            root = assistantRootFor(displayId, packages) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
             sendButton = findAssistantSendButton(root)
         }
         if (sendButton != null) {
             if (isPaymentTarget(root, sendButton)) return "PAYMENT_HARD_DENIED"
             if (sendButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "OK"
+            val bounds = Rect().also(sendButton::getBoundsInScreen)
+            if (bounds.width() > 0 && bounds.height() > 0 &&
+                dispatchTouch(bounds.exactCenterX(), bounds.exactCenterY(),
+                    bounds.exactCenterX(), bounds.exactCenterY(), 60, displayId) == "OK_GESTURE"
+            ) {
+                return "OK"
+            }
         }
         val edit = findAssistantEditText(root) ?: return "SEND_BUTTON_NOT_FOUND"
         if (isPaymentTarget(root, edit)) return "PAYMENT_HARD_DENIED"

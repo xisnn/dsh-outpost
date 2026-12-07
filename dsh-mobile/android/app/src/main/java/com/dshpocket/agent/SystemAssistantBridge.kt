@@ -162,7 +162,7 @@ object SystemAssistantBridge {
         displayId: Int,
     ): String {
         val cardId = vendor.cardId ?: return ""
-        val raw = runCatching { service.resourceText(cardId, displayId) }.getOrNull().orEmpty()
+        val raw = runCatching { service.resourceText(cardId, displayId, vendor.packages) }.getOrNull().orEmpty()
         return SystemAssistantMcp.cleanCardText(raw)
     }
 
@@ -178,7 +178,7 @@ object SystemAssistantBridge {
         val tracker = SystemAssistantMcp.CardReplyTracker(beforeCard, RESULT_STABLE_MS)
         val waitStartedAt = System.currentTimeMillis()
         while (System.currentTimeMillis() - waitStartedAt < RESULT_TIMEOUT_MS) {
-            val raw = runCatching { service.resourceText(cardId, displayId) }.getOrNull().orEmpty()
+            val raw = runCatching { service.resourceText(cardId, displayId, vendor.packages) }.getOrNull().orEmpty()
             tracker.update(raw, System.currentTimeMillis())?.let { return it }
             Thread.sleep(POLL_INTERVAL_MS)
         }
@@ -223,16 +223,24 @@ object SystemAssistantBridge {
         }
 
         val controller = BackgroundDisplayController.get(context)
-        val display = controller.status()
-        val backgroundReady = display.optBoolean("connected") &&
+        var display = controller.status()
+        var backgroundReady = display.optBoolean("connected") &&
             display.optBoolean("permissionGranted") && display.optInt("displayId", -1) > 0
+        if (!backgroundReady && !PhoneBridge.isCancelled()) {
+            // R27.9.8.2：调用 assistant_* 时按需静默唤醒已配置的后台副屏（不弹权限框）。
+            display = controller.startAndWait(8_000L, requestPermission = false)
+            backgroundReady = display.optBoolean("connected") &&
+                display.optBoolean("permissionGranted") && display.optInt("displayId", -1) > 0
+        }
         val displayId = display.optInt("displayId", -1)
 
         if (!backgroundReady) {
             // 副屏未就绪：默认只给引导，绝不擅自抢主屏。
             if (!settings.systemAssistantForegroundFallback()) {
+                val reason = if (display.isNull("error")) "" else display.optString("error").trim()
+                val detail = if (reason.isNotEmpty()) "（原因：$reason）" else ""
                 return finish(ToolStatus.ERROR,
-                    "BACKGROUND_DISPLAY_NOT_READY: 后台副屏未就绪。请开启后台副屏，或在「本机系统助手 MCP」设置中允许无副屏时前台执行")
+                    "BACKGROUND_DISPLAY_NOT_READY: 后台副屏未就绪$detail。请检查无线调试或 Shizuku 状态，或在「本机系统助手 MCP」设置中允许无副屏时前台执行")
             }
             return finish(ToolStatus.ERROR,
                 "ASSISTANT_FOREGROUND_FALLBACK_UNAVAILABLE: 当前环境不支持前台兜底执行，请在后台副屏就绪后重试")
@@ -251,11 +259,11 @@ object SystemAssistantBridge {
                 val receipt = controller.launchTextShareForTool(displayId, share, SystemAssistantMcp.searchShareText(command))
                 if (receipt != "OK") return finish(ToolStatus.ERROR, "ASSISTANT_LAUNCH_FAILED: $receipt")
             } else {
-                // 通道 2：先复用副屏已有助手窗口；未打开时有 shareComponent 走 ShareReceiverActivity 拉起，
+                // 通道 2：先复用副屏已有助手悬浮窗；未打开时有 shareComponent 走 ShareReceiverActivity 拉起，
                 // 避免对无 MAIN/LAUNCHER 入口的超级小爱盲调 controller.launch。
                 val rootId = vendor.rootId
                     ?: return finish(ToolStatus.ERROR, "ASSISTANT_INPUT_UNSUPPORTED: ${vendor.displayName} 不支持文字指令通道")
-                val alreadyOpen = runCatching { service.hasResource(rootId, displayId) }.getOrDefault(false)
+                val alreadyOpen = runCatching { service.hasResource(rootId, displayId, vendor.packages) }.getOrDefault(false)
                 if (!alreadyOpen) {
                     val share = vendor.shareComponent
                     if (share != null) {
@@ -267,33 +275,43 @@ object SystemAssistantBridge {
                             return finish(ToolStatus.ERROR, "ASSISTANT_LAUNCH_FAILED: ${launch.optString("error")}")
                         }
                     }
-                    if (!waitFor(WINDOW_TIMEOUT_MS) { runCatching { service.hasResource(rootId, displayId) }.getOrDefault(false) }) {
-                        return finish(ToolStatus.ERROR, "ASSISTANT_WINDOW_TIMEOUT: 系统助手窗口未在副屏出现")
+                    if (!waitFor(WINDOW_TIMEOUT_MS) {
+                            runCatching { service.hasResource(rootId, displayId, vendor.packages) }.getOrDefault(false)
+                        }
+                    ) {
+                        return finish(
+                            ToolStatus.ERROR,
+                            "ASSISTANT_WINDOW_TIMEOUT: 后台副屏已就绪（displayId=$displayId），但系统助手悬浮窗未在副屏出现",
+                        )
                     }
                 }
                 val inputId = vendor.inputId
                     ?: return finish(ToolStatus.ERROR, "ASSISTANT_INPUT_UNSUPPORTED: ${vendor.displayName} 缺少文字输入入口")
                 waitFor(2_000L, 200L) {
-                    runCatching { service.hasActiveEditText(displayId) || service.hasResource(inputId, displayId) }
-                        .getOrDefault(false)
+                    runCatching {
+                        service.hasActiveEditText(displayId, vendor.packages) ||
+                            service.hasResource(inputId, displayId, vendor.packages)
+                    }.getOrDefault(false)
                 }
-                if (!runCatching { service.hasActiveEditText(displayId) }.getOrDefault(false)) {
-                    if (service.tapResource(inputId, displayId) != "OK") {
+                if (!runCatching { service.hasActiveEditText(displayId, vendor.packages) }.getOrDefault(false)) {
+                    if (service.tapResource(inputId, displayId, vendor.packages) != "OK") {
                         return finish(ToolStatus.ERROR, "ASSISTANT_INPUT_UNAVAILABLE: 无法打开纯文字输入入口")
                     }
                     // 点击 input_asr_text_view 后才会展开真正的 EditText；等待真实输入框就绪。
-                    waitFor(3_000L, 200L) { runCatching { service.hasActiveEditText(displayId) }.getOrDefault(false) }
+                    waitFor(3_000L, 200L) {
+                        runCatching { service.hasActiveEditText(displayId, vendor.packages) }.getOrDefault(false)
+                    }
                 }
-                val typed = service.setTextInActiveEditText(command, displayId, inputId)
+                val typed = service.setTextInActiveEditText(command, displayId, inputId, vendor.packages)
                 if (typed != "OK") return finish(ToolStatus.ERROR, "ASSISTANT_TYPE_FAILED: $typed")
                 // 发送前记录 lyt_card 快照，防止误读上一轮或唤醒词「你好」的旧卡片。
                 beforeCard = currentCardText(service, vendor, displayId)
-                val sent = service.submitAssistantInput(displayId)
+                val sent = service.submitAssistantInput(displayId, vendor.packages)
                 if (sent != "OK") return finish(ToolStatus.ERROR, "ASSISTANT_SEND_FAILED: $sent")
             }
 
             // 叠加 tts_mute，确保全程不朗读（与副屏自动静音账本双保险）。
-            vendor.muteId?.let { runCatching { service.tapResource(it, displayId) } }
+            vendor.muteId?.let { runCatching { service.tapResource(it, displayId, vendor.packages) } }
 
             val answer = awaitCard(vendor, displayId, beforeCard)
             if (answer.isBlank()) {

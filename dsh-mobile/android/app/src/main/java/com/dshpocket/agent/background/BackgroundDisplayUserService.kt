@@ -327,9 +327,8 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
             "--display", displayId.toString(),
             "-a", Intent.ACTION_SEND,
             "-t", "text/plain",
-            "--eu", Intent.EXTRA_TEXT, text,
+            "--es", Intent.EXTRA_TEXT, text,
             "-n", component,
-            "--activity-multiple-task",
         )
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
         return try {

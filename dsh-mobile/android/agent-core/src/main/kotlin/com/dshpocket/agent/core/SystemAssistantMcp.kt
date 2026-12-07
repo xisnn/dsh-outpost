@@ -72,7 +72,7 @@ object SystemAssistantMcp {
             displayName = "超级小爱",
             packages = listOf(XIAOMI_PACKAGE),
             shareComponent = "$XIAOMI_PACKAGE/com.xiaomi.voiceassistant.ShareReceiverActivity",
-            rootId = "$XIAOMI_PACKAGE:id/voice_assist_root",
+            rootId = "$XIAOMI_PACKAGE:id/float_view_root_layout",
             cardId = "$XIAOMI_PACKAGE:id/lyt_card",
             inputId = "$XIAOMI_PACKAGE:id/input_asr_text_view",
             muteId = "$XIAOMI_PACKAGE:id/tts_mute",

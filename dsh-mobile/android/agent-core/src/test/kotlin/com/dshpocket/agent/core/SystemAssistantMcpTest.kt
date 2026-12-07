@@ -179,6 +179,7 @@ class SystemAssistantMcpTest {
         assertEquals("超级小爱", xiaomi.displayName)
         assertTrue(xiaomi.verified)
         assertEquals("com.miui.voiceassist/com.xiaomi.voiceassistant.ShareReceiverActivity", xiaomi.shareComponent)
+        assertEquals("com.miui.voiceassist:id/float_view_root_layout", xiaomi.rootId)
         assertEquals("com.miui.voiceassist:id/lyt_card", xiaomi.cardId)
         assertEquals("com.miui.voiceassist:id/input_asr_text_view", xiaomi.inputId)
         assertEquals("com.miui.voiceassist:id/tts_mute", xiaomi.muteId)

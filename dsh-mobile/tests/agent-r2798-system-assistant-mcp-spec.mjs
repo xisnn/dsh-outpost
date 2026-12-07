@@ -96,7 +96,7 @@ test('3. 多厂商适配表：小米首发完整适配，其余结构化声明 +
   assert.match(core, /const val XIAOMI_PACKAGE = "com\.miui\.voiceassist"/);
   assert.match(core, /shareComponent = "\$XIAOMI_PACKAGE\/com\.xiaomi\.voiceassistant\.ShareReceiverActivity"/);
   // 四条实证 resource-id（走 $XIAOMI_PACKAGE 插值，所以断言后缀）。
-  assert.match(core, /rootId = "\$XIAOMI_PACKAGE:id\/voice_assist_root"/);
+  assert.match(core, /rootId = "\$XIAOMI_PACKAGE:id\/float_view_root_layout"/);
   assert.match(core, /cardId = "\$XIAOMI_PACKAGE:id\/lyt_card"/);
   assert.match(core, /inputId = "\$XIAOMI_PACKAGE:id\/input_asr_text_view"/);
   assert.match(core, /muteId = "\$XIAOMI_PACKAGE:id\/tts_mute"/);
@@ -122,20 +122,20 @@ test('4. 副屏静默驱动：两条黄金通道 + 静音叠加 + 无副屏默�
 
   // resource-id 查节点 API（位置 id 会随动画漂移，必须按 resource-id）。
   assert.match(a11y, /private fun findByResourceId\(/);
-  assert.match(a11y, /fun resourceText\(resourceId: String, displayId: Int = Display\.DEFAULT_DISPLAY\): String\?/);
+  assert.match(a11y, /fun resourceText\(\s*resourceId: String,\s*displayId: Int = Display\.DEFAULT_DISPLAY,\s*packages: Collection<String> = emptyList\(\),\s*\): String\?/);
   assert.match(a11y, /fun tapResource\(/);
   assert.match(a11y, /fun setTextResource\(/);
 
   // 搜索走直投；其余走纯文字输入框展开→真实 EditText 填字→发送；两者都等 lyt_card 变化并稳定后清洗回传。
   assert.match(bridge, /if \(toolName == "assistant_search"\) \{[\s\S]*?launchTextShareForTool/);
   assert.match(bridge, /SystemAssistantMcp\.searchShareText\(command\)/);
-  assert.match(bridge, /service\.tapResource\(inputId, displayId\)/);
-  assert.match(bridge, /service\.setTextInActiveEditText\(command, displayId, inputId\)/);
-  assert.match(bridge, /service\.submitAssistantInput\(displayId\)/);
+  assert.match(bridge, /service\.tapResource\(inputId, displayId, vendor\.packages\)/);
+  assert.match(bridge, /service\.setTextInActiveEditText\(command, displayId, inputId, vendor\.packages\)/);
+  assert.match(bridge, /service\.submitAssistantInput\(displayId, vendor\.packages\)/);
   assert.match(bridge, /private fun awaitCard\(/);
   assert.match(bridge, /SystemAssistantMcp\.cleanCardText\(raw\)/);
   // 叠加 tts_mute 防朗读（桥内）+ 副屏自动静音账本（控制器内，与 launch/openShortcut 一致）。
-  assert.match(bridge, /vendor\.muteId\?\.let \{ runCatching \{ service\.tapResource\(it, displayId\) \} \}/);
+  assert.match(bridge, /vendor\.muteId\?\.let \{ runCatching \{ service\.tapResource\(it, displayId, vendor\.packages\) \} \}/);
   const controller = read('android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayController.kt');
   assert.match(controller, /internal fun launchTextShareForTool\(/);
   assert.match(controller, /launchTextShareForTool[\s\S]{0,900}BackgroundAudioController\.mute/);
@@ -277,9 +277,9 @@ test('9. R27.9.8.1 真机回归：<queries> 白名单、getPackageInfo 精准探
   assert.match(bridgeCode, /pm\.getPackageInfo\(pkg,\s*0\)/);
   assert.doesNotMatch(bridgeCode, /getInstalledPackages/);
 
-  // 3) 非搜索指令通道：先检查 hasResource(rootId, displayId) 复用窗口；未打开且有 shareComponent 时走 launchTextShareForTool，
+  // 3) 非搜索指令通道：先检查 hasResource(rootId, displayId, vendor.packages) 复用窗口；未打开且有 shareComponent 时走 launchTextShareForTool，
   //    绝不对无 LAUNCHER 入口的小米超级小爱盲调 controller.launch。
-  assert.match(bridgeCode, /val alreadyOpen = runCatching \{ service\.hasResource\(rootId, displayId\) \}\.getOrDefault\(false\)/);
+  assert.match(bridgeCode, /val alreadyOpen = runCatching \{ service\.hasResource\(rootId, displayId, vendor\.packages\) \}\.getOrDefault\(false\)/);
   assert.match(bridgeCode, /if \(!alreadyOpen\) \{[\s\S]*?val share = vendor\.shareComponent[\s\S]*?if \(share != null\) \{[\s\S]*?controller\.launchTextShareForTool\(displayId, share, WAKE_SHARE_TEXT\)[\s\S]*?\} else \{[\s\S]*?controller\.launch\(vendor\.packages\.first\(\)\)/);
 
   // 4) 纯文字输入通道：点击 input_asr_text_view 展开后等真实 EditText，写入并点击「发送」或 ACTION_IME_ENTER，
@@ -290,11 +290,11 @@ test('9. R27.9.8.1 真机回归：<queries> 白名单、getPackageInfo 精准探
   assert.match(a11y, /findAssistantEditText\(/);
   assert.match(a11y, /findAssistantSendButton\(/);
   assert.match(a11y, /ACTION_IME_ENTER/);
-  assert.match(bridgeCode, /service\.hasActiveEditText\(displayId\)/);
-  assert.match(bridgeCode, /service\.setTextInActiveEditText\(command, displayId, inputId\)/);
-  assert.match(bridgeCode, /service\.submitAssistantInput\(displayId\)/);
+  assert.match(bridgeCode, /service\.hasActiveEditText\(displayId, vendor\.packages\)/);
+  assert.match(bridgeCode, /service\.setTextInActiveEditText\(command, displayId, inputId, vendor\.packages\)/);
+  assert.match(bridgeCode, /service\.submitAssistantInput\(displayId, vendor\.packages\)/);
   assert.doesNotMatch(bridgeCode, /setTextResource\(/);
-  assert.equal((bridgeCode.match(/service\.tapResource\(inputId, displayId\)/g) || []).length, 1,
+  assert.equal((bridgeCode.match(/service\.tapResource\(inputId, displayId, vendor\.packages\)/g) || []).length, 1,
     '只允许点一次 inputId 展开输入框，禁止二次点 inputId 冒充发送');
 
   // 5) 防读旧卡片：搜索与指令双通道都在发送前快照 beforeCard，awaitCard 通过 CardReplyTracker 严格等待内容变化且稳定。
@@ -303,4 +303,46 @@ test('9. R27.9.8.1 真机回归：<queries> 白名单、getPackageInfo 精准探
   assert.match(bridgeCode, /SystemAssistantMcp\.CardReplyTracker\(beforeCard, RESULT_STABLE_MS\)/);
   assert.equal((bridgeCode.match(/beforeCard = currentCardText\(service, vendor, displayId\)/g) || []).length, 2,
     'assistant_search 与指令通道双方都必须在发送前记录 beforeCard 快照');
+});
+
+test('10. R27.9.8.2 真机回归：launchTextShare --es / 悬浮层 assistantRootFor / float_view_root_layout / 副屏按需自动唤醒', () => {
+  // 1) launchTextShare 必须用 --es 传 EXTRA_TEXT，严禁用 --eu 或多余 --activity-multiple-task。
+  const launchTextShareBlock = service.match(/override fun launchTextShare[\s\S]*?\n    \}/);
+  assert.ok(launchTextShareBlock, 'BackgroundDisplayUserService 必须实现 launchTextShare');
+  const lts = launchTextShareBlock[0];
+  assert.match(lts, /"--es",\s*Intent\.EXTRA_TEXT,\s*text/);
+  assert.doesNotMatch(lts, /"--eu",\s*Intent\.EXTRA_TEXT/);
+  assert.doesNotMatch(lts, /--activity-multiple-task/);
+
+  // 2) OutpostAccessibilityService 保留既有 rootFor(TYPE_APPLICATION) 不动，新增跨窗口类型悬浮层专用 assistantRootFor，
+  //    并由 7 个助手方法透传 packages 锁定目标包名，同时 tapResource 具备 clickableAncestor + dispatchTouch 兜底。
+  assert.match(a11y, /private fun rootFor\(displayId: Int\): AccessibilityNodeInfo\?[\s\S]{0,600}AccessibilityWindowInfo\.TYPE_APPLICATION/);
+  assert.match(a11y, /private fun assistantRootFor\(\s*displayId: Int,\s*packages: Collection<String> = emptyList\(\),\s*\): AccessibilityNodeInfo\?/);
+  const assistantRootBlock = a11y.match(/private fun assistantRootFor[\s\S]*?\n    \}/);
+  assert.ok(assistantRootBlock, '必须定义 assistantRootFor');
+  assert.doesNotMatch(assistantRootBlock[0], /TYPE_APPLICATION/, 'assistantRootFor 不得仅限 TYPE_APPLICATION，需覆盖悬浮层窗口');
+  assert.match(assistantRootBlock[0], /sortedByDescending \{ it\.layer \}/);
+  assert.match(assistantRootBlock[0], /packageName\?\.toString\(\) != selfPkg/);
+  assert.match(assistantRootBlock[0], /packageName\?\.toString\(\) in allowed/);
+  for (const fn of ['resourceText', 'hasResource', 'tapResource', 'setTextResource', 'hasActiveEditText', 'setTextInActiveEditText', 'submitAssistantInput']) {
+    const fnMatch = a11y.match(new RegExp(`fun ${fn}\\([\\s\\S]*?assistantRootFor\\(displayId, packages\\)`));
+    assert.ok(fnMatch, `${fn} 必须使用 assistantRootFor(displayId, packages)`);
+  }
+  const tapResourceBlock = a11y.match(/fun tapResource\([\s\S]*?\n    \}/);
+  assert.ok(tapResourceBlock, '必须定义 tapResource');
+  assert.match(tapResourceBlock[0], /clickableAncestor\(node\)/);
+  assert.match(tapResourceBlock[0], /dispatchTouch\(/);
+
+  // 3) 小米根节点真实 resource-id 为 float_view_root_layout，不得写成窗口名 voice_assist_root。
+  assert.match(coreCode, /rootId = "\$XIAOMI_PACKAGE:id\/float_view_root_layout"/);
+  assert.doesNotMatch(coreCode, /voice_assist_root/);
+
+  // 4) SystemAssistantBridge 副屏未就绪时自动按需静默 startAndWait，错误回执附带真实原因并区分副屏已就绪的窗口超时。
+  assert.match(bridgeCode, /controller\.startAndWait\(8_000L,\s*requestPermission = false\)/);
+  assert.match(bridgeCode, /display\.optString\("error"\)/);
+  assert.match(bridgeCode, /ASSISTANT_WINDOW_TIMEOUT: 后台副屏已就绪（displayId=\$displayId）/);
+
+  // 5) SKILL.md 明确告知宿主会自动按需拉起副屏且区分 ASSISTANT_WINDOW_TIMEOUT。
+  assert.match(skill, /自动按需启动已配置好的后台副屏/);
+  assert.match(skill, /ASSISTANT_WINDOW_TIMEOUT/);
 });
