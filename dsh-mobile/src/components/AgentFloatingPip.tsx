@@ -15,7 +15,6 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  Image,
   PanResponder,
   StyleSheet,
   Text,
@@ -24,6 +23,7 @@ import {
 
 import { MotionPressable as Pressable } from './MotionPressable';
 import { AgentTouchFeedbackOverlay } from './AgentTouchFeedbackOverlay';
+import { StableFrameImage } from './StableFrameImage';
 import {
   COMPACT_PIP_WIDTH,
   EXPANDED_PIP_WIDTH,
@@ -874,8 +874,8 @@ export function AgentFloatingPip({
               }
             >
               {frame ? (
-                <Image
-                  source={{ uri: `data:image/png;base64,${frame}` }}
+                <StableFrameImage
+                  frame={frame}
                   style={[styles.viewportImage, { borderRadius: innerRadius }]}
                   resizeMode="contain"
                   accessibilityLabel="后台副屏实时预览"

@@ -1672,7 +1672,7 @@ class BackgroundDisplayController private constructor(
         val frame = latestFrame ?: return null
         val out = ByteArrayOutputStream()
         return try {
-            frame.compress(Bitmap.CompressFormat.PNG, 80, out)
+            frame.compress(Bitmap.CompressFormat.JPEG, 80, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } catch (_: Throwable) {
             null

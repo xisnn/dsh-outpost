@@ -5,7 +5,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   AppState,
-  Image,
   ScrollView,
   StyleSheet,
   Switch,
@@ -18,6 +17,7 @@ import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { AgentTouchFeedbackOverlay } from '../components/AgentTouchFeedbackOverlay';
 import { BackgroundScreenFullscreenModal } from '../components/BackgroundScreenFullscreenModal';
 import { SystemAssistantCard } from '../components/SystemAssistantCard';
+import { StableFrameImage } from '../components/StableFrameImage';
 import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
 import { useTheme } from '../design/theme';
 import {
@@ -579,8 +579,8 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
                     onLayout={event => setPreviewSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
                   >
                     {frame ? (
-                      <Image
-                        source={{ uri: `data:image/png;base64,${frame}` }}
+                      <StableFrameImage
+                        frame={frame}
                         style={[styles.preview, frameAspect > 1 ? styles.previewLandscape : null]}
                         resizeMode="contain"
                         accessibilityLabel="后台虚拟屏实时预览"

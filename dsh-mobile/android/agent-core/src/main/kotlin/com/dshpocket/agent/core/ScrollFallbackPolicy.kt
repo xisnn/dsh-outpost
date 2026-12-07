@@ -4,6 +4,8 @@ object ScrollFallbackPolicy {
     data class Swipe(val fromX: Float, val fromY: Float, val toX: Float, val toY: Float, val durationMs: Long = 350)
     data class Insets(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0)
     fun shouldFallback(result: String, sensitive: Boolean, password: Boolean, payment: Boolean): Boolean = result == "SCROLL_FAILED" && !sensitive && !password && !payment
+    fun shouldFallbackAfterSemanticScroll(beforeFingerprint: String?, afterFingerprint: String?, sensitive: Boolean, password: Boolean, payment: Boolean): Boolean =
+        (afterFingerprint == null || beforeFingerprint == afterFingerprint) && !sensitive && !password && !payment
     fun swipe(direction: String, width: Int, height: Int, insets: Insets = Insets()): Swipe? {
         if (width < 3 || height < 3) return null
         val left = insets.left.coerceAtLeast(0)

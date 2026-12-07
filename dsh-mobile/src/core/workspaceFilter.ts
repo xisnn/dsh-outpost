@@ -6,8 +6,8 @@
  * DSH 在跑某些内部任务（扫描、子代理、临时实验）时会用系统临时目录
  * 建工作区，路径形如：
  *
- *   C:\Users\xis\AppData\Local\Temp\dsh-prop-h2ony2ku
- *   C:\Users\xis\AppData\Local\Temp\dshsk4-fe1536f1...
+ *   C:\Users\alice\AppData\Local\Temp\dsh-prop-h2ony2ku
+ *   C:\Users\alice\AppData\Local\Temp\dshsk4-fe1536f1...
  *
  * 这些不是用户的项目，但会出现在工作区列表里。实测一台机器上
  * **173 个会话里有 46 个是这种临时目录**，真实项目只剩 3 个，
@@ -56,7 +56,7 @@ export function isTempWorkspace(cwd: string | null | undefined): boolean {
   const normalized = cwd.trim();
   if (!normalized) return false;
 
-  // 临时目录根本身（`C:\Users\xis\AppData\Local\Temp`、`/tmp`）也不是项目。
+  // 临时目录根本身（`C:\Users\alice\AppData\Local\Temp`、`/tmp`）也不是项目。
   // 实测确实会冒出来一个叫「Temp」的工作区，里面就 1 个未命名会话。
   if (IS_TEMP_ROOT.some((re) => re.test(normalized))) return true;
 

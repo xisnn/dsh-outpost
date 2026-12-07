@@ -11,6 +11,19 @@ class ScrollFallbackPolicyTest {
         assertFalse(ScrollFallbackPolicy.shouldFallback("OK", false, false, false))
         assertTrue(ScrollFallbackPolicy.shouldFallback("SCROLL_FAILED", false, false, false))
     }
+    @Test fun semanticScrollFallsBackOnlyWhenTheScreenDidNotChange() {
+        assertTrue(ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll("before", "before", false, false, false))
+        assertTrue(ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll("before", null, false, false, false))
+        assertFalse(ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll("before", "after", false, false, false))
+        assertFalse(ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll(null, "after", false, false, false))
+    }
+    @Test fun semanticScrollFallbackFailsClosedOnSensitiveScreens() {
+        for (after in listOf("before", null)) {
+            assertFalse(ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll("before", after, true, false, false))
+            assertFalse(ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll("before", after, false, true, false))
+            assertFalse(ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll("before", after, false, false, true))
+        }
+    }
     @Test fun swipeStaysInSafeAreaAndReversesDirection() {
         val down = ScrollFallbackPolicy.swipe("down", 1000, 2000, ScrollFallbackPolicy.Insets(0, 100, 0, 200))!!
         val up = ScrollFallbackPolicy.swipe("up", 1000, 2000)!!

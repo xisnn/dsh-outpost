@@ -11,7 +11,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Animated,
-  Image,
   Modal,
   PanResponder,
   Platform,
@@ -23,6 +22,7 @@ import {
 
 import { MotionPressable as Pressable } from './MotionPressable';
 import { AgentTouchFeedbackOverlay } from './AgentTouchFeedbackOverlay';
+import { StableFrameImage } from './StableFrameImage';
 import { agentClient, type BackgroundDirectInputResult } from '../core/agent';
 import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
 import {
@@ -448,8 +448,8 @@ export function BackgroundScreenFullscreenModal({
                 },
               ]}
             >
-              <Image
-                source={{ uri: `data:image/png;base64,${frame}` }}
+              <StableFrameImage
+                frame={frame}
                 style={styles.frameImage}
                 resizeMode="contain"
                 accessibilityLabel="后台副屏全屏实时画面"

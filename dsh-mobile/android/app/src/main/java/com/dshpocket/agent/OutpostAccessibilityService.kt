@@ -1248,18 +1248,36 @@ class OutpostAccessibilityService : AccessibilityService() {
         if (foreground == packageName) return "SELF_UI_WRITE_DENIED"
         if (foreground in AgentSettingsStore(this).blockedPackages()) return "APP_BLOCKED"
         val scrollable = findScrollable(root)
+        var afterSemanticScreen: PhoneSnapshot? = null
         if (scrollable != null) {
             val bounds = Rect().also(scrollable::getBoundsInScreen)
+            val beforeScreen = snapshotSummary(displayId) ?: return "SCROLL_FAILED"
+            val beforeFingerprint = fingerprintOf(beforeScreen)
             if (scrollable.performAction(action)) {
-                // Accessibility performs a semantic scroll; show the direction inside its actual container.
-                ScrollFallbackPolicy.swipe(direction, bounds.width(), bounds.height())?.let { swipe ->
-                    onSwipe?.invoke(swipe.copy(fromX = swipe.fromX + bounds.left, fromY = swipe.fromY + bounds.top,
-                        toX = swipe.toX + bounds.left, toY = swipe.toY + bounds.top))
+                Thread.sleep(320L)
+                val afterScreen = snapshotSummary(displayId)
+                if (afterScreen != null && (beforeFingerprint != fingerprintOf(afterScreen) ||
+                    afterScreen.packageName != foreground || afterScreen.windowId != beforeScreen.windowId)) {
+                    // Show the direction inside the container only when the semantic scroll changed the screen.
+                    ScrollFallbackPolicy.swipe(direction, bounds.width(), bounds.height())?.let { swipe ->
+                        onSwipe?.invoke(swipe.copy(fromX = swipe.fromX + bounds.left, fromY = swipe.fromY + bounds.top,
+                            toX = swipe.toX + bounds.left, toY = swipe.toY + bounds.top))
+                    }
+                    return "OK"
                 }
-                return "OK"
+                if (cancelRequested) return "CANCELLED"
+                if (afterScreen == null || afterScreen.packageName != foreground ||
+                    afterScreen.windowId != beforeScreen.windowId ||
+                    afterScreen.packageName == packageName ||
+                    afterScreen.packageName in AgentSettingsStore(this).blockedPackages() ||
+                    rootFor(displayId)?.windowId != beforeScreen.windowId ||
+                    !ScrollFallbackPolicy.shouldFallbackAfterSemanticScroll(beforeFingerprint,
+                        afterScreen.let(::fingerprintOf), afterScreen.sensitive, afterScreen.elements.any { it.isPassword },
+                        ActionSafetyPolicy.isPaymentPackage(foreground))) return "SCROLL_FAILED"
+                afterSemanticScreen = afterScreen
             }
         }
-        val screen = snapshotSummary(displayId) ?: return "SCROLL_FAILED"
+        val screen = afterSemanticScreen ?: snapshotSummary(displayId) ?: return "SCROLL_FAILED"
         if (screen.packageName != foreground || screen.error != null || screen.locked || screen.truncated ||
             !ScrollFallbackPolicy.shouldFallback("SCROLL_FAILED", screen.sensitive, screen.elements.any { it.isPassword },
                 ActionSafetyPolicy.isPaymentPackage(foreground))) return "SCROLL_FAILED"
@@ -1268,6 +1286,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         val dispatched = dispatchTouch(swipe.fromX, swipe.fromY, swipe.toX, swipe.toY, swipe.durationMs, displayId)
         if (dispatched == "OK_GESTURE") {
             onSwipe?.invoke(swipe)
+            Thread.sleep(350L)
             return dispatched
         }
         if (displayId <= 0 || dispatched != "GESTURE_FAILED" || cancelRequested) return dispatched
@@ -1278,6 +1297,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             com.dshpocket.agent.core.GesturePoint(swipe.toX, swipe.toY), swipe.durationMs.toInt(), false))
         if (shell == "OK" || shell == "OK_GESTURE") {
             onSwipe?.invoke(swipe)
+            Thread.sleep(350L)
             return "OK_GESTURE"
         }
         return shell

@@ -167,12 +167,14 @@ class CollectionBudgetGuard(
         if (!needsScreen(call)) return
         val liveAfter = after?.takeIf { isApplication(it.packageName) }
         if (call.name == "phone_scroll" && (before ?: lastAppScreen)?.packageName?.let(isApplication) == true) {
-            if (status == ToolStatus.OK && liveAfter?.fingerprint != null && liveAfter != before) unchangedScrolls = 0
+            if (status == ToolStatus.OK && liveAfter?.fingerprint != null && liveAfter != before) {
+                unchangedScrolls = 0
+            }
             else unchangedScrolls++
         }
         if (status != ToolStatus.OK || page(before) == page(after) && sameApp(before, after)) return
         val changedApp = !sameApp(before, after)
-        if (call.name !in PAGE_NAVIGATION && call.name != "phone_key" && !changedApp) return
+        if (call.name != "phone_scroll" && call.name !in PAGE_NAVIGATION && call.name != "phone_key" && !changedApp) return
         val destination = page(liveAfter)
         if (destination != null && call.name in PAGE_NAVIGATION) {
             route(call, page(before))?.let { routes[it] = destination }

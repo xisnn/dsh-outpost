@@ -56,7 +56,7 @@ class GuideAcceptance {
     private fun http(path: String) = URL("http://127.0.0.1:29711/" + path).readText()
     private fun save(name: String, value: Any) = File(archive, name + ".json").writeText(value.toString())
     private fun frame(name: String) {
-        File(archive, name + ".png").writeBytes(Base64.decode(requireNotNull(controller.frameBase64()), Base64.DEFAULT))
+        File(archive, name + ".jpg").writeBytes(Base64.decode(requireNotNull(controller.frameBase64()), Base64.DEFAULT))
     }
     @Before fun prepare() {
         require(app.packageName in setOf("com.dshoutpost.p1.r271", "com.dshoutpost.p1.r272") && android.os.Build.MODEL.contains("sdk_gphone"))

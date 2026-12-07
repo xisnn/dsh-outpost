@@ -97,7 +97,7 @@ class CollectionBudgetGuardTest {
         val guard = CollectionBudgetGuard(64)
         var current = detail
         repeat(5) { index ->
-            val after = screen("scrolled-$index")
+            val after = current.copy(fingerprint = "scrolled-${index}")
             action(guard, scroll, current, after)
             action(guard, ToolCall("observe", "phone_screen"), after, after)
             action(guard, tap, after, after.copy(fingerprint = "focus-$index"))
@@ -117,6 +117,20 @@ class CollectionBudgetGuardTest {
         assertEquals("COLLECTION_SCROLL_STALLED", block.code)
         assertTrue(block.instruction.contains("Go back"))
         assertNull(guard.before(tap, 3, detail))
+    }
+
+    @Test
+    fun eightChangedVideoScreensNeverTriggerTheUnchangedScrollStall() {
+        val guard = CollectionBudgetGuard(32)
+        var current = screen("video-0", "dev.example.video")
+        repeat(8) { index ->
+            val next = screen("video-${index + 1}", current.packageName)
+            val nextPage = next.copy(pageFingerprint = "video-page-${index + 1}")
+            assertNull(guard.before(scroll, index + 1, current))
+            guard.after(scroll, ToolStatus.OK, current, nextPage, index + 1)
+            current = next
+        }
+        assertNull(guard.before(tap, 9, current))
     }
 
     @Test

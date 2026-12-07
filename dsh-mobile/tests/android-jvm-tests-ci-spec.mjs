@@ -53,7 +53,7 @@ const EXPECTED = {
   'AccessibilityRepairPolicyTest.kt': 3,
   'AppAccessPolicyTest.kt': 3,
   'AudioMuteLedgerTest.kt': 4,
-  'ScrollFallbackPolicyTest.kt': 2,
+  'ScrollFallbackPolicyTest.kt': 4,
   // R25.5 内置后台浏览器安全策略、页面提取、路径边界与接管状态机。
   'BrowserCoreTest.kt': 11,
   'BuddyMemoryTest.kt': 5,
@@ -113,7 +113,7 @@ const EXPECTED = {
   'BalancedPhoneAutonomyTest.kt': 8,
   'AppShortcutPolicyTest.kt': 13,
   'PlaybookRunTrackerTest.kt': 8,
-  'CollectionBudgetGuardTest.kt': 15,
+  'CollectionBudgetGuardTest.kt': 16,
   'WorkspaceOutboundTest.kt': 4,
   'AppPlaybookExploreTest.kt': 6,
   'QuickPassTest.kt': 8,
