@@ -414,7 +414,7 @@ class PhaseR8AttachmentsTest {
     }
 
     @Test
-    fun `context compactor accounts for tool image tokens and ages beyond two recent tool images`() {
+    fun `context compactor accounts for tool image tokens and keeps every image until a batch is due`() {
         val toolOne = AgentMessage.Tool("c1", "workspace_read", "one", listOf(sampleImg))
         val plainTool = AgentMessage.Tool("c1", "workspace_read", "one", emptyList())
         assertEquals(
@@ -432,16 +432,33 @@ class PhaseR8AttachmentsTest {
             AgentMessage.Assistant(null, listOf(ToolCall("c3", "phone_screenshot"))),
             AgentMessage.Tool("c3", "phone_screenshot", "three", listOf(sampleImg)),
         )
+        // R27.12：3 张图远未到批上限，且远低于软预算 —— 严禁回改任何已发出的 Tool 消息。
         val (compacted, report) = ContextCompactor.compactForRequest(msgs, ContextBudget(contextWindowTokens = 128_000))
-        assertTrue(report.applied)
-        assertEquals("tool_image_age", report.stage)
-        val agedFirst = compacted[3] as AgentMessage.Tool
-        val keptSecond = compacted[5] as AgentMessage.Tool
-        val keptThird = compacted[7] as AgentMessage.Tool
-        assertTrue(agedFirst.images.isEmpty())
-        assertTrue(agedFirst.content.contains("omitted after inspection"))
-        assertEquals(listOf(samplePng), keptSecond.images)
-        assertEquals(listOf(sampleImg), keptThird.images)
+        assertFalse(report.applied)
+        assertEquals(msgs, compacted)
+
+        // 旧图累计达到批上限（IMAGE_PRUNE_BATCH_TRIGGER）时一次性整批清理：
+        // 旧图换成占位符，最近 2 张与本步未见图保持原样；预算充裕故 Stage 0.5 不会接手。
+        val batch = buildList {
+            add(AgentMessage.System("sys"))
+            add(AgentMessage.User("inspect many items"))
+            for (id in 1..10) {
+                add(AgentMessage.Assistant(null, listOf(ToolCall("c$id", "phone_screenshot"))))
+                add(AgentMessage.Tool("c$id", "phone_screenshot", "shot $id", listOf(sampleImg)))
+            }
+        }
+        val (pruned, prunedReport) = ContextCompactor.compactForRequest(batch, ContextBudget(contextWindowTokens = 128_000))
+        assertTrue(prunedReport.applied)
+        assertEquals("tool_image_age", prunedReport.stage)
+        val prunedTools = pruned.filterIsInstance<AgentMessage.Tool>()
+        assertEquals(10, prunedTools.size)
+        // 清理只动最旧的 8 条；最近 2 张原样保留，调用 id 与工具名成对不变。
+        assertEquals((1..8).map { "c$it" }, prunedTools.take(8).map { it.callId })
+        assertTrue(prunedTools.take(8).all { it.images.isEmpty() && it.content.contains("omitted after inspection") })
+        assertEquals(listOf(sampleImg), prunedTools[8].images)
+        assertEquals(listOf(sampleImg), prunedTools[9].images)
+        assertEquals("shot 9", prunedTools[8].content)
+        assertEquals("shot 10", prunedTools[9].content)
     }
 
     @Test
@@ -727,11 +744,18 @@ class PhaseR8AttachmentsTest {
             }
         }
         val executor = ActionExecutor(ToolRegistry(listOf(richRead)), ApprovalGate { ApprovalDecision.ALLOW_ONCE })
-        val result = AgentLoop(model, executor, MemoryRunStore()).run(
+        // R27.12：批定锚后，3 张图在充裕预算下不再触发回改；这里用软预算压力触发整批清理，
+        // 继续覆盖「旧图已清理 → 重读同一路径」这条循环守卫分支。
+        val pressured = ContextBudget(
+            contextWindowTokens = 9_000,
+            reserveOutputTokens = 1_000,
+            pruneThresholdRatio = 0.25,
+        )
+        val result = AgentLoop(model, executor, MemoryRunStore(), contextBudget = pressured).run(
             RunSpec(id = "r8-reread-aged", goal = "inspect images across steps", maxSteps = 6),
         )
         assertEquals(RunPhase.COMPLETED, result.phase)
-        // Before step 4 call (capturedRequests[3]), c1(a.jpg) image was aged out because MAX_RECENT_IMAGE_TOOL_RESULTS=2.
+        // Before step 4 call (capturedRequests[3]), c1(a.jpg) image was dropped by the budget-triggered batch cleanup.
         val agedAInReq4 = capturedRequests[3].messages.filterIsInstance<AgentMessage.Tool>().first { it.callId == "c1" }
         assertTrue(agedAInReq4.images.isEmpty())
         assertTrue(agedAInReq4.content.contains("omitted after inspection"))

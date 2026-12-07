@@ -142,7 +142,10 @@ class CloudModelClient(
         val body = buildJsonObject {
             put("model", config.model)
             put("stream", true)
-            if (!config.model.startsWith("deepseek", ignoreCase = true) && URI(config.baseUrl).host != "api.deepseek.com") {
+            // R27.12：只有直连官方 api.deepseek.com 才跳过 prompt_cache_key（已知会拒收该字段）。
+            // 聚合/中转网关（哪怕模型名以 deepseek 开头）统一发送稳定的会话级 key，
+            // 拒收时由 streamCompatible 的 400 降级逻辑剥离后重试一次，零兼容风险。
+            if (!isDirectDeepSeekHost(config.baseUrl)) {
                 promptCacheKey(request.sessionId ?: sessionId)?.let { put("prompt_cache_key", it) }
             }
             put("stream_options", buildJsonObject { put("include_usage", true) })
@@ -394,6 +397,17 @@ class CloudModelClient(
 private fun endpoint(baseUrl: String, suffix: String): String {
     val base = baseUrl.trim().trimEnd('/')
     return if (base.endsWith(suffix)) base else base + suffix
+}
+
+/**
+ * True only for the official DeepSeek host, which is known to reject `prompt_cache_key`.
+ * Every other endpoint — including aggregator gateways that merely route a `deepseek*` model —
+ * receives the stable session-level key.
+ */
+private fun isDirectDeepSeekHost(baseUrl: String): Boolean = try {
+    URI(baseUrl.trim()).host?.lowercase() == "api.deepseek.com"
+} catch (_: Exception) {
+    false
 }
 
 private fun anthropicEndpoint(baseUrl: String): String {

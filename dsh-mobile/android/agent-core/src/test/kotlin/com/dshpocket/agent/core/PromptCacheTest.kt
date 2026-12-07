@@ -68,9 +68,51 @@ class PromptCacheTest {
         model.complete(request.copy(messages = folded + AgentMessage.User("finish", reminder = true)))
         for (body in transport.bodies) {
             val marked = body.getValue("messages").jsonArray.flatMap { it.jsonObject.getValue("content").jsonArray }
-                .map { it.jsonObject }.single { "cache_control" in it }
-            assertEquals(end.text, marked.getValue("text").jsonPrimitive.content)
+                .map { it.jsonObject }.filter { "cache_control" in it }
+            // R27.12：历史断点仍钉在压缩边界上；本轮已产生工具交互时再多一个尾部移动断点。
+            assertEquals(end.text, marked.first().getValue("text").jsonPrimitive.content)
+            assertEquals(2, marked.size)
+            assertTrue(countCacheBreakpoints(body) <= MAX_CACHE_BREAKPOINTS)
         }
+    }
+
+    @Test fun toolLoopStepsCarryAMovingTailBreakpointWithinTheFourBreakpointCap() {
+        val transport = Capture { success }
+        val model = CloudModelClient(config(ModelProtocol.ANTHROPIC), transport)
+        var history = listOf<AgentMessage>(
+            AgentMessage.System("rules"),
+            AgentMessage.User("turn one"),
+            AgentMessage.Assistant("earlier answer"),
+            AgentMessage.User("goal"),
+        )
+        model.complete(request.copy(messages = history))
+        // 多轮首步：system + tools + prior 尾 = 3 个断点；本轮尚无工具流量，故不加尾部断点。
+        assertEquals(1, markedMessageCount(transport.bodies.last()))
+        assertEquals(3, countCacheBreakpoints(transport.bodies.last()))
+
+        for (step in 1..6) {
+            history = history +
+                AgentMessage.Assistant(null, listOf(ToolCall("id$step", "read"))) +
+                AgentMessage.Tool("id$step", "read", "result $step")
+            model.complete(request.copy(messages = history))
+            val body = transport.bodies.last()
+            // 工具循环第 2..K 步：历史断点 + 尾部移动断点，总数恰好等于上限，绝不超标。
+            assertEquals(2, markedMessageCount(body))
+            assertEquals(4, countCacheBreakpoints(body))
+            assertTrue(countCacheBreakpoints(body) <= MAX_CACHE_BREAKPOINTS)
+            val tail = body.getValue("messages").jsonArray.last().jsonObject
+            val lastBlock = tail.getValue("content").jsonArray.last().jsonObject
+            assertEquals(Json.parseToJsonElement("""{"type":"ephemeral"}"""), lastBlock["cache_control"])
+        }
+
+        // 下一轮（新的用户轮次）：回到 system + tools + prior 尾 三个断点，没有工具流量故不加尾断点。
+        model.complete(request.copy(messages = history + AgentMessage.User("next question")))
+        assertEquals(1, markedMessageCount(transport.bodies.last()))
+        assertEquals(3, countCacheBreakpoints(transport.bodies.last()))
+    }
+
+    private fun markedMessageCount(body: JsonObject): Int = body.getValue("messages").jsonArray.count { msg ->
+        msg.jsonObject.getValue("content").jsonArray.any { it.jsonObject.containsKey("cache_control") }
     }
 
     @Test fun cacheKeyFollowsSessionAcrossBothOpenAiFormats() {
@@ -83,6 +125,28 @@ class PromptCacheTest {
             keys[0]
         }
         assertEquals(keys[0], keys[1])
+    }
+
+    @Test fun onlyTheOfficialDeepSeekHostSkipsTheSessionCacheKey() {
+        // 直连官方 host（已知拒收 prompt_cache_key）不发该字段。
+        val direct = Capture { success }
+        CloudModelClient(ModelConfig(ModelProtocol.OPENAI_COMPAT, "https://api.deepseek.com/v1", "deepseek-chat", "k"), direct, "s-1")
+            .complete(request.copy(sessionId = "s-1"))
+        assertFalse(direct.bodies.single().containsKey("prompt_cache_key"))
+
+        // 聚合/中转网关即使路由 deepseek* 模型也必须带上稳定的会话级 key。
+        for (gateway in listOf(
+            "https://gateway.example.invalid/v1" to "deepseek-chat",
+            "https://gateway.example.invalid/v1" to "workbuddy/deepseek-v4.1-flash",
+            "https://openrouter.example.invalid/api/v1" to "deepseek/deepseek-r1",
+        )) {
+            val routed = Capture { success }
+            CloudModelClient(ModelConfig(ModelProtocol.OPENAI_COMPAT, gateway.first, gateway.second, "k"), routed, "s-1")
+                .complete(request.copy(sessionId = "s-1"))
+            val key = routed.bodies.single()["prompt_cache_key"]?.jsonPrimitive?.content
+            assertNotNull("gateway ${gateway.second} must receive prompt_cache_key", key)
+            assertFalse(key!!.contains("s-1"))
+        }
     }
 
     @Test fun unsupportedOptionsAreRemovedOnlyAfterExplicitRejection() {
@@ -141,7 +205,9 @@ class PromptCacheTest {
             if (report.applied) changed += step else assertEquals(history, next.take(history.size))
             history = next
         }
-        assertEquals(listOf(4, 12), changed)
+        // R27.12：未超 hardLimit 时固定攒够 TOOL_AGE_BATCH_TRIGGER 步才整批清理一次，
+        // 而不是旧实现的「首锚点 batch=2 → 之后每 8 步」双节奏。
+        assertEquals(listOf(10), changed)
     }
 
     @Test fun moderateOutputsArePrunedOnlyInGroupsUnderSoftPressure() {
@@ -166,5 +232,30 @@ class PromptCacheTest {
         val (result, _) = ContextCompactor.compactForRequest(messages, ContextBudget(contextWindowTokens = 8000,
             reserveOutputTokens = 1000, pruneThresholdRatio = 0.1, compactThresholdRatio = 0.95))
         assertEquals(listOf(image), result.filterIsInstance<AgentMessage.User>().first().images)
+    }
+
+    @Test fun nextGenerationModelsInferTheirRealMillionTokenWindows() {
+        // 新一代 1M 窗口：不再掉进 32K 兜底，也不再被旧的 128K / 200K 家族规则卡死。
+        for (model in listOf(
+            "workbuddy/minimax-m4", "minimax-m3", "mmodel_latest",
+            "workbuddy/deepseek-v4.1-flash", "deepseek-v4", "deepseek-flash", "dfmodel",
+            "workbuddy/kimi-k3.1-pro", "kimi-k3-1",
+            "auto/qwen4-max", "qwen-4-turbo", "qmodel_latest",
+            "claude-opus-5-5", "claude-sonnet-5-2",
+        )) {
+            assertEquals(model, 1_000_000, ModelWindowCatalog.inferContextWindow(model))
+        }
+        assertEquals(500_000, ModelWindowCatalog.inferContextWindow("glm-5.4"))
+        assertEquals(272_000, ModelWindowCatalog.inferContextWindow("gpt-6.2-sol"))
+
+        // 旧家族与显式覆盖一律保持既有契约。
+        assertEquals(128_000, ModelWindowCatalog.inferContextWindow("deepseek-chat"))
+        assertEquals(128_000, ModelWindowCatalog.inferContextWindow("deepseek-r1"))
+        assertEquals(128_000, ModelWindowCatalog.inferContextWindow("kimi-k2"))
+        assertEquals(128_000, ModelWindowCatalog.inferContextWindow("qwen3-max"))
+        assertEquals(200_000, ModelWindowCatalog.inferContextWindow("claude-3-7-sonnet-20250219"))
+        assertEquals(400_000, ModelWindowCatalog.inferContextWindow("gpt-5-mini"))
+        assertEquals(32_000, ModelWindowCatalog.inferContextWindow("local-custom-7b"))
+        assertEquals(64_000, ModelWindowCatalog.inferContextWindow("workbuddy/minimax-m4", explicitWindow = 64_000))
     }
 }

@@ -374,6 +374,8 @@ class AgentLoopTest {
 
     @Test
     fun `older tool results age out of the model request but stay in the run transcript`() {
+        // R27.12：批量定锚后，6 步远未攒够一整批，预算也充裕 —— 已发出的工具结果必须原样保留，
+        // 这正是前缀缓存能逐字节命中的前提。
         val (model, result) = echoRun(
             { call -> "payload-${call.id}" },
             ModelReply.Calls(listOf(ToolCall("c1", "echo"))),
@@ -393,12 +395,32 @@ class AgentLoopTest {
         assertEquals((1..6).map { "c$it" }, sent.map { it.callId })
         assertEquals(List(6) { "echo" }, sent.map { it.name })
         assertEquals(
-            (3..6).map { "payload-c$it" },
-            sent.takeLast(AgentLoop.RECENT_TOOL_RESULTS).map { it.content },
+            (1..6).map { "payload-c$it" },
+            sent.map { it.content },
+        )
+
+        // 攒够一整批后一次性清理：最旧的若干条换成占位符，最近 N 条保持原文，
+        // 调用 id 与工具名仍然成对保留。
+        val aged = mutableListOf<AgentMessage>(
+            AgentMessage.System("rules"),
+            AgentMessage.User("goal"),
+        )
+        for (id in 1..12) {
+            aged += AgentMessage.Assistant(null, listOf(ToolCall("c$id", "echo")))
+            aged += AgentMessage.Tool("c$id", "echo", "payload-c$id")
+        }
+        val (projected, report) = ContextCompactor.compactForRequest(aged, ContextBudget(keepRecentToolResults = 4))
+        assertTrue(report.applied)
+        assertEquals("tool_age", report.stage)
+        val agedTools = projected.filterIsInstance<AgentMessage.Tool>()
+        assertEquals((1..12).map { "c$it" }, agedTools.map { it.callId })
+        assertEquals(List(12) { "echo" }, agedTools.map { it.name })
+        assertEquals(
+            (9..12).map { "payload-c$it" },
+            agedTools.takeLast(4).map { it.content },
         )
         assertTrue(
-            sent.dropLast(AgentLoop.RECENT_TOOL_RESULTS)
-                .all { it.content.contains("omitted to fit the context window") },
+            agedTools.dropLast(4).all { it.content.contains("omitted to fit the context window") },
         )
 
         val assistants = model.requests.last().messages.filterIsInstance<AgentMessage.Assistant>()

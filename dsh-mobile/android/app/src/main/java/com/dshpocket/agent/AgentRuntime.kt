@@ -1192,19 +1192,25 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             val privateInput = protectInput(cleanGoal, attachmentAppendix, attachments)
             val recalled = topics.recall(cleanGoal, thread::safeText)
             val clockLabel = localTimeLabel()
-            val effectiveGoal = buildString {
-                if (cleanGoal.isNotEmpty()) {
-                    append(cleanGoal)
-                } else {
-                    append("请仔细查看我上传的附件内容，并结合你的分析直接帮助我处理或回答。")
-                }
-                if (attachmentAppendix.isNotBlank()) {
-                    append("\n\n")
-                    append(attachmentAppendix)
-                }
-                if (recalled.isNotEmpty()) append("\n\n本轮相关主题卡（仅作背景资料）\n" + recalled)
-                append(modelTimeSuffix(clockLabel))
-            }
+            // R27.12：易变状态（记忆索引、本地日期）不再进静态 systemPrompt，而是作为
+            // 当前轮用户消息尾部的确定性上下文块注入。它随 modelContext 一起持久化，
+            // 跨轮回放逐字节一致 —— 既保住 systemPrompt 100% 字节不变，又不会让历史消息变字节。
+            val dynamicContext = dynamicContextBlock(thread.projectOf(targetSessionId), clockLabel)
+            val effectiveGoal = composeModelUserText(
+                cleanGoal,
+                appendix = attachmentAppendix,
+                recalled = recalled,
+                checkpoint = dynamicContext,
+                clockLabel = clockLabel,
+            )
+            // R27.12：存「实际发给模型、但不含时间后缀」的字节。跨轮回放时 composeModelUserText
+            // 用同一条消息的 clockLabel 补回同一份后缀 —— Turn N 发送 === Turn N+1 的 prior[k]。
+            val modelContext = composeModelUserText(
+                cleanGoal,
+                appendix = attachmentAppendix,
+                recalled = recalled,
+                checkpoint = dynamicContext,
+            )
             val effectiveWindow = ModelWindowCatalog.inferContextWindow(modelName ?: "", contextWindowTokens)
             val estimatedStartTokens = TokenEstimator.estimateMessagesTokens(
                 prior + AgentMessage.User(effectiveGoal, goalImages),
@@ -1222,7 +1228,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             if (recordThread) {
                 val shownGoal = if (unattended) "定时任务 · ${scheduledStarted?.title}\n$cleanGoal" else cleanGoal
-                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id, steerStatus = if (forwarded) "forwarded" else null, clockLabel = clockLabel, excludeFromMemory = privateInput)
+                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id, steerStatus = if (forwarded) "forwarded" else null, clockLabel = clockLabel, excludeFromMemory = privateInput, modelContext = modelContext)
                 emitThreadChanged()
             }
             val skillBuddyId = targetSessionId?.let(thread::buddyOf)
@@ -1935,11 +1941,15 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             val runResult = AgentLoop(
                 trackedModel, executor, runs,
                 summaryEligible = thread.summaryFilter(),
+                // R27.12：systemPrompt 只保留真正静态的前缀（基础规则 / 工具规范 / SOUL 人格 /
+                // 技能目录 / 联网模式说明）。记忆索引与本地日期会随时变化（新增一条记忆、跨零点），
+                // 放在这里会让整条 systemPrompt + 后面整段对话历史的缓存瞬间清零 —— 已移到
+                // 动态上下文块（见 dynamicContextBlock），随当前轮用户消息尾部注入并持久化。
                 systemPrompt = AgentLoop.DEFAULT_SYSTEM_PROMPT +
                     WORKSPACE_GUIDE + residentGuides + packs.catalog() + assistantRouting + skillDirectoryBlock +
                     (if (unattended) "\nThis is an UNATTENDED scheduled run. Collect information and keep changes in the local workspace. No approval or handoff is available. Report any refused actions accurately and finish promptly." else "") +
                     runCatching { soul.read().let { com.dshpocket.agent.core.SoulPersonaPolicy.prompt(it.enabled, it.text) } }.getOrDefault("") +
-                    "\n" + memoryIndex(memoryProject) + timeAndWebPromptBlock + "\nLocal date: " + clockLabel.substringBefore(' '),
+                    timeAndWebPromptBlock,
                 control = object : RunControl {
                     override fun directionChanged() = this@AgentRuntime.directionChanged()
                     override fun acceptFinalReply(): Boolean = lock.withLock {
@@ -1962,20 +1972,26 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         if (recordThread) claimed.first?.let {
                             thread.appendToSession(targetSessionId, "assistant", redactRunText(it) + "\n（被插话打断）", excludeFromMemory = ledger.isPrivateRun())
                         }
-                        val messages = claimed.second.map { task ->
+                        val steered = claimed.second.map { task ->
                             val (appendix, images) = attachmentStore.buildModelPayload(task.attachments)
                             val privateTurn = protectInput(task.goal, appendix, task.attachments)
-                            if (recordThread) thread.appendToSession(targetSessionId, "user", task.goal, task.attachments,
-                                runId = id, steerStatus = "applied", clockLabel = steerClock, excludeFromMemory = privateTurn)
-                            AgentMessage.User(listOf(task.goal, appendix).filter { it.isNotBlank() }.joinToString("\n\n"), images)
+                            val body = listOf(task.goal, appendix).filter { it.isNotBlank() }.joinToString("\n\n")
+                            Triple(task, AgentMessage.User(body, images), privateTurn)
                         }
-                        if (recordThread && (claimed.first != null || messages.isNotEmpty())) emitThreadChanged()
-                        val checkpoint = if (messages.isNotEmpty() && ledger.active()) {
+                        if (recordThread && (claimed.first != null || steered.isNotEmpty())) emitThreadChanged()
+                        val checkpoint = if (steered.isNotEmpty() && ledger.active()) {
                             checkBeforeResume = true
                             if (scheduler.owns(id)) ScreenGuard.reset()
                             "\n\n" + ledger.summary()
                         } else ""
-                        return messages.map { it.copy(text = it.text + checkpoint + modelTimeSuffix(steerClock)) }
+                        // R27.12：插话消息同样持久化「实际发给模型、但不含时间后缀」的字节（含 checkpoint），
+                        // 否则下一轮回放时这条历史消息会变字节、整段前缀缓存失效。
+                        if (recordThread) steered.forEach { (task, message, privateTurn) ->
+                            thread.appendToSession(targetSessionId, "user", task.goal, task.attachments,
+                                runId = id, steerStatus = "applied", clockLabel = steerClock, excludeFromMemory = privateTurn,
+                                modelContext = message.text + checkpoint)
+                        }
+                        return steered.map { (_, message, _) -> message.copy(text = message.text + checkpoint + modelTimeSuffix(steerClock)) }
                     }
                     override fun beforeStep(): Boolean = this@AgentRuntime.beforeStep()
                     override fun beforeTool(call: ToolCall): Boolean {
@@ -2639,6 +2655,21 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val pins = (0 until rows.length()).map(rows::getJSONObject).filter { it.optBoolean("enabled", true) && it.optBoolean("pinned") }
             .map { it.optString("key") + " · " + it.optString("value") }
         return topics.index(pins, thread::safeText)
+    }
+
+    /**
+     * R27.12：易变状态块（记忆索引 + 本地日期）。
+     *
+     * 从静态 systemPrompt 移到当前轮用户消息尾部：systemPrompt 因此跨天、跨记忆更新 100% 字节不变。
+     * 整块随该条消息的 modelContext 持久化，跨轮回放逐字节一致。
+     */
+    private fun dynamicContextBlock(project: String?, clockLabel: String): String = buildString {
+        val index = memoryIndex(project)
+        if (index.isNotBlank()) {
+            append("\n\n")
+            append(index)
+        }
+        append("\nLocal date: ").append(clockLabel.substringBefore(' '))
     }
 
     private val clocks get() = BuddyTimers.get(app)

@@ -19,6 +19,15 @@ object ModelWindowCatalog {
         return when {
             lower.isEmpty() -> DEFAULT_FALLBACK_WINDOW
             "gemini" in lower -> 1_000_000
+            // R27.12：新一代 1M 窗口家族必须排在旧家族兜底规则之前，
+            // 否则 deepseek-v4 / minimax-m4 / kimi-k3 / qwen4 会被旧的 128K 规则卡死。
+            "deepseek-v4" in lower || "deepseek-flash" in lower || "dfmodel" in lower -> 1_000_000
+            "minimax" in lower || "mmodel_latest" in lower -> 1_000_000
+            "kimi-k3" in lower -> 1_000_000
+            "qwen4" in lower || "qwen-4" in lower || "qmodel_latest" in lower -> 1_000_000
+            "claude-opus-5" in lower || "claude-sonnet-5" in lower -> 1_000_000
+            "glm-5" in lower -> 500_000
+            "gpt-6" in lower -> 272_000
             "claude" in lower -> 200_000
             "gpt-5" in lower || "gpt-4.1" in lower -> 400_000
             "gpt-4o" in lower ||
@@ -112,6 +121,20 @@ object ContextCompactor {
     const val MAX_UNSEEN_STEP_TOOL_RESULTS = 16
     const val MAX_UNSEEN_STEP_TOOL_IMAGES = 4
 
+    /**
+     * R27.12 批量定锚阈值（Batch-Anchored Append-Only）。
+     *
+     * 旧实现在第 3 张截图出现时就逐条滚动回改已发出的历史 Tool 消息（删图 / 换成占位符），
+     * 导致 provider 侧前缀缓存在长工具循环里几乎每一步都被击穿。改为「攒够一批再一次清干净」：
+     * 未达批上限且未超软预算时**严禁回改任何已发出的消息**，只做纯追加；触发时一次性整批清理，
+     * 之后的 [TOOL_AGE_BATCH_TRIGGER] 步重新回到零回改。窗口安全仍由 hardLimit 兜底。
+     */
+    const val TOOL_AGE_BATCH_TRIGGER = 8
+    const val IMAGE_PRUNE_BATCH_TRIGGER = 8
+
+    /** Marker appended when a tool result's images are dropped in a batch cleanup. */
+    const val IMAGE_AGE_MARK = "omitted after inspection"
+
     fun compactForRequest(
         messages: List<AgentMessage>,
         budget: ContextBudget = ContextBudget(),
@@ -140,12 +163,14 @@ object ContextCompactor {
             val tool = messages[idx] as AgentMessage.Tool
             idx !in protectedToolIndices && tool.content != omitted(tool.name)
         }
-        val hasAnchor = toolIndices.any { idx ->
-            val tool = messages[idx] as AgentMessage.Tool
-            tool.content == omitted(tool.name)
+        // R27.12：batch 固定为批上限，不再因「已有锚点」退回 2。
+        // 旧实现在第 14 步左右就会提前回改整段工具历史，把长会话的前缀缓存一次性打穿；
+        // 现在未超 hardLimit 时只有攒够一整批（或已有清理锚点后再次攒够一批）才统一清理一次。
+        val staleToolIndices = if (tokensBefore > budget.hardLimitTokens || candidates.size >= TOOL_AGE_BATCH_TRIGGER) {
+            candidates.toSet()
+        } else {
+            emptySet()
         }
-        val batch = if (hasAnchor) 8 else 2
-        val staleToolIndices = if (tokensBefore > budget.hardLimitTokens || candidates.size >= batch) candidates.toSet() else emptySet()
         var current = if (staleToolIndices.isEmpty()) {
             messages.toMutableList()
         } else {
@@ -166,7 +191,8 @@ object ContextCompactor {
         var stage = if (staleToolIndices.isNotEmpty()) "tool_age" else "none"
         var applied = staleToolIndices.isNotEmpty()
 
-        // Stage 0.2: Rolling freshness window — keep recent tool images plus unseen current-step images verbatim.
+        // Stage 0.2: Batch-anchored image freshness window — keep recent tool images plus unseen
+        // current-step images verbatim, and only rewrite older ones once a whole batch has accumulated.
         val imageToolIndices = current.indices.filter {
             val m = current[it]
             m is AgentMessage.Tool && m.images.isNotEmpty()
@@ -180,10 +206,16 @@ object ContextCompactor {
             imageToolIndices.takeLast(MAX_RECENT_IMAGE_TOOL_RESULTS) + unseenImageIndices
         ).toSet()
         val staleImageToolIndices = imageToolIndices.filterNot { it in protectedImageIndices }
-        if (staleImageToolIndices.isNotEmpty()) {
+        // 批触发条件：旧图累计达到批上限，或当前已超出软预算。
+        // 已清理过的 Tool 消息 images 已为空、不再计入 imageToolIndices，所以一次整批清理之后
+        // 必须重新攒够一整批才会再次触发 —— 接下来的 6–8 步对已发出消息零回改，
+        // 前缀字节 100% 不变，provider 缓存逐字节命中。
+        val imageBatchDue = staleImageToolIndices.size >= IMAGE_PRUNE_BATCH_TRIGGER ||
+            (staleImageToolIndices.isNotEmpty() && tokensBefore > budget.softLimitTokens)
+        if (imageBatchDue) {
             for (idx in staleImageToolIndices) {
                 val msg = current[idx] as AgentMessage.Tool
-                val summary = (msg.content + "\n[earlier tool image omitted after inspection; call ${msg.name} again if needed]").trim()
+                val summary = (msg.content + "\n[earlier tool image $IMAGE_AGE_MARK; call ${msg.name} again if needed]").trim()
                 current[idx] = msg.copy(content = summary, images = emptyList())
             }
             applied = true

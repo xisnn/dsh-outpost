@@ -68,7 +68,10 @@ const EXPECTED = {
   // CloudModelClientTest 新增 5 条 Responses/Anthropic/Gemini 流式增量与失败闭环契约（13 -> 18）。
   'AgentLoopTest.kt': 20,
   'CloudModelClientTest.kt': 18,
-  'PromptCacheTest.kt': 11,
+  // R27.12：补齐第 4 个尾部移动断点 / 网关 prompt_cache_key / 新一代 1M 窗口推断（11 -> 14）。
+  'PromptCacheTest.kt': 14,
+  // R27.12：跨步 & 跨轮 Prompt Cache 前缀命中率量化基准（三类高频场景，优化前 vs 优化后）。
+  'PromptCacheEfficiencyTest.kt': 6,
   'ModelCapabilityProbeTest.kt': 5,
   'FixedPhoneLocatorTest.kt': 1,
   // C3 记忆与持久化深度，及 R9 Office 交付物持久化。

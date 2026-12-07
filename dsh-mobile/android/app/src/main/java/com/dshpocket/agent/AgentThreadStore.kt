@@ -27,9 +27,35 @@ data class AgentThreadMessage(
     val childId: String? = null,
     val clockLabel: String? = null,
     val excludeFromMemory: Boolean = false,
+    /**
+     * R27.12：这一轮**实际发给模型**的用户文本（不含时间后缀）。
+     *
+     * 界面展示的 [text] 可能与发给模型的字节不同（无人值守的「定时任务 ·」前缀、
+     * 12k 截断、附件说明、召回的主题卡、插话 checkpoint）。跨轮回放必须还原真实字节，
+     * 否则整段历史前缀缓存失效。
+     *
+     * 只作模型回放：UI 聊天列表、全文搜索 [ChatIndex] 与伙伴做梦仍然只读干净的 [text]，
+     * 绝不展示或沉淀这些段落。
+     */
+    val modelContext: String? = null,
 )
 
-internal fun modelTimeSuffix(label: String?) = label?.let { "\n\nCurrent local time: $it." }.orEmpty()
+internal fun modelTimeSuffix(label: String?) = com.dshpocket.agent.core.ModelUserText.timeSuffix(label)
+
+/**
+ * R27.12：把一轮的用户文本拼成**发给模型**的最终字节。
+ *
+ * 唯一实现在 agent-core 的 [com.dshpocket.agent.core.ModelUserText] —— 写侧（AgentRuntime 发请求）
+ * 与回放侧（本文件读回 prior）共用同一份拼装逻辑，保证 Turn N 发送给模型的 User 消息
+ * === Turn N+1 的 prior[k]，逐字节一致。
+ */
+internal fun composeModelUserText(
+    body: String,
+    appendix: String = "",
+    recalled: String = "",
+    checkpoint: String = "",
+    clockLabel: String? = null,
+): String = com.dshpocket.agent.core.ModelUserText.compose(body, appendix, recalled, checkpoint, clockLabel)
 
 internal fun deliverablesJson(items: List<OfficeDeliverable>): JSONArray = JSONArray().apply {
     for (item in items) put(JSONObject(item.toJsonString()))
@@ -192,6 +218,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         childId: String? = null,
         clockLabel: String? = null,
         excludeFromMemory: Boolean = false,
+        modelContext: String? = null,
     ) {
         if (role !in setOf("user", "assistant", "voice_marker")) return
         val clean = text.trim()
@@ -217,7 +244,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         } else -1
         val source = childId?.let { child -> state.sessions.singleOrNull { it.id == child && it.parentId == target.id && it.buddyId == target.buddyId } }
         if (childId != null && source == null) return
-        val full = AgentThreadMessage(role, clean, now, attachments, files, runId, steerStatus, miniApps, childId = childId, clockLabel = clockLabel)
+        val full = AgentThreadMessage(role, clean, now, attachments, files, runId, steerStatus, miniApps, childId = childId, clockLabel = clockLabel, modelContext = modelContext?.takeIf { it.isNotBlank() })
         val prompts = (target.messages.asReversed().asSequence() + target.archived.asReversed().asSequence()).filter { it.role == "user" }
         val prompt = if (role == "assistant") (runId?.let { id -> prompts.firstOrNull { it.runId == id } } ?: prompts.firstOrNull()) else null
         val sensitive = excludeFromMemory || files.any { !searchable(com.dshpocket.agent.core.ChatSearchText.visiblePath(it.relativePath)) } || fields(target.id, full).filter(String::isNotBlank).any { !searchable(it) } ||
@@ -499,14 +526,33 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                 add(AgentMessage.Assistant("已了解历史上下文摘要，我将继续处理。", closesCompactedHistory = true))
         }
         val turns = session.messages.filter { it.role != "voice_marker" }.map {
-            if (it.excludeFromMemory && !session.systemInbox) it.copy(text = "[REDACTED]", attachments = emptyList(), deliverables = emptyList()) else it
+            // 敏感轮次回放时连同 modelContext 一起抹掉：召回的主题卡与附件说明不得随脱敏文本一起回流。
+            if (it.excludeFromMemory && !session.systemInbox) {
+                it.copy(text = "[REDACTED]", attachments = emptyList(), deliverables = emptyList(), modelContext = null)
+            } else {
+                it
+            }
         }
         val lastUserWithAttachmentsIdx = turns.indexOfLast {
             it.role == "user" && it.attachments.isNotEmpty()
         }
         for ((idx, item) in turns.withIndex()) {
             if (item.role == "user") {
-                if (item.attachments.isEmpty()) {
+                if (item.modelContext != null) {
+                    // R27.12：本轮真实发给模型的字节已持久化（不含时间后缀）。
+                    // 用与写侧同一个 composeModelUserText 补回同一份时间后缀 → 逐字节一致。
+                    val replayed = composeModelUserText(item.modelContext, clockLabel = item.clockLabel)
+                    if (item.attachments.isEmpty()) {
+                        add(AgentMessage.User(replayed))
+                    } else if (attachmentStore != null && idx == lastUserWithAttachmentsIdx && idx >= turns.size - 2) {
+                        // 图片沿用既有「仅最近一轮」策略重挂，避免无谓的内存/Token 膨胀。
+                        val (_, imgs) = attachmentStore.buildModelPayload(item.attachments, includeImages = true)
+                        add(AgentMessage.User(replayed, imgs))
+                    } else {
+                        add(AgentMessage.User(replayed))
+                    }
+                } else if (item.attachments.isEmpty()) {
+                    // 旧数据（无 modelContext）：保持既有回放，避免把旧会话的历史字节全部改写。
                     add(AgentMessage.User(item.text + modelTimeSuffix(item.clockLabel)))
                 } else if (
                     attachmentStore != null &&
@@ -539,7 +585,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
     }
 
     private fun privateReceipt(item: AgentThreadMessage) = item.copy(text = "后台任务已结束，请在该任务中查看详情。",
-        attachments = emptyList(), deliverables = emptyList(), miniApps = emptyList(), excludeFromMemory = true)
+        attachments = emptyList(), deliverables = emptyList(), miniApps = emptyList(), excludeFromMemory = true, modelContext = null)
 
     private fun messageJson(item: AgentThreadMessage) = JSONObject().put("role", item.role).put("text", item.text)
         .put("at", item.at).put("attachments", JSONArray(item.attachments.map { it.toJson() })).putDeliveryFields(item)
@@ -785,6 +831,11 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         )
     }
 
+    /**
+     * Shared by UI projections ([json], [messageJson]) and by persistence.
+     * Deliberately excludes [AgentThreadMessage.modelContext] — that text is model-only
+     * replay material and must never reach the chat list, search index, or dream memory.
+     */
     private fun JSONObject.putDeliveryFields(item: AgentThreadMessage): JSONObject = apply {
         put("anchor", item.anchor)
         if (item.excludeFromMemory) put("excludeFromMemory", true)
@@ -794,6 +845,11 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         if (item.deliverables.isNotEmpty()) put("deliverables", deliverablesJson(item.deliverables))
         item.runId?.let { put("runId", it) }
         item.steerStatus?.let { put("steerStatus", it) }
+    }
+
+    /** Persistence-only: the exact extra text this turn sent to the model. */
+    private fun JSONObject.putModelContext(item: AgentThreadMessage): JSONObject = apply {
+        item.modelContext?.takeIf { it.isNotBlank() }?.let { put("modelContext", it) }
     }
 
     private fun parseDeliverables(array: JSONArray?): List<OfficeDeliverable> = buildList {
@@ -819,7 +875,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                 (text.isNotEmpty() || attachments.isNotEmpty() || deliverables.isNotEmpty() || miniApps.isNotEmpty())
             ) {
                 rows += AgentThreadMessage(role, text, row.optLong("at"), attachments, deliverables, runId, row.opt("steerStatus") as? String, miniApps,
-                    row.optString("anchor").ifBlank { UUID.nameUUIDFromBytes("legacy:$index:$role:${row.optLong("at")}".toByteArray()).toString() }, row.opt("childId") as? String, row.opt("clockLabel") as? String, row.optBoolean("excludeFromMemory"))
+                    row.optString("anchor").ifBlank { UUID.nameUUIDFromBytes("legacy:$index:$role:${row.optLong("at")}".toByteArray()).toString() }, row.opt("childId") as? String, row.opt("clockLabel") as? String, row.optBoolean("excludeFromMemory"),
+                    row.opt("modelContext") as? String)
             }
         }
         return rows
@@ -913,7 +970,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                                                             )
                                                         }
                                                     }
-                                                    .putDeliveryFields(item),
+                                                    .putDeliveryFields(item)
+                                                    .putModelContext(item),
                                             )
                                         }
                                     },
