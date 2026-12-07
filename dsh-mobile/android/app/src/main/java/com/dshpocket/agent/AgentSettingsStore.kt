@@ -61,6 +61,10 @@ class AgentSettingsStore private constructor(context: Context) {
         private const val KEY_WEB_SEARCH_BASE_URL = "webSearchBaseUrl"
         private const val KEY_WEB_SEARCH_CIPHER = "webSearchApiKeyCipher"
         private const val KEY_WEB_SEARCH_ALLOW_LAN_HTTP = "webSearchAllowLanHttp"
+        // R27.9.8 本机系统助手 MCP
+        private const val KEY_ASSISTANT_ENABLED = "systemAssistantEnabled"
+        private const val KEY_ASSISTANT_FOREGROUND_FALLBACK = "systemAssistantForegroundFallback"
+        private const val KEY_ASSISTANT_CUSTOM_PACKAGE = "systemAssistantCustomPackage"
         private const val PROFILE_CIPHER_PREFIX = "profileCipher_"
         private const val KEY_ALIAS = "dsh.agent.model.key.v1"
         private const val PROFILES_FILE = "agent-model-profiles.json"
@@ -73,6 +77,40 @@ class AgentSettingsStore private constructor(context: Context) {
 
     fun accessibilityRepairEnabled(): Boolean = prefs.getBoolean(KEY_ACCESSIBILITY_REPAIR, false)
     fun setAccessibilityRepairEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_ACCESSIBILITY_REPAIR, value).commit()
+
+    // ── R27.9.8 本机系统助手 MCP ────────────────────────────────
+    /** 总开关。默认关闭 —— 涉及系统特权与家居控制，必须用户显式开启。 */
+    fun systemAssistantEnabled(): Boolean =
+        runCatching { prefs.getBoolean(KEY_ASSISTANT_ENABLED, false) }.getOrDefault(false)
+
+    fun setSystemAssistantEnabled(value: Boolean): Boolean {
+        check(prefs.edit().putBoolean(KEY_ASSISTANT_ENABLED, value).commit()) { "could not persist system assistant switch" }
+        return systemAssistantEnabled()
+    }
+
+    /** 无后台副屏时是否允许在主屏执行。默认关闭 —— 静默是本功能的前提。 */
+    fun systemAssistantForegroundFallback(): Boolean =
+        runCatching { prefs.getBoolean(KEY_ASSISTANT_FOREGROUND_FALLBACK, false) }.getOrDefault(false)
+
+    fun setSystemAssistantForegroundFallback(value: Boolean): Boolean {
+        check(prefs.edit().putBoolean(KEY_ASSISTANT_FOREGROUND_FALLBACK, value).commit()) {
+            "could not persist system assistant foreground fallback"
+        }
+        return systemAssistantForegroundFallback()
+    }
+
+    /** 自定义适配槽的包名；空表示不启用自定义槽。 */
+    fun systemAssistantCustomPackage(): String =
+        runCatching { prefs.getString(KEY_ASSISTANT_CUSTOM_PACKAGE, "").orEmpty().trim() }.getOrDefault("")
+
+    fun setSystemAssistantCustomPackage(value: String): String {
+        val packageName = value.trim()
+        require(packageName.isEmpty() || Regex("^[A-Za-z][A-Za-z0-9_.]*$").matches(packageName)) { "invalid package name" }
+        check(prefs.edit().putString(KEY_ASSISTANT_CUSTOM_PACKAGE, packageName).commit()) {
+            "could not persist system assistant custom package"
+        }
+        return systemAssistantCustomPackage()
+    }
     fun backgroundAutoMuteEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_MUTE, true)
     fun setBackgroundAutoMuteEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MUTE, value).commit()
     fun overlayDataConsent() = prefs.getBoolean("overlayDataConsent", false)

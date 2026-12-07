@@ -171,6 +171,9 @@ const EXPECTED = {
   'ReadSkillToolTest.kt': 3,
   // R27.9.6：随身拟回复 2.0（顶栏联系人去噪识别 / 3条结构化回复解析与兜底 / 分人上下文严格隔离 / 敏感过滤 / 安全直填与永不自动发送）。
   'FloatingReplyAndPeopleContextTest.kt': 14,
+  // R27.9.8：本机系统助手 MCP（5 工具契约与固定顺序 / Prompt Cache 前缀稳定 / 高危硬拒含完全访问与入参藏词 /
+  // 厂商探测 / 结果卡片清洗 / 指令拼装 / 审批分级与无人值守护栏）。
+  'SystemAssistantMcpTest.kt': 13,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

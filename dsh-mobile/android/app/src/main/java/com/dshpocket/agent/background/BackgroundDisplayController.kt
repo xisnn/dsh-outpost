@@ -1580,6 +1580,31 @@ class BackgroundDisplayController private constructor(
         }
     }
 
+    /**
+     * R27.9.8 本机系统助手：把纯文本以 ACTION_SEND(text/plain) 投到后台副屏的
+     * 指定组件，并顺手把该包静音（与 [launch] / [openShortcut] 一致的做法 ——
+     * `launchShareForTool` 不静音，所以这里必须自己静音）。
+     */
+    internal fun launchTextShareForTool(expectedId: Int, component: String, text: String): String {
+        PhoneBridge.markBackgroundAction(react)
+        val packageName = component.substringBefore('/')
+        if (AppCatalog.isPaymentRestricted(packageName)) return "PAYMENT_HARD_DENIED"
+        if (PhoneBridge.isSensitivePackage(packageName)) return "SHARE_SENSITIVE_PACKAGE"
+        val remote = synchronized(lock) { service.takeIf { displayId == expectedId && expectedId > 0 } }
+            ?: return "BACKGROUND_DISPLAY_LOST"
+        if (PhoneBridge.isCancelled()) return "CANCELLED"
+        return try {
+            val receipt = remote.launchTextShare(expectedId, component, text)
+            if (receipt == "OK") {
+                val mainPackage = packageOfTask(topTaskId(android.view.Display.DEFAULT_DISPLAY))
+                BackgroundAudioController.mute(react, packageName, mainPackage)
+            }
+            receipt
+        } catch (_: Exception) {
+            if (PhoneBridge.runBackgroundLost()) "BACKGROUND_DISPLAY_LOST" else "SHARE_BACKGROUND_DISPLAY_UNAVAILABLE"
+        }
+    }
+
     private fun onFrame(source: ImageReader) {
         var image: android.media.Image? = null
         try {

@@ -870,6 +870,17 @@ class AgentSkillStore(context: Context) {
                 description = "将多屏素材、帖子、聊天记录或网页资料去重提炼为带结论和行动项的结构化文档",
                 metadata = mapOf("trigger" to "整理笔记;结构化;汇总资料;会议记录;素材归档", "disclosure" to "on-demand"),
             ),
+            // R27.9.8 本机系统助手 MCP：教 Rurea 把系统特权与免 Key 实时查资料
+            // 交给本机系统助手，深度跨 App 与文档交付仍自己做。
+            BuiltinPackageSeed(
+                id = "builtin-system-assistant-mcp",
+                slug = "system-assistant-mcp",
+                description = "把米家控家居、深层系统开关、小爱捷径和免 Key 国内实时查资料交给本机系统助手，深度跨 App 逛帖与文档交付仍由 Rurea 自己完成",
+                metadata = mapOf(
+                    "trigger" to "智能家居;米家;开空调;开灯;手电筒;热点;省电模式;蓝牙;NFC;闹钟;捷径;实时查资料;今天天气;新闻;政策",
+                    "disclosure" to "on-demand",
+                ),
+            ),
         )
 
         private val BUILTIN_SEEDS = listOf(

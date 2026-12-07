@@ -296,6 +296,58 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         }
     }
 
+    /**
+     * R27.9.8：把一段纯文本以 ACTION_SEND(text/plain) 投到后台副屏的指定组件。
+     *
+     * 小米超级小爱的 ShareReceiverActivity 收到文本后会自动补「搜索一下：」前缀并
+     * 联网检索，在副屏全屏拉起 voice_assist_root，完全不干扰主屏。
+     *
+     * 硬化与 launchShare 一致：组件名必须合法且不含空白/控制字符，文本长度有界，
+     * 不接受任何 shell 元字符解释（ProcessBuilder 逐字传参，不拼 shell 字符串）。
+     */
+    override fun launchTextShare(displayId: Int, component: String, text: String): String {
+        if (displayId <= 0 || synchronized(displays) { !displays.containsKey(displayId) }) {
+            return "BACKGROUND_DISPLAY_LOST"
+        }
+        val separator = component.indexOf('/')
+        if (separator <= 0 || separator == component.lastIndex) return "COMPONENT_REJECTED"
+        val packageName = component.substring(0, separator)
+        val className = component.substring(separator + 1)
+        if (!PACKAGE_NAME_REGEX.matches(packageName) || !CLASS_NAME_REGEX.matches(className) ||
+            AppCatalog.isPaymentRestricted(packageName) || PhoneBridge.isSensitivePackage(packageName)
+        ) {
+            return "COMPONENT_REJECTED"
+        }
+        if (text.isBlank() || text.length > MAX_TEXT_SHARE_CHARS || text.any { it.isISOControl() }) {
+            return "TEXT_REJECTED"
+        }
+        // One literal argument per value; no shell interprets the component or the text.
+        val command = listOf(
+            "/system/bin/am", "start",
+            "--display", displayId.toString(),
+            "-a", Intent.ACTION_SEND,
+            "-t", "text/plain",
+            "--eu", Intent.EXTRA_TEXT, text,
+            "-n", component,
+            "--activity-multiple-task",
+        )
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+        return try {
+            if (!process.waitFor(8, TimeUnit.SECONDS)) {
+                "TEXT_SHARE_TIMEOUT"
+            } else {
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val failed = output.lineSequence().any {
+                    it.startsWith("Error", ignoreCase = true) || it.startsWith("Exception")
+                }
+                Log.i(TAG, "launchTextShare display=$displayId component=$component code=${process.exitValue()} output=$output")
+                if (process.exitValue() != 0 || failed) "TEXT_SHARE_FAILED" else "OK"
+            }
+        } finally {
+            process.destroy()
+        }
+    }
+
     override fun releaseDisplay(displayId: Int) {
         val display = synchronized(displays) { displays.remove(displayId) }
         if (display != null) {
@@ -575,6 +627,8 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         const val DISPLAY_INVALID = -1
         val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
         val MIME_TYPE_REGEX = Regex("^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$")
+        val CLASS_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_$]*)+$")
+        const val MAX_TEXT_SHARE_CHARS = 400
         const val FLAG_PUBLIC = 1 shl 0
         const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
         const val FLAG_SUPPORTS_TOUCH = 1 shl 6

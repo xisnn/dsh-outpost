@@ -40,7 +40,13 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
             .put("peopleContext", JSONObject(people.exportJson()))
             .put("capsuleArc", JSONObject(settings.arcQuickConfig().encode()))
             .put("maxSteps", settings.cloudMaxSteps())
-            .put("blocked", JSONArray(settings.blockedPackages().sorted())).toString().toByteArray()
+            .put("blocked", JSONArray(settings.blockedPackages().sorted()))
+            // R27.9.8 本机系统助手 MCP：纳入 R25.1 加密配置备份。
+            .put("systemAssistant", JSONObject()
+                .put("enabled", settings.systemAssistantEnabled())
+                .put("foregroundFallback", settings.systemAssistantForegroundFallback())
+                .put("customPackage", settings.systemAssistantCustomPackage()))
+            .toString().toByteArray()
     }
     fun recover() {
         if (!journal.exists()) return
@@ -57,6 +63,8 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         val peopleBackup = if (data.has("peopleContext")) data.getJSONObject("peopleContext").toString().also { people.validateBackupJson(it) } else null
         val arc = if (data.has("capsuleArc")) ArcQuickConfig.decode(data.getJSONObject("capsuleArc").toString()) else null
         val maxSteps = data.optInt("maxSteps", settings.cloudMaxSteps()).coerceIn(10, 200)
+        // R27.9.8：可选字段 —— 旧版本备份没有这一块时保持本机现值不变。
+        val assistant = data.optJSONObject("systemAssistant")
         val persona = if (data.has("soul")) data.getJSONObject("soul").let {
             SoulPersonaStore.Persona(it.get("enabled") as Boolean, SoulPersonaPolicy.validate(it.get("text") as String))
         } else null
@@ -98,6 +106,17 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         apps?.let(miniApps::restore)
         peopleBackup?.let(people::restoreBackupJson)
         arc?.let { check(settings.saveArcQuickConfig(it)) { "快捷盘设置保存失败" } }
+        // R27.9.8：恢复系统助手设置。缺字段时保持本机现值，不做隐式重置。
+        assistant?.let { saved ->
+            check(settings.setSystemAssistantEnabled(saved.optBoolean("enabled", settings.systemAssistantEnabled()))) {
+                "系统助手开关保存失败"
+            }
+            check(settings.setSystemAssistantForegroundFallback(
+                saved.optBoolean("foregroundFallback", settings.systemAssistantForegroundFallback()))) {
+                "系统助手前台兜底保存失败"
+            }
+            settings.setSystemAssistantCustomPackage(saved.optString("customPackage", settings.systemAssistantCustomPackage()))
+        }
         check(settings.setCloudMaxSteps(maxSteps).optInt("maxSteps") == maxSteps) { "step budget save failed" }
         settings.replaceBlocked(blocked); schedules.store.replacePlans(plans)
         check(app.getSharedPreferences("configuration-import", 0).edit().putString("appearance", style.toString()).commit())

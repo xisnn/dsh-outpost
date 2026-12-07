@@ -2483,6 +2483,37 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         }
     }
 
+    // ── R27.9.8 本机系统助手 MCP ────────────────────────────────
+    @ReactMethod
+    fun getSystemAssistantStatus(promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(SystemAssistantBridge.status(react).toString()) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun setSystemAssistantEnabled(enabled: Boolean, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentSettingsStore(react).setSystemAssistantEnabled(enabled)) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun setSystemAssistantForegroundFallback(enabled: Boolean, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentSettingsStore(react).setSystemAssistantForegroundFallback(enabled)) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun setSystemAssistantCustomPackage(packageName: String, promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(AgentSettingsStore(react).setSystemAssistantCustomPackage(packageName)) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
+    @ReactMethod
+    fun clearSystemAssistantLog(promise: Promise) = packageExecutor.execute {
+        try { promise.resolve(SystemAssistantBridge.clearLog(react)) }
+        catch (error: Exception) { fail(promise, error) }
+    }
+
     @ReactMethod
     fun r18Acceptance(action: String, promise: Promise) {
         if (!BuildConfig.DEBUG || react.packageName != "com.dshoutpost.p1.p6next") {

@@ -17,6 +17,7 @@ import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { AgentTouchFeedbackOverlay } from '../components/AgentTouchFeedbackOverlay';
 import { BackgroundScreenFullscreenModal } from '../components/BackgroundScreenFullscreenModal';
+import { SystemAssistantCard } from '../components/SystemAssistantCard';
 import { useAgentTouchFeedback } from '../core/agentTouchFeedback';
 import { useTheme } from '../design/theme';
 import {
@@ -484,6 +485,8 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
     <View style={styles.root}>
       {!embedded && <Header title="后台副屏" />}
       <Container {...(embedded ? {} : { contentContainerStyle: styles.content })}>
+        {/* R27.9.8 本机系统助手 MCP：副屏就绪后即可静默调用。 */}
+        <SystemAssistantCard active />
         {authNotice ? (
           <View style={styles.card}>
             <Text style={styles.hint}>{authNotice}</Text>

@@ -11,6 +11,8 @@ import android.provider.OpenableColumns
 import com.dshpocket.agent.core.CollectedScreen
 import com.dshpocket.agent.core.ActionExecutor
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.SystemAssistantGuard
+import com.dshpocket.agent.core.SystemAssistantMcp
 import com.dshpocket.agent.core.ScreenGuard
 import com.dshpocket.agent.core.AgentLoop
 import com.dshpocket.agent.core.CollectionBudgetGuard
@@ -670,6 +672,22 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
 
     private fun evaluateActionSafety(tool: AgentTool, call: ToolCall): ActionSafetyPolicy.Verdict {
+        // R27.9.8 本机系统助手：第二层护栏优先于一切审批模式。资金/凭据/外发/
+        // 破坏性指令在任何模式（含完全访问）下都硬拒；只读查询全自主；其余按
+        // 审批策略走；无人值守下动作类返回「审批不可用」而不死卡。
+        if (call.name.startsWith("assistant_")) {
+            if (activeUnattended) return SystemAssistantGuard.unattended(call.name, call.arguments)
+            val guard = SystemAssistantGuard.evaluate(call.name, call.arguments)
+            if (!guard.allowed) {
+                return ActionSafetyPolicy.Verdict(ActionSafetyPolicy.Tier.HARD_DENY, guard.code, guard.reason)
+            }
+            return if (SystemAssistantMcp.isReadOnly(call.name, call.arguments)) {
+                ActionSafetyPolicy.Verdict(ActionSafetyPolicy.Tier.AUTONOMOUS, "ASSISTANT_READ_ONLY", "系统助手只读查询")
+            } else {
+                ActionSafetyPolicy.Verdict(ActionSafetyPolicy.Tier.REQUIRE_APPROVAL, "ASSISTANT_ACTION_APPROVAL",
+                    "通过系统助手改变设备或系统状态需要用户审批")
+            }
+        }
         val ctx = buildSafetyContext(tool, call)
         val verdict = ActionSafetyPolicy.evaluate(ctx)
         if (verdict.tier == ActionSafetyPolicy.Tier.HARD_DENY) return verdict
@@ -1264,6 +1282,11 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             toolList += localUtilityTools.all()
             toolList += phoneDataTools(AndroidPhoneData(app), workspace)
             toolList += SystemControlTools(app).tools()
+            // R27.9.8 本机系统助手 MCP：5 颗工具走独立 system_assistant 包，
+            // 未挂载时不进工具表，R27.6 的 Prompt Cache 静态前缀零膨胀。
+            toolList += com.dshpocket.agent.core.SystemAssistantTool.all { name, args ->
+                SystemAssistantBridge.invoke(app, name, args)
+            }
             if (recordThread && !unattended) toolList += ScheduleTaskTool { op, args ->
                 manageScheduledTasks(op, args, ownerThreadId = targetSessionId)
             }

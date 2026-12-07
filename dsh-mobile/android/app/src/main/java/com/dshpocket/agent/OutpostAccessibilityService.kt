@@ -1397,6 +1397,72 @@ class OutpostAccessibilityService : AccessibilityService() {
         return visit(root, 0)
     }
 
+    /**
+     * R27.9.8 本机系统助手：按 **resource-id** 查节点（可跨 display）。
+     *
+     * 与位置型 `findElement` 的区别：系统助手窗口的节点顺序会随动画和异步加载
+     * 漂移，位置 id 在两次快照之间不保证指向同一个控件，所以这里按
+     * `viewIdResourceName` 全名（如 `com.miui.voiceassist:id/lyt_card`）匹配。
+     *
+     * [resourceId] 同时接受全名与去掉包名前缀的短名（`lyt_card`）。
+     */
+    private fun findByResourceId(root: AccessibilityNodeInfo, resourceId: String): AccessibilityNodeInfo? {
+        val wanted = resourceId.trim()
+        if (wanted.isEmpty()) return null
+        val short = wanted.substringAfterLast('/')
+        var found: AccessibilityNodeInfo? = null
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || found != null || depth > MAX_DEPTH) return
+            val name = node.viewIdResourceName?.trim().orEmpty()
+            if (!node.isPassword && name.isNotEmpty() && (name == wanted || name.substringAfterLast('/') == short)) {
+                found = node
+                return
+            }
+            for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
+        }
+        visit(root, 0)
+        return found
+    }
+
+    /** 读取某个 resource-id 节点的可见文本（含子节点文本），找不到返回 null。 */
+    fun resourceText(resourceId: String, displayId: Int = Display.DEFAULT_DISPLAY): String? {
+        val root = rootFor(displayId) ?: return null
+        val node = findByResourceId(root, resourceId) ?: return null
+        val parts = linkedSetOf<String>()
+        fun collect(current: AccessibilityNodeInfo?, depth: Int) {
+            if (current == null || depth > MAX_DEPTH) return
+            if (current.isPassword) return
+            current.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+            current.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+            for (index in 0 until current.childCount) collect(current.getChild(index), depth + 1)
+        }
+        collect(node, 0)
+        return parts.joinToString("\n").takeIf { it.isNotBlank() }
+    }
+
+    /** 某个 resource-id 节点当前是否存在且可见 —— 用于判断系统助手窗口是否真的拉起。 */
+    fun hasResource(resourceId: String, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
+        val root = rootFor(displayId) ?: return false
+        return findByResourceId(root, resourceId)?.isVisibleToUser == true
+    }
+
+    /** 点击某个 resource-id 节点。返回与 [tap] 相同的回执约定。 */
+    fun tapResource(resourceId: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+        val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        val node = findByResourceId(root, resourceId) ?: return "RESOURCE_NOT_FOUND"
+        if (!node.isVisibleToUser) return "RESOURCE_NOT_VISIBLE"
+        return if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "OK" else "TAP_FAILED"
+    }
+
+    /** 对某个 resource-id 节点执行 ACTION_SET_TEXT。返回与 [type] 相同的回执约定。 */
+    fun setTextResource(resourceId: String, text: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+        if (text.length > MAX_TYPE_CHARS) return "TEXT_TOO_LONG"
+        val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        val node = findByResourceId(root, resourceId) ?: return "RESOURCE_NOT_FOUND"
+        if (!node.isEditable) return "ELEMENT_NOT_EDITABLE"
+        return if (setTextOnNode(node, text)) "OK" else "SET_TEXT_FAILED"
+    }
+
     private fun autonomousContext(root: AccessibilityNodeInfo, displayId: Int, toolName: String, elementId: String): ActionSafetyPolicy.ActionContext? {
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return null
         val screen = snapshotOf(root, 0, displayId)

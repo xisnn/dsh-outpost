@@ -21,6 +21,10 @@ interface IBackgroundDisplayService {
     String restartAccessibility(String componentName, long gapMs) = 16;
     String getAudioMode(String packageName) = 17;
     String setAudioMode(String packageName, String mode) = 18;
+    // R27.9.8 本机系统助手：把一段纯文本以 ACTION_SEND(text/plain) 投到后台副屏的
+    // 指定组件（小米超级小爱 ShareReceiverActivity）。与 launchShare 的区别是不带
+    // EXTRA_STREAM，走 EXTRA_TEXT，且用 -n 精确指定组件。
+    String launchTextShare(int displayId, String component, String text) = 19;
 
     void destroy() = 16777114;
 }

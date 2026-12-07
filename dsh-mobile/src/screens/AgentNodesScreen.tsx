@@ -25,6 +25,7 @@ import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { OpticalCapsule } from '../components/OpticalCapsule';
 import { ScanSheet } from '../components/ScanSheet';
+import { SystemAssistantCard } from '../components/SystemAssistantCard';
 import { SectionLabel } from '../components/ui';
 import { HIG_ACTION_ROW } from '../design/higLayout';
 import { useTheme } from '../design/theme';
@@ -432,6 +433,9 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
 
         {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
         {notice ? <Text style={styles.noticeBanner}>{notice}</Text> : null}
+
+        {/* R27.9.8 本机系统助手 MCP：零配置入口，开箱即用。 */}
+        <SystemAssistantCard active={active} />
 
         {formOpen ? (
           <>
