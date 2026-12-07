@@ -28,6 +28,7 @@ import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
 import { settingsGroups, settingsHealth, type SettingsPage } from '../core/settingsHealth';
+import { sandboxClient } from '../core/sandbox';
 import { AssistantSettings } from '../components/AssistantSettings';
 import { AppAccessPanel } from '../components/AppAccessPanel';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
@@ -193,11 +194,16 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [backgroundReady, setBackgroundReady] = useState<boolean | null>(null);
+  const [sandboxSummary, setSandboxSummary] = useState<string>('内置');
   useEffect(() => {
     if (!active || page) return;
     let live = true;
     const refresh = () => {
       void agentClient.backgroundStatus().then(status => { if (live) setBackgroundReady(status.connected || Boolean(status.builtinPaired && status.builtinAvailable)); }).catch(() => { if (live) setBackgroundReady(null); });
+      void sandboxClient.status().then(status => {
+        if (!live) return;
+        setSandboxSummary(status.installed ? (status.executionAvailable === false ? '已停用' : '已就绪') : '未安装');
+      }).catch(() => undefined);
     };
     refresh();
     const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
@@ -1055,6 +1061,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       key: string;
       icon: string;
       title: string;
+      value?: string;
       accessibilityLabel: string;
       onPress: () => void;
     }> = [
@@ -1062,7 +1069,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       { key: 'playbooks', icon: '▤', title: '应用手册', accessibilityLabel: '打开应用手册', onPress: () => nav.push('AgentPlaybooks') },
       { key: 'history', icon: '◴', title: '任务历史', accessibilityLabel: '打开任务历史', onPress: () => nav.push('AgentHistory') },
       { key: 'nodes', icon: '⌘', title: '远程 MCP', accessibilityLabel: '打开电脑节点与 MCP 管理', onPress: () => nav.push('AgentNodes') },
-      { key: 'sandbox', icon: '▢', title: 'Linux 沙箱', accessibilityLabel: '打开本地 Linux 沙箱', onPress: () => nav.push('AgentSandbox') },
+      { key: 'sandbox', icon: '▢', title: 'Linux 沙箱', value: sandboxSummary, accessibilityLabel: '打开本地 Linux 沙箱', onPress: () => nav.push('AgentSandbox') },
       { key: 'skills', icon: '✦', title: '技能', accessibilityLabel: '管理技能', onPress: () => nav.push('AgentWorkspace', { initialTab: 'skills', manageAllSkills: true }) },
       { key: 'workspace', icon: '▦', title: '手机工作台', accessibilityLabel: '打开手机工作台', onPress: () => nav.push('AgentWorkspace', { manageAllSkills: true }) },
     ];
@@ -2162,7 +2169,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             <View style={styles.capMain}>
               <Text style={styles.capTitle}>Linux 沙箱</Text>
               <Text style={styles.capSub}>
-                按需导入隔离扩展包运行本地脚本。
+                内置离线 Alpine + Python 3 沙箱，开箱即用。
               </Text>
             </View>
             <Pressable

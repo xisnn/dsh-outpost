@@ -31,6 +31,7 @@ import org.json.JSONObject
 internal class AndroidLinuxSandbox private constructor(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val builtinInstallLock = Any()
 
     val deviceAbi: String =
         Build.SUPPORTED_ABIS.firstOrNull { it in SandboxPackPolicy.SUPPORTED_ABIS } ?: "x86_64"
@@ -66,17 +67,75 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     private fun verificationKey(pack: SandboxPackManifest): String =
         listOf(installationStamp, pack.id, pack.version, pack.abi, pack.rootfs, pack.sha256).joinToString("|")
 
+    /** Install and verify the ABI-matched pack shipped in the APK without network or user input. */
+    @Synchronized
+    private fun ensureBuiltInPack(): Boolean {
+        if (prefs.getBoolean(KEY_BUILTIN_OPTED_OUT, false)) return manager.installedManifest() != null
+        synchronized(builtinInstallLock) {
+            if (prefs.getBoolean(KEY_BUILTIN_OPTED_OUT, false)) return manager.installedManifest() != null
+            val current = manager.installedManifest()
+            val expectedBuiltIn = builtInManifest()
+            val needsBuiltInInstall = current == null ||
+                (current.id == BUILTIN_PACK_ID && expectedBuiltIn != null &&
+                    (current.sha256 != expectedBuiltIn.sha256 || current.version != expectedBuiltIn.version))
+            if (needsBuiltInInstall) {
+                val installed = runCatching {
+                    val assetRoot = "sandbox-packs/" + deviceAbi
+                    val expected = expectedBuiltIn ?: app.assets.open(assetRoot + "/manifest.json").bufferedReader().use {
+                        SandboxPackManifest.parse(it.readText())
+                    }
+                    require(expected.abi == deviceAbi) {
+                        "PACK_ABI_MISMATCH: built-in " + expected.abi + ", device " + deviceAbi
+                    }
+                    require(expected.id == BUILTIN_PACK_ID) { "BUILTIN_PACK_ID_INVALID" }
+                    Files.createDirectories(tempRoot)
+                    val archive = tempRoot.resolve("builtin-" + expected.abi + "-" + expected.sha256 + ".zip")
+                    app.assets.open(assetRoot + "/pack.zip").use { input ->
+                        Files.newOutputStream(archive).use { output -> input.copyTo(output) }
+                    }
+                    try {
+                        manager.installFromZip(archive, expected)
+                    } finally {
+                        Files.deleteIfExists(archive)
+                    }
+                    prefs.edit().remove(KEY_BUILTIN_ERROR).remove(KEY_VERIFIED).apply()
+                    true
+                }.getOrElse { error ->
+                    prefs.edit().putString(KEY_BUILTIN_ERROR, error.message ?: error.javaClass.simpleName).apply()
+                    false
+                }
+                if (!installed) return false
+            }
+            val pack = manager.installedManifest() ?: return false
+            if (pack.id == BUILTIN_PACK_ID && !isPaused() && prefs.getString(KEY_VERIFIED, null) != verificationKey(pack)) {
+                runCatching { runSelfTest(recordLog = false) }
+            }
+            return true
+        }
+    }
+
+    fun clearBuiltInOptOut() {
+        prefs.edit().remove(KEY_BUILTIN_OPTED_OUT).remove(KEY_BUILTIN_ERROR).apply()
+    }
+
     fun executionAvailable(): Boolean {
+        ensureBuiltInPack()
         val pack = manager.installedManifest() ?: return false
         return nativeReady && prefs.getString(KEY_VERIFIED, null) == verificationKey(pack)
     }
 
     fun verifyInstalled(): JSONObject {
+        clearBuiltInOptOut()
         selfTest()
         return statusJson()
     }
 
-    init { logsJson() }
+    init {
+        logsJson()
+        // Native module calls are asynchronous. Warm the pack here so the first
+        // terminal or model invocation is deterministic and remains offline.
+        ensureBuiltInPack()
+    }
 
     fun isPaused(): Boolean = AgentSettingsStore(app).paused()
 
@@ -118,6 +177,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     fun resolveManifest(rawInput: String?): SandboxPackManifest {
         val source = rawInput?.trim()?.takeIf { it.isNotEmpty() }
             ?: manifestSource()
+            ?: builtInManifest()?.toJsonString()
             ?: throw IllegalArgumentException("SANDBOX_MANIFEST_REQUIRED")
         return if (source.startsWith("{") || source.startsWith("[")) {
             resolveManifestText(source)
@@ -131,6 +191,12 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         return SandboxPackPolicy.resolveManifest(catalog, deviceAbi)
             ?: throw IllegalArgumentException("PACK_ABI_MISMATCH: no pack for $deviceAbi")
     }
+
+    private fun builtInManifest(): SandboxPackManifest? = runCatching {
+        app.assets.open("sandbox-packs/" + deviceAbi + "/manifest.json").bufferedReader().use {
+            SandboxPackManifest.parse(it.readText())
+        }
+    }.getOrNull()
 
     private fun fetchManifestJson(url: String): String {
         val uri = URI(url)
@@ -164,6 +230,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     }
 
     fun statusJson(): JSONObject {
+        ensureBuiltInPack()
         val status = manager.status()
         val available = status.installed && executionAvailable()
         return JSONObject().apply {
@@ -177,6 +244,8 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
             put("networkAllowed", isNetworkAllowed())
             put("timeoutProfile", timeoutProfile())
             put("paused", isPaused())
+            put("builtIn", status.id == BUILTIN_PACK_ID)
+            prefs.getString(KEY_BUILTIN_ERROR, null)?.let { put("builtInError", it) }
             manifestSource()?.let { put("manifestSource", it) }
             status.id?.let { put("id", it) }
             status.version?.let { put("version", it) }
@@ -221,14 +290,17 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         onOutputs: (List<String>) -> Unit = {},
         onProgress: ((String) -> Unit)? = null,
         onArtifact: ((String) -> Unit)? = null,
-    ): LinuxSandboxExecutor = buildExecutor(sessionId, additionalPaused, onOutputs, ::executionAvailable, onProgress, onArtifact, buddyWorkspace, publishedRoot)
+    ): LinuxSandboxExecutor {
+        ensureBuiltInPack()
+        return buildExecutor(sessionId, additionalPaused, onOutputs, ::executionAvailable, onProgress, onArtifact, buddyWorkspace, publishedRoot)
+    }
 
     private fun sessionKey(sessionId: String) = UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)).toString()
 
     private fun startNative(spec: SandboxLaunchSpec, timeout: Long, directory: Path, pty: List<String> = emptyList()): Process {
         val seconds = (timeout.coerceIn(1L, SandboxPackPolicy.MAX_EXEC_TIMEOUT_MS) + 999) / 1000
         require(!spec.networkAllowed) { SandboxPackPolicy.SANDBOX_NETWORK_DENIED }
-        val argv = listOf(runner.absolutePath, "--timeout", seconds.toString(), "--net", "off") +
+        val argv = listOf(runner.absolutePath, "--timeout", seconds.toString(), "--max-procs", "256", "--net", "off") +
             (if (spec.readOnlyGuest) listOf("--readonly-guest") else emptyList()) +
             pty + listOf("--", proot.absolutePath) + spec.argv
         return ProcessBuilder(argv).directory(directory.toFile()).apply {
@@ -275,7 +347,9 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     }
 
     fun terminal(sessionId: String, columns: Int, rows: Int, closed: () -> Boolean,
-                 attach: (Process, File) -> Unit, output: (String) -> Unit, publish: (String) -> Unit): Int = manager.withExecution {
+                 attach: (Process, File) -> Unit, output: (String) -> Unit, publish: (String) -> Unit): Int {
+        ensureBuiltInPack()
+        return manager.withExecution {
         check(!isPaused() && !closed()) { SandboxPackPolicy.RUREA_PAUSED }
         val pack = manager.installedManifest() ?: error(SandboxPackPolicy.SANDBOX_NOT_INSTALLED)
         check(executionAvailable()) { SandboxPackPolicy.ISOLATION_UNAVAILABLE }
@@ -320,9 +394,15 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
                 }
             }
         } finally { SandboxPackPolicy.removeTree(control) }
+        }
     }
 
     fun selfTest(): JSONObject {
+        ensureBuiltInPack()
+        return runSelfTest(recordLog = true)
+    }
+
+    private fun runSelfTest(recordLog: Boolean): JSONObject {
         val status = manager.status()
         if (!status.installed) {
             return JSONObject()
@@ -339,7 +419,7 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         if (manager.installedManifest() === pack && result.code !in setOf("SANDBOX_BUSY", SandboxPackPolicy.RUREA_PAUSED)) {
             prefs.edit().apply { if (passed) putString(KEY_VERIFIED, verificationKey(pack)) else remove(KEY_VERIFIED) }.commit()
         }
-        recordExecution(result)
+        if (recordLog) recordExecution(result)
         return JSONObject()
             .put("ok", passed)
             .put("code", when {
@@ -357,7 +437,15 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
     fun uninstall(): JSONObject {
         manager.uninstall()
         SandboxPackPolicy.removeTree(tempRoot)
-        prefs.edit().remove(KEY_LOGS).remove(KEY_VERIFIED).commit()
+        prefs.edit().remove(KEY_LOGS).remove(KEY_VERIFIED).putBoolean(KEY_BUILTIN_OPTED_OUT, true).commit()
+        return statusJson()
+    }
+
+    fun resetBuiltIn(): JSONObject {
+        manager.uninstall()
+        SandboxPackPolicy.removeTree(tempRoot)
+        prefs.edit().remove(KEY_LOGS).remove(KEY_VERIFIED).remove(KEY_BUILTIN_OPTED_OUT).remove(KEY_BUILTIN_ERROR).commit()
+        ensureBuiltInPack()
         return statusJson()
     }
 
@@ -368,6 +456,9 @@ internal class AndroidLinuxSandbox private constructor(context: Context) {
         private const val KEY_MANIFEST = "manifest"
         private const val KEY_VERIFIED = "verifiedNativePack"
         private const val KEY_LOGS = "logs"
+        private const val KEY_BUILTIN_ERROR = "builtInError"
+        private const val KEY_BUILTIN_OPTED_OUT = "builtInOptedOut"
+        private const val BUILTIN_PACK_ID = "alpine-python3"
         @Volatile private var instance: AndroidLinuxSandbox? = null
 
         fun get(context: Context): AndroidLinuxSandbox =

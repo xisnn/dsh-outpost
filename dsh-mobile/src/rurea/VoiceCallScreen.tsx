@@ -12,8 +12,79 @@ import {useNav} from '../nav/NavHost';
 import {useCall, callCommand, observeCallLevel, startCall} from './voiceCallStore';
 import {CallPortrait} from './CallPortrait';
 import {useBrandIdentity, useDisplayName} from '../core/useBrand';
+import {brandIds, brandNames, type BrandId} from '../design/tokens';
+import {brandArt} from '../core/brandArt';
+import {importCallBackground, loadCallBackground, resetCallBackground, saveCallBackground, type CallBackgroundSelection} from './callBackgroundStore';
 
 const icons = {mute: require('./assets/call-mic.png'), end: require('./assets/call-hangup.png'), speaker: require('./assets/call-speaker.png')};
+
+/** Pure vector pen icon (zero text characters) for the top-bar background switcher. */
+function PencilIcon({color}: {color: string}) {
+  return <View accessible={false} style={styles.pencilIcon}>
+    <View style={[styles.pencilEraser, {backgroundColor: color}]} />
+    <View style={styles.pencilGap} />
+    <View style={[styles.pencilBody, {backgroundColor: color}]} />
+    <View style={[styles.pencilTip, {borderLeftColor: color}]} />
+  </View>;
+}
+
+function BackgroundSheet({visible, selection, onClose, onSelect, onImport, onReset, importing, error}: {
+  visible: boolean;
+  selection: CallBackgroundSelection;
+  onClose: () => void;
+  onSelect: (selection: CallBackgroundSelection) => void;
+  onImport: () => void;
+  onReset: () => void;
+  importing: boolean;
+  error: string | null;
+}) {
+  const {colors} = useTheme();
+  const insets = useSafeAreaInsets();
+  if (!visible) return null;
+  // Lazy loading keeps the call screen's lightweight tree usable in JS-only hosts.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const {MotionModal: Modal, SheetPanel, SheetScrim} = require('../components/MotionModal') as typeof import('../components/MotionModal');
+  const selected = (brand: BrandId) => selection.kind === 'builtin' && selection.brand === brand;
+  return <Modal transparent visible={visible} animationType="fade" sheet onRequestClose={onClose}>
+    <View style={styles.sheetRoot}>
+      <Pressable accessibilityRole="button" accessibilityLabel="关闭通话背景选择" feedback="none" onPress={onClose} style={StyleSheet.absoluteFill}>
+        <SheetScrim color={colors.scrim} />
+      </Pressable>
+      <SheetPanel style={[styles.sheetPanel, {backgroundColor: colors.bgCard, borderColor: colors.border, paddingBottom: Math.max(insets.bottom + 14, 24)}]}>
+        <View style={styles.sheetHandle} />
+        <View style={styles.sheetTitleRow}>
+          <Text style={[styles.sheetTitle, {color: colors.text}]}>通话背景</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="关闭通话背景选择" feedback="icon" onPress={onClose} style={styles.sheetClose}>
+            <Text style={[styles.sheetCloseText, {color: colors.textSecondary}]}>×</Text>
+          </Pressable>
+        </View>
+        <Text style={[styles.sheetHint, {color: colors.textSecondary}]}>选择动态立绘或上传静图 / 动图，切换不打断通话</Text>
+        <View style={styles.backgroundChoices}>
+          {brandIds.map(brand => <Pressable key={brand} accessibilityRole="button" accessibilityLabel={`${brandNames[brand]} 动态立绘`} accessibilityState={{selected: selected(brand)}} feedback="button" onPress={() => onSelect({kind: 'builtin', brand})} style={[styles.backgroundChoice, {borderColor: selected(brand) ? colors.brand : colors.border, backgroundColor: colors.bgRaised}]}>
+            <Image source={brandArt[brand].callBackground} resizeMode="cover" style={styles.backgroundPreview} />
+            <View style={styles.backgroundChoiceLabel}><Text style={[styles.backgroundName, {color: colors.text}]}>{brandNames[brand]}</Text>{selected(brand) && <Text style={[styles.selectedMark, {color: colors.brand}]}>✓</Text>}</View>
+          </Pressable>)}
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="导入自定义通话背景" feedback="button" disabled={importing} onPress={onImport} style={[styles.importBackground, {borderColor: colors.borderStrong, backgroundColor: colors.fillControl, opacity: importing ? 0.55 : 1}]}>
+          <Text style={[styles.importBackgroundText, {color: colors.text}]}>{importing ? '正在导入…' : '导入自定义图片'}</Text>
+          <Text style={[styles.importBackgroundHint, {color: colors.textSecondary}]}>支持 JPG、PNG、WebP 及 GIF 动图，20 MB 以内</Text>
+        </Pressable>
+        {selection.kind === 'custom' && <View style={[styles.customRow, {backgroundColor: colors.brandWash, borderColor: colors.border}]}>
+          <Image source={{uri: selection.uri}} resizeMode="cover" style={styles.customThumb} />
+          <View style={styles.customMeta}>
+            <Text numberOfLines={1} style={[styles.customBadgeTitle, {color: colors.text}]}>当前自定义背景</Text>
+            <Text numberOfLines={1} style={[styles.customBadgeText, {color: colors.brand}]}>{selection.name}</Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="恢复默认通话背景" feedback="button" onPress={onReset} style={[styles.resetDefaultBtn, {backgroundColor: colors.surfaceElevated, borderColor: colors.border}]}>
+            <Text style={[styles.resetDefaultText, {color: colors.text}]}>恢复默认</Text>
+          </Pressable>
+        </View>}
+        {!!error && <Text style={[styles.sheetError, {color: colors.danger}]}>{error}</Text>}
+      </SheetPanel>
+    </View>
+  </Modal>;
+}
+
 const Wave = memo(function Wave({state, muted, animate, energy, ink}: {
   state: CallState; muted: boolean; animate: boolean; energy: Animated.Value; ink: string;
 }) {
@@ -45,6 +116,40 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
   const [size, setSize] = useState({width: window.width, height: window.height});
   const [windowFocused, setWindowFocused] = useState(true);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  const [background, setBackground] = useState<CallBackgroundSelection>({kind: 'builtin', brand: identity.brand});
+  const [backgroundSheetOpen, setBackgroundSheetOpen] = useState(false);
+  const [backgroundImporting, setBackgroundImporting] = useState(false);
+  const [backgroundError, setBackgroundError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadCallBackground(identity.brand).then(next => { if (live) setBackground(next); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [identity.brand]);
+  const chooseBackground = (next: CallBackgroundSelection) => {
+    setBackground(next);
+    setBackgroundError(null);
+    void saveCallBackground(next).catch(() => undefined);
+    setBackgroundSheetOpen(false);
+  };
+  const resetBackgroundToDefault = () => {
+    setBackground({kind: 'builtin', brand: identity.brand});
+    setBackgroundError(null);
+    void resetCallBackground(identity.brand).catch(() => undefined);
+    setBackgroundSheetOpen(false);
+  };
+  const importBackground = async () => {
+    if (backgroundImporting) return;
+    setBackgroundImporting(true);
+    setBackgroundError(null);
+    try {
+      const next = await importCallBackground();
+      if (next) { setBackground(next); setBackgroundSheetOpen(false); }
+    } catch (error) {
+      setBackgroundError(error instanceof Error ? error.message : '导入背景失败');
+    } finally {
+      setBackgroundImporting(false);
+    }
+  };
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
     const blur = AppState.addEventListener('blur', () => setWindowFocused(false));
@@ -209,23 +314,32 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
     {...(pullPanRef.current ? pullPanRef.current.panHandlers : undefined)}
     onLayout={({nativeEvent: {layout}}) => setSize(prev => prev.width === layout.width && prev.height === layout.height ? prev : {width: layout.width, height: layout.height})}
     style={[styles.page, {backgroundColor: colors.bg}, pullMotionStyle]}>
-    <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} brand={identity.brand} />
+    <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} brand={identity.brand} background={background} />
     <View style={[styles.header, {paddingTop: insets.top + 4}]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="更多通话选项" feedback="icon" style={styles.topButton} onPress={() => dialog('通话字幕',
-        [...call.captions.map(entry => entry.replace(/^Rurea · /, () => displayName + ' · ')), call.partial, call.status]
-          .filter(Boolean).join('\n\n') || '说话后，可以在这里回看本次通话的字幕。',
-        [{text: '关闭', style: 'cancel'}, {text: '语音与通话', onPress: () => nav.push('SpeechSettings')}, {text: '回到聊天', onPress: nav.pop}])}>
-        <View style={[styles.topDisc, styles.dots, {backgroundColor: paper, borderColor: paperBorder}]}>{[0, 1, 2].map(i => <View key={i} style={[styles.dot, {backgroundColor: ink}]} />)}</View>
-      </Pressable>
+      <View style={styles.headerSide}>
+        <Pressable accessibilityRole="button" accessibilityLabel="更多通话选项" feedback="icon" style={styles.topButton} onPress={() => dialog('通话字幕',
+          [...call.captions.map(entry => entry.replace(/^Rurea · /, () => displayName + ' · ')), call.partial, call.status]
+            .filter(Boolean).join('\n\n') || '说话后，可以在这里回看本次通话的字幕。',
+          [{text: '关闭', style: 'cancel'}, {text: '语音与通话', onPress: () => nav.push('SpeechSettings')}, {text: '回到聊天', onPress: nav.pop}])}>
+          <View style={[styles.topDisc, styles.dots, {backgroundColor: paper, borderColor: paperBorder}]}>{[0, 1, 2].map(i => <View key={i} style={[styles.dot, {backgroundColor: ink}]} />)}</View>
+        </Pressable>
+        <View style={styles.headerSpacer} />
+      </View>
       <View style={styles.titleBlock}>
         <View style={styles.wordmark}><Text style={[styles.title, {color: ink}]} numberOfLines={1}>{displayName}</Text><Text accessible={false} style={[styles.star, {color: violet}]}>✧</Text></View>
         <Wave state={call.state} muted={call.muted} animate={animate} energy={energy} ink={violet} />
         <View style={styles.stateRow}><Text accessibilityLiveRegion="polite" style={[styles.state, {color: ink}]}>{label}</Text>
           <Text style={[styles.time, {color: ink}]}>{callTime(call.elapsed)}</Text></View>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="收起通话" feedback="icon" onPress={nav.pop} style={styles.topButton}>
-        <View style={[styles.topDisc, {backgroundColor: paper, borderColor: paperBorder}]}><View style={[styles.chevron, {borderColor: ink}]} /></View>
-      </Pressable>
+      <View style={styles.headerSide}>
+        <Pressable accessibilityRole="button" accessibilityLabel="切换通话背景" feedback="icon" onPress={() => { setBackgroundError(null); setBackgroundSheetOpen(true); }} style={styles.topButton}>
+          <View style={[styles.topDisc, {backgroundColor: paper, borderColor: paperBorder}]}><PencilIcon color={ink} /></View>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="收起通话" feedback="icon" onPress={nav.pop} style={styles.topButton}>
+          <View style={[styles.topDisc, {backgroundColor: paper, borderColor: paperBorder}]}><View style={[styles.chevron, {borderColor: ink}]} /></View>
+        </Pressable>
+      </View>
+      <BackgroundSheet visible={backgroundSheetOpen} selection={background} onClose={() => setBackgroundSheetOpen(false)} onSelect={chooseBackground} onImport={() => void importBackground()} onReset={resetBackgroundToDefault} importing={backgroundImporting} error={backgroundError} />
     </View>
     <Pressable accessibilityRole="button" accessible={call.state === 'Speaking' || call.state === 'Thinking'} accessibilityLabel="打断播报" disabled={call.state !== 'Speaking' && call.state !== 'Thinking'}
       onPress={() => void callCommand('interrupt')} feedback="none" style={styles.portraitTarget} />
@@ -252,10 +366,19 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
     </View>
   </AnimatedView>;
 }
+
 const styles = StyleSheet.create({
-  page: {flex: 1, overflow: 'hidden'}, header: {flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12},
-  topButton: {minWidth: 48, minHeight: 48, alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6},
+  page: {flex: 1, overflow: 'hidden'},
+  header: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingHorizontal: 10},
+  headerSide: {flexDirection: 'row', alignItems: 'center'},
+  headerSpacer: {width: 44, height: 44},
+  topButton: {minWidth: 44, minHeight: 44, alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'center'},
   topDisc: {width: 34, height: 34, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center'},
+  pencilIcon: {width: 18, height: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', transform: [{rotate: '-45deg'}]},
+  pencilEraser: {width: 2.5, height: 4.5, borderTopLeftRadius: 1.5, borderBottomLeftRadius: 1.5, opacity: 0.72},
+  pencilGap: {width: 1, height: 4.5},
+  pencilBody: {width: 8.5, height: 4.5},
+  pencilTip: {width: 0, height: 0, borderTopWidth: 2.25, borderBottomWidth: 2.25, borderLeftWidth: 4, borderTopColor: 'transparent', borderBottomColor: 'transparent'},
   chevron: {width: 11, height: 11, borderRightWidth: 1.8, borderBottomWidth: 1.8, transform: [{rotate: '45deg'}], marginTop: -3},
   titleBlock: {alignItems: 'center', flexShrink: 1, paddingTop: 9}, wordmark: {alignItems: 'center', justifyContent: 'center'},
   title: {fontSize: 42, fontFamily: 'serif', fontStyle: 'italic', includeFontPadding: false}, star: {position: 'absolute', right: -19, top: 0, fontSize: 21},
@@ -272,4 +395,24 @@ const styles = StyleSheet.create({
   recovery: {flexDirection: 'row', gap: 10, marginTop: 6},
   packLink: {minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center'},
   recoveryBtn: {flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12},
+  sheetRoot: {flex: 1, justifyContent: 'flex-end'},
+  sheetPanel: {borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 20, paddingTop: 10, minHeight: 300},
+  sheetHandle: {width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(128,128,128,0.45)', alignSelf: 'center', marginBottom: 12},
+  sheetTitleRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  sheetTitle: {fontSize: 20, fontWeight: '700'}, sheetClose: {minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center'},
+  sheetCloseText: {fontSize: 30, lineHeight: 32, fontWeight: '300'}, sheetHint: {fontSize: 13, marginBottom: 14},
+  backgroundChoices: {flexDirection: 'row', gap: 12},
+  backgroundChoice: {flex: 1, borderRadius: 16, borderWidth: 2, overflow: 'hidden'}, backgroundPreview: {width: '100%', height: 150},
+  backgroundChoiceLabel: {minHeight: 42, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  backgroundName: {fontSize: 14, fontWeight: '600'}, selectedMark: {fontSize: 18, fontWeight: '700'},
+  importBackground: {marginTop: 16, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 14, paddingVertical: 12, minHeight: 52},
+  importBackgroundText: {fontSize: 15, fontWeight: '600'}, importBackgroundHint: {fontSize: 12, marginTop: 3},
+  customRow: {marginTop: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 10},
+  customThumb: {width: 44, height: 44, borderRadius: 10},
+  customMeta: {flex: 1, gap: 2},
+  customBadgeTitle: {fontSize: 12, fontWeight: '600'},
+  customBadgeText: {fontSize: 12},
+  resetDefaultBtn: {minHeight: 44, paddingHorizontal: 12, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center'},
+  resetDefaultText: {fontSize: 13, fontWeight: '600'},
+  sheetError: {fontSize: 12, marginTop: 8},
 });

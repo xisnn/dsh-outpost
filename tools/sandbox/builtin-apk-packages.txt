@@ -1,0 +1,22 @@
+# Runtime closure for Alpine 3.21 python3.12 packs.
+# Download the ABI-matched APKs from
+# https://dl-cdn.alpinelinux.org/alpine/v3.21/main/<arch>/
+python3-3.12.16-r0.apk
+gdbm-1.24-r0.apk
+libbz2-1.0.8-r6.apk
+libcrypto3-3.3.7-r2.apk
+libexpat-2.11.0-r0.apk
+libffi-3.8.2-r0.apk
+libgcc-14.2.0-r4.apk
+libmd-1.1.0-r0.apk
+libncursesw-6.5_p20241006-r3.apk
+libpanelw-6.5_p20241006-r3.apk
+libssl3-3.3.7-r2.apk
+libstdc++-14.2.0-r4.apk
+mpdecimal-4.0.0-r0.apk
+musl-1.2.5-r12.apk
+ncurses-terminfo-base-6.5_p20241006-r3.apk
+readline-8.2.13-r0.apk
+sqlite-libs-3.48.0-r4.apk
+xz-libs-5.8.4-r0.apk
+zlib-1.4-r0.apk

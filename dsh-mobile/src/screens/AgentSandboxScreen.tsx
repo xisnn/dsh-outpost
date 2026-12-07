@@ -59,6 +59,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
   const [timeoutError, setTimeoutError] = useState<string | null>(null);
   const [selfTestFeedback, setSelfTestFeedback] = useState<SandboxFeedback | null>(null);
   const [manifestAttention, setManifestAttention] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -114,6 +115,19 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
       { text: '彻底卸载', style: 'destructive', onPress: () => void runPackAction('uninstall', '卸载', sandboxClient.uninstall) },
     ]);
   }, [runPackAction, showDialog]);
+
+  const installed = status?.installed === true;
+
+  const resetEnvironment = useCallback(() => {
+    showDialog(
+      installed ? '重置沙箱环境' : '恢复内置沙箱环境',
+      '恢复内置 Alpine + Python 3 默认环境并清理临时执行文件。',
+      [
+        { text: '取消', style: 'cancel' },
+        { text: installed ? '重置' : '恢复', style: 'destructive', onPress: () => void runPackAction('uninstall', '重置环境', sandboxClient.resetBuiltIn) },
+      ],
+    );
+  }, [installed, runPackAction, showDialog]);
 
   const effectiveManifest = manifestInput.trim() || status?.manifestSource?.trim() || '';
 
@@ -190,7 +204,6 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
     })();
   }, [load, selfTestBusy]);
 
-  const installed = status?.installed === true;
   const blocked = installed && status?.executionAvailable === false;
   const size = status?.usedBytes ?? status?.sizeBytes ?? 0;
   const sizeLabel = formatSandboxBytes(size);
@@ -216,7 +229,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             ) : null}
           </View>
           <Text style={styles.subtitle}>
-            {blocked ? '原生自检或扩展包检查未通过，命令执行已关闭。' : installed ? '脚本在当前会话的 /workspace 处理数据。由内核阻止 IP 联网，超时回收子进程。' : '按需下载或导入 Linux 扩展包即可运行受控脚本。'}
+            {blocked ? '原生自检或扩展包检查未通过，命令执行已关闭。' : installed ? '内置 Alpine + Python 3 离线环境。脚本在 /workspace 运行，由内核阻止联网并超时回收。' : '按需下载或导入 Linux 扩展包即可运行受控脚本。'}
           </Text>
           <View style={styles.heroMetrics}>
             <View style={styles.metricPill}>
@@ -225,6 +238,19 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             <View style={styles.metricPill}>
               <Text style={styles.metricText}>占用 · {sizeLabel}</Text>
             </View>
+          </View>
+          <View style={styles.heroActionRow}>
+            <Text style={styles.hint}>{installed ? '内置环境已自动校验，开箱即用' : '可一键恢复内置环境，或在高级中导入'}</Text>
+            <Pressable
+              disabled={packBusy !== null}
+              feedback="button"
+              accessibilityRole="button"
+              accessibilityLabel={installed ? '重置环境' : '恢复内置环境'}
+              onPress={resetEnvironment}
+              style={styles.resetButton}
+            >
+              <Text style={styles.resetText}>{installed ? '重置环境' : '恢复内置环境'}</Text>
+            </Pressable>
           </View>
         </View>
 
@@ -242,6 +268,51 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             <Text style={styles.errorText}>{terminalError}</Text>
           </View>
         ) : null}
+        <SectionLabel text="超时档位" />
+        <View style={styles.card}>
+          <Text style={styles.hint}>执行时间上限会立即保存</Text>
+          {timeoutError ? <View style={styles.inlineError}><Text style={styles.errorText}>{timeoutError}</Text></View> : null}
+          <View style={styles.timeoutList}>
+            {TIMEOUTS.map((item) => {
+              const selected = timeout === item.value;
+              return (
+                <Pressable key={item.value} feedback="button" accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => selectTimeoutProfile(item.value)} style={[styles.timeout, selected && styles.timeoutSelected]}>
+                  <View style={styles.timeoutHead}>
+                    <View style={[styles.radioRing, selected && styles.radioRingSelected]}>{selected ? <View style={styles.radioDot} /> : null}</View>
+                    <View style={styles.grow}><Text style={[styles.timeoutLabel, selected && styles.timeoutLabelSelected]}>{item.label}</Text><Text style={styles.hint}>{item.detail}</Text></View>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <SectionLabel text="最近执行记录" />
+        <View style={styles.card}>
+          {logs.length === 0 ? <Text style={styles.hint}>暂无执行记录</Text> : logs.slice(0, 3).map((item, index, arr) => (
+            <View key={item.id ?? `${item.command}-${index}`} style={[styles.recentRow, index === arr.length - 1 && styles.recentRowLast]}>
+              <Text style={styles.logCommand} numberOfLines={1}>{item.command}</Text>
+              <Text style={styles.value}>{item.errorCode ?? (item.exitCode === 0 ? '完成' : '未完成')}</Text>
+            </View>
+          ))}
+        </View>
+
+        <Pressable
+          feedback="button"
+          accessibilityRole="button"
+          accessibilityLabel={advancedOpen ? '高级 ▾' : '高级 ▸'}
+          accessibilityState={{ expanded: advancedOpen }}
+          onPress={() => setAdvancedOpen((open) => !open)}
+          style={styles.advancedToggle}
+        >
+          <Text style={styles.advancedToggleText}>{advancedOpen ? '高级 ▾' : '高级 ▸'}</Text>
+          <Text style={styles.hint}>{advancedOpen ? '清单、导入、自检与卸载' : '自定义清单、本地导入、自检与卸载'}</Text>
+        </Pressable>
+        <View
+          accessibilityElementsHidden={!advancedOpen}
+          importantForAccessibility={advancedOpen ? 'auto' : 'no-hide-descendants'}
+          style={!advancedOpen ? styles.advancedHidden : undefined}
+        >
         <SectionLabel text="扩展包" />
         <View style={styles.card}>
           <View style={styles.row}>
@@ -366,37 +437,6 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
         <View style={styles.card}>
           <Text style={styles.label}>网络隔离</Text>
           <Text style={styles.hint}>沙箱仅支持离线运行，内核会阻止 IPv4 和 IPv6 连接。</Text>
-          <Text style={[styles.label, styles.timeoutTitle]}>超时档位</Text>
-          {timeoutError ? (
-            <View style={styles.inlineError}>
-              <Text style={styles.errorText}>{timeoutError}</Text>
-            </View>
-          ) : null}
-          <View style={styles.timeoutList}>
-            {TIMEOUTS.map((item) => {
-              const selected = timeout === item.value;
-              return (
-                <Pressable
-                  key={item.value}
-                  feedback="button"
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  onPress={() => selectTimeoutProfile(item.value)}
-                  style={[styles.timeout, selected && styles.timeoutSelected]}
-                >
-                  <View style={styles.timeoutHead}>
-                    <View style={[styles.radioRing, selected && styles.radioRingSelected]}>
-                      {selected ? <View style={styles.radioDot} /> : null}
-                    </View>
-                    <View style={styles.grow}>
-                      <Text style={[styles.timeoutLabel, selected && styles.timeoutLabelSelected]}>{item.label}</Text>
-                      <Text style={styles.hint}>{item.detail}</Text>
-                    </View>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
         </View>
 
         <SectionLabel text="自检与执行日志" />
@@ -454,6 +494,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             })
           )}
         </View>
+        </View>
       </ScrollView>
     </View>
   );
@@ -488,6 +529,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     statusDot: { width: 8, height: 8, borderRadius: 4 },
     statusBadgeText: { fontSize: type.sm, fontWeight: weight.semibold },
     heroMetrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
+    heroActionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, marginTop: space.xs },
+    resetButton: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: space.md, justifyContent: 'center', backgroundColor: C.fillControl },
+    resetText: { color: C.textSecondary, fontSize: type.xs + 0.5, fontWeight: weight.semibold },
     metricPill: {
       paddingHorizontal: 9,
       paddingVertical: 3,
@@ -624,6 +668,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     radioDot: { width: 9, height: 9, borderRadius: 4.5, backgroundColor: C.brand },
     timeoutLabel: { color: C.text, fontSize: type.sm + 0.5, fontWeight: weight.medium },
     timeoutLabelSelected: { color: C.brand, fontWeight: weight.semibold },
+    recentRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border },
+    recentRowLast: { borderBottomWidth: 0 },
+    advancedToggle: { marginHorizontal: layout.screenPadding, marginTop: space.sm, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, paddingHorizontal: space.md, borderRadius: radius.md },
+    advancedToggleText: { color: C.text, fontSize: type.sm + 0.5, fontWeight: weight.semibold },
+    advancedHidden: { display: 'none' },
     error: {
       marginHorizontal: layout.screenPadding,
       marginTop: space.md,

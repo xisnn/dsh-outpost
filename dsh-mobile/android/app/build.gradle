@@ -227,8 +227,8 @@ android {
                 signingConfig signingConfigs.release
             } else if (allowDebugSigning) {
                 logger.warn(
-                    '⚠️ release 变体正在使用 debug 签名（DSH_ALLOW_DEBUG_RELEASE_SIGNING=true）。' +
-                    ' 这个包**不能**作为正式发布包，也不应交给用户。'
+                    'release variant is using debug signing (DSH_ALLOW_DEBUG_RELEASE_SIGNING=true). ' +
+                    'This package is for smoke testing and must not be shipped to users.'
                 )
                 signingConfig signingConfigs.debug
             } else {
@@ -255,7 +255,29 @@ def buildRuntimeRunner = tasks.register('buildRuntimeRunner', Exec) {
         new File(android.sdkDirectory, 'ndk/' + rootProject.ext.ndkVersion).absolutePath,
         runtimeOutput.get().asFile.absolutePath, runtimeAbis
 }
-tasks.named('preBuild').configure { dependsOn(buildRuntimeRunner) }
+
+// Stage only the ABI packs requested by this APK variant.
+def stageBuiltinSandboxAssets = tasks.register('stageBuiltinSandboxAssets', Sync) {
+    def requested = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
+        .split(',')
+        .collect { it.trim() }
+        .findAll { it }
+    def supported = ['arm64-v8a', 'x86_64']
+    def selected = requested.findAll { it in supported }.unique()
+    if (selected.isEmpty()) selected = ['arm64-v8a']
+    inputs.property('abis', selected)
+    selected.each { abi ->
+        from(file("src/main/sandbox-packs/${abi}")) {
+            into("sandbox-packs/${abi}")
+        }
+    }
+    into(layout.buildDirectory.dir('generated/builtinSandboxAssets'))
+}
+android.sourceSets.main.assets.srcDir(stageBuiltinSandboxAssets)
+tasks.named('preBuild').configure {
+    dependsOn(buildRuntimeRunner)
+    dependsOn(stageBuiltinSandboxAssets)
+}
 
 // ── release 签名强制检查（执行阶段）────────────────────────────────
 //
@@ -333,4 +355,3 @@ dependencies {
         implementation jscFlavor
     }
 }
-

@@ -72,6 +72,13 @@ class LinuxSandboxModule(private val react: ReactApplicationContext) : ReactCont
     fun sandboxUninstallPack(promise: Promise) = uninstall(promise)
 
     @ReactMethod
+    fun sandboxResetBuiltIn(promise: Promise) = worker.execute {
+        runCatching { sandbox.resetBuiltIn().toString() }
+            .onSuccess(promise::resolve)
+            .onFailure { promise.reject("SANDBOX_RESET", it.message, it) }
+    }
+
+    @ReactMethod
     fun sandboxSetNetworkAllowed(enabled: Boolean, promise: Promise) = worker.execute {
         runCatching { sandbox.setNetworkAllowed(enabled).toString() }
             .onSuccess(promise::resolve)

@@ -1,12 +1,18 @@
 import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, Easing, Image, StyleSheet, View} from 'react-native';
+import {Animated, Easing, Image, Platform, requireNativeComponent, StyleSheet, View} from 'react-native';
 import {RUREA_AVATAR_TIMING} from '../core/rureaAvatarMotion';
 import {brandArt} from '../core/brandArt';
 import type {BrandId} from '../design/tokens';
+import type {CallBackgroundSelection} from './callBackgroundStore';
 
 // Lossless crop of rurea-voice-call-bg-blink.jpg at (445,434), sized in source pixels.
 const closedEye = require('./assets/call-eyelid.png');
 const petals = [0.02, 0.17, 0.31, 0.52, 0.68];
+
+const NativeCallBackgroundView =
+  Platform?.OS === 'android' && typeof requireNativeComponent === 'function'
+    ? requireNativeComponent<{uri: string; playing: boolean; style?: object}>('RureaCallBackgroundView')
+    : null;
 
 function useBlink(enabled: boolean) {
   const elapsed = useRef(new Animated.Value(0)).current;
@@ -52,13 +58,17 @@ const Petal = memo(function Petal({index, width, height, tint}: {index: number; 
       {rotate: phase.interpolate({inputRange: [0, 1], outputRange: ['-38deg', '206deg']})}]}]} />;
 });
 
-// This layer owns the portrait frames. A future loop can share its cover rectangle and static poster.
-export const CallPortrait = memo(function CallPortrait({width, height, animate, dark, energy, brand}: {
+// This layer owns the portrait frames and custom static/animated backgrounds.
+export const CallPortrait = memo(function CallPortrait({width, height, animate, dark, energy, brand, background}: {
   width: number; height: number; animate: boolean; dark: boolean; energy: Animated.Value; brand: BrandId;
+  background?: CallBackgroundSelection;
 }) {
   const [loaded, setLoaded] = useState(false);
-  const art = brandArt[brand];
-  const eyelidOpacity = useBlink(animate && loaded && art.hasBlink);
+  const portraitBrand = background?.kind === 'builtin' ? background.brand : brand;
+  const art = brandArt[portraitBrand];
+  const customBackground = background?.kind === 'custom' ? {uri: background.uri} : null;
+  const hasBlink = !customBackground && art.hasBlink;
+  const eyelidOpacity = useBlink(animate && loaded && hasBlink);
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     pulse.setValue(0);
@@ -73,17 +83,25 @@ export const CallPortrait = memo(function CallPortrait({width, height, animate, 
   // Rurea's moon sits behind the sword-wielding portrait; Hotaru's wallpaper already paints its own soft moon,
   // so the additive halo is only drawn for the brand whose frame needs it.
   const moon = 840 * scale;
-  const petalTint = brand === 'hotaru' ? '#F7C9D8' : '#F4CDDA';
+  const petalTint = portraitBrand === 'hotaru' ? '#F7C9D8' : '#F4CDDA';
   return <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
-    <Image accessible={false} source={art.callBackground} resizeMode="stretch" fadeDuration={0} style={[styles.absolute, frame, {left, top}]} />
-    {art.hasBlink ? <Animated.Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
+    {customBackground ? (
+      NativeCallBackgroundView ? (
+        <NativeCallBackgroundView uri={customBackground.uri} playing={animate} style={StyleSheet.absoluteFill} />
+      ) : (
+        <Image accessible={false} source={customBackground} resizeMode="cover" fadeDuration={0} style={StyleSheet.absoluteFill} />
+      )
+    ) : (
+      <Image accessible={false} source={art.callBackground} resizeMode="stretch" fadeDuration={0} style={[styles.absolute, frame, {left, top}]} />
+    )}
+    {hasBlink ? <Animated.Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
       style={[styles.absolute, {left: left + 445 * scale, top: top + 434 * scale, width: 98 * scale, height: 67 * scale, opacity: eyelidOpacity}]} /> : null}
-    {dark && <View style={[StyleSheet.absoluteFill, {backgroundColor: brand === 'hotaru' ? 'rgba(38,20,34,0.58)' : 'rgba(32,21,49,0.56)'}]} />}
-    {brand === 'rurea' ? <Animated.Image source={require('./assets/call-moon.png')} style={[styles.absolute,
+    {dark && <View style={[StyleSheet.absoluteFill, {backgroundColor: portraitBrand === 'hotaru' ? 'rgba(38,20,34,0.58)' : 'rgba(32,21,49,0.56)'}]} />}
+    {portraitBrand === 'rurea' && !customBackground ? <Animated.Image source={require('./assets/call-moon.png')} style={[styles.absolute,
       {width: moon, height: moon, left: left + 377 * scale - moon / 2, top: top + 498 * scale - moon / 2,
         opacity: animate ? pulse.interpolate({inputRange: [0, 1], outputRange: [0.12, 0.29]}) : 0.17,
         transform: [{scale: animate ? Animated.add(1, Animated.add(Animated.multiply(pulse, 0.016), Animated.multiply(energy, 0.024))) : 1}] }]} /> : null}
-    {animate && petals.map((_, index) => <Petal key={index} index={index} width={width} height={height} tint={petalTint} />)}
+    {!customBackground && animate && petals.map((_, index) => <Petal key={index} index={index} width={width} height={height} tint={petalTint} />)}
   </View>;
 });
 

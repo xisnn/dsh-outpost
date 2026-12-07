@@ -42,6 +42,26 @@ export async function pickRuntimePackage(): Promise<PickedFile | null> {
   }
 }
 
+export async function pickSingleImage(): Promise<PickedFile | null> {
+  try {
+    const [picked] = await pick({
+      type: [types.images],
+      allowMultiSelection: false,
+      mode: 'import',
+    });
+    if (!picked) return null;
+    return {
+      uri: picked.uri,
+      name: picked.name ?? `image-${Date.now()}`,
+      size: picked.size ?? undefined,
+      mime: picked.type ?? undefined,
+    };
+  } catch (e) {
+    if (isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) return null;
+    throw e;
+  }
+}
+
 export async function pickAttachments(mode: PickMode, access: 'open' | 'import' = 'import'): Promise<PickedFile[]> {
   try {
     const res = await pick({

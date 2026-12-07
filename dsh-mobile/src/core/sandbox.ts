@@ -15,6 +15,8 @@ export interface SandboxPackStatus {
   timeoutProfile: SandboxTimeoutProfile;
   paused?: boolean;
   manifestSource?: string | null;
+  builtIn?: boolean;
+  builtInError?: string | null;
   state?: string;
   code?: string | null;
   message?: string | null;
@@ -65,6 +67,7 @@ type SandboxBridge = {
   sandboxImportPack?: (manifest?: string) => Promise<string>;
   sandboxImportPackUri?: (uri: string, manifest?: string) => Promise<string>;
   sandboxUninstallPack?: () => Promise<string>;
+  sandboxResetBuiltIn?: () => Promise<string>;
   sandboxSetNetworkAllowed?: (enabled: boolean) => Promise<string>;
   sandboxSetTimeoutProfile?: (profile: SandboxTimeoutProfile) => Promise<string>;
   sandboxSelfTest?: () => Promise<string>;
@@ -123,6 +126,11 @@ export const sandboxClient = {
   },
   uninstall: async (): Promise<SandboxPackStatus> => {
     const fn = bridge().sandboxUninstallPack;
+    if (!fn) throw new Error('SANDBOX_UNSUPPORTED');
+    return parse<SandboxPackStatus>(await fn());
+  },
+  resetBuiltIn: async (): Promise<SandboxPackStatus> => {
+    const fn = bridge().sandboxResetBuiltIn ?? bridge().sandboxUninstallPack;
     if (!fn) throw new Error('SANDBOX_UNSUPPORTED');
     return parse<SandboxPackStatus>(await fn());
   },

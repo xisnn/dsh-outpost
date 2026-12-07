@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +24,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinuxSandboxTest {
+    @Test
+    fun bundledAlpinePackContainsPythonAndNoHeavyOptionalPackages() {
+        for (abi in listOf("arm64-v8a", "x86_64")) {
+            val candidates = listOf(
+                Path.of("../app/src/main/sandbox-packs/$abi"),
+                Path.of("dsh-mobile/android/app/src/main/sandbox-packs/$abi"),
+            )
+            val source = candidates.firstOrNull { Files.isDirectory(it) }
+                ?: return // The lightweight core module can still run standalone.
+            val manifest = SandboxPackManifest.parse(Files.readString(source.resolve("manifest.json")))
+            val packZip = source.resolve("pack.zip")
+            assertEquals("alpine-python3", manifest.id)
+            assertEquals(abi, manifest.abi)
+            assertTrue(manifest.sizeBytes > 1_000_000L)
+            assertEquals(manifest.sizeBytes, Files.size(packZip))
+            assertEquals(manifest.sha256, sha256(Files.readAllBytes(packZip)))
+            ZipFile(packZip.toFile()).use { zip ->
+                val names = zip.entries().asSequence().map { it.name }.toList()
+                assertTrue(zip.getEntry("rootfs/bin/busybox") != null)
+                assertTrue(zip.getEntry("rootfs/usr/bin/python3.12") != null)
+                assertTrue(zip.getEntry("rootfs/usr/lib/libpython3.12.so.1.0") != null)
+                assertTrue(zip.getEntry("rootfs/usr/bin/node") == null)
+                assertTrue(
+                    names.none {
+                        it.startsWith("rootfs/usr/lib/python3.12/site-packages/") &&
+                            it != "rootfs/usr/lib/python3.12/site-packages/" &&
+                            it != "rootfs/usr/lib/python3.12/site-packages/README.txt"
+                    },
+                )
+                val linksEntry = zip.getEntry("rootfs-links.json")
+                val execsEntry = zip.getEntry("rootfs-executables.json")
+                assertNotNull(linksEntry)
+                assertNotNull(execsEntry)
+                val linksText = zip.getInputStream(linksEntry).bufferedReader().use { it.readText() }
+                val execsText = zip.getInputStream(execsEntry).bufferedReader().use { it.readText() }
+                assertTrue(linksText.contains("\"usr/bin/python3\":\"python3.12\""))
+                assertTrue(execsText.contains("\"bin/busybox\""))
+                assertTrue(execsText.contains("\"usr/bin/python3.12\""))
+                assertTrue(execsText.contains("lib/ld-musl-"))
+            }
+        }
+    }
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
