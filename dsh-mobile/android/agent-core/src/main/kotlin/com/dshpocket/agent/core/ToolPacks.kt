@@ -7,6 +7,7 @@ object ToolPacks {
         "miniapps" to "Mini Apps", "data" to "手机原生数据", "office" to "Office 文档", "mcp" to "远程 MCP",
         "schedule" to "定时任务", "system_assistant" to "本机系统助手", "media" to "本地视频理解")
     val modes = setOf("always", "catalog", "off")
+    const val SYSTEM_ASSISTANT = "system_assistant"
     fun owner(name: String): String? = when {
         name == "video_inspect" -> "media"
         name.startsWith("assistant_") -> "system_assistant"
@@ -55,7 +56,8 @@ class SessionToolPacks(
             addAll(groups[null].orEmpty().filterNot { it.name == "read_skill" })
             addAll(specs.filter { spec -> ToolPacks.owner(spec.name)?.let { state.mode(it) == "always" } == true })
             addAll(groups[null].orEmpty().filter { it.name == "read_skill" })
-            for (pack in state.mounted.distinct()) if (state.mode(pack) == "catalog") addAll(groups[pack].orEmpty())
+            for (pack in state.mounted.distinct()) if (state.mode(pack) == "catalog" && pack != ToolPacks.SYSTEM_ASSISTANT) addAll(groups[pack].orEmpty())
+            if (ToolPacks.SYSTEM_ASSISTANT in state.mounted) addAll(groups[ToolPacks.SYSTEM_ASSISTANT].orEmpty())
         }
         previousSpecs = specs
         previousSelection = state

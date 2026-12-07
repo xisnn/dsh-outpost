@@ -781,7 +781,7 @@ class WebSearchTool(
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "web_search",
-        description = "Search the live public web for up-to-date facts, news, weather, prices, releases, schedules, docs, or unfamiliar entities. Returns titles, URLs, and snippets. Call web_fetch on 1-2 authoritative URLs when full page details are needed.",
+        description = "Search the live public web when exact URL citations, foreign-language primary sources, or full web results are needed, or when assistant_search returns ASSISTANT_NO_RESULT. If assistant_* is mounted, prefer it first for domestic weather/news/prices/policies/encyclopedia and life services. Returns titles, URLs, and snippets; use web_fetch for full page details.",
         parameters = mapOf(
             "type" to "object",
             "properties" to mapOf(

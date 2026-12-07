@@ -27,6 +27,31 @@ class ToolPacksAndHistoryTest {
         modes = mapOf("browser" to "off"); assertEquals(base, names()); assertEquals(ToolStatus.DENIED, call("browser_open").status)
         assertEquals(ToolStatus.DENIED, call("use_pack", "browser").status)
     }
+    @Test fun verifiedAssistantRoutingIsDynamicOnlyWhileMountedAndReversible() {
+        val available = listOf(tool("workspace_read"), tool("web_search")) +
+            SystemAssistantTool.all { _, _ -> ToolOutput(ToolStatus.OK, "ok") }
+        var mounted = false
+        val packs = SessionToolPacks(available,
+            { PackSelection(emptyMap(), if (mounted) listOf(SystemAssistantMcp.PACK) else emptyList()) },
+            { _, add -> mounted = add; PackSelection(emptyMap(), if (mounted) listOf(SystemAssistantMcp.PACK) else emptyList()) },
+            { pack -> if (pack == SystemAssistantMcp.PACK) SystemAssistantMcp.COST_ROUTING_GUIDE else "" })
+        val registry = ToolRegistry(available + packs.controls(), packs)
+        fun names() = registry.specs.map { it.name }
+        val prefix = names()
+        assertTrue(prefix.none { it.startsWith("assistant_") })
+        assertEquals("", SystemAssistantMcp.routingPromptBlock(false, true, emptyList()))
+        assertFalse(mounted)
+        assertEquals(prefix, names())
+
+        registry.find("use_pack")!!.execute(ToolCall("mount", "use_pack", mapOf("pack" to SystemAssistantMcp.PACK)))
+        assertEquals(prefix + SystemAssistantMcp.TOOL_NAMES.sorted(), names())
+        assertEquals("\n" + SystemAssistantMcp.COST_ROUTING_GUIDE,
+            SystemAssistantMcp.routingPromptBlock(true, true, names()))
+        registry.find("drop_pack")!!.execute(ToolCall("drop", "drop_pack", mapOf("pack" to SystemAssistantMcp.PACK)))
+        assertEquals(prefix, names())
+        assertEquals("", SystemAssistantMcp.routingPromptBlock(false, true, names()))
+    }
+
     @Test fun originalConstraintSurvivesSeveralCompactions() {
         val quote = "必须保留  两个空格。"
         var summary = ContextCompactor.summarizeConversationTurns(listOf("user" to quote))

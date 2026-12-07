@@ -30,6 +30,8 @@ import { ShortcutGlyph } from './VectorGlyphs';
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { capsuleContainerStyle, capsuleTextStyle, computeGlyphOpticalOffset } from '../rurea/capsuleOptics';
 import { type AgentSessionSummary } from '../core/agent';
+
+export const QUICK_INBOX_SESSION_ID = 'system-quick-inbox';
 import { formatShortTime } from '../core/agentPersistence';
 import {
   clamp,
@@ -466,15 +468,21 @@ export function AgentSidebarDrawer({
     phase === 'waiting_phone_seat';
 
   const buddySessions = useMemo(
-    () => sessions.filter((item) => item.buddyId === item.id),
+    () => sessions.filter((item) => item.buddyId === item.id && !item.systemInbox),
+    [sessions],
+  );
+  const quickInbox = useMemo(
+    () => sessions.find(
+      (item) => item.id === QUICK_INBOX_SESSION_ID && item.systemInbox === true && item.messageCount > 0,
+    ),
     [sessions],
   );
   const runningSessions = useMemo(
-    () => sessions.filter((item) => !item.buddyId && isActiveRunPhase(item.runPhase)),
+    () => sessions.filter((item) => !item.buddyId && !item.systemInbox && isActiveRunPhase(item.runPhase)),
     [sessions],
   );
   const recentSessions = useMemo(
-    () => sessions.filter((item) => !item.buddyId && !isActiveRunPhase(item.runPhase)),
+    () => sessions.filter((item) => !item.buddyId && !item.systemInbox && !isActiveRunPhase(item.runPhase)),
     [sessions],
   );
   const dialogueSessions = useMemo(
@@ -701,6 +709,44 @@ export function AgentSidebarDrawer({
             </Pressable>
           ))}
         </View>
+
+        {quickInbox ? (
+          <View style={styles.quickInboxWrap}>
+            <Pressable
+              onPress={() => {
+                if (quickInbox.id === activeSessionId) onClose();
+                else if (!sessionControlsLocked) onSelect(quickInbox.id);
+              }}
+              disabled={sessionControlsLocked}
+              feedback="row"
+              accessibilityRole="button"
+              accessibilityLabel="打开随手收集箱"
+              accessibilityHint="查看已收集的要点与待办，可继续发消息"
+              style={[
+                styles.quickInboxRow,
+                quickInbox.id === activeSessionId ? styles.quickInboxRowActive : null,
+              ]}
+            >
+              <View style={styles.quickInboxIcon}>
+                <Text style={styles.quickInboxIconText}>▤</Text>
+              </View>
+              <View style={styles.quickInboxText}>
+                <Text
+                  style={[
+                    styles.quickInboxTitle,
+                    quickInbox.id === activeSessionId ? styles.sessionTitleActive : null,
+                  ]}
+                >
+                  随手收集箱
+                </Text>
+                <Text style={styles.quickInboxMeta} numberOfLines={1}>
+                  {quickInbox.messageCount} 条收集 · 点开继续聊
+                </Text>
+              </View>
+              <Text style={styles.quickInboxChevron}>›</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {/* 3. 中间主体：紧凑「伙伴」区 + 清爽单区「对话」列表 */}
         <ScrollView
@@ -1047,6 +1093,56 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       color: C.text,
       fontSize: tv.type.micro + 1,
       fontWeight: '600',
+    },
+    quickInboxWrap: {
+      paddingHorizontal: 12,
+      paddingBottom: 6,
+    },
+    quickInboxRow: {
+      minHeight: 52,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: tv.radius.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      backgroundColor: C.bgRaised,
+    },
+    quickInboxRowActive: {
+      backgroundColor: C.brandWash,
+    },
+    quickInboxIcon: {
+      width: 28,
+      height: 28,
+      borderRadius: 9,
+      backgroundColor: C.fillControl,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    quickInboxIconText: {
+      color: C.textSecondary,
+      fontSize: 16,
+      includeFontPadding: false,
+    },
+    quickInboxText: {
+      flex: 1,
+      minWidth: 0,
+    },
+    quickInboxTitle: {
+      color: C.text,
+      fontSize: tv.type.sm,
+      fontWeight: '600',
+    },
+    quickInboxMeta: {
+      color: C.textTertiary,
+      fontSize: tv.type.micro,
+      marginTop: 1,
+    },
+    quickInboxChevron: {
+      color: C.textTertiary,
+      fontSize: 18,
     },
     buddySection: {
       marginTop: 6,

@@ -56,6 +56,7 @@ internal class FloatingReplyOverlay(
     private var result: FloatingReplyResult? = null
     private var errorMessage: String? = null
     private var pickerOpen: Boolean = false
+    private var temporaryRelationship: String? = null
     private var regenerateSeed: Int = 0
     private var activeHandle: FloatingReplyService.RequestHandle? = null
     private var closed = false
@@ -77,6 +78,7 @@ internal class FloatingReplyOverlay(
         result = null
         errorMessage = null
         pickerOpen = false
+        temporaryRelationship = null
         regenerateSeed = 0
         requestReplies()
     }
@@ -124,6 +126,7 @@ internal class FloatingReplyOverlay(
             fallbackContactName = fallbackName,
             screens = currentBatch,
             regenerateSeed = seed,
+            temporaryRelationship = temporaryRelationship,
         ) { outcome ->
             main.post {
                 if (closed || activeHandle !== handle) return@post
@@ -151,14 +154,16 @@ internal class FloatingReplyOverlay(
         val person = activePerson
         val detected = detectedContactName
         return when {
+            temporaryRelationship != null ->
+                "使用我的回话风格 · $temporaryRelationship ▾"
             person != null && person.relationship.isNotBlank() ->
                 "当前：${person.displayName} · ${person.relationship} ▾"
             person != null ->
                 "当前：${person.displayName} · 设关系 ▾"
             !detected.isNullOrBlank() ->
-                "识别到：$detected · 设关系 ▾"
+                "识别到：$detected · 使用我的回话风格 ▾"
             else ->
-                "通用回复 · 选对象 ▾"
+                "使用我的回话风格 · 选对象 ▾"
         }
     }
 
@@ -282,8 +287,8 @@ internal class FloatingReplyOverlay(
             setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10))
         }
         val targetName = activePerson?.displayName ?: detectedContactName
-        if (!targetName.isNullOrBlank()) {
-            box.addView(ui.label("为「$targetName」选择关系", 11.5f).apply {
+        run {
+            box.addView(ui.label(if (targetName.isNullOrBlank()) "使用我的回话风格 · 按临时关系重拟" else "为「$targetName」选择关系", 11.5f).apply {
                 setTextColor(ui.secondaryInk)
             })
             val currentRel = activePerson?.relationship.orEmpty()
@@ -304,13 +309,10 @@ internal class FloatingReplyOverlay(
                         contentDescription = "设关系为 $rel"
                         isFocusable = true
                         setOnClickListener {
-                            runCatching { peopleStore.quickTagRelationship(targetName, rel) }.onSuccess { saved ->
-                                activePerson = saved
-                                detectedContactName = saved.displayName
-                                pickerOpen = false
-                                regenerateSeed += 1
-                                requestReplies()
-                            }
+                            temporaryRelationship = rel
+                            pickerOpen = false
+                            regenerateSeed += 1
+                            requestReplies()
                         }
                     }
                     row.addView(
@@ -326,7 +328,7 @@ internal class FloatingReplyOverlay(
         }
 
         val savedPeople = peopleStore.list().take(8)
-        if (savedPeople.isNotEmpty() || activePerson != null) {
+        run {
             box.addView(ui.label("切换常聊对象", 11.5f).apply {
                 setTextColor(ui.secondaryInk)
                 setPadding(0, if (!targetName.isNullOrBlank()) ui.dp(10) else 0, 0, ui.dp(4))
@@ -355,6 +357,7 @@ internal class FloatingReplyOverlay(
                         isFocusable = true
                         setOnClickListener {
                             activePerson = person
+                            temporaryRelationship = null
                             if (person == null) detectedContactName = null
                             pickerOpen = false
                             regenerateSeed += 1
@@ -375,6 +378,10 @@ internal class FloatingReplyOverlay(
                 box.addView(row)
             }
         }
+        box.addView(ui.button("管理风格与常聊对象") {
+            RureaOverlayInbox.open(service, "people")
+            dismiss()
+        }.apply { setTextColor(ui.accent); contentDescription = "管理风格与常聊对象" })
         return box
     }
 
@@ -469,6 +476,7 @@ internal class FloatingReplyOverlay(
                     val fact = current.factSummary
                     // Dismiss overlay BEFORE direct input filling so active window is unobstructed.
                     dismiss(notify = false)
+                    peopleStore.recordStyleObservation(targetPerson?.displayName ?: targetName, targetPerson?.relationship.orEmpty(), current)
                     onAdopted(candidate, fact, targetPerson, targetName, used)
                 }
             }

@@ -27,12 +27,22 @@ data class PersonContextRecord(
     val toneNote: String = "",
     val recentFacts: List<String> = emptyList(),
     val updatedAt: Long = 0L,
+    val styleSummary: String = "",
+)
+
+data class StyleObservation(
+    val contactName: String? = null,
+    val relationship: String = "",
+    val styleHint: String,
+    val samplePhrases: List<String> = emptyList(),
 )
 
 data class PeopleContextSnapshot(
     val version: Int = PeopleContextStore.SCHEMA_VERSION,
     val autoRecordFacts: Boolean = true,
     val people: List<PersonContextRecord> = emptyList(),
+    val selfStyleProfile: String = "",
+    val pendingStyleObservations: List<StyleObservation> = emptyList(),
 )
 
 /**
@@ -53,6 +63,12 @@ object PeopleContextPolicy {
     const val MAX_NAME_LEN = 40
     const val MAX_RELATIONSHIP_LEN = 24
     const val MAX_ALIASES = 6
+    const val MAX_SELF_STYLE_LEN = 400
+    const val MAX_PERSON_STYLE_LEN = 240
+    const val MAX_PENDING_STYLE_OBSERVATIONS = 40
+    const val MAX_STYLE_HINT_LEN = 120
+    const val MAX_STYLE_QUOTES = 2
+    const val MAX_STYLE_QUOTE_LEN = 80
 
     private val TRAILING_COUNT_SUFFIX = Regex("""(?:\s*[(（\[]\s*\d+\+?\s*[)）\]])+$""")
     private val LEADING_BULLET = Regex("""^[-•·*\d.)、\s]+""")
@@ -121,6 +137,49 @@ object PeopleContextPolicy {
         return cleaned.take(MAX_FACT_LEN)
     }
 
+    private fun sanitizeStyleText(raw: String?, maxLength: Int, allowEmpty: Boolean = false): String? {
+        if (raw == null) return null
+        val cleaned = raw.replace(Regex("""[\r\n\t]+"""), " ")
+            .replace(Regex("""\s{2,}"""), " ").trim()
+        if (cleaned.isEmpty()) return if (allowEmpty) "" else null
+        if (containsSensitiveFact(cleaned)) return null
+        return cleaned.take(maxLength).trim()
+    }
+
+    fun sanitizeSelfStyle(raw: String?): String? = sanitizeStyleText(raw, MAX_SELF_STYLE_LEN, allowEmpty = true)
+
+    fun sanitizePersonStyle(raw: String?): String? = sanitizeStyleText(raw, MAX_PERSON_STYLE_LEN, allowEmpty = true)
+
+    fun sanitizeStyleObservation(raw: StyleObservation?): StyleObservation? {
+        if (raw == null) return null
+        val contact = raw.contactName?.let(::normalizeName)?.take(MAX_NAME_LEN)?.takeIf {
+            it.isNotBlank() && !containsSensitiveFact(it)
+        }
+        val relationship = sanitizeStyleText(raw.relationship, MAX_RELATIONSHIP_LEN, allowEmpty = true).orEmpty()
+        val phrases = raw.samplePhrases.map { phrase ->
+            sanitizeStyleText(phrase, MAX_STYLE_QUOTE_LEN) ?: return null
+        }.distinct().take(MAX_STYLE_QUOTES)
+        val hint = sanitizeStyleText(raw.styleHint, MAX_STYLE_HINT_LEN)
+            ?: phrases.takeIf { it.isNotEmpty() }?.joinToString("、", "常用短表达：")?.take(MAX_STYLE_HINT_LEN)
+            ?: return null
+        return StyleObservation(contact, relationship, hint, phrases)
+    }
+
+    fun mergeStyleObservation(existing: List<StyleObservation>, incoming: StyleObservation?): List<StyleObservation> {
+        val safe = sanitizeStyleObservation(incoming) ?: return existing
+            .mapNotNull(::sanitizeStyleObservation).takeLast(MAX_PENDING_STYLE_OBSERVATIONS)
+        val key = styleObservationKey(safe)
+        val retained = existing.mapNotNull(::sanitizeStyleObservation).filterNot { styleObservationKey(it) == key }
+        return (retained + safe).takeLast(MAX_PENDING_STYLE_OBSERVATIONS)
+    }
+
+    fun styleObservationKey(observation: StyleObservation): String = listOf(
+        observation.contactName?.let(::matchKey).orEmpty(),
+        observation.relationship.trim().lowercase(),
+        observation.styleHint.lowercase(),
+        observation.samplePhrases.joinToString("\u0000").lowercase(),
+    ).joinToString("\u0001")
+
     fun sanitizeAliases(aliases: List<String>, displayName: String): List<String> {
         val mainKey = matchKey(displayName)
         val seen = LinkedHashSet<String>()
@@ -161,6 +220,9 @@ object PeopleContextPolicy {
         if (person.toneNote.isNotBlank()) {
             lines += "口吻偏好与注意：${person.toneNote}"
         }
+        sanitizePersonStyle(person.styleSummary)?.takeIf(String::isNotBlank)?.let {
+            lines += "此人的增量回话风格（叠加我的通用风格）：$it"
+        }
         val safeFacts = person.recentFacts.mapNotNull(::sanitizeFact).takeLast(MAX_RECENT_FACTS)
         if (safeFacts.isNotEmpty()) {
             lines += "近期聊过的前情要点（仅限此人）："
@@ -197,9 +259,28 @@ class PeopleContextStore(private val file: Path) {
                                 put("toneNote", person.toneNote)
                                 put("recentFacts", buildJsonArray { person.recentFacts.forEach { add(JsonPrimitive(it)) } })
                                 put("updatedAt", person.updatedAt)
+                                put("styleSummary", PeopleContextPolicy.sanitizePersonStyle(person.styleSummary).orEmpty())
                             },
                         )
                     }
+                },
+            )
+            put("selfStyleProfile", PeopleContextPolicy.sanitizeSelfStyle(snapshot.selfStyleProfile).orEmpty())
+            put(
+                "pendingStyleObservations",
+                buildJsonArray {
+                    snapshot.pendingStyleObservations.mapNotNull(PeopleContextPolicy::sanitizeStyleObservation)
+                        .takeLast(PeopleContextPolicy.MAX_PENDING_STYLE_OBSERVATIONS)
+                        .forEach { observation ->
+                            add(
+                                buildJsonObject {
+                                    observation.contactName?.let { put("contactName", it) }
+                                    put("relationship", observation.relationship)
+                                    put("styleHint", observation.styleHint)
+                                    put("samplePhrases", buildJsonArray { observation.samplePhrases.forEach { add(JsonPrimitive(it)) } })
+                                },
+                            )
+                        }
                 },
             )
         }.toString()
@@ -244,6 +325,9 @@ class PeopleContextStore(private val file: Path) {
                     .orEmpty()
                     .fold(emptyList<String>()) { acc, fact -> PeopleContextPolicy.mergeRecentFacts(acc, fact) }
                 val updatedAt = obj["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
+                val styleSummary = PeopleContextPolicy.sanitizePersonStyle(
+                    obj["styleSummary"]?.jsonPrimitive?.contentOrNull,
+                ).orEmpty()
                 people += PersonContextRecord(
                     id = id,
                     displayName = cleanName,
@@ -252,6 +336,7 @@ class PeopleContextStore(private val file: Path) {
                     toneNote = toneNote,
                     recentFacts = facts,
                     updatedAt = updatedAt,
+                    styleSummary = styleSummary,
                 )
                 if (people.size >= PeopleContextPolicy.MAX_PEOPLE) break
             }
@@ -259,6 +344,23 @@ class PeopleContextStore(private val file: Path) {
                 version = SCHEMA_VERSION,
                 autoRecordFacts = autoRecord,
                 people = people.sortedWith(compareByDescending<PersonContextRecord> { it.updatedAt }.thenBy { it.displayName }),
+                selfStyleProfile = PeopleContextPolicy.sanitizeSelfStyle(
+                    root["selfStyleProfile"]?.jsonPrimitive?.contentOrNull,
+                ).orEmpty(),
+                pendingStyleObservations = (root["pendingStyleObservations"] as? JsonArray)
+                    ?.mapNotNull { element ->
+                        val obj = element as? JsonObject ?: return@mapNotNull null
+                        PeopleContextPolicy.sanitizeStyleObservation(
+                            StyleObservation(
+                                contactName = obj["contactName"]?.jsonPrimitive?.contentOrNull,
+                                relationship = obj["relationship"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                styleHint = obj["styleHint"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                                samplePhrases = (obj["samplePhrases"] as? JsonArray)
+                                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+                            ),
+                        )
+                    }
+                    .orEmpty().fold(emptyList()) { acc, item -> PeopleContextPolicy.mergeStyleObservation(acc, item) },
             )
         }
     }
@@ -276,6 +378,56 @@ class PeopleContextStore(private val file: Path) {
         writeLocked(updated)
         return updated
     }
+
+    @Synchronized
+    fun selfStyleProfile(): String = readLocked().selfStyleProfile
+
+    @Synchronized
+    fun setSelfStyleProfile(raw: String): PeopleContextSnapshot {
+        val safe = requireNotNull(PeopleContextPolicy.sanitizeSelfStyle(raw)) { "风格画像包含敏感信息" }
+        val updated = readLocked().copy(selfStyleProfile = safe)
+        writeLocked(updated)
+        return updated
+    }
+
+    @Synchronized
+    fun setPersonStyleSummary(personId: String, raw: String): PersonContextRecord? {
+        val safe = requireNotNull(PeopleContextPolicy.sanitizePersonStyle(raw)) { "联系人风格包含敏感信息" }
+        val current = readLocked()
+        val target = current.people.firstOrNull { it.id == personId } ?: return null
+        val updated = target.copy(styleSummary = safe)
+        writeLocked(current.copy(people = current.people.filterNot { it.id == personId } + updated))
+        return updated
+    }
+
+    @Synchronized
+    fun recordStyleObservation(
+        contactName: String? = null,
+        relationship: String = "",
+        observedStyle: String?,
+        observedQuotes: List<String> = emptyList(),
+    ): Boolean {
+        val current = readLocked()
+        if (!current.autoRecordFacts || (observedStyle.isNullOrBlank() && observedQuotes.isEmpty())) return false
+        val observation = PeopleContextPolicy.sanitizeStyleObservation(
+            StyleObservation(contactName, relationship, observedStyle.orEmpty(), observedQuotes),
+        ) ?: return false
+        val merged = PeopleContextPolicy.mergeStyleObservation(current.pendingStyleObservations, observation)
+        if (merged == current.pendingStyleObservations) return false
+        writeLocked(current.copy(pendingStyleObservations = merged))
+        return true
+    }
+
+    @Synchronized
+    fun dreamSelfStyle(refine: ((ModelRequest) -> String?)? = null): PeopleContextSnapshot {
+        val current = readLocked()
+        val updated = SelfStyleDream.consolidate(current, refine)
+        if (updated == current) return current
+        writeLocked(updated)
+        return updated
+    }
+
+    @Synchronized fun dreamSelfStyleOffline(): PeopleContextSnapshot = dreamSelfStyle()
 
     @Synchronized
     fun list(): List<PersonContextRecord> = readLocked().people
@@ -312,6 +464,7 @@ class PeopleContextStore(private val file: Path) {
         toneNote: String = "",
         aliases: List<String> = emptyList(),
         recentFacts: List<String>? = null,
+        styleSummary: String? = null,
         now: Long = System.currentTimeMillis(),
     ): PersonContextRecord {
         val cleanName = PeopleContextPolicy.normalizeName(displayName)
@@ -324,6 +477,7 @@ class PeopleContextStore(private val file: Path) {
         val current = readLocked()
         val editId = id?.trim()?.takeIf { it.isNotEmpty() }
         val existingById = if (editId != null) current.people.firstOrNull { it.id == editId } else null
+        val cleanStyle = PeopleContextPolicy.sanitizePersonStyle(styleSummary ?: existingById?.styleSummary.orEmpty()).orEmpty()
         if (editId != null && existingById == null) {
             throw IllegalArgumentException("未找到该对象")
         }
@@ -347,6 +501,7 @@ class PeopleContextStore(private val file: Path) {
             toneNote = cleanTone,
             recentFacts = mergedFacts,
             updatedAt = now,
+            styleSummary = cleanStyle,
         )
         val nextList = current.people.filterNot { it.id == saved.id } + saved
         writeLocked(current.copy(people = nextList))
@@ -454,8 +609,28 @@ class PeopleContextStore(private val file: Path) {
     @Synchronized
     fun restoreJson(raw: String): PeopleContextSnapshot {
         val parsed = decodeSnapshot(raw, strict = true)
-        writeLocked(parsed)
-        return parsed
+        val current = readLocked()
+        val root = json.parseToJsonElement(raw).jsonObject
+        val restored = parsed.copy(
+            people = parsed.people.map { saved ->
+                val existing = current.people.firstOrNull { it.id == saved.id }
+                val rawPerson = (root["people"] as? JsonArray)?.filterIsInstance<JsonObject>()
+                    ?.firstOrNull { it["id"]?.jsonPrimitive?.contentOrNull == saved.id }
+                if (existing != null && rawPerson?.containsKey("styleSummary") != true) {
+                    saved.copy(styleSummary = existing.styleSummary)
+                } else {
+                    saved
+                }
+            },
+            selfStyleProfile = if (root.containsKey("selfStyleProfile")) parsed.selfStyleProfile else current.selfStyleProfile,
+            pendingStyleObservations = if (root.containsKey("pendingStyleObservations")) {
+                parsed.pendingStyleObservations
+            } else {
+                current.pendingStyleObservations
+            },
+        )
+        writeLocked(restored)
+        return restored
     }
 
     private fun readLocked(): PeopleContextSnapshot {

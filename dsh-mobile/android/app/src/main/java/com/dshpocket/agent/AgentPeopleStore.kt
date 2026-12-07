@@ -1,6 +1,8 @@
 package com.dshpocket.agent
 
 import android.content.Context
+import com.dshpocket.agent.core.FloatingReplyResult
+import com.dshpocket.agent.core.ModelRequest
 import com.dshpocket.agent.core.PeopleContextPolicy
 import com.dshpocket.agent.core.PeopleContextSnapshot
 import com.dshpocket.agent.core.PeopleContextStore
@@ -32,6 +34,36 @@ class AgentPeopleStore private constructor(context: Context) {
     @Synchronized fun findByName(name: String?): PersonContextRecord? = store.findByName(name)
     @Synchronized fun autoRecordFacts(): Boolean = store.autoRecordFacts()
 
+    @Synchronized fun selfStyleProfile(): String = store.selfStyleProfile()
+
+    @Synchronized fun setSelfStyleProfile(profile: String): JSONObject =
+        snapshotToJson(store.setSelfStyleProfile(profile))
+
+    @Synchronized fun setPersonStyleSummary(personId: String, summary: String): JSONObject {
+        store.setPersonStyleSummary(personId, summary)
+        return snapshotToJson(store.snapshot())
+    }
+
+    @Synchronized fun recordStyleObservation(
+        contactName: String?,
+        relationship: String = "",
+        observedStyle: String?,
+        observedQuotes: List<String> = emptyList(),
+    ): Boolean = store.recordStyleObservation(contactName, relationship, observedStyle, observedQuotes)
+
+    @Synchronized fun recordStyleObservation(
+        contactName: String?,
+        relationship: String = "",
+        result: FloatingReplyResult,
+    ): Boolean = recordStyleObservation(contactName, relationship, result.observedStyle, result.observedQuotes)
+
+    @Synchronized fun pendingStyleObservations(): Int = snapshot().pendingStyleObservations.size
+
+    @Synchronized fun dreamSelfStyle(refine: ((ModelRequest) -> String?)? = null): PeopleContextSnapshot =
+        store.dreamSelfStyle(refine)
+
+    @Synchronized fun dreamSelfStyleOffline(): PeopleContextSnapshot = store.dreamSelfStyleOffline()
+
     @Synchronized fun setAutoRecordFacts(enabled: Boolean): JSONObject =
         snapshotToJson(store.setAutoRecordFacts(enabled))
 
@@ -41,6 +73,7 @@ class AgentPeopleStore private constructor(context: Context) {
         relationship: String,
         toneNote: String,
         aliases: List<String> = emptyList(),
+        styleSummary: String? = null,
     ): JSONObject {
         store.upsert(
             id = id,
@@ -48,6 +81,7 @@ class AgentPeopleStore private constructor(context: Context) {
             relationship = relationship,
             toneNote = toneNote,
             aliases = aliases,
+            styleSummary = styleSummary,
         )
         return snapshotToJson(store.snapshot())
     }
@@ -96,13 +130,22 @@ class AgentPeopleStore private constructor(context: Context) {
                     .put("relationship", person.relationship)
                     .put("toneNote", person.toneNote)
                     .put("recentFacts", JSONArray(person.recentFacts))
-                    .put("updatedAt", person.updatedAt),
+                    .put("updatedAt", person.updatedAt)
+                    .put("styleSummary", person.styleSummary),
             )
         }
         return JSONObject()
             .put("autoRecordFacts", snapshot.autoRecordFacts)
             .put("presets", JSONArray(PeopleContextPolicy.PRESET_RELATIONSHIPS))
             .put("maxRecentFacts", PeopleContextPolicy.MAX_RECENT_FACTS)
+            .put("selfStyleProfile", snapshot.selfStyleProfile)
+            .put("pendingStyleObservations", JSONArray(snapshot.pendingStyleObservations.map { observation ->
+                JSONObject()
+                    .put("contactName", observation.contactName ?: JSONObject.NULL)
+                    .put("relationship", observation.relationship)
+                    .put("styleHint", observation.styleHint)
+                    .put("samplePhrases", JSONArray(observation.samplePhrases))
+            }))
             .put("people", people)
     }
 }

@@ -52,6 +52,7 @@ internal class FloatingReplyService(private val context: Context) {
         fallbackContactName: String?,
         screens: List<CollectedScreen>,
         regenerateSeed: Int = 0,
+        temporaryRelationship: String? = null,
         onComplete: (Outcome) -> Unit,
     ): RequestHandle {
         val cancelled = AtomicBoolean(false)
@@ -62,7 +63,7 @@ internal class FloatingReplyService(private val context: Context) {
                 return@execute
             }
             val outcome = runCatching {
-                executeSync(person, fallbackContactName, screens, regenerateSeed, handle)
+                executeSync(person, fallbackContactName, screens, regenerateSeed, temporaryRelationship, handle)
             }.getOrElse { error ->
                 if (cancelled.get()) Outcome.Cancelled
                 else Outcome.Failure(friendlyFailure("model-transport", error.message))
@@ -81,6 +82,7 @@ internal class FloatingReplyService(private val context: Context) {
         fallbackContactName: String?,
         screens: List<CollectedScreen>,
         regenerateSeed: Int,
+        temporaryRelationship: String?,
         handle: RequestHandle,
     ): Outcome {
         val baseConfig = settings.modelConfig()
@@ -121,6 +123,8 @@ internal class FloatingReplyService(private val context: Context) {
             screenSummaries = summaries,
             images = images,
             regenerateSeed = regenerateSeed,
+            selfStyleProfile = AgentPeopleStore(app).selfStyleProfile(),
+            temporaryRelationship = temporaryRelationship,
         )
         val transport = UrlConnectionTransport(
             timeoutCapMs = 35_000,

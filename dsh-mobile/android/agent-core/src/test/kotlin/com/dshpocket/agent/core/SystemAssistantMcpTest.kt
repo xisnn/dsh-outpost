@@ -32,6 +32,23 @@ class SystemAssistantMcpTest {
         }
     }
 
+    @Test fun toolDescriptionsSeparateAssistantAndWebFallbackScenarios() {
+        assertEquals("ASSISTANT_NO_RESULT", SystemAssistantMcp.NO_RESULT)
+        assertTrue(SystemAssistantMcp.COST_ROUTING_GUIDE.length <= 90)
+        assertEquals("\n" + SystemAssistantMcp.COST_ROUTING_GUIDE,
+            SystemAssistantMcp.routingPromptBlock(true, true, SystemAssistantMcp.TOOL_NAMES))
+        assertEquals("", SystemAssistantMcp.routingPromptBlock(false, true, SystemAssistantMcp.TOOL_NAMES))
+        assertEquals("", SystemAssistantMcp.routingPromptBlock(true, false, SystemAssistantMcp.TOOL_NAMES))
+        assertEquals("", SystemAssistantMcp.routingPromptBlock(true, true, emptyList()))
+        val search = SystemAssistantMcp.spec("assistant_search")!!.description
+        assertTrue(search.contains("首选"))
+        assertTrue(search.contains(SystemAssistantMcp.NO_RESULT))
+        val web = WebSearchTool({ WebSearchConfig() }).spec.description
+        assertTrue(web.contains("assistant_search"))
+        assertTrue(web.contains(SystemAssistantMcp.NO_RESULT))
+        assertTrue(web.contains("foreign-language primary sources"))
+    }
+
     // ── 2. Prompt Cache 静态前缀稳定性 ──────────────────────────
     @Test fun promptCacheStaticPrefixIsUnchangedByMountingTheAssistantPack() {
         val base = listOf("phone_open", "browser_open", "sandbox_exec", "doc_create_word", "read_skill")

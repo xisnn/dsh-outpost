@@ -294,6 +294,13 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun setSelfStyleProfile(profile: String, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentPeopleStore(react).setSelfStyleProfile(profile).toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
     fun teachRurea(action: String, value: String?, edits: String?, promise: Promise) {
         streamMain.post {
             try {

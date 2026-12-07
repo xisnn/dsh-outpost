@@ -48,6 +48,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private val voice = VoiceRecognition(service)
     private val peopleStore = AgentPeopleStore(service)
     private val replyService = FloatingReplyService(service)
+    private val quickCardService = FloatingQuickCardService(service)
+    private val quickCardOverlay = FloatingQuickCardOverlay(service, ui, quickCardService) { if (!closed) update() }
     private val capturedContacts = LinkedHashMap<String, String>()
     private val replyOverlay = FloatingReplyOverlay(
         service = service,
@@ -149,6 +151,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         main.removeCallbacks(poll)
         replyOverlay.close()
         replyService.close()
+        quickCardOverlay.close()
+        quickCardService.close()
         discardTray()
         worker.shutdown()
         hide()
@@ -156,6 +160,11 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
 
     fun onWindowChanged() {
         if (closed) return
+        if (quickCardOverlay.isShowing) {
+            val fg = service.mainApplicationPackage()
+            val expected = quickCardOverlay.activeSourcePackage
+            if (service.isMainScreenLocked() || fg == service.packageName || (fg != null && expected != null && fg != expected)) quickCardOverlay.dismiss()
+        }
         if (replyOverlay.isShowing) {
             val fg = service.mainApplicationPackage()
             val expected = replyOverlay.activeSourcePackage
@@ -186,7 +195,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             if (pillWindow != null || panelWindow != null) hide()
             return
         }
-        if (replyOverlay.isShowing) return
+        if (replyOverlay.isShowing || quickCardOverlay.isShowing) return
         val config = settings.arcQuickConfig()
         if (arcTouch || arc != null) {
             if (arcSource == state.foregroundPackage && arcConfig == config && config.enabled) return
@@ -656,7 +665,11 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             for (pair in actions.chunked(2)) {
                 val row = LinearLayout(service)
                 for (label in pair) row.addView(ui.button(label) {
-                    if (label == "帮我拟回复") openFloatingReply() else dispatch(label, draft = false)
+                    when (label) {
+                        "帮我拟回复" -> openFloatingReply()
+                        "总结要点" -> openQuickCard(com.dshpocket.agent.core.FloatingQuickCardKind.SUMMARY)
+                        "提炼待办" -> openQuickCard(com.dshpocket.agent.core.FloatingQuickCardKind.TODO)
+                    }
                 }.apply { setTextColor(ui.accent); textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
                 content.addView(row)
             }
@@ -897,6 +910,20 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         tray.clear()
     }
 
+    private fun openQuickCard(kind: com.dshpocket.agent.core.FloatingQuickCardKind) {
+        if (dispatching || closed || pendingCaptures > 0) return
+        if (!settings.overlayDataConsent()) { explain("请先在 Rurea 中确认发送数据说明"); return }
+        val batch = tray.items
+        val foreground = service.mainApplicationPackage()
+        if (batch.isEmpty()) return
+        if (foreground == null || foreground == service.packageName || foreground in settings.blockedPackages() || protectedPackage(foreground)) {
+            explain("当前应用受保护，无法整理"); return
+        }
+        expanded = false
+        removeWindows()
+        quickCardOverlay.open(kind, batch, foreground)
+    }
+
     private fun dispatch(text: String, draft: Boolean, keepNotice: Boolean = false) {
         if (dispatching || closed) return
         if (pendingCaptures > 0) { explain("正在校验屏幕，完成后即可处理"); return }
@@ -1015,6 +1042,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         usingVoice = false
         voice.cancel()
         replyOverlay.dismiss(notify = false)
+        quickCardOverlay.dismiss(notify = false)
         removeWindows()
         if (!keepNotice) removeNotice()
     }

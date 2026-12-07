@@ -15,7 +15,9 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 // 交付 1：独立轻量后台拟回复通道（绝不写入主会话、绝不共享 Prompt Cache、异常保留素材）
 test('1. FloatingCapsuleController routes 帮我拟回复 to stateless FloatingReplyService instead of AgentService.launchCloud', () => {
   const controller = read('android/app/src/main/java/com/dshpocket/agent/FloatingCapsuleController.kt');
-  assert.match(controller, /if \(label == "帮我拟回复"\) openFloatingReply\(\) else dispatch\(label, draft = false\)/);
+  assert.match(controller, /"帮我拟回复" -> openFloatingReply\(\)/);
+  assert.match(controller, /"总结要点" -> openQuickCard/);
+  assert.match(controller, /"提炼待办" -> openQuickCard/);
   assert.match(controller, /private val replyService = FloatingReplyService\(service\)/);
   assert.match(controller, /private val replyOverlay = FloatingReplyOverlay\(/);
 
@@ -33,8 +35,8 @@ test('2. FloatingReplyOverlay renders in-place 3-reply cards with contact capsul
   const overlay = read('android/app/src/main/java/com/dshpocket/agent/FloatingReplyOverlay.kt');
   assert.match(overlay, /正在构思 3 条回复…/);
   assert.match(overlay, /当前：\$\{person\.displayName\}/);
-  assert.match(overlay, /识别到：\$detected · 设关系 ▾/);
-  assert.match(overlay, /通用回复 · 选对象 ▾/);
+  assert.match(overlay, /识别到：\$detected · 使用我的回话风格 ▾/);
+  assert.match(overlay, /使用我的回话风格 · 选对象 ▾/);
   assert.match(overlay, /PeopleContextPolicy\.PRESET_RELATIONSHIPS/);
   assert.match(overlay, /换一批/);
   assert.match(overlay, /收起/);

@@ -646,6 +646,8 @@ export interface AgentSessionSummary {
   parentId?: string;
   avatar?: string;
   lastBeat?: number;
+  systemInbox?: boolean;
+  excludeFromMemory?: boolean;
   runPhase?: AgentPhase;
   id: string;
   title: string;

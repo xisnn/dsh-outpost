@@ -46,6 +46,7 @@ export function PeopleContextScreen({ active = true }: { active?: boolean }) {
 
   const [state, setState] = useState<PeopleContextState>({
     autoRecordFacts: true,
+    selfStyleProfile: '',
     presets: [...RELATIONSHIP_PRESETS],
     maxRecentFacts: 6,
     people: [],
@@ -56,6 +57,8 @@ export function PeopleContextScreen({ active = true }: { active?: boolean }) {
   const [relationship, setRelationship] = useState('');
   const [customRelationshipMode, setCustomRelationshipMode] = useState(false);
   const [toneNote, setToneNote] = useState('');
+  const [styleEditorOpen, setStyleEditorOpen] = useState(false);
+  const [styleDraft, setStyleDraft] = useState('');
   const [aliasesText, setAliasesText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -84,6 +87,28 @@ export function PeopleContextScreen({ active = true }: { active?: boolean }) {
     setAliasesText('');
     setError(null);
   }, []);
+
+  const openStyleEditor = useCallback(() => {
+    setStyleDraft(state.selfStyleProfile);
+    setStyleEditorOpen((open) => !open);
+    setError(null);
+  }, [state.selfStyleProfile]);
+
+  const saveSelfStyle = useCallback(async (profile: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await peopleContextClient.setSelfStyleProfile(profile);
+      setState(next);
+      setStyleDraft(next.selfStyleProfile);
+      setStyleEditorOpen(false);
+    } catch (failure) {
+      setError(String((failure as Error)?.message ?? failure));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy]);
 
   const openCreate = useCallback(() => {
     if (editorOpen && !editingId) {
@@ -252,6 +277,9 @@ export function PeopleContextScreen({ active = true }: { active?: boolean }) {
   );
 
   const presets = state.presets.length > 0 ? state.presets : [...RELATIONSHIP_PRESETS];
+  const styleSummary = state.selfStyleProfile || (state.autoRecordFacts
+    ? '使用「帮我拟回复」时会自动从你的真实回复里安静学习，无需手动填表。'
+    : '尚未形成回话画像。开启下方自动学习后，会从你的真实回复里安静学习，也可以手动填写。');
 
   return (
     <View style={styles.root}>
@@ -271,6 +299,68 @@ export function PeopleContextScreen({ active = true }: { active?: boolean }) {
       />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <SectionLabel text="我的回话风格" />
+        <View style={styles.groupedCard}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={styleEditorOpen ? '收起我的回话风格' : '查看或编辑我的回话风格'}
+            onPress={openStyleEditor}
+            feedback="row"
+            disabled={busy}
+            style={styles.styleSummaryRow}
+          >
+            <View style={styles.styleSummaryText}>
+              <Text style={state.selfStyleProfile ? styles.styleProfile : styles.styleEmpty}>
+                {styleSummary}
+              </Text>
+              <Text style={styles.styleActionHint}>{styleEditorOpen ? '收起' : '查看与编辑'} ›</Text>
+            </View>
+          </Pressable>
+          {styleEditorOpen ? (
+            <View style={styles.styleEditor}>
+              <View style={styles.rowDivider} />
+              <TextInput
+                style={[styles.input, styles.multilineInput]}
+                value={styleDraft}
+                onChangeText={setStyleDraft}
+                placeholder="例如：句子简短，少用感叹号，熟人间自然随意，工作沟通清晰直接。"
+                placeholderTextColor={tv.colors.textFaint}
+                multiline
+                maxLength={400}
+                editable={!busy}
+                accessibilityLabel="我的回话风格内容"
+              />
+              <View style={styles.styleEditorFooter}>
+                <Text style={styles.styleLength}>{styleDraft.length}/400</Text>
+                <View style={styles.styleEditorActions}>
+                  {state.selfStyleProfile ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="清空我的回话风格"
+                      disabled={busy}
+                      onPress={() => void saveSelfStyle('')}
+                      feedback="button"
+                      style={styles.styleClearButton}
+                    >
+                      <Text style={styles.styleClearText}>清空</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="保存我的回话风格"
+                    disabled={busy}
+                    onPress={() => void saveSelfStyle(styleDraft)}
+                    feedback="button"
+                    style={styles.styleSaveButton}
+                  >
+                    <Text style={styles.styleSaveText}>保存</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
+        </View>
+
         <View style={styles.groupedCard}>
           <View style={styles.switchRow}>
             <Text style={styles.switchTitle}>拟回复后自动记录前情</Text>
@@ -565,6 +655,78 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: HIG_ROW_TITLE_SIZE,
       color: C.text,
       fontWeight: tv.weight.medium,
+    },
+    styleSummaryRow: {
+      minHeight: HIG_ROW_MIN_HEIGHT,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: 12,
+    },
+    styleSummaryText: {
+      gap: tv.space.xs,
+    },
+    styleProfile: {
+      color: C.text,
+      fontSize: tv.type.sm,
+      lineHeight: 21,
+    },
+    styleEmpty: {
+      color: C.textSecondary,
+      fontSize: tv.type.sm,
+      lineHeight: 21,
+    },
+    styleActionHint: {
+      color: C.brand,
+      fontSize: tv.type.xs,
+      fontWeight: tv.weight.medium,
+    },
+    styleEditor: {
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingBottom: HIG_ROW_PADDING_H,
+      gap: tv.space.sm,
+    },
+    rowDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: C.border,
+      marginBottom: 2,
+    },
+    styleEditorFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: tv.space.sm,
+    },
+    styleLength: {
+      color: C.textTertiary,
+      fontSize: tv.type.xs,
+      fontVariant: ['tabular-nums'],
+    },
+    styleEditorActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: tv.space.sm,
+    },
+    styleClearButton: {
+      minHeight: 36,
+      paddingHorizontal: 14,
+      justifyContent: 'center',
+    },
+    styleClearText: {
+      color: C.danger,
+      fontSize: tv.type.sm,
+      fontWeight: tv.weight.medium,
+    },
+    styleSaveButton: {
+      minHeight: 36,
+      paddingHorizontal: 20,
+      borderRadius: tv.radius.pill,
+      backgroundColor: C.brand,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    styleSaveText: {
+      color: C.onBrand,
+      fontSize: tv.type.sm,
+      fontWeight: tv.weight.semibold,
     },
     groupFootnote: {
       marginHorizontal: HIG_INSET_MARGIN + 4,

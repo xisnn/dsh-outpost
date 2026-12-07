@@ -1,0 +1,147 @@
+package com.dshpocket.agent
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import com.dshpocket.agent.core.CollectedScreen
+import com.dshpocket.agent.core.FloatingQuickCard
+import com.dshpocket.agent.core.FloatingQuickCardKind
+import com.dshpocket.agent.core.QuickCardTodo
+import java.util.concurrent.Executors
+
+internal class FloatingQuickCardOverlay(
+    private val service: OutpostAccessibilityService,
+    private val ui: AccessibilityOverlayUi,
+    private val cardService: FloatingQuickCardService,
+    private val onDismissed: () -> Unit,
+) {
+    private enum class Phase { HIDDEN, LOADING, RESULTS, ERROR }
+    private val main = Handler(Looper.getMainLooper())
+    private val archiveWorker = Executors.newSingleThreadExecutor()
+    private val reminders = AgentReminderStore(service)
+    private var phase = Phase.HIDDEN
+    private var window: FrameLayout? = null
+    private var screens: List<CollectedScreen> = emptyList()
+    private var sourceLabel = ""
+    private var sourcePackage: String? = null
+    private var kind = FloatingQuickCardKind.SUMMARY
+    private var result: FloatingQuickCard? = null
+    private var error = ""
+    private var handle: FloatingQuickCardService.RequestHandle? = null
+    private var closed = false
+    val isShowing get() = phase != Phase.HIDDEN && window != null
+    val activeSourcePackage get() = sourcePackage
+
+    fun open(cardKind: FloatingQuickCardKind, batch: List<CollectedScreen>, foregroundPackage: String) {
+        if (closed || batch.isEmpty()) return
+        kind = cardKind; screens = batch.toList(); sourcePackage = foregroundPackage
+        sourceLabel = batch.lastOrNull()?.label.orEmpty()
+        result = null; error = ""; request()
+    }
+
+    fun dismiss(notify: Boolean = true) {
+        handle?.cancel(); handle = null
+        val shown = isShowing
+        phase = Phase.HIDDEN; result = null
+        window?.let { runCatching { ui.windows.removeViewImmediate(it) } }; window = null
+        if (notify && shown && !closed) onDismissed()
+    }
+
+    fun close() { closed = true; dismiss(false); archiveWorker.shutdownNow() }
+
+    private fun request() {
+        handle?.cancel(); phase = Phase.LOADING; render()
+        lateinit var current: FloatingQuickCardService.RequestHandle
+        current = cardService.generate(kind, screens) { outcome -> main.post {
+            if (closed || handle !== current) return@post
+            handle = null
+            when (outcome) {
+                is FloatingQuickCardService.Outcome.Success -> {
+                    result = outcome.card; phase = Phase.RESULTS; render()
+                    archiveWorker.execute {
+                        runCatching { AgentRuntime.get(service).archiveQuickInbox(outcome.card, sourceLabel) }
+                    }
+                }
+                is FloatingQuickCardService.Outcome.Failure -> { error = outcome.message; phase = Phase.ERROR; render() }
+                FloatingQuickCardService.Outcome.Cancelled -> Unit
+            }
+        } }
+        handle = current
+    }
+
+    private fun render() {
+        if (closed || phase == Phase.HIDDEN) return
+        val height = service.resources.displayMetrics.heightPixels
+        val width = ui.dp(336).coerceAtMost(service.resources.displayMetrics.widthPixels - ui.dp(24))
+        val host = window ?: FrameLayout(service)
+        host.removeAllViews()
+        val card = ScrollView(service).apply {
+            background = ui.rounded(fill = ui.paper, radius = 22, border = ui.line)
+            elevation = ui.dp(8).toFloat(); isVerticalScrollBarEnabled = false
+        }
+        val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14)) }
+        card.addView(content)
+        content.addView(ui.label(kind.label, 17f).apply { setTypeface(typeface, Typeface.BOLD); setTextColor(ui.ink) })
+        content.addView(ui.label("来源 · $sourceLabel · 成功后静默存入随手收集箱", 11.5f).apply {
+            setTextColor(ui.secondaryInk); setPadding(0, ui.dp(5), 0, ui.dp(10))
+        })
+        when (phase) {
+            Phase.LOADING -> {
+                content.addView(ui.label("正在整理本次屏幕…", 15f).apply { setTextColor(ui.secondaryInk) })
+                actions(content, "取消" to { dismiss() })
+            }
+            Phase.ERROR -> {
+                content.addView(ui.label(error, 14f).apply { setTextColor(ui.danger) })
+                actions(content, "重试" to { request() }, "收起" to { dismiss() })
+            }
+            Phase.RESULTS -> {
+                val cardResult = result ?: return
+                if (kind == FloatingQuickCardKind.SUMMARY) {
+                    content.addView(ui.label(cardResult.title, 15f).apply { setTypeface(typeface, Typeface.BOLD); setTextColor(ui.ink) })
+                    cardResult.points.forEach { content.addView(ui.label("• $it", 14.5f).apply { setTextColor(ui.ink); setPadding(0, ui.dp(8), 0, 0) }) }
+                } else cardResult.todos.forEachIndexed { index, todo -> todoRow(content, index, todo) }
+                actions(content, (if (kind == FloatingQuickCardKind.SUMMARY) "复制" else "复制清单") to { copy(cardResult.copyText()) }, "收起" to { dismiss() })
+            }
+            Phase.HIDDEN -> Unit
+        }
+        val maxHeight = (height * .64f).toInt()
+        card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST))
+        host.addView(card, FrameLayout.LayoutParams(width, card.measuredHeight.coerceAtMost(maxHeight)))
+        val params = ui.params(width, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { y = (height * .12f).toInt(); flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH }
+        runCatching { if (window == null) { ui.windows.addView(host, params); window = host } else ui.windows.updateViewLayout(host, params) }
+            .onFailure { dismiss(false) }
+    }
+
+    private fun todoRow(content: LinearLayout, index: Int, todo: QuickCardTodo) {
+        val row = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; setPadding(0, ui.dp(8), 0, ui.dp(6)) }
+        row.addView(ui.label("• " + todo.title + todo.dueText?.let { "\n" + it }.orEmpty(), 14.5f).apply { setTextColor(ui.ink) })
+        val reminderSeconds = todo.remindAfterSeconds
+        if (reminderSeconds != null) row.addView(ui.button("设提醒") {
+            runCatching { reminders.schedule(todo.title, todo.dueText.orEmpty(), reminderSeconds) }
+                .onSuccess { toast("已设本机提醒") }
+                .onFailure { toast("提醒保存失败，请重试") }
+        }.apply { contentDescription = "为第 " + (index + 1) + " 条待办设提醒"; setTextColor(ui.accent) })
+        content.addView(row)
+    }
+
+    private fun actions(content: LinearLayout, vararg actions: Pair<String, () -> Unit>) {
+        val row = LinearLayout(service).apply { gravity = Gravity.END; setPadding(0, ui.dp(12), 0, 0) }
+        actions.forEach { (label, action) -> row.addView(ui.button(label) { action() }.apply { setTextColor(ui.accent); contentDescription = label }) }
+        content.addView(row)
+    }
+
+    private fun copy(text: String) {
+        service.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(kind.label, text))
+        toast("已复制")
+    }
+    private fun toast(text: String) { Toast.makeText(service, text, Toast.LENGTH_SHORT).show() }
+}

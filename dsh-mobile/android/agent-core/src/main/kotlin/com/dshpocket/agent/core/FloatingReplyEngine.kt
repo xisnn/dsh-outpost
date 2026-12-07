@@ -167,6 +167,8 @@ data class ReplyCandidate(
 data class FloatingReplyResult(
     val candidates: List<ReplyCandidate>,
     val factSummary: String? = null,
+    val observedStyle: String? = null,
+    val observedQuotes: List<String> = emptyList(),
 )
 
 /**
@@ -185,10 +187,12 @@ object FloatingReplyPrompt {
         "你是用户的随身聊天拟回复助手。根据对方发来的聊天截图/摘要和给定的单个对象信息，直接拟出 3 条不同语气的中文回复供用户 3 选 1。\n" +
             "要求：\n" +
             "1. 严格输出单个 JSON 对象，不要输出任何额外解释或 Markdown：\n" +
-            "{\"candidates\":[{\"tone\":\"温和\",\"text\":\"...\"},{\"tone\":\"干脆\",\"text\":\"...\"},{\"tone\":\"轻松\",\"text\":\"...\"}],\"factSummary\":\"...\"}\n" +
+            "{\"candidates\":[{\"tone\":\"温和\",\"text\":\"...\"},{\"tone\":\"干脆\",\"text\":\"...\"},{\"tone\":\"轻松\",\"text\":\"...\"}],\"factSummary\":\"...\",\"observedStyle\":\"\",\"observedQuotes\":[]}\n" +
             "2. candidates 必须恰好 3 条，语气明显区分（tone 为 2-4 字短标签，如 温和/干脆/轻松/礼貌/关心/婉拒），text 直接是可发送的口语化中文消息，不带引号和前缀。\n" +
             "3. 严格贴合给定对象关系、口吻偏好与前情要点；严禁混入未提及的其他联系人信息。\n" +
-            "4. factSummary 用 1 句简短非敏感中文概括本轮新话题（≤40字），若无值得记住的新前情或涉及密码/验证码/银行卡/付款金额/手机号等敏感信息，必须留空字符串 \"\"。"
+            "4. factSummary 用 1 句简短非敏感中文概括本轮新话题（≤40字），若无值得记住的新前情或涉及密码/验证码/银行卡/付款金额/手机号等敏感信息，必须留空字符串 \"\"。\n" +
+            "5. 优先遵循【我的通用回话画像】，再叠加当前联系人的专属风格，最后对齐本次截屏右侧我方真实气泡的句长、标点和口头禅；严禁套用其他联系人的风格，严格去除「好的呢」「非常乐意为您效劳」等 AI 腔。\n" +
+            "6. observedStyle 用 1 句（≤80字）概括右侧我方历史气泡的用词、断句、语气特征；observedQuotes 最多 2 条右侧我方真实短表达。只观察右侧我方气泡，不模仿对方；无可靠观察或含敏感信息时分别留空，绝不编造。"
 
     fun buildRequest(
         person: PersonContextRecord?,
@@ -196,9 +200,29 @@ object FloatingReplyPrompt {
         screenSummaries: List<String>,
         images: List<ModelImagePart>,
         regenerateSeed: Int = 0,
+        selfStyleProfile: String = "",
+        temporaryRelationship: String? = null,
     ): ModelRequest {
         val parts = mutableListOf<String>()
-        val isolatedCard = PeopleContextPolicy.buildIsolatedPromptCard(person)
+        val safeSelfStyle = PeopleContextPolicy.sanitizeSelfStyle(selfStyleProfile).orEmpty()
+        if (safeSelfStyle.isNotBlank()) {
+            parts += "【我的通用回话画像】\n$safeSelfStyle"
+        } else {
+            parts += "【我的通用回话画像】\n尚未建立；请以本次截屏右侧我方真实气泡为准，使用自然、简洁、不奉承的口语。"
+        }
+        val temporaryPerson = temporaryRelationship?.trim()?.takeIf { it.isNotBlank() }?.let { relationship ->
+            PersonContextRecord(
+                id = "temporary-relationship",
+                displayName = person?.displayName ?: PeopleContextPolicy.normalizeName(fallbackContactName.orEmpty()).ifBlank { "当前联系人" },
+                relationship = relationship.take(PeopleContextPolicy.MAX_RELATIONSHIP_LEN),
+                styleSummary = person?.styleSummary.orEmpty(),
+            )
+        }
+        val isolatedCard = if (temporaryPerson != null) {
+            PeopleContextPolicy.buildIsolatedPromptCard(temporaryPerson)
+        } else {
+            PeopleContextPolicy.buildIsolatedPromptCard(person)
+        }
         if (isolatedCard.isNotBlank()) {
             parts += "【该联系人独立上下文】\n$isolatedCard"
         } else if (!fallbackContactName.isNullOrBlank()) {
@@ -280,7 +304,19 @@ object FloatingReplyPrompt {
         val rawFact = root["factSummary"]?.jsonPrimitive?.contentOrNull
             ?: root["summary"]?.jsonPrimitive?.contentOrNull
         val safeFact = PeopleContextPolicy.sanitizeFact(rawFact)
-        return FloatingReplyResult(candidates = parsed, factSummary = safeFact)
+        val observation = PeopleContextPolicy.sanitizeStyleObservation(
+            StyleObservation(
+                styleHint = root["observedStyle"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                samplePhrases = (root["observedQuotes"] as? JsonArray)
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+            ),
+        )
+        return FloatingReplyResult(
+            candidates = parsed,
+            factSummary = safeFact,
+            observedStyle = observation?.styleHint,
+            observedQuotes = observation?.samplePhrases.orEmpty(),
+        )
     }
 
     private fun parseFallbackLines(raw: String): FloatingReplyResult? {

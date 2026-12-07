@@ -20,6 +20,13 @@ internal class ToolPackStore(context: Context) {
         }
         return selection(session)
     }
+    @Synchronized fun mountAssistant(session: String, enabled: Boolean): PackSelection {
+        val state = selection(session)
+        val next = if (enabled) state.mounted.filter { it != ToolPacks.SYSTEM_ASSISTANT } + ToolPacks.SYSTEM_ASSISTANT
+            else state.mounted - ToolPacks.SYSTEM_ASSISTANT
+        if (next != state.mounted) prefs.edit().putString("session.$session", next.joinToString(",")).commit()
+        return selection(session)
+    }
     @Synchronized fun set(pack: String, mode: String): JSONArray {
         require(pack in ToolPacks.labels && mode in ToolPacks.modes)
         if (selection("").mode(pack) != mode) {

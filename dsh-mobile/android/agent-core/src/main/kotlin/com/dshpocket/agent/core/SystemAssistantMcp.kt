@@ -25,6 +25,11 @@ package com.dshpocket.agent.core
 object SystemAssistantMcp {
     const val PACK = "system_assistant"
     const val HARD_DENIED = "ASSISTANT_ACTION_HARD_DENIED"
+    const val NO_RESULT = "ASSISTANT_NO_RESULT"
+    const val COST_ROUTING_GUIDE = "国内天气/资讯/系统/米家/捷径首选 assistant_*；精确 URL/外文或 ASSISTANT_NO_RESULT 再 web_*；仅深度操作 App 用 phone_*。"
+
+    fun routingPromptBlock(enabled: Boolean, vendorVerified: Boolean, mountedTools: List<String>): String =
+        if (enabled && vendorVerified && mountedTools.containsAll(TOOL_NAMES)) "\n$COST_ROUTING_GUIDE" else ""
 
     /** 5 颗工具的固定顺序。顺序本身是 Prompt Cache 静态前缀的一部分，不得重排。 */
     val TOOL_NAMES = listOf(
@@ -137,7 +142,7 @@ object SystemAssistantMcp {
     val SPECS: List<ToolSpec> = listOf(
         ToolSpec(
             name = "assistant_search",
-            description = "用本机系统助手免费查国内实时资料（免 Key、免审批、只读）。适合查新闻、政策、行情、天气、百科等时效性内容。",
+            description = "首选：用本机系统助手免费查国内天气、新闻、政策、行情、百科与生活服务（免 Key、免审批、只读），无需网页或控屏。仅在需要精确 URL、外文一手资料，或返回 ASSISTANT_NO_RESULT 后改用 web_search/web_fetch。",
             parameters = mapOf(
                 "type" to "object",
                 "properties" to mapOf("query" to stringProp("要查询的问题或关键词，一句话。")),

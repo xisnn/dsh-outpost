@@ -8,12 +8,14 @@ export interface PersonContextRecord {
   aliases: string[];
   relationship: string;
   toneNote: string;
+  styleSummary?: string;
   recentFacts: string[];
   updatedAt: number;
 }
 
 export interface PeopleContextState {
   autoRecordFacts: boolean;
+  selfStyleProfile: string;
   presets: string[];
   maxRecentFacts: number;
   people: PersonContextRecord[];
@@ -40,6 +42,7 @@ interface OutpostPeopleBridge {
   deletePersonFact?(id: string, index: number): Promise<string>;
   clearPersonFacts?(id: string): Promise<string>;
   setPeopleAutoRecord?(enabled: boolean): Promise<string>;
+  setSelfStyleProfile?(profile: string): Promise<string>;
 }
 
 function getBridge(): OutpostPeopleBridge | null {
@@ -63,6 +66,7 @@ export function normalizePeopleState(raw: unknown): PeopleContextState {
           aliases: Array.isArray(item.aliases) ? item.aliases.map((a) => String(a)).filter(Boolean) : [],
           relationship: String(item.relationship ?? ''),
           toneNote: String(item.toneNote ?? ''),
+          styleSummary: String(item.styleSummary ?? ''),
           recentFacts: Array.isArray(item.recentFacts)
             ? item.recentFacts.map((f) => String(f)).filter(Boolean)
             : [],
@@ -72,6 +76,7 @@ export function normalizePeopleState(raw: unknown): PeopleContextState {
     : [];
   return {
     autoRecordFacts: obj?.autoRecordFacts !== false,
+    selfStyleProfile: typeof obj?.selfStyleProfile === 'string' ? obj.selfStyleProfile : '',
     presets,
     maxRecentFacts,
     people,
@@ -133,12 +138,19 @@ export const peopleContextClient = {
     if (!bridge?.getPeopleContext) {
       return {
         autoRecordFacts: true,
+        selfStyleProfile: '',
         presets: [...RELATIONSHIP_PRESETS],
         maxRecentFacts: 6,
         people: [],
       };
     }
     return normalizePeopleState(await bridge.getPeopleContext());
+  },
+
+  async setSelfStyleProfile(profile: string): Promise<PeopleContextState> {
+    const bridge = getBridge();
+    if (!bridge?.setSelfStyleProfile) throw new Error('当前版本暂不支持编辑我的回话风格');
+    return normalizePeopleState(await bridge.setSelfStyleProfile(profile.trim()));
   },
 
   async savePerson(draft: PersonContextDraft): Promise<PeopleContextState> {

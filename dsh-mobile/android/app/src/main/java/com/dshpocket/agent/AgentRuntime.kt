@@ -1485,6 +1485,17 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             val packs = com.dshpocket.agent.core.SessionToolPacks(toolList,
                 { process.packs.selection(packSession) }, { pack, add -> process.packs.mount(packSession, pack, add) }, ::guide)
+            val assistantReady = AgentSettingsStore(app).systemAssistantEnabled() && SystemAssistantBridge.vendor(app)?.verified == true
+            process.packs.mountAssistant(packSession, assistantReady)
+            val assistantSelection = process.packs.selection(packSession)
+            val assistantRouting = com.dshpocket.agent.core.SystemAssistantMcp.routingPromptBlock(
+                enabled = assistantReady,
+                vendorVerified = assistantReady,
+                mountedTools = if (com.dshpocket.agent.core.SystemAssistantMcp.PACK in assistantSelection.mounted ||
+                    assistantSelection.mode(com.dshpocket.agent.core.SystemAssistantMcp.PACK) == "always") {
+                    com.dshpocket.agent.core.SystemAssistantMcp.TOOL_NAMES
+                } else emptyList(),
+            )
             val residentGuides = com.dshpocket.agent.core.ToolPacks.labels.keys.filter {
                 process.packs.selection(packSession).mode(it) == "always"
             }.joinToString("\n", transform = ::guide)
@@ -1925,7 +1936,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 trackedModel, executor, runs,
                 summaryEligible = thread.summaryFilter(),
                 systemPrompt = AgentLoop.DEFAULT_SYSTEM_PROMPT +
-                    WORKSPACE_GUIDE + residentGuides + packs.catalog() + skillDirectoryBlock +
+                    WORKSPACE_GUIDE + residentGuides + packs.catalog() + assistantRouting + skillDirectoryBlock +
                     (if (unattended) "\nThis is an UNATTENDED scheduled run. Collect information and keep changes in the local workspace. No approval or handoff is available. Report any refused actions accurately and finish promptly." else "") +
                     runCatching { soul.read().let { com.dshpocket.agent.core.SoulPersonaPolicy.prompt(it.enabled, it.text) } }.getOrDefault("") +
                     "\n" + memoryIndex(memoryProject) + timeAndWebPromptBlock + "\nLocal date: " + clockLabel.substringBefore(' '),
@@ -2384,6 +2395,9 @@ class AgentRuntime private constructor(private val process: Process, val threadI
     }
     internal fun hasServiceRuns() = lock.withLock { process.lanes.values.any { it.active } }
     internal fun anyActive() = lock.withLock { process.lanes.values.any { it.active } || playbookLearning?.active == true }
+    internal fun archiveQuickInbox(card: com.dshpocket.agent.core.FloatingQuickCard, sourceLabel: String) {
+        thread.appendQuickInbox(card, sourceLabel)
+    }
     internal fun setSchedulesPaused(value: Boolean) {
         val updates = lock.withLock {
             schedules.setPaused(value)
@@ -2739,6 +2753,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         return result
     }
     private fun dream(background: Boolean = false): JSONObject {
+        runCatching { refineSelfStyle(background) }
         val config = synchronized(attachmentLifecycle) {
             require(thread.hasSession(threadId)) { "SESSION_DELETED" }
             if (AgentSettingsStore(app).overlayDataConsent()) modelForThread().second else null
@@ -2751,6 +2766,19 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                 extractSemanticDreamPlan(config, today, currentCards, recentTurns, background)
             },
         ).also { runCatching { rebuildWelcomeCache() } }
+    }
+
+    private fun refineSelfStyle(background: Boolean) {
+        val people = AgentPeopleStore(app)
+        if (people.pendingStyleObservations() == 0) return
+        if (background && (anyActive() || schedules.quietNow() || AgentSettingsStore(app).paused())) return
+        val config = if (AgentSettingsStore(app).overlayDataConsent()) modelForThread().second else null
+        if (config == null) { people.dreamSelfStyleOffline(); return }
+        people.dreamSelfStyle { request ->
+            val client = CloudModelClient(config.copy(maxOutputTokens = 900, thinkingEffort = ThinkingEffort.OFF),
+                UrlConnectionTransport(timeoutCapMs = 25_000, cancelled = { background && anyActive() }), sessionId = null)
+            (client.complete(request) as? ModelReply.Text)?.text
+        }
     }
 
     private fun extractSemanticDreamPlan(

@@ -104,6 +104,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         var avatar: String = "leaf",
         val compactedAttachmentIds: MutableSet<String> = mutableSetOf(),
         val archived: MutableList<AgentThreadMessage> = mutableListOf(),
+        val systemInbox: Boolean = false,
+        val excludeFromMemory: Boolean = false,
     )
 
     private data class ThreadState(
@@ -117,7 +119,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
     private val indexRetry = android.os.Handler(android.os.Looper.getMainLooper())
     private val repair = Runnable { java.util.concurrent.ForkJoinPool.commonPool().execute { runCatching { repairSearchIndex() } } }
     private var sourceRevision = ""
-    private data class Metadata(val owner: String?, val parent: String?, val title: String, val project: String?, val profile: String?)
+    private data class Metadata(val owner: String?, val parent: String?, val title: String, val project: String?, val profile: String?,
+        val systemInbox: Boolean = false, val excludeFromMemory: Boolean = false)
     private var sessionMetadata = emptyMap<String, Metadata>()
     private fun metadata(): Map<String, Metadata> {
         if (sourceRevision.isEmpty()) loadState()
@@ -127,7 +130,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         if (sourceRevision == state.revision) return
         selectedId = state.activeSessionId
         sourceRevision = state.revision
-        sessionMetadata = state.sessions.associate { it.id to Metadata(it.buddyId, it.parentId, it.title, it.project, it.preferredProfileId) }
+        sessionMetadata = state.sessions.associate { it.id to Metadata(it.buddyId, it.parentId, it.title, it.project, it.preferredProfileId, it.systemInbox, it.excludeFromMemory) }
     }
 
     @Synchronized
@@ -280,6 +283,21 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
     @Synchronized
     fun priorMessages(attachmentStore: AgentAttachmentStore? = null): List<AgentMessage> =
         priorMessagesForSession(activeSession(loadState()), attachmentStore)
+
+    @Synchronized
+    fun appendQuickInbox(card: com.dshpocket.agent.core.FloatingQuickCard, sourceLabel: String) {
+        if (!writable) return
+        val state = loadState()
+        val now = System.currentTimeMillis()
+        val inbox = state.sessions.firstOrNull { it.id == QUICK_INBOX_ID && it.systemInbox } ?: SessionRecord(
+            id = QUICK_INBOX_ID, title = QUICK_INBOX_TITLE, createdAt = now, updatedAt = now,
+            messages = mutableListOf(), avatar = "inbox", systemInbox = true, excludeFromMemory = true,
+        ).also(state.sessions::add)
+        if (inbox.messages.size >= MAX_MESSAGES) inbox.archived += inbox.messages.removeAt(0)
+        inbox.messages += AgentThreadMessage("assistant", card.archiveText(sourceLabel), now, excludeFromMemory = true)
+        inbox.updatedAt = now
+        saveState(state)
+    }
 
     data class CompactionInput(val sessionId: String, val summary: String?, val messages: List<AgentThreadMessage>, val privacyVersion: String)
 
@@ -444,6 +462,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
     fun deleteSession(sessionId: String, cascade: Boolean = false): JSONObject {
         val state = loadState()
         val target = state.sessions.firstOrNull { it.id == sessionId } ?: error("SESSION_NOT_FOUND")
+        require(!target.systemInbox) { "SYSTEM_INBOX_RETAINED" }
         require(cascade || target.buddyId != target.id) { "请在伙伴设置中选择产出文件的去向" }
         val removed = state.sessions.filter { it.id == sessionId || (cascade && it.buddyId == sessionId) }
         state.sessions.removeAll(removed.toSet())
@@ -480,7 +499,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                 add(AgentMessage.Assistant("已了解历史上下文摘要，我将继续处理。", closesCompactedHistory = true))
         }
         val turns = session.messages.filter { it.role != "voice_marker" }.map {
-            if (it.excludeFromMemory) it.copy(text = "[REDACTED]", attachments = emptyList(), deliverables = emptyList()) else it
+            if (it.excludeFromMemory && !session.systemInbox) it.copy(text = "[REDACTED]", attachments = emptyList(), deliverables = emptyList()) else it
         }
         val lastUserWithAttachmentsIdx = turns.indexOfLast {
             it.role == "user" && it.attachments.isNotEmpty()
@@ -624,6 +643,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                                 .put("id", session.id).put("buddyId", session.buddyId).put("parentId", session.parentId).put("avatar", session.avatar)
                                 .apply { if (session.id == state.activeSessionId && cacheUsage != null) put("cacheUsage", cacheUsage) }
                                 .put("project", session.project)
+                                .put("systemInbox", session.systemInbox)
+                                .put("excludeFromMemory", session.excludeFromMemory)
                                 .put("title", session.title)
                                 .put("messageCount", session.messages.size)
                                 .put("preview", preview)
@@ -659,7 +680,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                 for (rows in listOf(session.archived, session.messages)) for (i in rows.indices) {
                     val item = rows[i]
                     if (item.role == "voice_marker") continue
-                    val sensitive = item.excludeFromMemory || item.deliverables.any { !searchable(com.dshpocket.agent.core.ChatSearchText.visiblePath(it.relativePath)) } || (session.id to item.anchor) in withheld ||
+                    val sensitive = session.excludeFromMemory || item.excludeFromMemory || item.deliverables.any { !searchable(com.dshpocket.agent.core.ChatSearchText.visiblePath(it.relativePath)) } || (session.id to item.anchor) in withheld ||
                         fields(session.id, item).filter(String::isNotBlank).any { !searchable(it) }
                     if (item.role == "user") {
                         privatePrompt = sensitive
@@ -731,6 +752,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                     buddyId = obj.optString("buddyId").takeIf { it.isNotBlank() },
                     parentId = obj.optString("parentId").takeIf { it.isNotBlank() }, avatar = obj.optString("avatar", "leaf"),
                     archived = parseMessages(obj.optJSONArray("archived")),
+                    systemInbox = id == QUICK_INBOX_ID,
+                    excludeFromMemory = obj.optBoolean("excludeFromMemory") || id == QUICK_INBOX_ID,
                 )
                 obj.optJSONArray("compactedAttachmentIds")?.let { ids ->
                     for (i in 0 until ids.length()) {
@@ -805,7 +828,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
     private fun trimSessionMessages(session: SessionRecord, nowMs: Long) {
         val rows = session.messages
         var total = rows.sumOf { it.text.length }
-        if (rows.size <= MAX_MESSAGES && total <= MAX_CHARS) return
+        if (session.systemInbox || rows.size <= MAX_MESSAGES && total <= MAX_CHARS) return
         val evicted = mutableListOf<Pair<String, String>>()
         while (rows.isNotEmpty() && (rows.size > MAX_MESSAGES - 8 || total > MAX_CHARS * 3 / 4)) {
             val removed = rows.removeAt(0)
@@ -856,6 +879,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                             JSONObject()
                                 .put("id", session.id).put("buddyId", session.buddyId).put("parentId", session.parentId).put("avatar", session.avatar)
                                 .put("project", session.project)
+                                .put("systemInbox", session.systemInbox)
+                                .put("excludeFromMemory", session.excludeFromMemory)
                                 .put("title", session.title)
                                 .put("createdAt", session.createdAt)
                                 .put("updatedAt", session.updatedAt)
@@ -918,6 +943,8 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         const val MAX_TITLE = 40
         const val AUTO_TITLE_MAX_CHARS = 24
         const val DEFAULT_SESSION_ID = "default"
+        const val QUICK_INBOX_ID = "system-quick-inbox"
+        const val QUICK_INBOX_TITLE = "随手收集箱"
         const val DEFAULT_SESSION_TITLE = "默认对话"
         const val NEW_SESSION_TITLE = "新对话"
     }

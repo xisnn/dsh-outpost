@@ -903,6 +903,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
       if (!next) return;
       if (!active) nav.popToRoot();
       if (next.route === 'teach') setTeachOpen(true);
+      else if (next.route === 'people') nav.push('PeopleContext');
       else if (next.route === 'attention') setOverlayAttention(true);
       else if (next.route === 'mini_apps') nav.push('MiniApps');
       else if (next.route === 'arc_voice') openVoiceCall();
