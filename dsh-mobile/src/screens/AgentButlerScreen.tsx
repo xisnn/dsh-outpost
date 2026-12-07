@@ -2333,6 +2333,8 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               active={visible}
               stopDisabled={busy || phase === 'stopping'}
               reduceMotion={reduceMotion}
+              avatarValue={activeSession?.buddyId ? activeBuddySession?.avatar : undefined}
+              settledLabel={activeSession?.buddyId ? activeBuddySession?.title ?? displayName : displayName}
               onStop={stop}
               onAdvance={handleStreamAdvance}
             />

@@ -17,6 +17,8 @@ export function AgentStreamingReply({
   active,
   stopDisabled,
   reduceMotion,
+  avatarValue,
+  settledLabel,
   onStop,
   onAdvance,
 }: {
@@ -25,6 +27,8 @@ export function AgentStreamingReply({
   active: boolean;
   stopDisabled: boolean;
   reduceMotion: boolean;
+  avatarValue?: string;
+  settledLabel?: string;
   onStop: () => void;
   onAdvance: () => void;
 }) {
@@ -52,17 +56,22 @@ export function AgentStreamingReply({
   }, [active, onAdvance, text.length]);
 
   if (bubble.mode === 'hidden') return null;
+  const statusLabel =
+    bubble.mode === 'settling' && settledLabel
+      ? settledLabel
+      : latestEventSummary && bubble.mode === 'working'
+        ? `${bubble.statusLabel} · ${latestEventSummary}`
+        : bubble.statusLabel;
   return (
     <AgentStreamingBubble
       mode={bubble.mode}
-      statusLabel={latestEventSummary && bubble.mode === 'working'
-        ? `${bubble.statusLabel} · ${latestEventSummary}`
-        : bubble.statusLabel}
+      statusLabel={statusLabel}
       text={text}
       showCursor={bubble.showCursor}
       canStop={bubble.canStop}
       stopDisabled={stopDisabled}
       reduceMotion={reduceMotion || !active}
+      avatarValue={avatarValue}
       onStop={onStop}
     />
   );

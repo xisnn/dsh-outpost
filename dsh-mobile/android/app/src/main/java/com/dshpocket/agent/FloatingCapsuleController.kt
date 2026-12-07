@@ -86,10 +86,14 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             if (!closed) update()
         },
     )
-    private var window: FrameLayout? = null
-    private var layout: WindowManager.LayoutParams? = null
+    private var pillWindow: FrameLayout? = null
+    private var pillLayout: WindowManager.LayoutParams? = null
+    private var panelWindow: FrameLayout? = null
+    private var panelLayout: WindowManager.LayoutParams? = null
     private var notice: View? = null
-    private var pillView: View? = null
+    private var pillView: FrameLayout? = null
+    private var pillGlyphView: TextView? = null
+    private var pillBadgeView: TextView? = null
     private var panelView: View? = null
     private var progress = 0f
     private var animator: ValueAnimator? = null
@@ -107,7 +111,9 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private var pendingCaptures = 0
     private var closed = false
     private var launchUntil = 0L
-    private var signature: List<Any?> = emptyList()
+    private var pillPositionSignature: List<Any?> = emptyList()
+    private var pillVisualSignature: List<Any?> = emptyList()
+    private var panelSignature: List<Any?> = emptyList()
     private val size = ui.dp(48)
     private val slop = ViewConfiguration.get(service).scaledTouchSlop
     private val tray = CaptureTray(service.cacheDir.resolve("capsule-tray"))
@@ -118,7 +124,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private var voiceAt = 0L
     private var zone = Zone.DRAFT
     private val hold = Runnable {
-        if (!closed && !expanded && window != null && gesture.hold(SystemClock.uptimeMillis())) {
+        if (!closed && !expanded && pillWindow != null && gesture.hold(SystemClock.uptimeMillis())) {
             clearTap()
             startVoice(requireNotNull(pillView), startY)
         }
@@ -171,13 +177,13 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private fun update() {
         if (closed) return
         if (!settings.capsuleVisible()) {
-            if (window != null || tray.items.isNotEmpty()) { discardTray(); hide() }
+            if (pillWindow != null || panelWindow != null || tray.items.isNotEmpty()) { discardTray(); hide() }
             return
         }
         val state = state()
         if (!FloatingCapsulePolicy.visible(state)) {
             if (replyOverlay.isShowing) replyOverlay.dismiss(notify = false)
-            if (window != null) hide()
+            if (pillWindow != null || panelWindow != null) hide()
             return
         }
         if (replyOverlay.isShowing) return
@@ -194,11 +200,132 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         val takeover = !runtime.isNull("pendingHandoff")
         val signal = FloatingCapsulePolicy.signal(state.copy(running = running, approvalPending = approval, takeoverPending = takeover))
         val step = runtime.optInt("step")
+        val side = if (dock == CapsuleEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
+        val pillTop = offsetY.coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
+
+        // Decoupled dual-window architecture:
+        // 1) pillWindow stays fixed at size x size and y = pillTop; expand/collapse never resizes,
+        //    repositions, or rebuilds pillWindow, guaranteeing 0px jump on every transition.
+        if (!syncPillWindow(side, pillTop, signal)) return
+
+        // 2) panelWindow is added and removed independently while expanded or animating.
         val hasPanel = expanded || progress > 0f
-        val next = listOf(hasPanel, dock, config.enabled, signal, if (hasPanel) step else null, if (hasPanel) approval else null,
-            if (hasPanel) takeover else null, if (hasPanel) learning else null, tray.items, ui.paper, screenWidth, screenHeight)
-        if (signature == next && window != null) return
-        val host = window ?: object : FrameLayout(service) {
+        if (!hasPanel) {
+            if (panelWindow != null) removePanelWindow()
+            drawFrame()
+            return
+        }
+        syncPanelWindow(side, pillTop, config.enabled, signal, running, learning, approval, takeover, step)
+        drawFrame()
+    }
+
+    private fun syncPillWindow(side: Int, pillTop: Int, signal: CapsuleSignal): Boolean {
+        val nextVisual = listOf(signal, tray.items.size, ui.paper, ui.accent, ui.amber, ui.line)
+        val nextPosition = listOf(dock, pillTop, screenWidth, screenHeight)
+        if (pillWindow == null) {
+            val host = FrameLayout(service)
+            val createdPill = createPillView()
+            // The capsule owns a single circular touch target. Quick actions remain available from the expanded panel.
+            host.addView(createdPill, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.LEFT))
+            pillView = createdPill
+            updatePillAppearance(signal)
+            applyPillFrame()
+            val params = ui.params(size, Gravity.TOP or side).apply {
+                height = size
+                x = 0
+                y = pillTop
+                if (expanded) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            try {
+                ui.windows.addView(host, params)
+                pillWindow = host
+                pillLayout = params
+                pillVisualSignature = nextVisual
+                pillPositionSignature = nextPosition
+            } catch (_: Exception) {
+                removeWindows()
+                return false
+            }
+            return true
+        }
+        if (pillVisualSignature != nextVisual) {
+            updatePillAppearance(signal)
+            pillVisualSignature = nextVisual
+        }
+        val host = pillWindow ?: return false
+        val lp = pillLayout ?: return false
+        val positionChanged = pillPositionSignature != nextPosition
+        val shouldIgnoreTouch = expanded
+        val currentlyIgnoring = (lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+        if (positionChanged || shouldIgnoreTouch != currentlyIgnoring) {
+            if (positionChanged) {
+                lp.width = size
+                lp.height = size
+                lp.gravity = Gravity.TOP or side
+                lp.x = 0
+                lp.y = pillTop
+            }
+            lp.flags = if (shouldIgnoreTouch) {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+            try {
+                ui.windows.updateViewLayout(host, lp)
+                pillPositionSignature = nextPosition
+            } catch (_: Exception) {
+                removeWindows()
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun syncPillTouchability() {
+        val host = pillWindow ?: return
+        val lp = pillLayout ?: return
+        val shouldIgnoreTouch = expanded
+        val currentlyIgnoring = (lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+        if (shouldIgnoreTouch == currentlyIgnoring) return
+        lp.flags = if (shouldIgnoreTouch) {
+            lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        }
+        runCatching { ui.windows.updateViewLayout(host, lp) }
+    }
+
+    private fun syncPanelWindow(
+        side: Int,
+        pillTop: Int,
+        arcEnabled: Boolean,
+        signal: CapsuleSignal,
+        running: Boolean,
+        learning: Boolean,
+        approval: Boolean,
+        takeover: Boolean,
+        step: Int,
+    ) {
+        val nextPanel = listOf(
+            dock, pillTop, arcEnabled, signal, step, approval, takeover, learning,
+            tray.items, ui.paper, ui.accent, ui.amber, ui.line, screenWidth, screenHeight,
+        )
+        val existingHost = panelWindow
+        val existingLp = panelLayout
+        if (existingHost != null && existingLp != null && panelSignature == nextPanel) {
+            val shouldIgnoreTouch = !expanded
+            val currentlyIgnoring = (existingLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+            if (shouldIgnoreTouch != currentlyIgnoring) {
+                existingLp.flags = if (shouldIgnoreTouch) {
+                    existingLp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                } else {
+                    existingLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                }
+                runCatching { ui.windows.updateViewLayout(existingHost, existingLp) }
+            }
+            return
+        }
+        val host = existingHost ?: object : FrameLayout(service) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && expanded) {
                     setExpanded(false)
@@ -207,41 +334,38 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 return super.dispatchTouchEvent(event)
             }
         }
-        val side = if (dock == CapsuleEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
-        val width = if (hasPanel) ui.dp(244).coerceAtMost(screenWidth) else size
-        val pillTop = offsetY.coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
-        val panel = if (hasPanel) card(running, learning, approval, takeover, step) else null
-        panel?.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.AT_MOST))
-        val top = if (panel == null) pillTop else minOf(pillTop, (screenHeight - panel.measuredHeight - ui.dp(48)).coerceAtLeast(0))
+        val width = ui.dp(244).coerceAtMost(screenWidth)
+        val panel = card(running, learning, approval, takeover, step)
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.AT_MOST),
+        )
+        val top = minOf(pillTop, (screenHeight - panel.measuredHeight - ui.dp(48)).coerceAtLeast(0))
+        panel.pivotX = CapsuleTransition.pivotX(width, dock)
+        panel.pivotY = CapsuleTransition.pivotY(pillTop, top, size)
         host.removeAllViews()
         panelView = panel
-        if (panel != null) {
-            panel.pivotX = CapsuleTransition.pivotX(width, dock)
-            panel.pivotY = CapsuleTransition.pivotY(pillTop, top, size)
-            host.addView(panel, FrameLayout.LayoutParams(width, -2))
-        }
-        pillView = pill(signal).also { pill ->
-            host.addView(pill, FrameLayout.LayoutParams(size, size, Gravity.TOP or side).apply { topMargin = pillTop - top })
-        }
-        // The capsule owns a single circular touch target. The former glyph
-        // below it looked like a collapse arrow and was easy to hit by
-        // accident while scrolling. Quick actions remain available from the
-        // expanded panel.
+        host.addView(panel, FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.WRAP_CONTENT))
+        applyPanelFrame()
         val params = ui.params(width, Gravity.TOP or side).apply {
             y = top
-            if (hasPanel) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            if (!expanded) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
         try {
-            if (window == null) ui.windows.addView(host, params) else ui.windows.updateViewLayout(host, params)
-            window = host
-            layout = params
-            signature = next
-            drawFrame()
-        } catch (_: Exception) { removeWindow() }
+            if (existingHost == null) ui.windows.addView(host, params) else ui.windows.updateViewLayout(host, params)
+            panelWindow = host
+            panelLayout = params
+            panelSignature = nextPanel
+        } catch (_: Exception) {
+            removePanelWindow()
+            expanded = false
+            progress = 0f
+            syncPillTouchability()
+        }
     }
 
-    private fun drawFrame() {
+    private fun applyPanelFrame() {
         val remaining = 1f - progress
         panelView?.apply {
             alpha = progress
@@ -250,12 +374,21 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             translationX = ui.dp(6) * remaining * (if (dock == CapsuleEdge.LEFT) -1 else 1)
             importantForAccessibility = if (expanded) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
+    }
+
+    private fun applyPillFrame() {
+        val remaining = 1f - progress
         pillView?.apply {
             alpha = .91f * remaining
             visibility = if (expanded && remaining <= 0f) View.INVISIBLE else View.VISIBLE
             isClickable = !expanded
             importantForAccessibility = if (expanded) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
+    }
+
+    private fun drawFrame() {
+        applyPanelFrame()
+        applyPillFrame()
     }
 
     private fun setExpanded(open: Boolean) {
@@ -265,16 +398,15 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         animator?.cancel()
         animator = null
         expanded = open
-        update()
-        if (window == null) return
         val target = if (open) 1f else 0f
         val durationMs = CapsuleTransition.duration(progress, open, animationsEnabled(service))
         if (durationMs == 0L) {
             progress = target
-            drawFrame()
             update()
             return
         }
+        update()
+        if (pillWindow == null || (open && panelWindow == null)) return
         animator = ValueAnimator.ofFloat(progress, target).apply {
             duration = durationMs
             interpolator = continuityCurve
@@ -331,7 +463,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }.onFailure { dismissArc() }
     }
 
-    private fun pill(signal: CapsuleSignal) = FrameLayout(service).apply {
+    private fun updatePillAppearance(signal: CapsuleSignal) {
+        val pill = pillView ?: return
         val color = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.accent
         val pillOptics = CapsuleOptics.compute(
             heightDp = 48,
@@ -339,20 +472,39 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             leadingSizeDp = 18,
         )
         val badgeRadius = (pillOptics.leadingInnerRadiusDp ?: 9f).toInt().coerceAtLeast(1)
-        background = ui.rounded(radius = 24, border = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.line)
-        addView(ui.label(if (signal == CapsuleSignal.IDLE) "◉" else "●", 21f).apply {
-            gravity = Gravity.CENTER
-            includeFontPadding = false
+        pill.background = ui.rounded(radius = 24, border = if (signal == CapsuleSignal.ATTENTION) ui.amber else ui.line)
+        pillGlyphView?.apply {
+            text = if (signal == CapsuleSignal.IDLE) "◉" else "●"
             setTextColor(color)
-        }, FrameLayout.LayoutParams(-1, -1))
+        }
         val count = tray.items.size
-        contentDescription = if (count == 0) "Rurea 悬浮胶囊" else "Rurea 悬浮胶囊 · 已收集 $count 项"
-        if (count > 0) addView(ui.label(count.toString(), 11f).apply {
+        pill.contentDescription = if (count == 0) "Rurea 悬浮胶囊" else "Rurea 悬浮胶囊 · 已收集 $count 项"
+        pillBadgeView?.apply {
+            if (count > 0) {
+                text = count.toString()
+                background = ui.rounded(ui.accent, badgeRadius, ui.accent)
+                setTextColor(ui.paper)
+                visibility = View.VISIBLE
+            } else {
+                visibility = View.GONE
+            }
+        }
+    }
+
+    private fun createPillView(): FrameLayout = FrameLayout(service).apply {
+        val glyph = ui.label("◉", 21f).apply {
             gravity = Gravity.CENTER
             includeFontPadding = false
-            background = ui.rounded(ui.accent, badgeRadius, ui.accent)
-            setTextColor(ui.paper)
-        }, FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.TOP or Gravity.END))
+        }
+        addView(glyph, FrameLayout.LayoutParams(-1, -1))
+        val badge = ui.label("", 11f).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            visibility = View.GONE
+        }
+        addView(badge, FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.TOP or Gravity.END))
+        pillGlyphView = glyph
+        pillBadgeView = badge
         isFocusable = true
         // A drag that begins on the docked pill must remain with this touch target at the screen edge.
         if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, size, size))
@@ -362,11 +514,11 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             override fun onTouch(view: View, event: MotionEvent): Boolean {
                 if (expanded) return false
                 if (dispatching) return true
-                if (panelView != null) {
+                if (panelWindow != null || panelView != null) {
                     if (event.actionMasked == MotionEvent.ACTION_UP) expand()
                     return true
                 }
-                val lp = this@FloatingCapsuleController.layout ?: return false
+                val lp = this@FloatingCapsuleController.pillLayout ?: return false
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         if (usingVoice) return true
@@ -386,7 +538,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                                 lp.gravity = Gravity.TOP or Gravity.LEFT
                                 lp.x = (event.rawX.toInt() - size / 2).coerceIn(0, (screenWidth - size).coerceAtLeast(0))
                                 lp.y = (top + event.rawY.toInt() - startY.toInt()).coerceIn(0, (screenHeight - ui.dp(100)).coerceAtLeast(0))
-                                runCatching { ui.windows.updateViewLayout(window, lp) }
+                                pillWindow?.let { host -> runCatching { ui.windows.updateViewLayout(host, lp) } }
                             }
                             CapsuleGesture.Phase.VOICE -> moveVoice(view, event.rawY)
                             else -> Unit
@@ -400,7 +552,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                                 dragging = false
                                 dock = FloatingCapsulePolicy.dock(lp.x + size / 2f, screenWidth)
                                 offsetY = lp.y
-                                signature = emptyList()
+                                pillPositionSignature = emptyList()
                                 update()
                             }
                             CapsuleGesture.Phase.VOICE -> finishVoice(view, event.rawY, cancel)
@@ -609,7 +761,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         voice.stop { transcript ->
             usingVoice = false
             removeNotice()
-            if (window != null && !closed) {
+            if (pillWindow != null && !closed) {
                 when (CapsuleGesture.outcome(target, duration, transcript)) {
                     Zone.CANCEL -> {
                         val hint = if (tray.items.isNotEmpty()) {
@@ -723,7 +875,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }
         val cachedContact = capturedContacts[fg] ?: batch.lastOrNull()?.let { capturedContacts[it.source] }
         expanded = false
-        removeWindow()
+        removeWindows()
         if (cachedContact != null) {
             replyOverlay.open(batch, fg, cachedContact)
         } else {
@@ -863,20 +1015,30 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         usingVoice = false
         voice.cancel()
         replyOverlay.dismiss(notify = false)
-        removeWindow()
+        removeWindows()
         if (!keepNotice) removeNotice()
     }
-    private fun removeWindow() {
+    private fun removePanelWindow() {
+        panelView = null
+        panelWindow?.let { runCatching { ui.windows.removeViewImmediate(it) } }
+        panelWindow = null
+        panelLayout = null
+        panelSignature = emptyList()
+    }
+    private fun removeWindows() {
         dismissArc()
         animator?.removeAllListeners()
         animator?.cancel()
         animator = null
         progress = 0f
-        panelView = null
+        removePanelWindow()
         pillView = null
-        window?.let { runCatching { ui.windows.removeViewImmediate(it) } }
-        window = null
-        layout = null
-        signature = emptyList()
+        pillGlyphView = null
+        pillBadgeView = null
+        pillWindow?.let { runCatching { ui.windows.removeViewImmediate(it) } }
+        pillWindow = null
+        pillLayout = null
+        pillPositionSignature = emptyList()
+        pillVisualSignature = emptyList()
     }
 }

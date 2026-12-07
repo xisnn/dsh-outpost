@@ -26,6 +26,7 @@ export function AgentStreamingBubble({
   canStop,
   stopDisabled = false,
   reduceMotion = false,
+  avatarValue,
   onStop,
 }: {
   mode: Exclude<StreamingBubbleMode, 'hidden'>;
@@ -35,6 +36,7 @@ export function AgentStreamingBubble({
   canStop: boolean;
   stopDisabled?: boolean;
   reduceMotion?: boolean;
+  avatarValue?: string;
   onStop?: () => void;
 }) {
   const tv = useTheme();
@@ -66,7 +68,12 @@ export function AgentStreamingBubble({
       <View style={styles.row}>
         <View style={styles.editorialWrap}>
           <View style={styles.settledHeader}>
-            <RureaLiveAvatar variant="compact" size={18} reduceMotionOverride={reduceMotion} />
+            <RureaLiveAvatar
+              variant="compact"
+              size={18}
+              avatarValue={avatarValue}
+              reduceMotionOverride={reduceMotion}
+            />
             <Text style={styles.label}>{statusLabel}</Text>
           </View>
           <Text style={styles.bodyText} selectable>{text}</Text>
@@ -84,6 +91,7 @@ export function AgentStreamingBubble({
               variant="compact"
               size={18}
               active={mode !== 'stopping'}
+              avatarValue={avatarValue}
               reduceMotionOverride={reduceMotion}
             />
             <View style={styles.dotsRow}>
