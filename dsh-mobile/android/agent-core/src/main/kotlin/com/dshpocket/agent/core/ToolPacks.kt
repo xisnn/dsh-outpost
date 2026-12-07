@@ -1,13 +1,14 @@
 package com.dshpocket.agent.core
 
 object ToolPacks {
-    // R27.9.8：本机系统助手 MCP 独立包。追加在末尾，不改动既有包的顺序与
+    // R27.9.8/R27.10：新增独立包一律追加在末尾，不改动既有包的顺序与
     // 归属判定 —— R27.6 的 Prompt Cache 静态前缀依赖既有排序保持不变。
     val labels = linkedMapOf("phone" to "手机控屏与副屏", "browser" to "内置浏览器", "sandbox" to "Linux 沙箱",
         "miniapps" to "Mini Apps", "data" to "手机原生数据", "office" to "Office 文档", "mcp" to "远程 MCP",
-        "schedule" to "定时任务", "system_assistant" to "本机系统助手")
+        "schedule" to "定时任务", "system_assistant" to "本机系统助手", "media" to "本地视频理解")
     val modes = setOf("always", "catalog", "off")
     fun owner(name: String): String? = when {
+        name == "video_inspect" -> "media"
         name.startsWith("assistant_") -> "system_assistant"
         name.startsWith("phone_calendar_") || name.startsWith("phone_gallery_") || name.startsWith("phone_contacts_") -> "data"
         name == "phone_remind" || name == "schedule_task" -> "schedule"

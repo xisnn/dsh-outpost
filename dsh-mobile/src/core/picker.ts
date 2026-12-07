@@ -14,7 +14,7 @@ export interface PickedFile {
   mime?: string;
 }
 
-export type PickMode = 'images' | 'files';
+export type PickMode = 'images' | 'videos' | 'files';
 
 /**
  * Pick one runtime package for the local runtime importer.
@@ -65,7 +65,12 @@ export async function pickSingleImage(): Promise<PickedFile | null> {
 export async function pickAttachments(mode: PickMode, access: 'open' | 'import' = 'import'): Promise<PickedFile[]> {
   try {
     const res = await pick({
-      type: mode === 'images' ? [types.images] : [types.allFiles],
+      type:
+        mode === 'images'
+          ? [types.images]
+          : mode === 'videos'
+            ? [types.video]
+            : [types.allFiles],
       allowMultiSelection: true,
       ...(access === 'open' ? {mode: 'open' as const} : {mode: 'import' as const}),
     });

@@ -174,6 +174,9 @@ const EXPECTED = {
   // R27.9.8 / R27.9.8.1：本机系统助手 MCP（5 工具契约与固定顺序 / Prompt Cache 前缀稳定 / 高危硬拒含完全访问与入参藏词 /
   // 厂商探测与精准候选包名 / 结果卡片清洗与防读旧卡片跟踪器 / 指令拼装 / 审批分级与无人值守护栏）。
   'SystemAssistantMcpTest.kt': 15,
+  // R27.10：无感做梦 2.0 语义记忆沉淀（6）+ 原生本地视频理解契约与采样策略（4）。
+  'SemanticDreamTest.kt': 6,
+  'VideoInspectPolicyTest.kt': 4,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

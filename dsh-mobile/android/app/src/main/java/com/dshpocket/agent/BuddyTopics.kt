@@ -5,10 +5,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.dshpocket.agent.core.BuddyMemory
 import com.dshpocket.agent.core.ChatSearchText
+import com.dshpocket.agent.core.SemanticDream
 import com.dshpocket.agent.core.SoulPersonaPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Each owner has a separate SQLite file. The Markdown and its search index commit together. */
 internal class BuddyTopics(app: Context, directory: File, private val policy: () -> Pair<String, (String) -> Boolean>) :
@@ -123,48 +127,119 @@ internal class BuddyTopics(app: Context, directory: File, private val policy: ()
         db.execSQL("DELETE FROM private_card WHERE id IN (SELECT rowid FROM card WHERE title=?)", arrayOf(title.trim()))
         db.execSQL("UPDATE journal SET snapshot=NULL,summary='已手动保存主题卡'")
     }
-    fun dream(turns: (Long, Set<String>) -> List<AgentThreadMessage>): JSONObject = transaction { db ->
-        val privacy = policy()
-        refreshPrivacy(db, privacy)
-        val safe = privacy.second
-        val protectedTitles = withheldTitles(db)
-        val before = cards(db).filter { it.getString("title") !in protectedTitles && eligible(it, safe) }
-        val previous = db.rawQuery("SELECT cursor,anchors FROM journal", null).use { c -> c.moveToFirst(); c.getLong(0) to JSONArray(c.getString(1)) }
-        val seen = (0 until previous.second.length()).map(previous.second::getString).toSet()
-        val recent = turns(previous.first, seen)
-        if (recent.isEmpty()) return@transaction state(db).put("notice", "没有新的可整理对话")
-        val changes = mutableListOf<String>()
-        val draft = before.associateBy { it.getString("title") }.mapValues { JSONObject(it.value.toString()) }.toMutableMap()
-        var duplicates = 0
-        for (turn in recent.filter { it.role == "user" && !it.excludeFromMemory && safe(it.text) }) for (fact in BuddyMemory.facts(turn.text)) {
-            if (fact.topic in protectedTitles) continue
-            val card = draft.getOrPut(fact.topic) { JSONObject().put("title", fact.topic).put("body", "").put("pin", "") }
-            val original = card.getString("body")
-            val lines = if (original.isEmpty()) mutableListOf() else original.lines().toMutableList()
-            val prefix = "- " + fact.key + "："
-            val matches = lines.filter { it.startsWith(prefix) }
-            val line = prefix + fact.value
-            if (line in matches && matches.size == 1) { duplicates++; continue }
-            val first = lines.indexOfFirst { it.startsWith(prefix) }
-            if (first < 0) lines.add(line) else {
-                lines[first] = line
-                for (i in lines.lastIndex downTo first + 1) if (lines[i].startsWith(prefix)) lines.removeAt(i)
+    private fun currentIsoDate(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun deleteCard(db: SQLiteDatabase, title: String) {
+        val id = db.rawQuery("SELECT rowid FROM card WHERE title=?", arrayOf(title)).use { c ->
+            if (c.moveToFirst()) c.getLong(0) else null
+        }
+        if (id != null) db.execSQL("DELETE FROM card_search WHERE docid=?", arrayOf(id))
+        db.delete("card", "title=?", arrayOf(title))
+    }
+
+    fun dream(
+        turns: (Long, Set<String>) -> List<AgentThreadMessage>,
+        todayIsoDate: String = currentIsoDate(),
+        semanticExtractor: ((String, List<SemanticDream.Card>, List<SemanticDream.Turn>) -> SemanticDream.Plan?)? = null,
+    ): JSONObject {
+        val readSnapshot = transaction { db ->
+            val privacy = policy()
+            refreshPrivacy(db, privacy)
+            val safe = privacy.second
+            val protectedTitles = withheldTitles(db)
+            val before = cards(db).filter { it.getString("title") !in protectedTitles && eligible(it, safe) }
+            val previous = db.rawQuery("SELECT cursor,anchors FROM journal", null).use { c ->
+                c.moveToFirst()
+                c.getLong(0) to JSONArray(c.getString(1))
             }
-            val body = lines.joinToString("\n")
-            if (body.length > 12000) continue
-            card.put("body", body)
-            changes += if (matches.isEmpty()) "新增「" + fact.key + "」" else "更新「" + fact.key + "」"
+            val seen = (0 until previous.second.length()).map(previous.second::getString).toSet()
+            val recent = turns(previous.first, seen)
+            if (recent.isEmpty()) {
+                return@transaction Triple(state(db).put("notice", "没有新的可整理对话"), null, emptyList<AgentThreadMessage>())
+            }
+            val cardsForModel = before.map {
+                SemanticDream.Card(it.getString("title"), it.getString("body"), it.getString("pin"))
+            }
+            Triple(null, Triple(previous, cardsForModel, safe), recent)
         }
-        val lastAt = recent.maxOf { it.at }
-        val anchors = (if (lastAt == previous.first) seen else emptySet()) + recent.filter { it.at == lastAt }.map { it.anchor }
-        if (changes.isNotEmpty()) {
-            val snapshot = JSONObject().put("cards", JSONArray(before)).put("cursor", previous.first).put("anchors", previous.second)
-            for (card in draft.values) write(db, card.getString("title"), card.getString("body"), card.getString("pin"), safe)
-            db.execSQL("UPDATE journal SET snapshot=?", arrayOf(snapshot.toString()))
+        readSnapshot.first?.let { return it }
+        val (previous, cardsForModel, _) = requireNotNull(readSnapshot.second)
+        val recent = readSnapshot.third
+
+        val recentTurns = recent.map {
+            SemanticDream.Turn(role = it.role, text = it.text, at = it.at, excludeFromMemory = it.excludeFromMemory)
         }
-        val summary = (changes.distinct() + "合并重复 $duplicates 条").joinToString(" · ")
-        db.execSQL("UPDATE journal SET cursor=?,anchors=?,summary=?", arrayOf(lastAt, JSONArray(anchors).toString(), summary))
-        state(db)
+        // Run optional semantic extraction outside the SQLite transaction so background LLM I/O never blocks DB access.
+        val semanticPlan = if (semanticExtractor != null) {
+            runCatching { semanticExtractor(todayIsoDate, cardsForModel, recentTurns) }.getOrNull()
+        } else null
+
+        return transaction { db ->
+            val privacy = policy()
+            refreshPrivacy(db, privacy)
+            val safe = privacy.second
+            val protectedTitles = withheldTitles(db)
+            val before = cards(db).filter { it.getString("title") !in protectedTitles && eligible(it, safe) }
+            val lastAt = recent.maxOf { it.at }
+            val seen = (0 until previous.second.length()).map(previous.second::getString).toSet()
+            val anchors = (if (lastAt == previous.first) seen else emptySet()) + recent.filter { it.at == lastAt }.map { it.anchor }
+
+            if (semanticPlan != null) {
+                val currentCards = before.map {
+                    SemanticDream.Card(it.getString("title"), it.getString("body"), it.getString("pin"))
+                }
+                val applied = SemanticDream.applyPlan(currentCards, semanticPlan, protectedTitles, safe)
+                if (applied.appliedCount > 0) {
+                    val snapshot = JSONObject().put("cards", JSONArray(before)).put("cursor", previous.first).put("anchors", previous.second)
+                    for (removed in applied.removedTitles) {
+                        if (removed !in protectedTitles) deleteCard(db, removed)
+                    }
+                    for (card in applied.cards) {
+                        if (card.title !in protectedTitles) write(db, card.title, card.body, card.pin, safe)
+                    }
+                    db.execSQL("UPDATE journal SET snapshot=?", arrayOf(snapshot.toString()))
+                }
+                val summary = if (applied.changes.isEmpty()) {
+                    "语义整理完成 · 无需变更"
+                } else {
+                    (applied.changes.distinct() + "跳过 ${applied.skippedCount} 条").joinToString(" · ")
+                }
+                db.execSQL("UPDATE journal SET cursor=?,anchors=?,summary=?", arrayOf(lastAt, JSONArray(anchors).toString(), summary))
+                return@transaction state(db)
+            }
+
+            // Offline / no-model / invalid-output fallback: deterministic local rule extraction.
+            val changes = mutableListOf<String>()
+            val draft = before.associateBy { it.getString("title") }.mapValues { JSONObject(it.value.toString()) }.toMutableMap()
+            var duplicates = 0
+            for (turn in recent.filter { it.role == "user" && !it.excludeFromMemory && safe(it.text) }) for (fact in BuddyMemory.facts(turn.text)) {
+                if (fact.topic in protectedTitles) continue
+                val card = draft.getOrPut(fact.topic) { JSONObject().put("title", fact.topic).put("body", "").put("pin", "") }
+                val original = card.getString("body")
+                val lines = if (original.isEmpty()) mutableListOf() else original.lines().toMutableList()
+                val prefix = "- " + fact.key + "："
+                val matches = lines.filter { it.startsWith(prefix) }
+                val line = prefix + fact.value
+                if (line in matches && matches.size == 1) { duplicates++; continue }
+                val first = lines.indexOfFirst { it.startsWith(prefix) }
+                if (first < 0) lines.add(line) else {
+                    lines[first] = line
+                    for (i in lines.lastIndex downTo first + 1) if (lines[i].startsWith(prefix)) lines.removeAt(i)
+                }
+                val body = lines.joinToString("\n")
+                if (body.length > 12000) continue
+                card.put("body", body)
+                changes += if (matches.isEmpty()) "新增「" + fact.key + "」" else "更新「" + fact.key + "」"
+            }
+            if (changes.isNotEmpty()) {
+                val snapshot = JSONObject().put("cards", JSONArray(before)).put("cursor", previous.first).put("anchors", previous.second)
+                for (card in draft.values) write(db, card.getString("title"), card.getString("body"), card.getString("pin"), safe)
+                db.execSQL("UPDATE journal SET snapshot=?", arrayOf(snapshot.toString()))
+            }
+            val summary = (changes.distinct() + "合并重复 $duplicates 条").joinToString(" · ")
+            db.execSQL("UPDATE journal SET cursor=?,anchors=?,summary=?", arrayOf(lastAt, JSONArray(anchors).toString(), summary))
+            state(db)
+        }
     }
     fun undo(): JSONObject = transaction { db ->
         val privacy = policy()

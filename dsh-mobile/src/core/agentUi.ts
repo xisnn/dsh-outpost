@@ -221,6 +221,7 @@ export const AGENT_TOOL_META: Record<string, AgentToolVisualMeta> = {
   schedule_task: { title: '管理定时任务', icon: '⏰', category: 'phone' },
   workspace_list: { title: '列出工作区文件', icon: '☰', category: 'workspace' },
   workspace_read: { title: '读取工作区文件', icon: '◷', category: 'workspace' },
+  video_inspect: { title: '本地视频抽帧', icon: '▶', category: 'workspace' },
   workspace_write: { title: '写入工作区文件', icon: '✎', category: 'workspace' },
   workspace_append: { title: '追加工作区笔记', icon: '✎', category: 'workspace' },
   workspace_export_public: { title: '导出文档到下载目录', icon: '⤴', category: 'workspace' },

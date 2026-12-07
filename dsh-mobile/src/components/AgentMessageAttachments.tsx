@@ -26,6 +26,13 @@ function isPdfAttachment(att: Pick<AgentAttachment, 'name' | 'mimeType'>): boole
   );
 }
 
+function isVideoAttachment(att: Pick<AgentAttachment, 'name' | 'mimeType'>): boolean {
+  return (
+    att.mimeType?.toLowerCase().startsWith('video/') ||
+    /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(att.name)
+  );
+}
+
 export function AgentMessageAttachments({
   attachments,
 }: {
@@ -60,6 +67,15 @@ export function AgentMessageAttachments({
       // 悬浮查看器由 App 根部的宿主统一渲染，这里只负责发起打开。
       noteTapPoint(event);
       openDocument({ name: file.name, uri: file.uri });
+      return;
+    }
+    if (isVideoAttachment(file)) {
+      showDialog(
+        file.name,
+        file.workspacePath
+          ? `本地视频已同步至工作区 ${file.workspacePath}，可直接让 Rurea 抽帧理解画面与时间轴细节。`
+          : '本地视频已附带，可直接让 Rurea 抽帧理解画面。',
+      );
       return;
     }
     showDialog(
@@ -125,19 +141,22 @@ export function AgentMessageAttachments({
 
       {files.map((file) => {
         const pdf = isPdfAttachment(file);
+        const video = isVideoAttachment(file);
         const previewable = pdf || canPreviewInside(file.name);
         const sizeLabel = formatBytes(file.sizeBytes);
         const subText = pdf
           ? `${sizeLabel ? `${sizeLabel} · ` : ''}PDF${file.pageCount ? ` · 共 ${file.pageCount} 页` : ''} · 点击预览`
-          : previewable
-            ? `${sizeLabel ? `${sizeLabel} · ` : ''}点击预览`
-            : `${sizeLabel ? `${sizeLabel} · ` : ''}已存工作区`;
+          : video
+            ? `${sizeLabel ? `${sizeLabel} · ` : ''}视频 · 可抽帧理解`
+            : previewable
+              ? `${sizeLabel ? `${sizeLabel} · ` : ''}点击预览`
+              : `${sizeLabel ? `${sizeLabel} · ` : ''}已存工作区`;
         return (
           <Pressable
             key={file.id}
             onPress={(event) => handleOpenFile(file, event)}
             accessibilityRole="button"
-            accessibilityLabel={`打开文件 ${file.name}`}
+            accessibilityLabel={video ? `视频附件 ${file.name}` : `打开文件 ${file.name}`}
             style={({ pressed }: { pressed: boolean }) => [
               styles.fileCard,
               pressed ? { opacity: 0.85 } : null,
@@ -145,9 +164,16 @@ export function AgentMessageAttachments({
           >
             <FileTypeBadge name={file.name} compact />
             <View style={styles.fileBody}>
-              <Text style={styles.fileName} numberOfLines={1} ellipsizeMode="middle">
-                {file.name}
-              </Text>
+              <View style={styles.fileTitleRow}>
+                <Text style={styles.fileName} numberOfLines={1} ellipsizeMode="middle">
+                  {file.name}
+                </Text>
+                {video ? (
+                  <View style={styles.videoTag}>
+                    <Text style={styles.videoTagText}>视频</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text style={styles.fileSub} numberOfLines={1}>
                 {subText}
               </Text>
@@ -225,10 +251,27 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flex: 1,
       minWidth: 0,
     },
+    fileTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
     fileName: {
+      flexShrink: 1,
       color: C.text,
       fontSize: tv.type.xs + 0.5,
       fontWeight: '600',
+    },
+    videoTag: {
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 4,
+      backgroundColor: C.brandWash,
+    },
+    videoTagText: {
+      color: C.brand,
+      fontSize: tv.type.micro,
+      fontWeight: '700',
     },
     fileSub: {
       color: C.textTertiary,

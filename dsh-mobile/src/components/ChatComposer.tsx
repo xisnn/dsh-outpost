@@ -17,8 +17,16 @@ interface ComposerAttachment {
   kind: 'image' | 'file';
   uri: string;
   name: string;
+  mimeType?: string;
   size?: number;
   summary?: string;
+}
+
+function isComposerVideo(att: Pick<ComposerAttachment, 'name' | 'mimeType'>): boolean {
+  return (
+    att.mimeType?.toLowerCase().startsWith('video/') ||
+    /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(att.name)
+  );
 }
 
 const IMAGE_TILE_SIZE = 60;
@@ -209,15 +217,19 @@ export function ChatComposer({
               }
               const displayName = formatComposerAttachmentTitle(attachment.name);
               const sizeLabel = attachment.size !== undefined ? formatBytes(attachment.size) : '';
+              const video = isComposerVideo(attachment);
+              const metaLine = attachment.summary
+                ? attachment.summary
+                : video
+                  ? `${sizeLabel ? `${sizeLabel} · ` : ''}视频`
+                  : sizeLabel;
               return (
                 <View key={attachment.id} style={styles.fileCard}>
                   <FileTypeBadge name={attachment.name} compact />
                   <View style={styles.fileBody}>
                     <Text style={styles.fileName} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
-                    {attachment.summary ? (
-                      <Text style={styles.fileSize} numberOfLines={1} ellipsizeMode="tail">{attachment.summary}</Text>
-                    ) : sizeLabel ? (
-                      <Text style={styles.fileSize} numberOfLines={1}>{sizeLabel}</Text>
+                    {metaLine ? (
+                      <Text style={styles.fileSize} numberOfLines={1} ellipsizeMode="tail">{metaLine}</Text>
                     ) : null}
                   </View>
                   <Pressable

@@ -32,6 +32,14 @@ internal class BuddyTimers private constructor(context: Context) {
         check(editor.commit())
         if (!global()) cancelAll() else if (!r.optBoolean("enabled")) cancel(owner)
     }
+    @Synchronized fun enableDefaultDream(owner: String, now: Long) {
+        val r = row(owner)
+        if (!r.has("dream")) {
+            r.put("dream", true)
+            r.put("nextDream", now + 3600000L)
+            save(owner, r)
+        }
+    }
     @Synchronized fun forget(owner: String) { cancel(owner); check(prefs.edit().remove("owner/$owner").commit()) }
     @Synchronized fun current(owner: String, version: Long) = attempts[owner]?.id == version
     @Synchronized fun attach(owner: String, version: Long, cancel: () -> Unit): Boolean {

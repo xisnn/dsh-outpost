@@ -18,6 +18,7 @@ import com.dshpocket.agent.core.ModelImagePart
 import com.dshpocket.agent.core.PdfPreviewCache
 import com.dshpocket.agent.core.ToolOutput
 import com.dshpocket.agent.core.ToolStatus
+import com.dshpocket.agent.core.VideoInspectPolicy
 import com.dshpocket.agent.core.Workspace
 import com.dshpocket.agent.core.WorkspaceRichReader
 import org.json.JSONArray
@@ -146,8 +147,10 @@ class AgentAttachmentStore(
                 val id = newId()
                 if (screen != null) workspaceCopies.markCollectedScreen(sessionDir, id)
                 val destFile = File(sessionDir, "${id}_$safeName")
-                val sizeBytes = copySourceWithLimit(rawUri, destFile, beforeRead, opened)
                 val declaredMime = obj.optString("mime").trim().takeIf { it.isNotEmpty() }
+                val isVideoUpload = VideoInspectPolicy.isVideoPath(safeName) || VideoInspectPolicy.isVideoMime(declaredMime)
+                val sizeLimit = if (isVideoUpload) MAX_SINGLE_VIDEO_BYTES else MAX_SINGLE_FILE_BYTES
+                val sizeBytes = copySourceWithLimit(rawUri, destFile, beforeRead, opened, sizeLimit)
                 val resolvedMime = resolveMimeType(safeName, declaredMime, rawUri)
                 val isImage = obj.optString("kind") == "image" || resolvedMime.startsWith("image/")
                 val dimensions = if (isImage) {
@@ -308,6 +311,10 @@ class AgentAttachmentStore(
                     }
                 }
 
+                VideoInspectPolicy.isVideoPath(att.name) || VideoInspectPolicy.isVideoMime(att.mimeType) -> {
+                    notes += "[ATTACHED_VIDEO name=\"${att.name}\" mime=\"${att.mimeType}\" size=${att.sizeBytes} workspacePath=\"${att.workspacePath ?: ""}\" note=\"Local video copied to workspace uploads/. Call workspace_read(path) for metadata + 6 keyframes, or mount pack 'media' via use_pack(\\\"media\\\") and call video_inspect(path, frames, start_sec, end_sec) for detailed range inspection.\"]"
+                }
+
                 isLikelyTextFile(file, att.name, att.mimeType) -> {
                     val raw = runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull().orEmpty()
                         .removePrefix("\uFEFF")
@@ -363,6 +370,9 @@ class AgentAttachmentStore(
         val file = path.toFile()
         if (!file.isFile) return@WorkspaceRichReader null
         val ext = file.name.substringAfterLast('.', "").lowercase()
+        if (VideoInspectPolicy.isVideoExtension(ext)) {
+            return@WorkspaceRichReader VideoFrameExtractor.inspect(file, relativePath)
+        }
         val isSupportedRich = ext in IMAGE_EXTENSIONS || ext == "pdf" || ext == "docx" || ext == "xlsx"
         if (file.length() > MAX_SINGLE_FILE_BYTES) {
             return@WorkspaceRichReader ToolOutput(
@@ -627,7 +637,13 @@ class AgentAttachmentStore(
         }
     }.getOrNull()
 
-    private fun copySourceWithLimit(rawUri: String, destFile: File, beforeRead: () -> Unit, opened: () -> Unit): Long {
+    private fun copySourceWithLimit(
+        rawUri: String,
+        destFile: File,
+        beforeRead: () -> Unit,
+        opened: () -> Unit,
+        limitBytes: Long = MAX_SINGLE_FILE_BYTES,
+    ): Long {
         beforeRead()
         val uri = Uri.parse(rawUri)
         val input: InputStream = when (uri.scheme?.lowercase()) {
@@ -650,10 +666,10 @@ class AgentAttachmentStore(
                     val read = stream.read(buf)
                     if (read <= 0) break
                     total += read
-                    if (total > MAX_SINGLE_FILE_BYTES) {
+                    if (total > limitBytes) {
                         runCatching { destFile.delete() }
                         throw IllegalArgumentException(
-                            "ATTACHMENT_TOO_LARGE: 单个文件不能超过 ${MAX_SINGLE_FILE_BYTES / (1024 * 1024)} MB",
+                            "ATTACHMENT_TOO_LARGE: 单个文件不能超过 ${limitBytes / (1024 * 1024)} MB",
                         )
                     }
                     out.write(buf, 0, read)
@@ -731,7 +747,7 @@ class AgentAttachmentStore(
             "pdf" -> "application/pdf"
             "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            else -> "application/octet-stream"
+            else -> VideoInspectPolicy.MIME_BY_EXTENSION[ext] ?: "application/octet-stream"
         }
     }
 
@@ -929,6 +945,7 @@ class AgentAttachmentStore(
     companion object {
         const val MAX_ATTACHMENTS_PER_MESSAGE = 6
         const val MAX_SINGLE_FILE_BYTES = 20L * 1024 * 1024
+        const val MAX_SINGLE_VIDEO_BYTES = 100L * 1024 * 1024
         const val MAX_MODEL_IMAGE_SIDE_PX = 1568
         const val MAX_PDF_MODEL_PAGES = 5
         const val MAX_WORKSPACE_PDF_PAGES_DEFAULT = 3

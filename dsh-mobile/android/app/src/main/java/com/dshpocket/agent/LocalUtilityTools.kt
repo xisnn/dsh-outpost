@@ -30,7 +30,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Standalone mobile utility tools that work without a paired PC or accessibility focus:
  * - Read-only: phone_device_info, phone_clipboard_read, memory_search
- * - Approval-gated: phone_clipboard_write, phone_open_url, phone_share, phone_remind, memory_save
+ * - Local writes (autonomous in Balanced/Full Access, approval-gated in Strict): phone_clipboard_write, phone_remind, memory_save
+ * - Approval-gated outbound: phone_open_url, phone_share
  */
 class LocalUtilityTools(
     private val app: Context,
@@ -368,7 +369,7 @@ class LocalUtilityTools(
         override val risk = ToolRisk.WRITE
         override val spec = ToolSpec(
             name = "memory_save",
-            description = "Propose saving or updating an explicit phone memory note (requires user approval before persistence).",
+            description = "Save or update an explicit phone memory note (autonomous in Balanced/Full Access mode; approval-gated in Strict mode).",
             parameters = mapOf(
                 "type" to "object",
                 "properties" to mapOf(

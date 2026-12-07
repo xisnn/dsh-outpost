@@ -401,7 +401,14 @@ class AgentLoop(
                                 }
                             }
                         }
-                        val imagesForMessage = result.images.take(MAX_IMAGES_PER_TOOL_RESULT)
+                        val imageCap = if (result.name == "video_inspect" ||
+                            (result.name == "workspace_read" && VideoInspectPolicy.isVideoPath(call.arguments["path"] as? String))
+                        ) {
+                            VideoInspectPolicy.MAX_FRAMES
+                        } else {
+                            MAX_IMAGES_PER_TOOL_RESULT
+                        }
+                        val imagesForMessage = result.images.take(imageCap)
                         messages += AgentMessage.Tool(
                             result.callId,
                             result.name,

@@ -186,11 +186,10 @@ export function BuddyPanel({
     );
   };
 
-  const tidy = (op: string) =>
+  const runDream = () =>
     void work(async () => {
-      const result = await agentClient.buddy<Memory & {notice?: string}>(id, op);
+      await agentClient.buddy<Memory & {notice?: string}>(id, 'dream');
       await reload();
-      setNotice(result.notice ?? result.summary);
     });
 
   const remove = (keep: boolean) =>
@@ -368,12 +367,10 @@ export function BuddyPanel({
             {tab === '主题记忆' && (
               <>
                 <View style={styles.sectionCard}>
-                  {toggleRow('dream', '闲时做梦', '空闲时自动沉淀与去重对话事实，并预生成空会话建议卡')}
+                  {toggleRow('dream', '闲时做梦', '空闲时安静沉淀对话里的长期记忆')}
                   <View style={styles.formActions}>
-                    {data?.canUndo && button('撤销上次整理', () => tidy('undo'))}
-                    {button('立即整理', () => tidy('dream'), {primary: true})}
+                    {button('立即整理', runDream)}
                   </View>
-                  {!!data?.summary && <Text style={styles.hint}>{data.summary}</Text>}
                 </View>
 
                 <View style={styles.sectionCard}>

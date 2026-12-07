@@ -32,6 +32,17 @@ function inferPickedKind(name: string, mime?: string): 'image' | 'file' {
   return /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(name) ? 'image' : 'file';
 }
 
+function inferVideoMime(name: string, mime?: string): string {
+  if (mime?.startsWith('video/')) return mime;
+  const ext = name.split('.').pop()?.toLowerCase();
+  if (ext === 'mov') return 'video/quicktime';
+  if (ext === 'm4v') return 'video/x-m4v';
+  if (ext === 'webm') return 'video/webm';
+  if (ext === 'mkv') return 'video/x-matroska';
+  if (ext === '3gp') return 'video/3gpp';
+  return 'video/mp4';
+}
+
 export function AgentAttachmentSheet({
   visible,
   onClose,
@@ -71,6 +82,29 @@ export function AgentAttachmentSheet({
             size: f.size,
             mime: f.mime || 'image/jpeg',
             kind: 'image' as const,
+          })),
+        );
+      }
+      resetAndClose();
+    } catch (failure) {
+      setPicking(false);
+      onError?.(String((failure as Error)?.message ?? failure));
+    }
+  };
+
+  const handlePickVideos = async () => {
+    if (picking) return;
+    setPicking(true);
+    try {
+      const files = await pickAttachments('videos');
+      if (files.length > 0) {
+        onPicked(
+          files.map((f) => ({
+            uri: f.uri,
+            name: f.name,
+            size: f.size,
+            mime: inferVideoMime(f.name, f.mime),
+            kind: 'file' as const,
           })),
         );
       }
@@ -252,6 +286,23 @@ export function AgentAttachmentSheet({
           </Pressable>
 
           <Pressable
+            onPress={() => void handlePickVideos()}
+            disabled={picking}
+            accessibilityRole="button"
+            accessibilityLabel="从相册选择视频"
+            style={[styles.optionRow, picking ? styles.muted : null]}
+          >
+            <View style={[styles.badge, styles.badgeAlt]}>
+              <Text style={[styles.badgeText, styles.badgeAltText]}>视</Text>
+            </View>
+            <View style={styles.optionBody}>
+              <Text style={styles.optionTitle}>本地视频</Text>
+              <Text style={styles.optionDesc}>选择手机视频或录屏（MP4/MOV 等），自动抽帧供模型理解</Text>
+            </View>
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+
+          <Pressable
             onPress={() => void handlePickFiles()}
             disabled={picking}
             accessibilityRole="button"
@@ -269,7 +320,7 @@ export function AgentAttachmentSheet({
           </Pressable>
 
           <Text style={styles.footerHint}>
-            单次最多 6 个附件 · 单文件 ≤ 20 MB · 文档自动同步至工作区 uploads/
+            单次最多 6 个附件 · 文档 ≤ 20 MB / 视频 ≤ 100 MB · 自动同步至工作区 uploads/
           </Text>
         </SheetPanel>
       </View>

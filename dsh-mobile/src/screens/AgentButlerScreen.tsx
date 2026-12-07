@@ -2574,6 +2574,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
             kind: att.kind,
             uri: att.uri,
             name: att.name,
+            mimeType: att.mimeType,
             size: att.sizeBytes,
             summary: att.screenSummary,
           }))}

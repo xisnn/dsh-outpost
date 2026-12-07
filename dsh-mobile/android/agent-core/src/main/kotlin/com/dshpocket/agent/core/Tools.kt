@@ -267,7 +267,7 @@ class WorkspaceReadTool(
     override val risk = ToolRisk.READ
     override val spec = ToolSpec(
         name = "workspace_read",
-        description = "Read a file inside the workspace. Supports UTF-8 text/code files, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic) returned visually, .pdf documents (rendered visually by page range), and .docx/.xlsx documents. PowerPoint (.pptx) returns a slide outline with titles, text, table excerpts and speaker notes.",
+        description = "Read a file inside the workspace. Supports UTF-8 text/code files, images (.png/.jpg/.jpeg/.webp/.gif/.bmp/.heic) returned visually, local videos (.mp4/.mov/.m4v/.webm/.mkv/.3gp) sampled as keyframe images with metadata, .pdf documents (rendered visually by page range), and .docx/.xlsx documents. PowerPoint (.pptx) returns a slide outline with titles, text, table excerpts and speaker notes.",
         parameters = mapOf(
             "type" to "object",
             "properties" to mapOf(

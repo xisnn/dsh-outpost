@@ -68,6 +68,7 @@ export interface AgentRecoveryPlan {
 
 const READ_ONLY_TOOLS = new Set([
   'workspace_read',
+  'video_inspect',
   'workspace_list',
   'phone_screen',
   'phone_screenshot',
