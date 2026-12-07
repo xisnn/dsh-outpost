@@ -1066,6 +1066,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       onPress: () => void;
     }> = [
       { key: 'memory', icon: '❖', title: '记忆', accessibilityLabel: `打开 ${displayName} 记忆`, onPress: () => nav.push('AgentMemory') },
+      { key: 'people', icon: '◎', title: '常聊对象', accessibilityLabel: '打开常聊对象', onPress: () => nav.push('PeopleContext') },
       { key: 'playbooks', icon: '▤', title: '应用手册', accessibilityLabel: '打开应用手册', onPress: () => nav.push('AgentPlaybooks') },
       { key: 'history', icon: '◴', title: '任务历史', accessibilityLabel: '打开任务历史', onPress: () => nav.push('AgentHistory') },
       { key: 'nodes', icon: '⌘', title: '远程 MCP', accessibilityLabel: '打开电脑节点与 MCP 管理', onPress: () => nav.push('AgentNodes') },

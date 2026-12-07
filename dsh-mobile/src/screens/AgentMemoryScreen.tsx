@@ -11,6 +11,8 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { SectionLabel } from '../components/ui';
+import { useNav } from '../nav/NavHost';
+import { peopleContextClient } from '../core/peopleContext';
 import {
   HIG_ACTION_ROW,
   HIG_GROUP_RADIUS,
@@ -43,7 +45,9 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   useEffect(() => () => { mayAnimate.current = false; }, []);
   const showDialog = useDialog();
   const tv = useTheme();
+  const nav = useNav();
   const styles = useMemo(() => makeStyles(tv), [tv]);
+  const [peopleCount, setPeopleCount] = useState<number | null>(null);
   const [entries, setEntries] = useState<AgentMemoryEntry[]>([]);
   const [review, setReview] = useState<import('../core/agent').MemoryReview | null>(null);
   const [budget, setBudget] = useState<AgentMemoryBudget | null>(null);
@@ -65,10 +69,12 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
   const load = useCallback(async () => {
     try {
       const nextBudget = await agentClient.getMemoryBudget();
-      const [nextEntries, nextStorage] = await Promise.all([
+      const [nextEntries, nextStorage, nextPeople] = await Promise.all([
         agentClient.getMemory(nextBudget.sessionId),
         agentClient.storageStatus().catch(() => null),
+        peopleContextClient.get().catch(() => null),
       ]);
+      if (nextPeople) setPeopleCount(nextPeople.people.length);
       if (loadedSession.current !== nextBudget.sessionId) {
         setEditing(null); setKey(''); setValue(''); setKind('fact'); setScopeProject(undefined); setProjectName(''); setPinned(false); setEnabled(true); setReview(null);
       }
@@ -204,6 +210,25 @@ export function AgentMemoryScreen({ active = true }: { active?: boolean }) {
     <View style={styles.root}>
       <Header title="记忆" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.groupedNavCard}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="打开常聊对象"
+            feedback="row"
+            onPress={() => nav.push('PeopleContext')}
+            style={styles.groupedNavRow}
+          >
+            <View style={styles.groupedNavIcon}>
+              <Text style={styles.groupedNavIconText} accessible={false}>◎</Text>
+            </View>
+            <Text style={styles.groupedNavTitle} numberOfLines={1}>常聊对象</Text>
+            <Text style={styles.groupedNavValue}>
+              {peopleCount === null ? '' : peopleCount > 0 ? `${peopleCount} 人` : '未添加'}
+            </Text>
+            <Text style={styles.groupedNavChevron} accessible={false}>›</Text>
+          </Pressable>
+        </View>
+
         <View style={styles.card}>
           <Text style={styles.cardTitle}>当前项目{budget?.project ? ` · ${budget.project}` : ''}</Text>
           {budget?.project ? (
@@ -576,6 +601,50 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: C.bg },
     content: { paddingBottom: tv.space.xxxl },
+    groupedNavCard: {
+      marginHorizontal: HIG_INSET_MARGIN,
+      marginTop: tv.space.md,
+      borderRadius: HIG_GROUP_RADIUS,
+      backgroundColor: C.surfaceElevated,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
+      overflow: 'hidden',
+    },
+    groupedNavRow: {
+      minHeight: 50,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    groupedNavIcon: {
+      width: 28,
+      height: 28,
+      borderRadius: 7,
+      backgroundColor: C.brandWash,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    groupedNavIconText: {
+      color: C.brand,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    groupedNavTitle: {
+      flex: 1,
+      color: C.text,
+      fontSize: HIG_ROW_TITLE_SIZE,
+      fontWeight: '500',
+    },
+    groupedNavValue: {
+      color: C.textTertiary,
+      fontSize: tv.type.sm,
+      fontVariant: ['tabular-nums'],
+    },
+    groupedNavChevron: {
+      color: C.textFaint,
+      fontSize: 18,
+    },
     card: {
       marginHorizontal: HIG_INSET_MARGIN,
       marginTop: tv.space.md,

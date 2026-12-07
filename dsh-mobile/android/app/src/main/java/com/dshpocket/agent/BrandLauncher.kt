@@ -282,12 +282,76 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
         File(react.filesDir, "brand/custom-icon.png").delete()
     }
 
-    private companion object {
+    internal data class OverlayBrandPalette(
+        val brandId: String,
+        val ink: Int,
+        val secondaryInk: Int,
+        val paper: Int,
+        val cardSurface: Int,
+        val onAccent: Int,
+        val line: Int,
+        val accent: Int,
+        val accentWash: Int,
+        val success: Int,
+        val danger: Int,
+        val amber: Int,
+    )
+
+    companion object {
         private val aliasLock = Any()
-        const val REQUEST_PICK = 19261
-        const val MAX_SOURCE_BYTES = 12L * 1024 * 1024
-        const val MAX_SOURCE_PIXELS = 64L * 1024 * 1024
-        const val ICON_PX = 512
-        const val MAX_LABEL = 24
+        private const val REQUEST_PICK = 19261
+        private const val MAX_SOURCE_BYTES = 12L * 1024 * 1024
+        private const val MAX_SOURCE_PIXELS = 64L * 1024 * 1024
+        private const val ICON_PX = 512
+        private const val MAX_LABEL = 24
+
+        internal fun selectedBrandId(context: Context): String {
+            val prefs = context.applicationContext.getSharedPreferences("outpost-brand", Context.MODE_PRIVATE)
+            return if (prefs.getString("selectedBrand", null) == "hotaru") "hotaru" else "rurea"
+        }
+
+        internal fun overlayPalette(
+            context: Context,
+            dark: Boolean,
+            light: Boolean,
+            fallback: OverlayBrandPalette,
+        ): OverlayBrandPalette {
+            val brand = selectedBrandId(context)
+            return if (brand == "hotaru") {
+                if (dark) {
+                    OverlayBrandPalette(
+                        brandId = brand,
+                        ink = android.graphics.Color.parseColor("#F6EDF1"),
+                        secondaryInk = android.graphics.Color.parseColor("#BBA6B2"),
+                        paper = android.graphics.Color.parseColor("#201A22"),
+                        cardSurface = android.graphics.Color.parseColor("#2E232E"),
+                        onAccent = android.graphics.Color.parseColor("#1F1219"),
+                        line = 0x24FAE8F0,
+                        accent = android.graphics.Color.parseColor("#E89AB8"),
+                        accentWash = 0x2AE89AB8,
+                        success = android.graphics.Color.parseColor("#7AB09B"),
+                        danger = android.graphics.Color.parseColor("#EC9CB0"),
+                        amber = android.graphics.Color.parseColor("#E5B56E"),
+                    )
+                } else {
+                    OverlayBrandPalette(
+                        brandId = brand,
+                        ink = android.graphics.Color.parseColor("#2E1F27"),
+                        secondaryInk = android.graphics.Color.parseColor("#6D5462"),
+                        paper = android.graphics.Color.parseColor("#FDF8FA"),
+                        cardSurface = android.graphics.Color.parseColor("#F8ECEF"),
+                        onAccent = android.graphics.Color.parseColor("#FFFFFF"),
+                        line = 0x24583448,
+                        accent = android.graphics.Color.parseColor("#A1446E"),
+                        accentWash = 0x1AA1446E,
+                        success = android.graphics.Color.parseColor("#3A6B59"),
+                        danger = android.graphics.Color.parseColor("#A63E52"),
+                        amber = android.graphics.Color.parseColor("#8F5B1B"),
+                    )
+                }
+            } else {
+                fallback
+            }
+        }
     }
 }

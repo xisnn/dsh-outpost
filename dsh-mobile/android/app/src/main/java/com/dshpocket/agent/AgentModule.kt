@@ -232,6 +232,68 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun getPeopleContext(promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentPeopleStore(react).snapshotJson().toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun savePersonContext(
+        id: String?,
+        displayName: String,
+        relationship: String,
+        toneNote: String,
+        aliasesJson: String?,
+        promise: Promise,
+    ) = packageExecutor.execute {
+        try {
+            val aliases = if (aliasesJson.isNullOrBlank()) {
+                emptyList()
+            } else {
+                val arr = org.json.JSONArray(aliasesJson)
+                (0 until arr.length()).mapNotNull { arr.optString(it)?.trim()?.takeIf(String::isNotEmpty) }
+            }
+            val result = AgentPeopleStore(react).upsert(
+                id = id,
+                displayName = displayName,
+                relationship = relationship,
+                toneNote = toneNote,
+                aliases = aliases,
+            )
+            promise.resolve(result.toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun deletePersonContext(id: String, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentPeopleStore(react).deletePerson(id).toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun deletePersonFact(id: String, index: Int, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentPeopleStore(react).deleteFact(id, index).toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun clearPersonFacts(id: String, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentPeopleStore(react).clearFacts(id).toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
+    fun setPeopleAutoRecord(enabled: Boolean, promise: Promise) = packageExecutor.execute {
+        try {
+            promise.resolve(AgentPeopleStore(react).setAutoRecordFacts(enabled).toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod
     fun teachRurea(action: String, value: String?, edits: String?, promise: Promise) {
         streamMain.post {
             try {

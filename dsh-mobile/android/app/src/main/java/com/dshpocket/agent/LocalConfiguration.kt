@@ -10,7 +10,8 @@ import java.io.File
 
 internal class LocalConfiguration(private val app: Context, private val soul: SoulPersonaStore,
     private val memory: AgentMemoryStore, private val skills: AgentSkillStore, private val schedules: AgentScheduledTasks,
-    private val thread: AgentThreadStore, private val miniApps: MiniAppStore) {
+    private val thread: AgentThreadStore, private val miniApps: MiniAppStore,
+    private val people: AgentPeopleStore = AgentPeopleStore(app)) {
     private val settings = AgentSettingsStore(app)
     private val journal = File(app.noBackupFilesDir, "pending-config-restore.json")
     private fun JSONArray.rows() = (0 until length()).map { getJSONObject(it) }
@@ -20,7 +21,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         return JSONObject().put("theme", raw.getString("theme")).put("intensity", raw.getString("intensity")).put("haptics", raw.getBoolean("haptics"))
     }
     private fun <T> locked(body: () -> T): T = synchronized(schedules.store) { synchronized(memory) {
-        skills.withStorageLock { synchronized(soul) { synchronized(miniApps) { body() } } }
+        skills.withStorageLock { synchronized(soul) { synchronized(miniApps) { synchronized(people) { body() } } } }
     } }
     fun export(style: JSONObject): ByteArray = locked {
         val persona = soul.read()
@@ -36,6 +37,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
             .put("skillOwners", JSONObject(owners.mapNotNull { id -> thread.titleOf(id)?.let { id to it } }.toMap()))
             .put("schedules", JSONArray(schedules.store.list().map { JSONObject(ScheduledTaskJson.encode(it.copy(pending = null)).toString()) }))
             .put("miniApps", JSONObject(miniApps.snapshot()))
+            .put("peopleContext", JSONObject(people.exportJson()))
             .put("capsuleArc", JSONObject(settings.arcQuickConfig().encode()))
             .put("maxSteps", settings.cloudMaxSteps())
             .put("blocked", JSONArray(settings.blockedPackages().sorted())).toString().toByteArray()
@@ -52,6 +54,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         require(data.getInt("version") == 1) { "暂不支持此备份版本" }
         val style = appearance(data.getJSONObject("appearance"))
         val apps = if (data.has("miniApps")) data.getJSONObject("miniApps").toString().also { MiniAppStore.validateSnapshot(it) } else null
+        val peopleBackup = if (data.has("peopleContext")) data.getJSONObject("peopleContext").toString().also { people.validateBackupJson(it) } else null
         val arc = if (data.has("capsuleArc")) ArcQuickConfig.decode(data.getJSONObject("capsuleArc").toString()) else null
         val maxSteps = data.optInt("maxSteps", settings.cloudMaxSteps()).coerceIn(10, 200)
         val persona = if (data.has("soul")) data.getJSONObject("soul").let {
@@ -93,6 +96,7 @@ internal class LocalConfiguration(private val app: Context, private val soul: So
         memory.restoreNotes(notes); skills.restoreCustom(all)
         persona?.let { soul.save(it.enabled, it.text) }
         apps?.let(miniApps::restore)
+        peopleBackup?.let(people::restoreBackupJson)
         arc?.let { check(settings.saveArcQuickConfig(it)) { "快捷盘设置保存失败" } }
         check(settings.setCloudMaxSteps(maxSteps).optInt("maxSteps") == maxSteps) { "step budget save failed" }
         settings.replaceBlocked(blocked); schedules.store.replacePlans(plans)

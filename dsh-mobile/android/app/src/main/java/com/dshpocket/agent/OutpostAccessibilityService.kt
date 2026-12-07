@@ -21,6 +21,10 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.dshpocket.agent.core.ActionSafetyPolicy
+import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.ChatHeaderContactExtractor
+import com.dshpocket.agent.core.QuickPassStore
+import com.dshpocket.agent.core.SafeChatInputPolicy
 import com.dshpocket.agent.core.ScrollFallbackPolicy
 import com.dshpocket.agent.core.ElementRelocator
 import com.dshpocket.agent.core.PlaybookObservation
@@ -915,6 +919,173 @@ class OutpostAccessibilityService : AccessibilityService() {
                     clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
                 }
             }
+        }
+    }
+
+    internal enum class DirectFillOutcome {
+        FILLED_AND_COPIED,
+        COPIED_ONLY,
+        BLOCKED_SENSITIVE,
+    }
+
+    internal fun extractChatContactName(screen: PhoneSnapshot? = null): String? {
+        val snap = screen ?: snapshot()
+        if (snap.error != null || snap.sensitive || snap.locked) return null
+        val pkg = snap.packageName ?: return null
+        if (pkg == packageName) return null
+        val appLabel = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrNull()
+        val metrics = resources.displayMetrics
+        val headerNodes = snap.elements.map { el ->
+            ChatHeaderContactExtractor.HeaderNode(
+                text = el.text,
+                description = el.description,
+                className = el.className,
+                resourceId = el.resourceId,
+                clickable = el.clickable,
+                editable = el.editable,
+                isPassword = el.isPassword,
+                left = el.bounds.left,
+                top = el.bounds.top,
+                right = el.bounds.right,
+                bottom = el.bounds.bottom,
+            )
+        }
+        return ChatHeaderContactExtractor.extract(
+            nodes = headerNodes,
+            screenWidth = metrics.widthPixels,
+            screenHeight = metrics.heightPixels,
+            appLabel = appLabel,
+        )
+    }
+
+    private fun mainApplicationRoot(): AccessibilityNodeInfo? = runCatching {
+        val mainWindows = if (Build.VERSION.SDK_INT >= 30) {
+            windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY).orEmpty()
+        } else {
+            windows
+        }
+        val activeId = rootInActiveWindow?.windowId
+        mainWindows.firstOrNull { it.id == activeId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }?.root
+            ?: mainWindows
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .maxByOrNull { it.layer }
+                ?.root
+            ?: rootInActiveWindow
+    }.getOrNull()
+
+    private fun isProtectedPackageForReply(pkg: String?): Boolean {
+        if (pkg.isNullOrBlank() || PhoneBridge.isSensitivePackage(pkg) || AppCatalog.isPaymentRestricted(pkg)) return true
+        return runCatching {
+            val label = packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+            QuickPassStore.isFinancialAppLabel(label)
+        }.getOrDefault(true)
+    }
+
+    /**
+     * Delivery 3: copy the chosen reply to clipboard FIRST, then safely fill a visible,
+     * ordinary, non-password, non-search bottom chat input via ACTION_SET_TEXT only.
+     *
+     * Absolute invariants:
+     * - Never writes into password fields, payment/bank apps, blocked apps, or Rurea's own UI.
+     * - Never clicks any Send button or dispatches IME send ([SafeChatInputPolicy.ALLOW_AUTO_SEND] == false).
+     */
+    internal fun fillChatReplySafely(text: String): DirectFillOutcome {
+        check(!SafeChatInputPolicy.ALLOW_AUTO_SEND) { "Auto-send is strictly forbidden" }
+        val cleanText = text.trim()
+        if (cleanText.isEmpty() || cleanText.length > MAX_TYPE_CHARS) return DirectFillOutcome.COPIED_ONLY
+
+        // 1. Always write reliably to ClipboardManager first as universal fallback.
+        runCatching {
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("rurea-reply", cleanText))
+        }
+
+        // 2. Hard window-level safety checks.
+        val root = mainApplicationRoot() ?: return DirectFillOutcome.COPIED_ONLY
+        val pkg = root.packageName?.toString()
+        val settings = AgentSettingsStore(this)
+        val snap = snapshotOf(root, screenCounter.incrementAndGet(), Display.DEFAULT_DISPLAY)
+        val windowBlock = SafeChatInputPolicy.evaluateWindow(
+            foregroundPackage = pkg,
+            ownPackage = packageName,
+            appAllowed = pkg != null && pkg !in settings.blockedPackages(),
+            paymentOrSensitivePackage = isProtectedPackageForReply(pkg),
+            screenLocked = isMainScreenLocked() || snap.locked,
+            windowSensitive = snap.sensitive || snap.elements.any { it.isPassword || it.paymentTarget || it.actionablePayment },
+        )
+        if (windowBlock != null) {
+            return DirectFillOutcome.BLOCKED_SENSITIVE
+        }
+
+        // 3. Collect all visible editable nodes in the foreground chat window.
+        val candidates = mutableListOf<SafeChatInputPolicy.EditableNodeCandidate>()
+        val nodeById = LinkedHashMap<String, AccessibilityNodeInfo>()
+        var visited = 0
+        fun collect(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || ++visited > MAX_ELEMENTS * 4 || depth > MAX_DEPTH) return
+            if (node.isEditable && node.isVisibleToUser) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                val sensitiveData = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
+                val nodeText = if (node.isPassword || sensitiveData) "" else node.text?.toString()?.trim().orEmpty()
+                val nodeDesc = if (node.isPassword || sensitiveData) "" else node.contentDescription?.toString()?.trim().orEmpty()
+                val nodeHint = if (node.isPassword || sensitiveData) "" else hintTextOf(node)
+                val nodeRid = if (node.isPassword || sensitiveData) "" else resourceIdOf(node)
+                val payment = listOf(nodeText, nodeDesc, nodeHint, nodeRid).any(ActionSafetyPolicy::isPaymentText) ||
+                    isPaymentTarget(root, node)
+                val id = "reply_in_${candidates.size + 1}"
+                candidates += SafeChatInputPolicy.EditableNodeCandidate(
+                    id = id,
+                    text = nodeText,
+                    description = nodeDesc,
+                    hintText = nodeHint,
+                    className = node.className?.toString().orEmpty(),
+                    resourceId = nodeRid,
+                    editable = node.isEditable,
+                    enabled = node.isEnabled,
+                    visible = node.isVisibleToUser,
+                    focused = node.isFocused,
+                    isPassword = node.isPassword || sensitiveData,
+                    masked = ScreenSensitivity.MASK in listOf(nodeText, nodeDesc, nodeHint),
+                    paymentTarget = payment,
+                    left = bounds.left,
+                    top = bounds.top,
+                    right = bounds.right,
+                    bottom = bounds.bottom,
+                )
+                nodeById[id] = node
+            }
+            for (i in 0 until node.childCount) {
+                collect(node.getChild(i), depth + 1)
+            }
+        }
+        collect(root, 0)
+
+        val selected = SafeChatInputPolicy.selectSafeChatInput(candidates, resources.displayMetrics.heightPixels)
+            ?: return DirectFillOutcome.COPIED_ONLY
+        val targetNode = nodeById[selected.id] ?: return DirectFillOutcome.COPIED_ONLY
+
+        // 4. Final live-node safety double-check right before ACTION_SET_TEXT.
+        runCatching { targetNode.refresh() }
+        val targetSensitiveData = Build.VERSION.SDK_INT >= 34 && targetNode.isAccessibilityDataSensitive
+        if (!targetNode.isEditable || !targetNode.isEnabled || !targetNode.isVisibleToUser ||
+            targetNode.isPassword || targetSensitiveData || isPaymentTarget(root, targetNode)
+        ) {
+            return DirectFillOutcome.BLOCKED_SENSITIVE
+        }
+
+        // 5. Fill via ACTION_SET_TEXT only (never click any send button, never send IME enter).
+        targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val setAccepted = performSetText(targetNode, cleanText)
+        if (!setAccepted) return DirectFillOutcome.COPIED_ONLY
+        runCatching { Thread.sleep(60) }
+        val matched = matchText(targetNode, cleanText)
+        return if (matched != TextMatch.MISMATCH) {
+            DirectFillOutcome.FILLED_AND_COPIED
+        } else {
+            DirectFillOutcome.COPIED_ONLY
         }
     }
 

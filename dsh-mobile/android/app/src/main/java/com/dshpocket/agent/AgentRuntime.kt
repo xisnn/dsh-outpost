@@ -263,7 +263,8 @@ class AgentRuntime private constructor(private val process: Process, val threadI
         val reminders = AgentReminderStore(app)
         val schedules = AgentScheduledTasks.get(app)
         val miniApps = com.dshpocket.agent.core.MiniAppStore(File(app.noBackupFilesDir, "mini-apps").toPath())
-        val configuration = LocalConfiguration(app, soul, memory, skills, schedules, thread, miniApps).also {
+        val peopleContext = AgentPeopleStore(app)
+        val configuration = LocalConfiguration(app, soul, memory, skills, schedules, thread, miniApps, peopleContext).also {
             if (migrationReport.status != StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) it.recover()
         }
         var recovery: RunSnapshot? = if (migrationReport.status == StorageMigrator.MigrationStatus.DOWNGRADE_BLOCKED) {

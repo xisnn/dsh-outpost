@@ -169,6 +169,8 @@ const EXPECTED = {
   'SkillManifestTest.kt': 6,
   'SkillPackageImporterTest.kt': 5,
   'ReadSkillToolTest.kt': 3,
+  // R27.9.6：随身拟回复 2.0（顶栏联系人去噪识别 / 3条结构化回复解析与兜底 / 分人上下文严格隔离 / 敏感过滤 / 安全直填与永不自动发送）。
+  'FloatingReplyAndPeopleContextTest.kt': 14,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

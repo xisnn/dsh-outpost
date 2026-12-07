@@ -46,6 +46,46 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val voice = VoiceRecognition(service)
+    private val peopleStore = AgentPeopleStore(service)
+    private val replyService = FloatingReplyService(service)
+    private val capturedContacts = LinkedHashMap<String, String>()
+    private val replyOverlay = FloatingReplyOverlay(
+        service = service,
+        ui = ui,
+        replyService = replyService,
+        peopleStore = peopleStore,
+        onAdopted = { candidate, factSummary, person, detectedName, usedScreens ->
+            worker.execute {
+                val fillOutcome = service.fillChatReplySafely(candidate.text)
+                if (!factSummary.isNullOrBlank()) {
+                    runCatching {
+                        peopleStore.recordFact(
+                            personId = person?.id,
+                            contactName = person?.displayName ?: detectedName,
+                            fact = factSummary,
+                        )
+                    }
+                }
+                main.post {
+                    if (closed) return@post
+                    usedScreens.forEach { screen ->
+                        tray.remove(screen)
+                        capturedContacts.remove(screen.source)
+                    }
+                    val toast = when (fillOutcome) {
+                        OutpostAccessibilityService.DirectFillOutcome.FILLED_AND_COPIED -> "已填入输入框（已同步复制）"
+                        OutpostAccessibilityService.DirectFillOutcome.COPIED_ONLY,
+                        OutpostAccessibilityService.DirectFillOutcome.BLOCKED_SENSITIVE -> "已复制到剪贴板，粘贴即可发送"
+                    }
+                    explain(toast, 2800, ui.accent)
+                    update()
+                }
+            }
+        },
+        onDismissed = {
+            if (!closed) update()
+        },
+    )
     private var window: FrameLayout? = null
     private var layout: WindowManager.LayoutParams? = null
     private var notice: View? = null
@@ -101,6 +141,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         closed = true
         // Staging completions must still release private copies after teardown.
         main.removeCallbacks(poll)
+        replyOverlay.close()
+        replyService.close()
         discardTray()
         worker.shutdown()
         hide()
@@ -108,6 +150,15 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
 
     fun onWindowChanged() {
         if (closed) return
+        if (replyOverlay.isShowing) {
+            val fg = service.mainApplicationPackage()
+            val expected = replyOverlay.activeSourcePackage
+            if (service.isMainScreenLocked() || fg == service.packageName ||
+                (fg != null && expected != null && fg != expected)
+            ) {
+                replyOverlay.dismiss()
+            }
+        }
         if (tapPackage != null && service.mainApplicationPackage() != tapPackage) clearTap()
         main.removeCallbacks(poll)
         main.post(poll)
@@ -124,7 +175,12 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             return
         }
         val state = state()
-        if (!FloatingCapsulePolicy.visible(state)) { if (window != null) hide(); return }
+        if (!FloatingCapsulePolicy.visible(state)) {
+            if (replyOverlay.isShowing) replyOverlay.dismiss(notify = false)
+            if (window != null) hide()
+            return
+        }
+        if (replyOverlay.isShowing) return
         val config = settings.arcQuickConfig()
         if (arcTouch || arc != null) {
             if (arcSource == state.foregroundPackage && arcConfig == config && config.enabled) return
@@ -448,7 +504,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
             for (pair in actions.chunked(2)) {
                 val row = LinearLayout(service)
                 for (label in pair) row.addView(ui.button(label) {
-                    dispatch(label, draft = false)
+                    if (label == "帮我拟回复") openFloatingReply() else dispatch(label, draft = false)
                 }.apply { setTextColor(ui.accent); textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
                 content.addView(row)
             }
@@ -610,10 +666,12 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         val ticket = generation
         worker.execute {
             var reason = FloatingCapsulePolicy.CaptureBlock.UNVERIFIED
+            var detectedContact: String? = null
             val capture = runCatching {
                 val screen = service.snapshot()
                 if (screen.sensitive || screen.locked) reason = FloatingCapsulePolicy.CaptureBlock.SENSITIVE
                 if (screen.packageName != pkg || screen.forbidsPixels()) return@runCatching null
+                detectedContact = service.extractChatContactName(screen)
                 val jpeg = service.captureCapsuleWindow(screen.windowId) ?: return@runCatching null
                 val after = service.snapshot()
                 if (after.sensitive || after.locked) reason = FloatingCapsulePolicy.CaptureBlock.SENSITIVE
@@ -641,6 +699,8 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
                 else {
                     val label = runCatching { service.packageManager.getApplicationLabel(service.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
                     runCatching { tray.add(pkg, label, capture.first, capture.second) }.onSuccess {
+                        if (!detectedContact.isNullOrBlank()) capturedContacts[pkg] = detectedContact!!
+                        else capturedContacts.remove(pkg)
                         pillView?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         explain("已收第 "+tray.items.size+" 屏 · 单击胶囊处理", 1200, ui.accent)
                     }.onFailure { explain("无法保存本屏，请重试") }
@@ -650,8 +710,37 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         }
     }
 
+    private fun openFloatingReply() {
+        if (dispatching || closed) return
+        if (pendingCaptures > 0) { explain("正在校验屏幕，完成后即可处理"); return }
+        if (!settings.overlayDataConsent()) { explain("请先在 Rurea 中确认发送数据说明"); return }
+        val batch = tray.items
+        if (batch.isEmpty()) return
+        val fg = service.mainApplicationPackage()
+        if (fg == null || fg == service.packageName || fg in settings.blockedPackages() || protectedPackage(fg)) {
+            explain("当前应用受保护，无法拟回复")
+            return
+        }
+        val cachedContact = capturedContacts[fg] ?: batch.lastOrNull()?.let { capturedContacts[it.source] }
+        expanded = false
+        removeWindow()
+        if (cachedContact != null) {
+            replyOverlay.open(batch, fg, cachedContact)
+        } else {
+            worker.execute {
+                val detected = runCatching { service.extractChatContactName() }.getOrNull()
+                main.post {
+                    if (closed) return@post
+                    if (!detected.isNullOrBlank()) capturedContacts[fg] = detected
+                    replyOverlay.open(batch, fg, detected)
+                }
+            }
+        }
+    }
+
     private fun discardTray() {
         generation++
+        capturedContacts.clear()
         RureaOverlayInbox.cancel()
         tray.clear()
     }
@@ -773,6 +862,7 @@ internal class FloatingCapsuleController(private val service: OutpostAccessibili
         dragging = false
         usingVoice = false
         voice.cancel()
+        replyOverlay.dismiss(notify = false)
         removeWindow()
         if (!keepNotice) removeNotice()
     }

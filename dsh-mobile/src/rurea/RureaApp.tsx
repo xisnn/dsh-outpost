@@ -84,6 +84,10 @@ function renderScreen(screen: Screen, active: boolean) {
       const {AgentMemoryScreen} = require('../screens/AgentMemoryScreen') as typeof import('../screens/AgentMemoryScreen');
       return <AgentMemoryScreen active={active} />;
     }
+    case 'PeopleContext': {
+      const {PeopleContextScreen} = require('../screens/PeopleContextScreen') as typeof import('../screens/PeopleContextScreen');
+      return <PeopleContextScreen active={active} />;
+    }
     case 'AgentPlaybooks': {
       const { AgentPlaybooksScreen } = require('../screens/AgentPlaybooksScreen') as typeof import('../screens/AgentPlaybooksScreen');
       return <AgentPlaybooksScreen active={active} />;
