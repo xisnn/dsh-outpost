@@ -1,9 +1,7 @@
 package com.dshpocket.agent
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.util.Log
-import android.view.Display
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.SystemAssistantMcp
 import com.dshpocket.agent.core.SystemAssistantMcp.Vendor
@@ -37,20 +35,32 @@ object SystemAssistantBridge {
     private const val RESULT_STABLE_MS = 1_200L
     private const val POLL_INTERVAL_MS = 400L
     private const val WINDOW_TIMEOUT_MS = 8_000L
+    private const val WAKE_SHARE_TEXT = "你好"
     private const val PREVIEW_CHARS = 160
 
     private val lock = Any()
     private val sequence = AtomicLong(0)
 
     // ── 探测 ────────────────────────────────────────────────────
-    private fun installedPackages(context: Context): Set<String> = runCatching {
-        context.packageManager.getInstalledPackages(PackageManager.GET_META_DATA)
-            .mapNotNull { it.packageName }.toSet()
-    }.getOrDefault(emptySet())
+    /**
+     * 精准探测候选系统助手包名：遍历内置厂商适配表与用户自定义包名，
+     * 逐个调用 `getPackageInfo(pkg, 0)`（匹配 AndroidManifest `<queries>` 白名单，
+     * 不受 HyperOS「读取应用列表」权限拦截）。
+     */
+    private fun installedPackages(context: Context, customPackage: String? = null): Set<String> {
+        val pm = context.packageManager
+        val found = linkedSetOf<String>()
+        for (pkg in SystemAssistantMcp.candidatePackages(customPackage)) {
+            if (runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess) {
+                found += pkg
+            }
+        }
+        return found
+    }
 
     fun vendor(context: Context): Vendor? {
-        val custom = AgentSettingsStore(context).systemAssistantCustomPackage()
-        return SystemAssistantMcp.detect(installedPackages(context), custom.takeIf { it.isNotEmpty() })
+        val custom = AgentSettingsStore(context).systemAssistantCustomPackage().takeIf { it.isNotEmpty() }
+        return SystemAssistantMcp.detect(installedPackages(context, custom), custom)
     }
 
     private fun versionOf(context: Context, packageName: String): String = runCatching {
@@ -74,7 +84,9 @@ object SystemAssistantBridge {
             .put("packageName", vendor?.packages?.firstOrNull() ?: JSONObject.NULL)
             .put("vendorId", vendor?.id ?: JSONObject.NULL)
             .put("displayName", vendor?.displayName ?: JSONObject.NULL)
-            .put("version", vendor?.let { versionOf(context, it.packages.first()) } ?: "")
+            .put("version", vendor?.packages?.firstNotNullOfOrNull { pkg ->
+                versionOf(context, pkg).takeIf { it.isNotEmpty() }
+            } ?: "")
             .put("verified", vendor?.verified == true)
             .put("detected", vendor != null)
             .put("enabled", enabled)
@@ -143,31 +155,34 @@ object SystemAssistantBridge {
         return condition()
     }
 
+    /** 读取并清洗当前 `lyt_card` 文本快照，用于发送前基线对比。 */
+    private fun currentCardText(
+        service: OutpostAccessibilityService,
+        vendor: Vendor,
+        displayId: Int,
+    ): String {
+        val cardId = vendor.cardId ?: return ""
+        val raw = runCatching { service.resourceText(cardId, displayId) }.getOrNull().orEmpty()
+        return SystemAssistantMcp.cleanCardText(raw)
+    }
+
     /**
-     * 等待 `lyt_card` 出现并稳定（连续两次采样内容一致），返回清洗后的正文。
+     * 等待 `lyt_card` 相对 [beforeCard] **发生变化并稳定**，返回清洗后的新正文。
      *
-     * 超级小爱是流式吐字，所以不能读到第一段就返回；必须等文本不再变化。
+     * 超级小爱是流式吐字且副屏可能残留上一轮（或唤醒词「你好」）的旧卡片，
+     * 因此必须先确认内容相对发送前快照发生变化，再等文本稳定才返回。
      */
-    private fun awaitCard(vendor: Vendor, displayId: Int, startedAt: Long): String {
+    private fun awaitCard(vendor: Vendor, displayId: Int, beforeCard: String): String {
         val service = OutpostAccessibilityService.instance ?: return ""
         val cardId = vendor.cardId ?: return ""
-        var previous: String? = null
-        var stableSince = 0L
-        while (System.currentTimeMillis() - startedAt < RESULT_TIMEOUT_MS) {
+        val tracker = SystemAssistantMcp.CardReplyTracker(beforeCard, RESULT_STABLE_MS)
+        val waitStartedAt = System.currentTimeMillis()
+        while (System.currentTimeMillis() - waitStartedAt < RESULT_TIMEOUT_MS) {
             val raw = runCatching { service.resourceText(cardId, displayId) }.getOrNull().orEmpty()
-            val cleaned = SystemAssistantMcp.cleanCardText(raw)
-            if (cleaned.isNotBlank()) {
-                if (cleaned == previous) {
-                    if (stableSince == 0L) stableSince = System.currentTimeMillis()
-                    if (System.currentTimeMillis() - stableSince >= RESULT_STABLE_MS) return cleaned
-                } else {
-                    previous = cleaned
-                    stableSince = 0L
-                }
-            }
+            tracker.update(raw, System.currentTimeMillis())?.let { return it }
             Thread.sleep(POLL_INTERVAL_MS)
         }
-        return SystemAssistantMcp.cleanCardText(previous.orEmpty())
+        return tracker.resultOrEmpty()
     }
 
     /**
@@ -227,42 +242,60 @@ object SystemAssistantBridge {
             ?: return finish(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED: 无障碍服务未连接")
 
         return try {
+            val beforeCard: String
             if (toolName == "assistant_search") {
                 // 通道 1：ACTION_SEND 直投搜索。超级小爱自己补「搜索一下：」前缀。
                 val share = vendor.shareComponent
                     ?: return finish(ToolStatus.ERROR, "ASSISTANT_SHARE_UNSUPPORTED: ${vendor.displayName} 不支持直投搜索")
+                beforeCard = currentCardText(service, vendor, displayId)
                 val receipt = controller.launchTextShareForTool(displayId, share, SystemAssistantMcp.searchShareText(command))
                 if (receipt != "OK") return finish(ToolStatus.ERROR, "ASSISTANT_LAUNCH_FAILED: $receipt")
             } else {
-                // 通道 2：先在副屏拉起助手窗口，再走纯文字输入框。
+                // 通道 2：先复用副屏已有助手窗口；未打开时有 shareComponent 走 ShareReceiverActivity 拉起，
+                // 避免对无 MAIN/LAUNCHER 入口的超级小爱盲调 controller.launch。
                 val rootId = vendor.rootId
                     ?: return finish(ToolStatus.ERROR, "ASSISTANT_INPUT_UNSUPPORTED: ${vendor.displayName} 不支持文字指令通道")
-                val launch = controller.launch(vendor.packages.first())
-                if (launch.opt("error") != JSONObject.NULL && !launch.isNull("error")) {
-                    return finish(ToolStatus.ERROR, "ASSISTANT_LAUNCH_FAILED: ${launch.optString("error")}")
-                }
-                if (!waitFor(WINDOW_TIMEOUT_MS) { runCatching { service.hasResource(rootId, displayId) }.getOrDefault(false) }) {
-                    return finish(ToolStatus.ERROR, "ASSISTANT_WINDOW_TIMEOUT: 系统助手窗口未在副屏出现")
+                val alreadyOpen = runCatching { service.hasResource(rootId, displayId) }.getOrDefault(false)
+                if (!alreadyOpen) {
+                    val share = vendor.shareComponent
+                    if (share != null) {
+                        val receipt = controller.launchTextShareForTool(displayId, share, WAKE_SHARE_TEXT)
+                        if (receipt != "OK") return finish(ToolStatus.ERROR, "ASSISTANT_LAUNCH_FAILED: $receipt")
+                    } else {
+                        val launch = controller.launch(vendor.packages.first())
+                        if (launch.opt("error") != JSONObject.NULL && !launch.isNull("error")) {
+                            return finish(ToolStatus.ERROR, "ASSISTANT_LAUNCH_FAILED: ${launch.optString("error")}")
+                        }
+                    }
+                    if (!waitFor(WINDOW_TIMEOUT_MS) { runCatching { service.hasResource(rootId, displayId) }.getOrDefault(false) }) {
+                        return finish(ToolStatus.ERROR, "ASSISTANT_WINDOW_TIMEOUT: 系统助手窗口未在副屏出现")
+                    }
                 }
                 val inputId = vendor.inputId
                     ?: return finish(ToolStatus.ERROR, "ASSISTANT_INPUT_UNSUPPORTED: ${vendor.displayName} 缺少文字输入入口")
-                if (service.tapResource(inputId, displayId) != "OK") {
-                    return finish(ToolStatus.ERROR, "ASSISTANT_INPUT_UNAVAILABLE: 无法打开纯文字输入入口")
+                waitFor(2_000L, 200L) {
+                    runCatching { service.hasActiveEditText(displayId) || service.hasResource(inputId, displayId) }
+                        .getOrDefault(false)
                 }
-                // 输入框展开需要一点时间；等它可编辑再填。
-                waitFor(3_000L) { runCatching { service.hasResource(inputId, displayId) }.getOrDefault(false) }
-                val typed = service.setTextResource(inputId, command, displayId)
+                if (!runCatching { service.hasActiveEditText(displayId) }.getOrDefault(false)) {
+                    if (service.tapResource(inputId, displayId) != "OK") {
+                        return finish(ToolStatus.ERROR, "ASSISTANT_INPUT_UNAVAILABLE: 无法打开纯文字输入入口")
+                    }
+                    // 点击 input_asr_text_view 后才会展开真正的 EditText；等待真实输入框就绪。
+                    waitFor(3_000L, 200L) { runCatching { service.hasActiveEditText(displayId) }.getOrDefault(false) }
+                }
+                val typed = service.setTextInActiveEditText(command, displayId, inputId)
                 if (typed != "OK") return finish(ToolStatus.ERROR, "ASSISTANT_TYPE_FAILED: $typed")
-                // 发送：再次点击输入入口在小米上是发送语义；失败则明确报错而非静默。
-                if (service.tapResource(inputId, displayId) != "OK") {
-                    return finish(ToolStatus.ERROR, "ASSISTANT_SEND_FAILED: 无法发送指令")
-                }
+                // 发送前记录 lyt_card 快照，防止误读上一轮或唤醒词「你好」的旧卡片。
+                beforeCard = currentCardText(service, vendor, displayId)
+                val sent = service.submitAssistantInput(displayId)
+                if (sent != "OK") return finish(ToolStatus.ERROR, "ASSISTANT_SEND_FAILED: $sent")
             }
 
             // 叠加 tts_mute，确保全程不朗读（与副屏自动静音账本双保险）。
             vendor.muteId?.let { runCatching { service.tapResource(it, displayId) } }
 
-            val answer = awaitCard(vendor, displayId, startedAt)
+            val answer = awaitCard(vendor, displayId, beforeCard)
             if (answer.isBlank()) {
                 return finish(ToolStatus.ERROR, "ASSISTANT_NO_RESULT: 系统助手未返回可读结果")
             }

@@ -1424,20 +1424,43 @@ class OutpostAccessibilityService : AccessibilityService() {
         return found
     }
 
-    /** 读取某个 resource-id 节点的可见文本（含子节点文本），找不到返回 null。 */
+    private fun findAllByResourceId(root: AccessibilityNodeInfo, resourceId: String): List<AccessibilityNodeInfo> {
+        val wanted = resourceId.trim()
+        if (wanted.isEmpty()) return emptyList()
+        val short = wanted.substringAfterLast('/')
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > MAX_DEPTH) return
+            val name = node.viewIdResourceName?.trim().orEmpty()
+            if (!node.isPassword && name.isNotEmpty() && (name == wanted || name.substringAfterLast('/') == short)) {
+                matches += node
+            }
+            for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
+        }
+        visit(root, 0)
+        return matches
+    }
+
+    /** 读取某个 resource-id 节点的可见文本（含子节点文本），多张卡片时优先最新可见一张，找不到返回 null。 */
     fun resourceText(resourceId: String, displayId: Int = Display.DEFAULT_DISPLAY): String? {
         val root = rootFor(displayId) ?: return null
-        val node = findByResourceId(root, resourceId) ?: return null
-        val parts = linkedSetOf<String>()
-        fun collect(current: AccessibilityNodeInfo?, depth: Int) {
-            if (current == null || depth > MAX_DEPTH) return
-            if (current.isPassword) return
-            current.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
-            current.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
-            for (index in 0 until current.childCount) collect(current.getChild(index), depth + 1)
+        val matches = findAllByResourceId(root, resourceId)
+        if (matches.isEmpty()) return null
+        fun collectText(node: AccessibilityNodeInfo): String? {
+            val parts = linkedSetOf<String>()
+            fun collect(current: AccessibilityNodeInfo?, depth: Int) {
+                if (current == null || depth > MAX_DEPTH) return
+                if (current.isPassword) return
+                current.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+                current.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+                for (index in 0 until current.childCount) collect(current.getChild(index), depth + 1)
+            }
+            collect(node, 0)
+            return parts.joinToString("\n").takeIf { it.isNotBlank() }
         }
-        collect(node, 0)
-        return parts.joinToString("\n").takeIf { it.isNotBlank() }
+        val visible = matches.filter { it.isVisibleToUser }
+        val ordered = (if (visible.isNotEmpty()) visible else matches).asReversed()
+        return ordered.firstNotNullOfOrNull(::collectText)
     }
 
     /** 某个 resource-id 节点当前是否存在且可见 —— 用于判断系统助手窗口是否真的拉起。 */
@@ -1461,6 +1484,122 @@ class OutpostAccessibilityService : AccessibilityService() {
         val node = findByResourceId(root, resourceId) ?: return "RESOURCE_NOT_FOUND"
         if (!node.isEditable) return "ELEMENT_NOT_EDITABLE"
         return if (setTextOnNode(node, text)) "OK" else "SET_TEXT_FAILED"
+    }
+
+    /**
+     * 在指定窗口中查找可见、可编辑、非密码的输入框（优先已聚焦、EditText 类型与底部区域）。
+     */
+    private fun findAssistantEditText(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > MAX_DEPTH) return
+            if (node.isVisibleToUser && node.isEnabled && node.isEditable && !node.isPassword) {
+                candidates += node
+            }
+            for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
+        }
+        visit(root, 0)
+        if (candidates.isEmpty()) return null
+        return candidates.sortedWith(
+            compareByDescending<AccessibilityNodeInfo> { it.isFocused }
+                .thenByDescending { it.className?.toString().orEmpty().contains("EditText") }
+                .thenByDescending { Rect().also(it::getBoundsInScreen).bottom },
+        ).first()
+    }
+
+    /** 目标 [displayId] 的系统助手窗口中是否已展开可见、可编辑、非密码的输入框。 */
+    fun hasActiveEditText(displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
+        val root = rootFor(displayId) ?: return false
+        return findAssistantEditText(root) != null
+    }
+
+    /**
+     * R27.9.8.1 系统助手纯文字输入：优先尝试 [inputId] 本身是否可编辑，
+     * 否则在目标 [displayId] 窗口内查找可见、可编辑、非密码的 EditText
+     * （优先已聚焦或位于底部区域）并执行 ACTION_SET_TEXT。
+     */
+    fun setTextInActiveEditText(
+        text: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        inputId: String? = null,
+    ): String {
+        if (text.length > MAX_TYPE_CHARS) return "TEXT_TOO_LONG"
+        val root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        val direct = inputId?.takeIf { it.isNotBlank() }
+            ?.let { findByResourceId(root, it) }
+            ?.takeIf { it.isVisibleToUser && it.isEnabled && it.isEditable && !it.isPassword }
+        val target = direct ?: findAssistantEditText(root) ?: return "EDIT_TEXT_NOT_FOUND"
+        if (target.isPassword) return "PASSWORD_FIELD_BLOCKED"
+        if (isPaymentTarget(root, target)) return "PAYMENT_HARD_DENIED"
+        return if (setTextOnNode(target, text)) "OK" else "SET_TEXT_FAILED"
+    }
+
+    /**
+     * 在指定 [displayId] 的系统助手窗口中查找「发送」按钮：
+     * 优先 content-desc / text 精确或包含「发送」，其次 resource-id 含 `send`；
+     * 排除可编辑输入框自身，避免误点包含用户文本的 EditText。
+     */
+    private fun findAssistantSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        data class Candidate(val priority: Int, val bounds: Rect, val clickable: AccessibilityNodeInfo)
+        val candidates = mutableListOf<Candidate>()
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > MAX_DEPTH) return
+            if (node.isVisibleToUser && node.isEnabled && !node.isPassword && !node.isEditable) {
+                val label = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val shortId = node.viewIdResourceName?.substringAfterLast('/')?.lowercase().orEmpty()
+                val priority = when {
+                    label == "发送" || desc == "发送" -> 3
+                    label.contains("发送") || desc.contains("发送") -> 2
+                    shortId.contains("send") -> 1
+                    else -> 0
+                }
+                if (priority > 0) {
+                    val clickable = if (node.isClickable) node else clickableAncestor(node)
+                    if (clickable != null && clickable.isVisibleToUser && clickable.isEnabled &&
+                        !clickable.isPassword && !clickable.isEditable
+                    ) {
+                        val bounds = Rect().also(clickable::getBoundsInScreen)
+                        candidates += Candidate(priority, bounds, clickable)
+                    }
+                }
+            }
+            for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
+        }
+        visit(root, 0)
+        return candidates.sortedWith(
+            compareByDescending<Candidate> { it.priority }
+                .thenByDescending { it.bounds.bottom }
+                .thenByDescending { it.bounds.right },
+        ).firstOrNull()?.clickable
+    }
+
+    /**
+     * R27.9.8.1 系统助手指令提交：优先在目标 [displayId] 窗口内点击「发送」按钮
+     * （匹配 content-desc / text 含「发送」或 resource-id 含 `send`），
+     * 若无独立发送按钮则对当前 EditText 执行 ACTION_IME_ENTER（API 30+）兜底。
+     */
+    fun submitAssistantInput(displayId: Int = Display.DEFAULT_DISPLAY): String {
+        var root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+        var sendButton = findAssistantSendButton(root)
+        if (sendButton == null) {
+            // 填字后语音键切「发送」键可能有短暂重绘窗口，稍等一次再查。
+            runCatching { Thread.sleep(200L) }
+            root = rootFor(displayId) ?: return "ACCESSIBILITY_NO_ACTIVE_WINDOW"
+            sendButton = findAssistantSendButton(root)
+        }
+        if (sendButton != null) {
+            if (isPaymentTarget(root, sendButton)) return "PAYMENT_HARD_DENIED"
+            if (sendButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "OK"
+        }
+        val edit = findAssistantEditText(root) ?: return "SEND_BUTTON_NOT_FOUND"
+        if (isPaymentTarget(root, edit)) return "PAYMENT_HARD_DENIED"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        ) {
+            return "OK"
+        }
+        return "SEND_FAILED"
     }
 
     private fun autonomousContext(root: AccessibilityNodeInfo, displayId: Int, toolName: String, elementId: String): ActionSafetyPolicy.ActionContext? {

@@ -128,6 +128,19 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="content" android:mimeType="application/pdf" />
         </intent>
+        <!-- R27.9.8.1 本机系统助手 MCP：Android 11+ 包可见性显式白名单 -->
+        <package android:name="com.miui.voiceassist" />
+        <package android:name="com.vivo.ai.copilot" />
+        <package android:name="com.vivo.assistant" />
+        <package android:name="com.heytap.speechassist" />
+        <package android:name="com.hihonor.magicvoice" />
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.ASSIST" />
+        </intent>
     </queries>
 
     <application

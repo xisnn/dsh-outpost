@@ -31,8 +31,10 @@ const card = read('src/components/SystemAssistantCard.tsx');
 const nodes = read('src/screens/AgentNodesScreen.tsx');
 const background = read('src/screens/BackgroundDisplayScreen.tsx');
 const packs = read('android/agent-core/src/main/kotlin/com/dshpocket/agent/core/ToolPacks.kt');
+const manifest = read('android/app/src/main/AndroidManifest.xml');
 /** 契约层的**代码**部分（去掉 KDoc/行注释），用于断言不受说明文字干扰。 */
 const coreCode = core.split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n');
+const bridgeCode = bridge.split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n');
 
 test('1. 五颗工具契约齐备且固定顺序，独立 system_assistant 包不扰动既有前缀', () => {
   assert.deepEqual(
@@ -124,11 +126,12 @@ test('4. 副屏静默驱动：两条黄金通道 + 静音叠加 + 无副屏默�
   assert.match(a11y, /fun tapResource\(/);
   assert.match(a11y, /fun setTextResource\(/);
 
-  // 搜索走直投；其余走文字输入框；两者都等 lyt_card 稳定后清洗回传。
+  // 搜索走直投；其余走纯文字输入框展开→真实 EditText 填字→发送；两者都等 lyt_card 变化并稳定后清洗回传。
   assert.match(bridge, /if \(toolName == "assistant_search"\) \{[\s\S]*?launchTextShareForTool/);
   assert.match(bridge, /SystemAssistantMcp\.searchShareText\(command\)/);
   assert.match(bridge, /service\.tapResource\(inputId, displayId\)/);
-  assert.match(bridge, /service\.setTextResource\(inputId, command, displayId\)/);
+  assert.match(bridge, /service\.setTextInActiveEditText\(command, displayId, inputId\)/);
+  assert.match(bridge, /service\.submitAssistantInput\(displayId\)/);
   assert.match(bridge, /private fun awaitCard\(/);
   assert.match(bridge, /SystemAssistantMcp\.cleanCardText\(raw\)/);
   // 叠加 tts_mute 防朗读（桥内）+ 副屏自动静音账本（控制器内，与 launch/openShortcut 一致）。
@@ -249,4 +252,55 @@ test('8. 边界：外部参考项目名 0 出现，不回退既有安全门', ()
   const policy = read('android/agent-core/src/main/kotlin/com/dshpocket/agent/core/ActionSafetyPolicy.kt');
   assert.match(policy, /PAYMENT_HARD_DENIED/);
   assert.match(policy, /PASSWORD_FIELD_BLOCKED/);
+});
+
+test('9. R27.9.8.1 真机回归：<queries> 白名单、getPackageInfo 精准探测、指令唤醒与真实 EditText/发送/防读旧卡', () => {
+  // 1) AndroidManifest <queries> 必须显式声明全部 5 个系统助手包名 + ACTION_SEND(text/plain) + ACTION_ASSIST。
+  const queriesMatch = manifest.match(/<queries>[\s\S]*?<\/queries>/);
+  assert.ok(queriesMatch, 'AndroidManifest.xml 必须包含 <queries> 块');
+  const queries = queriesMatch[0];
+  for (const pkg of [
+    'com.miui.voiceassist',
+    'com.vivo.ai.copilot',
+    'com.vivo.assistant',
+    'com.heytap.speechassist',
+    'com.hihonor.magicvoice',
+  ]) {
+    assert.match(queries, new RegExp(`<package\\s+android:name="${pkg.replace(/\./g, '\\.')}"\\s*/>`),
+      `<queries> 必须显式声明系统助手包名 ${pkg}`);
+  }
+  assert.match(queries, /<intent>\s*<action\s+android:name="android\.intent\.action\.SEND"\s*\/>\s*<data\s+android:mimeType="text\/plain"\s*\/>\s*<\/intent>/);
+  assert.match(queries, /<intent>\s*<action\s+android:name="android\.intent\.action\.ASSIST"\s*\/>\s*<\/intent>/);
+
+  // 2) SystemAssistantBridge 必须逐包 getPackageInfo(pkg, 0)，严禁退回受 HyperOS 拦截的 getInstalledPackages。
+  assert.match(bridgeCode, /SystemAssistantMcp\.candidatePackages\(customPackage\)/);
+  assert.match(bridgeCode, /pm\.getPackageInfo\(pkg,\s*0\)/);
+  assert.doesNotMatch(bridgeCode, /getInstalledPackages/);
+
+  // 3) 非搜索指令通道：先检查 hasResource(rootId, displayId) 复用窗口；未打开且有 shareComponent 时走 launchTextShareForTool，
+  //    绝不对无 LAUNCHER 入口的小米超级小爱盲调 controller.launch。
+  assert.match(bridgeCode, /val alreadyOpen = runCatching \{ service\.hasResource\(rootId, displayId\) \}\.getOrDefault\(false\)/);
+  assert.match(bridgeCode, /if \(!alreadyOpen\) \{[\s\S]*?val share = vendor\.shareComponent[\s\S]*?if \(share != null\) \{[\s\S]*?controller\.launchTextShareForTool\(displayId, share, WAKE_SHARE_TEXT\)[\s\S]*?\} else \{[\s\S]*?controller\.launch\(vendor\.packages\.first\(\)\)/);
+
+  // 4) 纯文字输入通道：点击 input_asr_text_view 展开后等真实 EditText，写入并点击「发送」或 ACTION_IME_ENTER，
+  //    严禁对不可编辑的 inputId 盲调 setTextResource 或二次 tapResource(inputId) 当发送。
+  assert.match(a11y, /fun hasActiveEditText\(/);
+  assert.match(a11y, /fun setTextInActiveEditText\(/);
+  assert.match(a11y, /fun submitAssistantInput\(/);
+  assert.match(a11y, /findAssistantEditText\(/);
+  assert.match(a11y, /findAssistantSendButton\(/);
+  assert.match(a11y, /ACTION_IME_ENTER/);
+  assert.match(bridgeCode, /service\.hasActiveEditText\(displayId\)/);
+  assert.match(bridgeCode, /service\.setTextInActiveEditText\(command, displayId, inputId\)/);
+  assert.match(bridgeCode, /service\.submitAssistantInput\(displayId\)/);
+  assert.doesNotMatch(bridgeCode, /setTextResource\(/);
+  assert.equal((bridgeCode.match(/service\.tapResource\(inputId, displayId\)/g) || []).length, 1,
+    '只允许点一次 inputId 展开输入框，禁止二次点 inputId 冒充发送');
+
+  // 5) 防读旧卡片：搜索与指令双通道都在发送前快照 beforeCard，awaitCard 通过 CardReplyTracker 严格等待内容变化且稳定。
+  assert.match(core, /class CardReplyTracker\(/);
+  assert.match(bridgeCode, /private fun awaitCard\(vendor: Vendor, displayId: Int, beforeCard: String\)/);
+  assert.match(bridgeCode, /SystemAssistantMcp\.CardReplyTracker\(beforeCard, RESULT_STABLE_MS\)/);
+  assert.equal((bridgeCode.match(/beforeCard = currentCardText\(service, vendor, displayId\)/g) || []).length, 2,
+    'assistant_search 与指令通道双方都必须在发送前记录 beforeCard 快照');
 });

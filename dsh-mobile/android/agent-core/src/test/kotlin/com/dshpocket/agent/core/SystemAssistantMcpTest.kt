@@ -313,4 +313,53 @@ class SystemAssistantMcpTest {
         }.riskFor(mapOf("query" to "天气")))
         assertEquals(5, SystemAssistantTool.all { _, _ -> ToolOutput(ToolStatus.OK, "") }.size)
     }
+
+    // ── 8. R27.9.8.1 真机回归：候选包名精准探测 + 防读旧卡片跟踪器 ──
+    @Test fun candidatePackagesEnumeratesAllBuiltinsAndValidCustomOnly() {
+        val builtins = SystemAssistantMcp.candidatePackages()
+        assertEquals(
+            listOf(
+                "com.miui.voiceassist",
+                "com.vivo.ai.copilot",
+                "com.vivo.assistant",
+                "com.heytap.speechassist",
+                "com.hihonor.magicvoice",
+            ),
+            builtins,
+        )
+        // 合法自定义包名追加在末尾且自动去重。
+        assertEquals(builtins + "com.oem.voice", SystemAssistantMcp.candidatePackages("  com.oem.voice  "))
+        assertEquals(builtins, SystemAssistantMcp.candidatePackages("com.miui.voiceassist"))
+        // 空白或非法自定义包名不进入探测列表。
+        assertEquals(builtins, SystemAssistantMcp.candidatePackages("   "))
+        assertEquals(builtins, SystemAssistantMcp.candidatePackages("bad pkg!"))
+    }
+
+    @Test fun cardReplyTrackerIgnoresStaleBaselineUntilChangedAndStable() {
+        // 1. 副屏残留旧卡片（或唤醒词「你好」回复）：内容不变时绝不返回旧卡片。
+        val stale = SystemAssistantMcp.CardReplyTracker("你好，有什么可以帮你的", stableMs = 1_200L)
+        assertNull(stale.update("你好，有什么可以帮你的\n复制\n朗读", nowMs = 0L))
+        assertNull(stale.update("你好，有什么可以帮你的", nowMs = 2_000L))
+        assertEquals("", stale.resultOrEmpty())
+
+        // 2. 发生变化并流式吐字，稳定满 stableMs 才返回新回复。
+        assertNull(stale.update("已打开", nowMs = 2_400L))
+        assertNull(stale.update("已打开手电筒", nowMs = 2_800L))
+        assertNull(stale.update("已打开手电筒", nowMs = 3_600L))
+        assertEquals("已打开手电筒", stale.update("已打开手电筒", nowMs = 4_000L))
+
+        // 3. 连续执行同一指令导致最终文案一致：只要中间出现清空或过渡态，仍可正常收敛。
+        val repeated = SystemAssistantMcp.CardReplyTracker("已打开手电筒", stableMs = 1_200L)
+        assertNull(repeated.update("已打开手电筒", nowMs = 100L))
+        assertNull(repeated.update("", nowMs = 500L))
+        assertNull(repeated.update("已打开手电筒", nowMs = 900L))
+        assertEquals("已打开手电筒", repeated.update("已打开手电筒", nowMs = 2_100L))
+
+        // 4. 发送前无旧卡片（空白窗口）：等非空内容稳定后返回。
+        val fresh = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L)
+        assertNull(fresh.update("", nowMs = 0L))
+        assertNull(fresh.update("今天上海晴，22 度", nowMs = 400L))
+        assertNull(fresh.update("今天上海晴，22 度", nowMs = 1_200L))
+        assertEquals("今天上海晴，22 度", fresh.update("今天上海晴，22 度", nowMs = 1_600L))
+    }
 }

@@ -103,6 +103,16 @@ object SystemAssistantMcp {
     }
 
     /**
+     * 所有需要精确探测的候选包名（内置厂商适配表 + 可选合法自定义包名）。
+     * Android 侧逐个调用 `getPackageInfo(pkg, 0)`，匹配 `<queries>` 白名单，
+     * 不依赖受 HyperOS「读取应用列表」拦截的 `getInstalledPackages`。
+     */
+    fun candidatePackages(customPackage: String? = null): List<String> = buildList {
+        for (vendor in VENDORS) addAll(vendor.packages)
+        customPackage?.trim()?.takeIf { it.isNotEmpty() && customVendor(it) != null }?.let { add(it) }
+    }.distinct()
+
+    /**
      * 按本机实际安装包名探测可用系统助手。
      * [installed] 是已安装包名集合；顺序即优先级，命中即返回。
      */
@@ -252,6 +262,48 @@ object SystemAssistantMcp {
         }
         val joined = seen.joinToString("\n").trim()
         return if (joined.length <= maxChars) joined else joined.take(maxChars - 1).trimEnd() + "…"
+    }
+
+    /**
+     * R27.9.8.1 防读旧卡片的状态跟踪器（纯 JVM，供 `SystemAssistantBridge.awaitCard` 使用）。
+     *
+     * 当发送前副屏已有上一轮卡片（或唤醒词「你好」的回复）时，严格忽略与
+     * [beforeCard] 相同的内容，直到文本发生变化（含先清空再写出）并连续稳定
+     * 满 [stableMs] 才返回新回复；超时仍未变化时返回空串，绝不回传旧回复。
+     */
+    class CardReplyTracker(
+        beforeCard: String,
+        private val stableMs: Long,
+    ) {
+        private val baseline: String = cleanCardText(beforeCard)
+        private var sawChange: Boolean = baseline.isBlank()
+        private var latest: String = ""
+        private var stableSince: Long = -1L
+
+        /** 喂入当前 `lyt_card` 原始文本与时间戳；已变化且稳定时返回新回复，否则返回 null。 */
+        fun update(raw: String, nowMs: Long): String? {
+            val cleaned = cleanCardText(raw)
+            if (!sawChange) {
+                if (cleaned == baseline) return null
+                sawChange = true
+            }
+            if (cleaned.isBlank()) {
+                latest = ""
+                stableSince = -1L
+                return null
+            }
+            if (cleaned == latest) {
+                if (stableSince < 0L) stableSince = nowMs
+                if (nowMs - stableSince >= stableMs) return cleaned
+            } else {
+                latest = cleaned
+                stableSince = nowMs
+            }
+            return null
+        }
+
+        /** 超时兜底：仅在确认发生变化且已有非空新回复时返回，绝不回传旧卡片。 */
+        fun resultOrEmpty(): String = if (sawChange) latest else ""
     }
 }
 
