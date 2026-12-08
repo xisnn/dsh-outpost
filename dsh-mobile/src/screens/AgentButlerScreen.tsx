@@ -40,8 +40,29 @@ import { makeAgentButlerStyles } from '../components/AgentButlerStyles';
 import { BatchProgressCard } from '../components/BatchProgressCard';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
 import { OnboardingFlow, dataNotice } from '../components/OnboardingFlow';
+import { OnboardingResumeCard } from '../components/OnboardingResumeCard';
 import { mergeCapsuleAttachments } from '../core/capsuleDraft';
-import { advanceOnboarding, ONBOARDING_KEY, resumeOnboarding, type Progress } from '../core/onboarding';
+import {
+  MODEL_CONNECTION_KEY,
+  ONBOARDING_KEY,
+  ONBOARDING_STATE_KEY,
+  completeOnboardingStep,
+  connectionRecordFor,
+  deferOnboardingStep,
+  dismissResumeCard,
+  initialOnboardingState,
+  migrateOnboarding,
+  modelConnectionReady,
+  parseModelConnectionRecord,
+  parseOnboardingState,
+  phoneOperationReady,
+  recomputeOnboarding,
+  wizardResume,
+  wizardStepAfter,
+  type ModelConnectionRecord,
+  type OnboardingState,
+  type Progress,
+} from '../core/onboarding';
 import { AgentFloatingPip } from '../components/AgentFloatingPip';
 import { AgentModelEffortSheet } from '../components/AgentModelEffortSheet';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
@@ -280,6 +301,10 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [consent, setConsent] = useState<boolean | null>(null);
+  const [onboardingState, setOnboardingState] = useState<OnboardingState | null>(null);
+  const [modelConnection, setModelConnection] = useState<ModelConnectionRecord | null>(null);
+  const [connectionLoaded, setConnectionLoaded] = useState(false);
+  const modelProbeInFlight = useRef(false);
   const [actionError, setActionError] = useState<ButlerActionError | null>(null);
   const [dismissedRunKey, setDismissedRunKey] = useState<string | null>(null);
   const [dismissedBgState, setDismissedBgState] = useState<string | null>(null);
@@ -531,33 +556,106 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     }
   }, []);
 
+  const persistOnboarding = useCallback((next: OnboardingState) => {
+    setOnboardingState(next);
+    void AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify(next)).catch(() => undefined);
+  }, []);
+
+  const verifyModelConnection = useCallback(async () => {
+    if (modelProbeInFlight.current) return;
+    modelProbeInFlight.current = true;
+    try {
+      const [cfg, connRaw] = await Promise.all([
+        agentClient.getModelSettings().catch(() => null),
+        AsyncStorage.getItem(MODEL_CONNECTION_KEY).catch(() => null),
+      ]);
+      if (cfg) setSettings(cfg);
+      const record = parseModelConnectionRecord(connRaw);
+      setModelConnection(record);
+      setConnectionLoaded(true);
+      if (!cfg?.hasKey || !cfg.model || modelConnectionReady(record, cfg)) return;
+      const result = await agentClient
+        .testModelConnection(cfg.protocol, cfg.baseUrl, cfg.model, null)
+        .catch(() => ({ ok: false, latencyMs: 0, errorCode: 'probe-error', message: '模型连接暂时不可用' }));
+      const next = connectionRecordFor(result, { profileId: cfg.activeProfileId ?? null, model: cfg.model, baseUrl: cfg.baseUrl }, Date.now());
+      await AsyncStorage.setItem(MODEL_CONNECTION_KEY, JSON.stringify(next)).catch(() => undefined);
+      setModelConnection(next);
+    } finally {
+      modelProbeInFlight.current = false;
+    }
+  }, []);
+
   useEffect(() => {
     let live = true;
     void Promise.all([
       AsyncStorage.getItem(CONSENT_KEY).catch(() => null),
       AsyncStorage.getItem(ONBOARDING_KEY).catch(() => null),
+      AsyncStorage.getItem(ONBOARDING_STATE_KEY).catch(() => null),
+      AsyncStorage.getItem(MODEL_CONNECTION_KEY).catch(() => null),
       agentClient.getModelSettings().catch(() => null),
       agentClient.getPhoneCapabilities().catch(() => null),
       agentClient.backgroundStatus().catch(() => null),
-    ]).then(([agreed, saved, cfg, caps, bg]) => {
+    ]).then(([agreed, saved, stateRaw, connRaw, cfg, caps, bg]) => {
       if (!live) return;
-      setConsent(agreed === '1');
-      const next = resumeOnboarding(saved, Boolean(cfg?.hasKey && cfg.model), Boolean(caps?.accessibilityConnected && (bg?.builtinPaired || bg?.connected)));
-      setProgress(next);
-      if (next === 'done' && saved !== next) void AsyncStorage.setItem(ONBOARDING_KEY, next).catch(() => undefined);
+      const consentNow = agreed === '1';
+      setConsent(consentNow);
+      if (cfg) setSettings(cfg);
+      if (caps) setPhone(caps);
+      if (bg) setBackground(bg);
+      const record = parseModelConnectionRecord(connRaw);
+      setModelConnection(record);
+      setConnectionLoaded(true);
+      const facts = {
+        consent: consentNow,
+        modelVerified: modelConnectionReady(record, cfg),
+        phoneReady: phoneOperationReady(caps, bg),
+      };
+      const parsed = parseOnboardingState(stateRaw);
+      const base = parsed ?? migrateOnboarding(saved, { ...facts, modelConfigured: Boolean(cfg?.hasKey && cfg.model) });
+      const next = recomputeOnboarding(base, facts);
+      setOnboardingState(next);
+      void AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify(next)).catch(() => undefined);
+      setProgress(wizardResume(next));
+      if (cfg?.hasKey && cfg.model && !modelConnectionReady(record, cfg)) void verifyModelConnection();
     });
     return () => { live = false; };
-  }, []);
+  }, [verifyModelConnection]);
+
+  const onboardingFacts = useMemo(() => ({
+    consent: consent === true,
+    modelVerified: modelConnectionReady(modelConnection, settings),
+    phoneReady: phoneOperationReady(phone, background),
+  }), [consent, modelConnection, settings, phone, background]);
+  const onboardingFactsReady = consent !== null && settings !== null && phone !== null && background !== null && connectionLoaded;
+
+  useEffect(() => {
+    if (!onboardingFactsReady) return;
+    setOnboardingState((prev) => {
+      if (!prev) return prev;
+      const next = recomputeOnboarding(prev, onboardingFacts);
+      if (JSON.stringify(next) === JSON.stringify(prev)) return prev;
+      void AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify(next)).catch(() => undefined);
+      return next;
+    });
+  }, [onboardingFactsReady, onboardingFacts]);
 
   useEffect(() => {
     phaseRef.current = snapshot?.phase ?? 'idle';
   }, [snapshot?.phase]);
 
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
+    const sub = AppState.addEventListener('change', (state) => {
+      setForeground(state === 'active');
+      if (state === 'active') {
+        void refreshSettings();
+        void refreshPhone();
+        void refreshBackground();
+        void verifyModelConnection();
+      }
+    });
     setForeground(isAppForeground());
     return () => sub.remove();
-  }, []);
+  }, [refreshSettings, refreshPhone, refreshBackground, verifyModelConnection]);
 
   useEffect(() => {
     if (!visible) return;
@@ -677,6 +775,31 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
     setConsent(true);
     void AsyncStorage.setItem(CONSENT_KEY, '1').catch(() => undefined);
   }, []);
+
+  const advanceOnboardingAction = useCallback(async (defer = false, chatOnly = false) => {
+    if (!progress || progress === 'done') return;
+    const step = progress;
+    const base = onboardingState ?? initialOnboardingState();
+    if (!defer && step === 'welcome') agreeConsent();
+    if (!defer && step === 'model') {
+      const [connRaw, cfg] = await Promise.all([
+        AsyncStorage.getItem(MODEL_CONNECTION_KEY).catch(() => null),
+        agentClient.getModelSettings().catch(() => null),
+      ]);
+      setModelConnection(parseModelConnectionRecord(connRaw));
+      setConnectionLoaded(true);
+      if (cfg) setSettings(cfg);
+    }
+    const next = defer ? deferOnboardingStep(base, step, chatOnly) : completeOnboardingStep(base, step);
+    persistOnboarding(next);
+    if (defer) {
+      setProgress('done');
+      return;
+    }
+    if (step === 'model') void refreshSettings();
+    if (step === 'phone') { void refreshPhone(); void refreshBackground(); }
+    setProgress(wizardStepAfter(next, step));
+  }, [progress, onboardingState, agreeConsent, persistOnboarding, refreshSettings, refreshPhone, refreshBackground]);
 
   const slashQuery = useMemo(() => parseSlashSkillQuery(draft), [draft]);
   const showSlashTray = slashTrayOpen || slashQuery !== null;
@@ -1342,6 +1465,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
         const next = await agentClient.selectProfileModel(profileId, modelId);
         setProfilesState(next);
         setSettings(await agentClient.getModelSettings());
+      void verifyModelConnection();
         await refreshSessions();
         if (failoverRunId) {
           const targetRunId = failoverRunId;
@@ -1872,14 +1996,7 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
 
   if (!progress) return <View style={styles.root} />;
   if (progress !== 'done' && !running && !pending && !handoff) {
-    const advance = (defer = false) => {
-      if (!defer && progress === 'welcome') agreeConsent();
-      if (progress === 'model') void refreshSettings();
-      const next = advanceOnboarding(progress, defer);
-      setProgress(next);
-      void AsyncStorage.setItem(ONBOARDING_KEY, next).catch(() => undefined);
-    };
-    return <OnboardingFlow step={progress} phoneReady={Boolean(phone?.accessibilityConnected)} onNext={() => advance()} onDefer={() => advance(true)} />;
+    return <OnboardingFlow step={progress} phoneReady={phoneOperationReady(phone, background)} onNext={() => void advanceOnboardingAction()} onDefer={() => void advanceOnboardingAction(true)} onChatOnly={() => void advanceOnboardingAction(true, true)} onRecheck={() => { void refreshPhone(); void refreshBackground(); }} />;
   }
   return (
     <KeyboardAvoidingView
@@ -2132,6 +2249,14 @@ export function AgentButlerScreen({ active = true, voiceCalls = false }: { activ
               <Text style={styles.systemTitle}>{storageNotice.title}</Text>
               <Text style={styles.systemText}>{storageNotice.body}</Text>
             </View>
+          ) : null}
+
+          {progress === 'done' && onboardingState ? (
+            <OnboardingResumeCard
+              state={onboardingState}
+              onContinue={(step) => setProgress(step)}
+              onDismiss={() => persistOnboarding(dismissResumeCard(onboardingState))}
+            />
           ) : null}
 
           {recovery ? (

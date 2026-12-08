@@ -14,6 +14,7 @@ export function loadSource(file, modules = {}) {
   vm.runInNewContext(code, { exports, console,
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timer.unref(); return timer; }, clearTimeout,
     requestAnimationFrame: globalThis.requestAnimationFrame?.bind(globalThis), cancelAnimationFrame: globalThis.cancelAnimationFrame?.bind(globalThis),
+    URL: globalThis.URL, URLSearchParams: globalThis.URLSearchParams,
     require(name) {
     if (name in modules) return modules[name];
     if (name.endsWith('/ThemedTextInput')) return { ThemedTextInput: modules['react-native'].TextInput };

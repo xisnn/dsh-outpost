@@ -1,23 +1,27 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { advanceOnboarding, greeting, resumeOnboarding, steps } from '../src/core/onboarding.ts';
+import { completeOnboardingStep, deferOnboardingStep, greeting, initialOnboardingState, migrateOnboarding, phoneOperationReady, recomputeOnboarding, steps, wizardResume, wizardStepAfter } from '../src/core/onboarding.ts';
 import { settingsHealth, settingsPage } from '../src/core/settingsHealth.ts';
 import { pipLight, softenEdge, springProgress, springRect } from '../src/core/pipPhysics.ts';
 import { componentHarness } from './support/component-harness.mjs';
 
 const source = name => fs.readFileSync(new URL('../src/' + name, import.meta.url), 'utf8');
 test('first launch resumes saved steps, defer enters chat, returning users bypass model setup', () => {
-  assert.equal(resumeOnboarding(null, false, false), 'welcome');
-  assert.equal(resumeOnboarding('unknown', false, false), 'welcome');
-  assert.deepEqual(steps.map(step => advanceOnboarding(step)), ['model', 'phone', 'done']);
+  const fresh = initialOnboardingState();
+  assert.equal(wizardResume(fresh), 'welcome');
+  assert.deepEqual(steps.map(step => wizardStepAfter(completeOnboardingStep(fresh, step), step)), ['model', 'phone', 'done']);
   for (const step of steps) {
-    assert.equal(resumeOnboarding(step, false, false), step);
-    assert.equal(advanceOnboarding(step, true), 'done');
+    const deferred = deferOnboardingStep(fresh, step);
+    assert.equal(deferred[step], 'deferred');
+    assert.equal(wizardResume(deferred), 'done');
   }
-  assert.equal(resumeOnboarding('done', false, false), 'done');
-  assert.equal(resumeOnboarding(null, true, false), 'phone');
-  assert.equal(resumeOnboarding(null, true, true), 'done');
+  const ready = recomputeOnboarding(fresh, { consent: true, modelVerified: true, phoneReady: true });
+  assert.equal(wizardResume(ready), 'done');
+  assert.equal(phoneOperationReady({ accessibilityConnected: true }, { builtinPaired: true }), true);
+  assert.equal(phoneOperationReady({ accessibilityConnected: true }, {}), false);
+  const legacy = migrateOnboarding('done', { consent: true, modelVerified: true, phoneReady: true, modelConfigured: true });
+  assert.equal(wizardResume(legacy), 'done');
 });
 test('empty chat offers time-specific greetings and fills the draft', () => {
   assert.deepEqual([0,5,11,12,17,18,23].map(greeting), ['晚上好','早上好','早上好','下午好','下午好','晚上好','晚上好']);

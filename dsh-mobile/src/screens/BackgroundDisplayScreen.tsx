@@ -89,8 +89,8 @@ function RunPowerPreferences() {
   </>;
 }
 
-export function BackgroundDisplayScreen({ diagnostics = false, embedded = false, guideOnly = false, phoneReady = false, initialFullscreen = false, onFinish }: {
-  diagnostics?: boolean; embedded?: boolean; guideOnly?: boolean; phoneReady?: boolean; initialFullscreen?: boolean; onFinish?: () => void;
+export function BackgroundDisplayScreen({ diagnostics = false, embedded = false, guideOnly = false, phoneReady = false, initialFullscreen = false, onFinish, onChatOnly, onRecheck }: {
+  diagnostics?: boolean; embedded?: boolean; guideOnly?: boolean; phoneReady?: boolean; initialFullscreen?: boolean; onFinish?: () => void; onChatOnly?: () => void; onRecheck?: () => void;
 } = {}) {
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
   const showDialog = useDialog();
@@ -434,10 +434,10 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
   const showWifiWarning = !connected && status.wifiConnected === false && !offlineReady;
   const needsAttention = Boolean(error || needsAuthorize);
 
-  const [manualStep, setManualStep] = useState(0);
   const paired = Boolean(status.builtinPaired || status.connected);
   const detected = paired ? 2 : status.wirelessDebugging ? 1 : 0;
-  const current = Math.max(manualStep, detected);
+  const current = detected;
+  const recheck = useCallback(() => { void refresh(); onRecheck?.(); }, [refresh, onRecheck]);
   const guideItems = [
     ['打开无线调试', '连接 Wi-Fi，在「开发者选项」里打开「无线调试」。找不到开发者选项时，在「关于手机」里连续点版本号。'],
     ['输入 6 位配对码', '点「使用配对码配对设备」。保留系统弹窗，下拉通知栏，在 Rurea 的通知里输入 6 位配对码。'],
@@ -456,14 +456,15 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
             style={styles.primaryBtn} onPress={() => i === 2 ? void agentClient.openAccessibilitySettings().catch(e => setError(failureText(e))) : void openWirelessSettings()}>
             <Text style={styles.primaryText}>{i === 2 ? '打开无障碍设置' : '打开无线调试设置'}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" style={styles.secondaryBtn} onPress={() => setManualStep(i + 1)}>
-            <Text style={styles.secondaryText}>我已打开，下一步</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="我已打开，重新检查" style={styles.secondaryBtn} onPress={recheck}>
+            <Text style={styles.secondaryText}>我已打开，重新检查</Text>
           </Pressable>
         </>}
       </View>;
     })}
-    {onFinish && (current >= 3 || (current >= 2 && phoneReady)) && <Pressable accessibilityRole="button" style={styles.primaryBtn} onPress={onFinish}><Text style={styles.primaryText}>进入对话</Text></Pressable>}
-    {!onFinish && current >= 3 && !paired && <Pressable accessibilityRole="button" style={styles.secondaryBtn} onPress={() => setManualStep(0)}><Text style={styles.secondaryText}>重新查看配对步骤</Text></Pressable>}
+    {onFinish && phoneReady && <Pressable accessibilityRole="button" accessibilityLabel="进入对话（手机已就绪）" style={styles.primaryBtn} onPress={onFinish}><Text style={styles.primaryText}>进入对话</Text></Pressable>}
+    {onChatOnly && !phoneReady && <Pressable accessibilityRole="button" accessibilityLabel="暂时只聊天" style={styles.secondaryBtn} onPress={onChatOnly}><Text style={styles.secondaryText}>暂时只聊天</Text></Pressable>}
+    {!onFinish && !paired && <Pressable accessibilityRole="button" accessibilityLabel="重新检查配对状态" style={styles.secondaryBtn} onPress={recheck}><Text style={styles.secondaryText}>重新检查配对状态</Text></Pressable>}
   </View>;
   const renderError = error ? (
     <View style={styles.errorBox} accessibilityLiveRegion="polite">

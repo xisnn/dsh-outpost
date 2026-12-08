@@ -1,5 +1,7 @@
 import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { useDialog } from '../components/RureaDialog';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { MODEL_CONNECTION_KEY, connectionRecordFor } from '../core/onboarding';
 import { switchColors } from '../design/switchColors';
 /**
  * Rurea 模型与设置中心：服务商预设、API Key（Android Keystore 加密）、
@@ -195,7 +197,7 @@ function cloudBaseUrlAllowed(value: string): boolean {
   }
 }
 
-export function AgentSettingsScreen({ showDshEntry = false, page, active = true, onModelSaved }: { showDshEntry?: boolean; page?: SettingsPage; active?: boolean; onModelSaved?: () => void }) {
+export function AgentSettingsScreen({ showDshEntry = false, page, active = true, onModelVerified }: { showDshEntry?: boolean; page?: SettingsPage; active?: boolean; onModelVerified?: () => void }) {
   const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
@@ -727,6 +729,32 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
     [loadPhone, openAccessibility, openOverlay, phone?.notificationsEnabled],
   );
 
+  const probeAndRecord = useCallback(async (
+    protocolArg: AgentProtocol,
+    url: string,
+    name: string,
+    profileId: string | null,
+    draftKey: string | null,
+  ) => {
+    const revision = ++probeRevision.current;
+    setProbing(true);
+    setError(null);
+    setProbeResult(null);
+    let result: AgentConnectionTestResult;
+    try {
+      result = await agentClient.testModelConnection(protocolArg, url, name, draftKey);
+    } catch {
+      result = { ok: false, latencyMs: 0, errorCode: 'probe-error', message: '模型连接暂时不可用' };
+    }
+    if (revision === probeRevision.current) {
+      setProbeResult(result);
+      setProbing(false);
+    }
+    const record = connectionRecordFor(result, { profileId, model: name, baseUrl: url }, Date.now());
+    await AsyncStorage.setItem(MODEL_CONNECTION_KEY, JSON.stringify(record)).catch(() => undefined);
+    return result;
+  }, []);
+
   const save = useCallback(async () => {
     const url = baseUrl.trim();
     const name = model.trim() || enabledModels[0] || '';
@@ -789,14 +817,18 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         setSaved(false);
       } else {
         setSaved(true);
-        if (savedHasKey) onModelSaved?.();
+        if (savedHasKey && onModelVerified) {
+          const probe = await probeAndRecord(protocol, url, name, active?.id ?? editingProfileId ?? null, null);
+          if (probe.ok) onModelVerified();
+          else setError('模型连接未通过，请检查密钥与模型权限后重试');
+        }
       }
     } catch (failure) {
       setError(String((failure as Error)?.message ?? failure));
     } finally {
       setBusy(false);
     }
-  }, [activePreset.id, activePreset.name, apiKey, availableModels, baseUrl, customHeaders, editingProfileId, enabledModels, hasKey, model, profileName, protocol, thinkingEffort, onModelSaved]);
+  }, [activePreset.id, activePreset.name, apiKey, availableModels, baseUrl, customHeaders, editingProfileId, enabledModels, hasKey, model, profileName, protocol, thinkingEffort, onModelVerified, probeAndRecord]);
 
   const connectAndFetchModels = useCallback(async () => {
     const url = baseUrl.trim();
@@ -872,26 +904,22 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       setShowDraftKey(false);
       setSaved(true);
       setCatalogNotice(`已自动拉取 ${allIds.length} 个模型并默认全部启用（${res.latencyMs} ms），取消勾选不需要的即可`);
-      if (savedProfile?.hasKey) onModelSaved?.();
-      // 后台顺手完成能力自检
-      const revision = ++probeRevision.current;
-      setProbing(true);
-      void agentClient
-        .testModelConnection(protocol, url, preferred, null)
-        .then((probe) => {
-          if (revision === probeRevision.current) setProbeResult(probe);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (revision === probeRevision.current) setProbing(false);
-        });
+      if (savedProfile?.hasKey) {
+        if (onModelVerified) {
+          const probe = await probeAndRecord(protocol, url, preferred, savedProfile.id, null);
+          if (probe.ok) onModelVerified();
+          else setCatalogNotice('模型列表已保存，但连接测试未通过，请检查密钥与模型权限后重试');
+        } else {
+          void probeAndRecord(protocol, url, preferred, savedProfile.id, null);
+        }
+      }
     } catch (failure) {
       setCatalogFallback(true);
       setCatalogNotice(String((failure as Error)?.message ?? failure) || '拉取模型列表失败，可手动填写模型名');
     } finally {
       setFetchingCatalog(false);
     }
-  }, [activePreset.defaultModel, activePreset.id, activePreset.name, apiKey, baseUrl, customHeaders, editingProfileId, hasKey, model, onModelSaved, profileName, protocol, thinkingEffort]);
+  }, [activePreset.defaultModel, activePreset.id, activePreset.name, apiKey, baseUrl, customHeaders, editingProfileId, hasKey, model, onModelVerified, probeAndRecord, profileName, protocol, thinkingEffort]);
 
   const persistEnabledModels = useCallback(
     async (nextEnabled: string[], nextAvailable: string[]) => {
@@ -975,30 +1003,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       setError('请先填写模型名后再测试连接');
       return;
     }
-    const revision = ++probeRevision.current;
-    setProbing(true);
-    setError(null);
-    setProbeResult(null);
-    try {
-      const result = await agentClient.testModelConnection(
-        protocol,
-        url,
-        name,
-        apiKey.trim() || null,
-      );
-      if (revision === probeRevision.current) setProbeResult(result);
-    } catch {
-      if (revision !== probeRevision.current) return;
-      setProbeResult({
-        ok: false,
-        latencyMs: 0,
-        errorCode: 'probe-error',
-        message: '模型连接暂时不可用',
-      });
-    } finally {
-      if (revision === probeRevision.current) setProbing(false);
-    }
-  }, [apiKey, baseUrl, model, protocol]);
+    await probeAndRecord(protocol, url, name, editingProfileId ?? null, apiKey.trim() || null);
+  }, [apiKey, baseUrl, model, protocol, editingProfileId, probeAndRecord]);
 
   const probeFailurePlan = useMemo(() => {
     if (!probeResult || probeResult.ok) return null;
@@ -1394,7 +1400,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       </SettingsFocusContext.Provider>
     );
   }
-  const guided = Boolean(onModelSaved);
+  const guided = Boolean(onModelVerified);
   return (
     <SettingsFocusContext.Provider value={focusContext}>
     <View style={styles.root}>
