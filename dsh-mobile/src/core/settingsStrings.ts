@@ -28,6 +28,9 @@ export const SETTINGS_STRINGS = {
   'group.preference': '偏好',
   'group.data': '数据',
   'group.advanced': '高级',
+  'group.phoneCommon': '手机操作',
+  'group.phonePreferences': '运行偏好',
+  'group.phoneDiagnostics': '状态与诊断',
 
   // 首页行
   'row.model': '模型与搜索',
@@ -67,7 +70,7 @@ export const SETTINGS_STRINGS = {
   'item.accessibility': '无障碍开关',
   'item.background': '后台副屏',
   'item.battery': '后台保活',
-  'item.assistant': '系统助手',
+  'item.assistant': '默认数字助理',
   'item.phoneData': '手机数据权限',
   'item.outputs': '产出文件库',
   'item.backup': '备份与迁移',

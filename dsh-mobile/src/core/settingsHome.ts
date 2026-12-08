@@ -49,6 +49,8 @@ export interface HomeRowState {
   checked?: boolean;
   /** 开关形态是否正忙 */
   busy?: boolean;
+  /** 只用一个克制的小黄点标记待完成设置，不显示提醒文案 */
+  attention?: boolean;
 }
 
 export type HomeTarget =
@@ -144,7 +146,7 @@ export const HOME_ROWS: readonly HomeRowDef[] = [
 export const HOME_MASTER_SWITCH: HomeRowDef = {
   key: 'pause',
   group: 'advanced',
-  icon: '⏸',
+  icon: 'pause',
   titleKey: 'row.pause',
   trailing: rowTrailingForm({ hasSubPage: false, toggleOnly: true }),
   target: { kind: 'page', page: 'home' },

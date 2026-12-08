@@ -6,6 +6,7 @@ import { NativeModules, StyleSheet, Switch, Text, View } from 'react-native';
 import { HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import { settingsText } from '../core/settingsStrings';
+import { DangerSwitchCard, SettingsCard, SettingsRow } from './SettingsRows';
 
 type AppRow = { packageName: string; name: string; blocked: boolean; recommended: boolean };
 export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps' }) {
@@ -48,38 +49,38 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   };
   return <View>
     {section === 'phone' ? <>
-    {/* 危险开关：各自独立成卡 + 一条脚注 */}
-    <View style={[styles.card, { marginHorizontal: HIG_INSET_MARGIN, backgroundColor: tv.colors.surfaceElevated, borderColor: tv.colors.border }]}>
-      <View style={styles.toggleRow}>
-        <View style={styles.info}>
-          <Text style={[styles.title, { color: tv.colors.text }]}>自动重连无障碍服务</Text>
-          <Text style={[styles.body, { color: tv.colors.textSecondary }]}>内置助手在线时，服务断开后自动尝试重连。</Text>
-        </View>
-        <Switch accessibilityLabel="自动重连已授权的无障碍服务" value={repair} {...switchColors(tv.colors, repair)} onValueChange={value => void saveSwitch('repair', value)} />
-      </View>
-      <Text style={[styles.body, { color: tv.colors.textTertiary }]}>{settingsText('danger.repair.footnote')}</Text>
-      <Pressable feedback="button" style={[styles.action, { backgroundColor: tv.colors.brandWash }]} accessibilityRole="button" onPress={() => void native.openAccessibilitySettings().catch((reason: Error) => setError(reason.message))}>
-        <Text style={{ color: tv.colors.brand, fontWeight: '600', fontSize: 13.5 }}>打开 Android 无障碍设置  ›</Text>
-      </Pressable>
-    </View>
-    {/* 同类低风险开关：合并进一张卡 */}
-    <View style={[styles.card, { marginHorizontal: HIG_INSET_MARGIN, backgroundColor: tv.colors.surfaceElevated, borderColor: tv.colors.border }]}>
-      {native?.setFloatingCapsule && <View style={styles.toggleRow}>
-        <View style={styles.info}>
-          <Text style={[styles.title, { color: tv.colors.text }]}>全局悬浮胶囊</Text>
-          <Text style={[styles.body, { color: tv.colors.textSecondary }]}>贴边常驻，点开看任务，双击收集当前屏幕。</Text>
-        </View>
-        <Switch accessibilityLabel="全局悬浮胶囊" value={capsule} {...switchColors(tv.colors, capsule)} disabled={capsuleSaving} onValueChange={value => void saveCapsule(value)} />
-      </View>}
-      <View style={[styles.sectionBlock, styles.toggleRow, { borderTopColor: tv.colors.border }]}>
-        <View style={styles.info}>
-          <Text style={[styles.title, { color: tv.colors.text }]}>副屏运行时自动静音目标应用</Text>
-          <Text style={[styles.body, { color: tv.colors.textSecondary }]}>只静音副屏打开的应用，任务结束或搬到主屏时按原始设置还原。</Text>
-        </View>
-        <Switch accessibilityLabel="副屏运行时自动静音目标应用" value={mute} {...switchColors(tv.colors, mute)} onValueChange={value => void saveSwitch('mute', value)} />
-      </View>
-      <Text style={[styles.body, { color: tv.colors.textTertiary }]}>{settingsText('lowrisk.group.footnote')}</Text>
-    </View>
+    {/* 常用低风险开关合并成组；高风险恢复开关仍独立成卡。 */}
+    <SettingsCard>
+      {native?.setFloatingCapsule ? <SettingsRow
+        first
+        icon="◎"
+        title={settingsText('lowrisk.capsule.title')}
+        subtitle="贴边查看任务，双击收集当前屏幕"
+        trailing="switch"
+        checked={capsule}
+        busy={capsuleSaving}
+        accessibilityLabel="全局悬浮胶囊"
+        onValueChange={value => void saveCapsule(value)}
+      /> : null}
+      <SettingsRow
+        first={!native?.setFloatingCapsule}
+        icon="♪"
+        title={settingsText('lowrisk.mute.title')}
+        subtitle="只静音副屏打开的应用"
+        trailing="switch"
+        checked={mute}
+        accessibilityLabel="副屏运行时自动静音目标应用"
+        onValueChange={value => void saveSwitch('mute', value)}
+      />
+    </SettingsCard>
+    <DangerSwitchCard
+      icon="↻"
+      title={settingsText('danger.repair.title')}
+      footnote={settingsText('danger.repair.footnote')}
+      checked={repair}
+      accessibilityLabel="自动重连已授权的无障碍服务"
+      onValueChange={value => void saveSwitch('repair', value)}
+    />
     </> : <View style={[styles.card, { marginHorizontal: HIG_INSET_MARGIN, backgroundColor: tv.colors.surfaceElevated, borderColor: tv.colors.border }]}>
     <View style={styles.toggleRow}>
       <Text style={[styles.title, { color: tv.colors.text, flex: 1 }]}>应用访问</Text>
@@ -101,7 +102,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
       <Switch accessibilityLabel={`${app.blocked ? '允许' : '禁用'} ${app.name}`} value={!app.blocked} {...switchColors(tv.colors, !app.blocked)} onValueChange={allowed => void toggle(app.packageName, !allowed).catch(reason => setError(String(reason)))} />
     </View>)}
     </View>}
-    {error ? <Text accessibilityRole="alert" style={{ color: tv.colors.danger, fontSize: 13 }}>{error}</Text> : null}
+    {error ? <Text accessibilityRole="alert" style={{ color: tv.colors.danger, fontSize: 13, marginHorizontal: 20, marginTop: 8 }}>{error}</Text> : null}
   </View>;
 }
 const styles = StyleSheet.create({

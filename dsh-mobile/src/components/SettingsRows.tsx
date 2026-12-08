@@ -5,7 +5,7 @@
  * 行尾只有四种形态（arrow / value / capsule / switch），由 settingsHome 的注册表决定，
  * 组件只负责画。
  */
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
   ScrollView,
@@ -13,17 +13,18 @@ import {
   Switch,
   Text,
   View,
-  type LayoutChangeEvent,
 } from 'react-native';
 import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { switchColors } from '../design/switchColors';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { useTheme } from '../design/theme';
+import { PauseGlyph } from './VectorGlyphs';
 import type { FocusKey, FocusTarget, FocusTargetHost } from '../core/settingsFocus';
 import {
   SETTINGS_CARD_BOTTOM,
   SETTINGS_CARD_RADIUS,
+  SETTINGS_ATTENTION_DOT_SIZE,
   SETTINGS_DIVIDER_INSET_ICON,
   SETTINGS_DIVIDER_INSET_PLAIN,
   SETTINGS_DIVIDER_WIDTH,
@@ -219,7 +220,7 @@ function useRowFocus(focusKey: FocusKey | undefined) {
       cancelAnimationFrame(frame);
       animation.stop();
     };
-  }, [request?.nonce, request?.id, focusKey, scrollIntoView]);
+  }, [request, request?.nonce, request?.id, focusKey, scrollIntoView, ctx, reduceMotion, anim]);
 
   const onLayout = useCallback(() => {
     const nonce = activeNonce.current;
@@ -276,6 +277,10 @@ export interface SettingsRowProps {
   accessibilityLabel?: string;
   /** 读屏补充说明（为什么/什么时候生效） */
   accessibilityHint?: string;
+  /** 仅显示小黄点，不附加“未设置”文案 */
+  attention?: boolean;
+  /** 折叠行提供展开态；普通导航行保持 undefined */
+  expanded?: boolean;
   testID?: string;
   /** 是不是这一组的第一行（第一行不画分隔线） */
   first?: boolean;
@@ -296,6 +301,8 @@ export function SettingsRow({
   focusKey,
   accessibilityLabel,
   accessibilityHint,
+  attention = false,
+  expanded,
   testID,
   first,
 }: SettingsRowProps) {
@@ -314,7 +321,20 @@ export function SettingsRow({
       />
       {icon ? (
         <View style={[styles.iconTile, { backgroundColor: tv.colors.fillControl }]}>
-          <Text style={{ color: tv.colors.textSecondary, fontSize: SETTINGS_ICON_GLYPH }}>{icon}</Text>
+          {icon === 'pause' ? (
+            <PauseGlyph size={SETTINGS_ICON_GLYPH} color={tv.colors.textSecondary} />
+          ) : (
+            <Text
+              style={{
+                color: tv.colors.textSecondary,
+                fontSize: SETTINGS_ICON_GLYPH,
+                lineHeight: SETTINGS_ICON_GLYPH,
+                textAlign: 'center',
+              }}
+            >
+              {icon}
+            </Text>
+          )}
         </View>
       ) : null}
       <View style={styles.textColumn}>
@@ -340,6 +360,13 @@ export function SettingsRow({
           </Text>
         ) : null}
       </View>
+      {attention ? (
+        <View
+          accessible={false}
+          importantForAccessibility="no"
+          style={[styles.attentionDot, { backgroundColor: tv.colors.gold }]}
+        />
+      ) : null}
       {trailing === 'value' ? (
         <Text
           numberOfLines={1}
@@ -368,12 +395,15 @@ export function SettingsRow({
           onValueChange={onValueChange}
           accessibilityLabel={accessibilityLabel ?? title}
           accessibilityHint={accessibilityHint}
+          accessibilityState={expanded === undefined ? undefined : { expanded }}
           testID={testID}
           style={{ width: SETTINGS_SWITCH_WIDTH, height: SETTINGS_SWITCH_HEIGHT }}
           {...switchColors(tv.colors, Boolean(checked))}
         />
       ) : (
-        <Text style={{ color: tv.colors.textFaint, fontSize: SETTINGS_ROW_VALUE_SIZE }}>›</Text>
+        <Text style={{ color: tv.colors.textFaint, fontSize: SETTINGS_ROW_VALUE_SIZE }}>
+          {expanded === undefined ? '›' : expanded ? '⌃' : '⌄'}
+        </Text>
       )}
     </View>
   );
@@ -386,6 +416,7 @@ export function SettingsRow({
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel ?? title}
           accessibilityHint={accessibilityHint}
+          accessibilityState={expanded === undefined ? undefined : { expanded }}
           testID={testID}
           onPress={onPress}
         >
@@ -588,6 +619,7 @@ export function DangerSwitchCard({
   accessibilityHint,
   testID,
   focusKey,
+  icon,
 }: {
   title: string;
   footnote: string;
@@ -598,12 +630,14 @@ export function DangerSwitchCard({
   accessibilityHint?: string;
   testID?: string;
   focusKey?: FocusKey;
+  icon?: string;
 }) {
   const tv = useTheme();
   return (
     <SettingsCard>
       <SettingsRow
         title={title}
+        icon={icon}
         trailing="switch"
         checked={checked}
         busy={busy}
@@ -619,7 +653,8 @@ export function DangerSwitchCard({
           color: tv.colors.textTertiary,
           fontSize: SETTINGS_ROW_SUBTITLE_SIZE,
           lineHeight: SETTINGS_ROW_SUBTITLE_LINE_HEIGHT,
-          paddingHorizontal: SETTINGS_ROW_PADDING_H,
+          paddingLeft: icon ? SETTINGS_DIVIDER_INSET_ICON : SETTINGS_ROW_PADDING_H,
+          paddingRight: SETTINGS_ROW_PADDING_H,
           paddingBottom: 12,
         }}
       >
@@ -654,5 +689,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
+  },
+  attentionDot: {
+    width: SETTINGS_ATTENTION_DOT_SIZE,
+    height: SETTINGS_ATTENTION_DOT_SIZE,
+    borderRadius: SETTINGS_ATTENTION_DOT_SIZE / 2,
+    marginRight: -6,
   },
 });

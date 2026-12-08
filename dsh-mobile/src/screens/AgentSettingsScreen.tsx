@@ -15,6 +15,7 @@ import {
   Animated,
   AppState,
   BackHandler,
+  NativeModules,
   Platform,
   ScrollView,
   StyleSheet,
@@ -23,17 +24,15 @@ import {
   View,
 } from 'react-native';
 
-import { AgentHealthChecklistCard } from '../components/AgentHealthChecklistCard';
+import { PhoneHealthChecklist } from '../components/PhoneHealthChecklist';
 import { LocalConfigurationPanel } from '../components/LocalConfigurationPanel';
 import { ToolPackPanel } from '../components/ToolPackPanel';
 import { BrandSettingsPanel } from '../components/BrandSettingsPanel';
 import { AgentScreenOffNotice } from '../components/AgentScreenOffNotice';
 import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
-import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
 import { type SettingsPage } from '../core/settingsHealth';
 import {
-  ALL_HOME_ROWS,
   HOME_ABOUT_ROW,
   HOME_GROUPS,
   HOME_MASTER_SWITCH,
@@ -126,7 +125,6 @@ import {
   type AgentConnectionTestResult,
   type AgentModelProfile,
   type AgentModelProfilesState,
-  type AgentModelSettings,
   type AgentProtocol,
   type AgentThinkingEffort,
   type AgentWebSearchMode,
@@ -241,12 +239,13 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<AgentConnectionTestResult | null>(null);
   const probeRevision = useRef(0);
+  const invalidateProbe = useCallback(() => { probeRevision.current += 1; }, []);
   useEffect(() => {
-    probeRevision.current++;
+    invalidateProbe();
     setProbeResult(null);
     setProbing(false);
-    return () => { probeRevision.current++; };
-  }, [protocol, baseUrl, model, apiKey, editingProfileId]);
+    return () => { invalidateProbe(); };
+  }, [protocol, baseUrl, model, apiKey, editingProfileId, invalidateProbe]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [phone, setPhone] = useState<PhoneCapabilities | null>(null);
@@ -258,6 +257,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [backgroundReady, setBackgroundReady] = useState<boolean | null>(null);
+  const [defaultAssistant, setDefaultAssistant] = useState<boolean | null>(null);
   const [sandboxSummary, setSandboxSummary] = useState<string>('内置');
   useEffect(() => {
     if (!active || currentPage !== 'home') return;
@@ -269,6 +269,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         setSandboxSummary(status.installed ? (status.executionAvailable === false ? '已停用' : '已就绪') : '未安装');
       }).catch(() => undefined);
       void localConfiguration.paused().then(value => { if (live) setPaused(value); }).catch(() => undefined);
+      const assistant = NativeModules?.OutpostAgent as { isDefaultAssistant?: () => Promise<boolean> } | undefined;
+      if (!assistant?.isDefaultAssistant) {
+        setDefaultAssistant(null);
+      } else {
+        void assistant.isDefaultAssistant()
+          .then(value => { if (live) setDefaultAssistant(value); })
+          .catch(() => { if (live) setDefaultAssistant(null); });
+      }
     };
     refresh();
     const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
@@ -1205,6 +1213,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         value: modelReady ? model : settingsText('value.unset'),
         tone: modelReady ? 'neutral' : 'warn',
       },
+      phone: { attention: defaultAssistant === false },
       sandbox: {
         value: sandboxSummary,
         tone: sandboxSummary === '未安装' ? 'warn' : 'neutral',
@@ -1218,7 +1227,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       },
       about: { value: APP_VERSION },
     }),
-    [approvalMode, approvalOption?.label, hapticsEnabled, model, modelReady, sandboxSummary],
+    [approvalMode, approvalOption?.label, defaultAssistant, hapticsEnabled, model, modelReady, sandboxSummary],
   );
 
   const searchItems = useMemo(
@@ -1262,6 +1271,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         value={state?.value}
         tone={state?.tone}
         capsule={state?.capsule}
+        attention={state?.attention}
         accessibilityLabel={title}
         onPress={row.trailing === 'switch' ? undefined : () => openRow(row)}
       />
@@ -1337,7 +1347,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
                     {settingsText('search.empty')}
                   </Text>
                 ) : (
-                  searchHits.map((hit, index) => (
+                  searchHits.map(hit => (
                     <SettingsSearchResultRow
                       key={hit.item.entry.id}
                       title={hit.item.title}
@@ -2394,24 +2404,46 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <AppAccessPanel />
       </>}
       {currentPage === 'phone' && <>
-        <AssistantSettings active={active} focusKey={FOCUS_KEYS.ASSISTANT} />
-        <BackgroundDisplayScreen embedded phoneReady={Boolean(phone?.accessibilityConnected)} />
-        {/* 息屏语义说明：R26.3 起从聊天底栏移到这里，不再霸占主聊天页底部。 */}
-        <AgentScreenOffNotice />
-        <AppAccessPanel section="phone" />
-        {phoneError && <Text style={styles.inlineError}>{phoneError}</Text>}
-        <View style={styles.checklistWrap}>
-          <AgentHealthChecklistCard
-            modelConfigured={configured}
-            modelSummary={
-              configured ? `${profileName || model.trim()} · ${PROTOCOL_LABELS[protocol]}` : null
-            }
-            phone={phone}
-            onAction={handleHealthAction}
-            onRefresh={() => void loadPhone()}
-            focusKeys={healthFocusKeys}
+        <SettingsGroupTitle text={settingsText('group.phoneCommon')} />
+        <SettingsCard style={{ marginTop: tv.space.md }}>
+          <SettingsRow
+            first
+            icon="☷"
+            title={settingsText('item.accessibility')}
+            trailing="arrow"
+            focusKey={FOCUS_KEYS.ACCESSIBILITY}
+            onPress={openAccessibility}
           />
-        </View>
+          <SettingsRow
+            icon="▣"
+            title={settingsText('item.background')}
+            trailing="arrow"
+            onPress={() => nav.push('BackgroundDisplay')}
+          />
+          <AssistantSettings
+            active={active}
+            focusKey={FOCUS_KEYS.ASSISTANT}
+            first={false}
+            onStatusChange={setDefaultAssistant}
+          />
+        </SettingsCard>
+
+        <SettingsGroupTitle text={settingsText('group.phonePreferences')} />
+        <AppAccessPanel section="phone" />
+        <AgentScreenOffNotice />
+        {phoneError && <Text style={styles.inlineError}>{phoneError}</Text>}
+
+        <SettingsGroupTitle text={settingsText('group.phoneDiagnostics')} />
+        <PhoneHealthChecklist
+          modelConfigured={configured}
+          modelSummary={
+            configured ? `${profileName || model.trim()} · ${PROTOCOL_LABELS[protocol]}` : null
+          }
+          phone={phone}
+          onAction={handleHealthAction}
+          onRefresh={() => void loadPhone()}
+          focusKeys={healthFocusKeys}
+        />
       </>}
       {currentPage === 'advanced' && <>
         <SectionLabel text="电脑协同" />
@@ -3100,9 +3132,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-    },
-    checklistWrap: {
-      marginHorizontal: tv.layout.screenPadding,
     },
     muted: { opacity: 0.55 },
     footnote: {

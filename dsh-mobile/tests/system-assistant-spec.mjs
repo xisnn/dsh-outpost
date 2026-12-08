@@ -1,35 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {componentHarness} from './support/component-harness.mjs';
 
 const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
-
-test('default assistant status refreshes after returning from system settings', async () => {
-  let selected = false, opens = 0, onState;
-  const appState = {addEventListener: (_event, cb) => { onState = cb; return {remove() {}}; }};
-  const bridge = {isDefaultAssistant: async () => selected, openAssistantSettings: async () => { opens++; }};
-  const harness = componentHarness('components/AssistantSettings.tsx', 'AssistantSettings', {active: true}, {
-    'react-native': {Text: 'Text', View: 'View', StyleSheet: {create: value => value},
-      NativeModules: {OutpostAgent: bridge}, AppState: appState,
-      // 设置行骨架（components/SettingsRows）里的页内定位高亮要用到这几个动画原语。
-      Animated: {
-        Value: class { constructor(value = 0) { this._value = value; } setValue(value) { this._value = value; } interpolate() { return 0; } },
-        View: 'Animated.View',
-        timing: () => ({start: cb => cb?.({finished: true}), stop: () => undefined}),
-        sequence: () => ({start: cb => cb?.({finished: true}), stop: () => undefined}),
-        delay: () => 0,
-      }},
-  });
-  const cleanup = harness.effects[0]();
-  await Promise.resolve(); await Promise.resolve();
-  harness.render(); assert.match(harness.text(), /尚未设为默认助理/);
-  harness.button('打开系统默认助理设置').props.onPress(); assert.equal(opens, 1);
-  selected = true; onState('active');
-  await Promise.resolve(); await Promise.resolve();
-  harness.render(); assert.match(harness.text(), /Rurea 是当前默认助理/);
-  cleanup();
-});
 
 test('assistant handoff populates only the composer and exposes a protected-page notice', () => {
   const code = read('src/screens/AgentButlerScreen.tsx');

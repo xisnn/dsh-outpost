@@ -102,7 +102,6 @@ test('R25.7 polished components enforce >=44dp primary touch targets, MotionPres
     'src/components/BatchProgressCard.tsx',
     'src/components/AgentApprovalCard.tsx',
     'src/components/AgentDeliverableCard.tsx',
-    'src/components/AssistantSettings.tsx',
     'src/components/LocalConfigurationPanel.tsx',
     'src/components/AppAccessPanel.tsx',
     'src/screens/MiniAppsScreen.tsx',

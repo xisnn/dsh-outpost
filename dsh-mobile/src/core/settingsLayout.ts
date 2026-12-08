@@ -55,6 +55,8 @@ export const SETTINGS_ICON_TILE_RADIUS = 9;
 export const SETTINGS_CARD_RADIUS = 16;
 export const SETTINGS_SWITCH_WIDTH = 44;
 export const SETTINGS_SWITCH_HEIGHT = 26;
+/** 待完成设置的小黄点：只用色点，不附加状态文案 */
+export const SETTINGS_ATTENTION_DOT_SIZE = 7;
 
 /** 行尾值最多占「图标块以外宽度」的比例：值放不下时只省略值，标题不被挤没。 */
 export const SETTINGS_VALUE_MAX_WIDTH_RATIO = 0.52;

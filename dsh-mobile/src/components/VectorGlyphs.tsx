@@ -18,6 +18,26 @@ function unit(size: number, value: number) {
   return (size / 24) * value;
 }
 
+/** 设置总开关：24 栅格上的两条等线宽圆头竖线，不使用平台 emoji。 */
+export function PauseGlyph({ size = 18, color, style }: IconProps) {
+  const stroke = Math.max(1.4, unit(size, 1.8));
+  const bar = (left: number) => ({
+    position: 'absolute' as const,
+    left: unit(size, left),
+    top: unit(size, 4),
+    width: stroke,
+    height: unit(size, 16),
+    borderRadius: stroke / 2,
+    backgroundColor: color,
+  });
+  return (
+    <View style={[{ width: size, height: size }, style]}>
+      <View style={bar(6.5)} />
+      <View style={bar(15.5)} />
+    </View>
+  );
+}
+
 /** 内置浏览器：圆角屏框 + 顶部地址条 + 中心准星。 */
 export function BrowserGlyph({ size = 22, color, style }: IconProps) {
   const stroke = Math.max(1.4, unit(size, 1.7));

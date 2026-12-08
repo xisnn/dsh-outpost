@@ -75,6 +75,7 @@ test('repair switch stays off when saving fails and updates on a successful retr
   const h = hookHarness(react => loadSource('components/AppAccessPanel.tsx', {
     react, 'react-native': native, '../design/theme': {useTheme: () => ({colors: {}})},
     './MotionPressable': {MotionPressable: 'Pressable'},
+    './SettingsRows': {SettingsCard: 'SettingsCard', SettingsRow: 'SettingsRow', DangerSwitchCard: 'DangerSwitchCard'},
   }).AppAccessPanel, { section: 'phone' });
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const walk = node => !node || typeof node !== 'object' ? [] : [node, ...(node.children ?? []).flatMap(walk)];
@@ -82,12 +83,12 @@ test('repair switch stays off when saving fails and updates on a successful retr
   await tick();
   toggle().onValueChange(true);
   await tick();
-  assert.equal(toggle().value, false);
+  assert.equal(toggle().checked, false);
   assert.match(JSON.stringify(h.render()), /设置保存失败/);
   saved = true;
   toggle().onValueChange(true);
   await tick();
-  assert.equal(toggle().value, true);
+  assert.equal(toggle().checked, true);
   h.unmount();
 });
 

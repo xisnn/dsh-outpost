@@ -10,7 +10,14 @@ test('phone access panel preserves floating capsule toggle and drops deprecated 
   const bridge = {getAppAccess: async () => JSON.stringify({apps: [], floatingCapsule: false, capsuleArc: {enabled: true, slots: ['CAPTURE', 'VOICE', 'MINI_APPS', 'TASK']}}),
     setFloatingCapsule: async value => { capsuleEnabled = value; return true; }};
   const nativeUi = {NativeModules: {OutpostAgent: bridge}, Pressable: 'Pressable', Switch: 'Switch', Text: 'Text', View: 'View',
-    StyleSheet: {create: styles => styles}, Platform: {OS: 'android', select: values => values.android}};
+    StyleSheet: {create: styles => styles, hairlineWidth: 1}, Platform: {OS: 'android', select: values => values.android},
+    Animated: {
+      Value: class { constructor(value = 0) { this._value = value; } setValue(value) { this._value = value; } interpolate() { return 0; } },
+      View: 'Animated.View',
+      timing: () => ({start: cb => cb?.({finished: true}), stop: () => undefined}),
+      sequence: () => ({start: cb => cb?.({finished: true}), stop: () => undefined}),
+      delay: () => 0,
+    }};
   const panel = componentHarness('components/AppAccessPanel.tsx', 'AppAccessPanel', {section: 'phone'}, {'react-native': nativeUi});
   panel.effects.forEach(effect => effect());
   await new Promise(resolve => setImmediate(resolve));
