@@ -1,12 +1,12 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Platform, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {Platform, StyleSheet, Switch, Text, View} from 'react-native';
 import {agentClient, type AgentSessionsState, type AgentSessionSummary} from '../core/agent';
 import {nativeBridge} from '../core/brand';
 import {switchColors} from '../design/switchColors';
 import { HIG_ACTION_ROW } from '../design/higLayout';
 import {useTheme} from '../design/theme';
 import {BuddyAvatar, builtinAvatars} from './BuddyAvatar';
-import {MotionModal, SheetPanel, SheetScrim} from './MotionModal';
+import {MotionModal, SheetContentScrollView, SheetPanel, SheetScrim} from './MotionModal';
 import {MotionPressable} from './MotionPressable';
 import {SlideSegmented} from './SlideSegmented';
 import {SoulPersonaEditor} from './SoulPersonaEditor';
@@ -260,7 +260,7 @@ export function BuddyPanel({
             />
           )}
 
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
+          <SheetContentScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
             {tab === '档案' && (
               <>
                 <View style={styles.sectionCard}>
@@ -481,7 +481,7 @@ export function BuddyPanel({
                 </Text>
               </View>
             )}
-          </ScrollView>
+          </SheetContentScrollView>
         </SheetPanel>
       </View>
     </MotionModal>

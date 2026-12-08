@@ -1,8 +1,8 @@
 import { switchColors } from '../design/switchColors';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {AppState, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {AppState, StyleSheet, Switch, Text, View} from 'react-native';
 import {MotionPressable as Pressable} from './MotionPressable';
-import {MotionModal} from './MotionModal';
+import {MotionModal, SheetContentScrollView} from './MotionModal';
 import {useTheme} from '../design/theme';
 import {prepareTextExport} from '../core/exportText';
 import {saveLocalText} from '../core/localExport';
@@ -22,7 +22,7 @@ const PREVIEW_CHARS = 16000;
 export function LocalExportPanel({title, text, fileName, description, allowOriginal = true, previewContent, onClose}: Props) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
-  const owner = useMemo(() => ({}), [text, fileName, allowOriginal]);
+  const owner = useMemo(() => ({text, fileName, allowOriginal}), [text, fileName, allowOriginal]);
   const latest = useRef(owner); latest.current = owner;
   const mounted = useRef(false);
   const working = useRef(false);
@@ -66,9 +66,9 @@ export function LocalExportPanel({title, text, fileName, description, allowOrigi
           }
         }} />
     </View> : null}
-    <ScrollView style={styles.preview} contentContainerStyle={styles.previewContent}>
+    <SheetContentScrollView style={styles.preview} contentContainerStyle={styles.previewContent}>
       {previewContent ?? <Text selectable style={styles.body}>{snapshot.value?.text.slice(0, PREVIEW_CHARS) ?? snapshot.error}</Text>}
-    </ScrollView>
+    </SheetContentScrollView>
     {snapshot.value && snapshot.value.text.length > PREVIEW_CHARS ? <Text style={styles.hint}>仅预览前 16000 字；文件包含全部选定正文。</Text> : null}
     {feedback?.owner === owner ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>{feedback.message}</Text> : null}
     <Pressable accessibilityRole="button" accessibilityLabel="保存到手机" disabled={busy || !snapshot.value}

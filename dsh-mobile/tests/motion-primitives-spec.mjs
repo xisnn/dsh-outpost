@@ -21,6 +21,57 @@ test('a sheet yields to a nested list until its scroll offset returns to the top
   assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, movement), true);
 });
 
+test('registered sheet content owns fast and slow upward scrolls without accidental close', () => {
+  const f = fixture();
+  f.native.PanResponder = { create: handlers => ({ panHandlers: handlers }) };
+  const mod = f.load(
+    'components/MotionModal.tsx',
+    'exports.dragContext = SheetDragContext; exports.nestedScrollOffset = NestedScrollOffset;',
+  );
+  let closeCount = 0;
+  mod.dragContext.value = {
+    dragY: new f.native.Animated.Value(0),
+    scrimFactor: new f.native.Animated.Value(1),
+    requestClose() { closeCount += 1; },
+  };
+  const panel = f.render(mod.SheetPanel, {});
+  const offset = panel.children[0].props.value;
+  assert.equal(offset.current, null, 'unregistered content still has the legacy stealing behavior');
+  assert.equal(panel.props.onStartShouldSetPanResponder(), true);
+
+  // Wire the same provider ref that SheetPanel gives to its real descendants.
+  mod.nestedScrollOffset.value = offset;
+  const scroll = f.render(mod.SheetContentScrollView, {});
+  assert.equal(offset.current, 0, 'registered content must initialize the parent handoff');
+  assert.equal(panel.props.onStartShouldSetPanResponder(), false, 'parent must not steal touch start');
+
+  const event = { nativeEvent: { pageY: 290, locationY: 150 } };
+  for (const movement of [{ dx: 2, dy: -24, vy: -0.2 }, { dx: 4, dy: -180, vy: -2.4 }]) {
+    assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, movement), false);
+    assert.equal(panel.props.onMoveShouldSetPanResponder(event, movement), false);
+  }
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, { dx: 1, dy: 3 }), false);
+
+  // A short downward pull may move the card but must spring back, never dismiss it.
+  panel.props.onPanResponderGrant();
+  panel.props.onPanResponderMove(event, { dx: 1, dy: 24 });
+  panel.props.onPanResponderRelease(event, { vy: 0 });
+  assert.equal(closeCount, 0);
+
+  // Once the inner list has scrolled, even a downward drag stays with the list.
+  scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 80 } } });
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, { dx: 1, dy: 26 }), false);
+  assert.equal(panel.props.onMoveShouldSetPanResponder(event, { dx: 1, dy: 26 }), false);
+});
+
+test('all scrolling SheetPanel callers register their offset with the shared handoff', () => {
+  for (const file of ['src/components/BuddyPanel.tsx', 'src/components/LocalExportPanel.tsx']) {
+    const source = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+    assert.match(source, /SheetContentScrollView/, file);
+    assert.doesNotMatch(source, /<ScrollView\b[^>]*(?:keyboardShouldPersistTaps|style=\{styles\.preview\})/, file);
+  }
+});
+
 function fixture() {
   const slots = [], pending = [], animations = [];
   let cursor = 0, unmounted = false;
@@ -39,13 +90,14 @@ function fixture() {
     },
     useMemo(fn,deps) { const i=cursor++; if(!slots[i] || !equal(slots[i].deps,deps))slots[i]={value:fn(),deps}; return slots[i].value; },
     useEffect(fn,deps) { const i=cursor++; if(!slots[i]||!equal(slots[i].deps,deps))pending.push(()=>{slots[i]?.cleanup?.();slots[i]={deps,cleanup:fn()};}); },
+    useLayoutEffect(fn,deps) { const i=cursor++; if(!slots[i]||!equal(slots[i].deps,deps))pending.push(()=>{slots[i]?.cleanup?.();slots[i]={deps,cleanup:fn()};}); },
   };
   class Value { constructor(value){this.value=value;} setValue(value){this.value=value;} interpolate(config){return {value:this,...config};} }
   const native={
-    Pressable:'Pressable',Modal:'Modal',View:'View',
+    Pressable:'Pressable',Modal:'Modal',View:'View',ScrollView:'ScrollView',
     StyleSheet:{flatten(value){if(!Array.isArray(value))return value;return Object.assign({},...value.filter(Boolean).map(v=>this.flatten(v)));}},
     Easing:{quad:'quad',cubic:'cubic',out:x=>x,in:x=>x},
-    Animated:{Value,View:'AnimatedView',createAnimatedComponent:x=>x,multiply:(a,b)=>({a,b}),spring(value,config){
+    Animated:{Value,View:'AnimatedView',createAnimatedComponent:x=>x,multiply:(a,b)=>({a,b}),parallel(animations){return {start(){animations.forEach(animation=>animation.start());},stop(){animations.forEach(animation=>animation.stop());}};},spring(value,config){
       const animation = this.timing(value, config);
       animation.kind = 'spring';
       return animation;

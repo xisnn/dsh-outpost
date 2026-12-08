@@ -32,7 +32,7 @@ function panel(){
  const tokens=loadSource('design/tokens.ts'),calls=[],listeners=new Set(),env={state:'active'};let resolve;
  const h=hookHarness(react=>loadSource('components/LocalExportPanel.tsx',{
  react,'react-native':{AppState:{get currentState(){return env.state;},addEventListener:(_event,fn)=>{listeners.add(fn);return{remove:()=>listeners.delete(fn)};}},ScrollView:'ScrollView',Switch:'Switch',Text:'Text',View:'View',StyleSheet:{create:x=>x,hairlineWidth:1}},
- '../design/theme':{useTheme:()=>({...tokens,colors:tokens.lightPalette})},'./MotionPressable':{MotionPressable:'Pressable'},'./MotionModal':{MotionModal:'Modal'},
+ '../design/theme':{useTheme:()=>({...tokens,colors:tokens.lightPalette})},'./MotionPressable':{MotionPressable:'Pressable'},'./MotionModal':{MotionModal:'Modal',SheetContentScrollView:'ScrollView'},
  '../core/localExport':{saveLocalText:(...args)=>{calls.push(args);return new Promise(r=>{resolve=r;});}},
  }).LocalExportPanel,{title:'Export',text:original,fileName:'message.md',onClose(){}});
  const tree=()=>nodes(h.render()),button=()=>tree().find(n=>n.props.accessibilityLabel==='保存到手机');

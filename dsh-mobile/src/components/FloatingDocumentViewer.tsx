@@ -41,6 +41,7 @@ import {
   floatingCardRect,
   fullscreenCardRect,
   shelfKeyOf,
+  viewerBackAction,
   viewerMenuItems,
   type ShelfRect,
 } from '../core/documentShelf';
@@ -416,8 +417,8 @@ export function FloatingDocumentViewer({
       animationType="none"
       statusBarTranslucent
       onRequestClose={() => {
-        if (fullscreen) setFullscreenMode(false);
-        else onDismiss();
+        if (viewerBackAction(fullscreen) === 'exitFullscreen') setFullscreenMode(false);
+        else onBackdropPress();
       }}
     >
       <View style={styles.root}>

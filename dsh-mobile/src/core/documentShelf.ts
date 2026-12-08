@@ -315,6 +315,11 @@ export interface ViewerMenuItem {
   hint: string;
 }
 
+/** Android 返回键与点外部的语义一致：全屏先退回浮卡，浮卡只收纳、不移除文档。 */
+export function viewerBackAction(fullscreen: boolean): 'exitFullscreen' | 'stow' {
+  return fullscreen ? 'exitFullscreen' : 'stow';
+}
+
 export function viewerMenuItems(input: {
   fullscreen: boolean;
   hasShare: boolean;

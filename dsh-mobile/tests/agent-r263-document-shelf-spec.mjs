@@ -73,6 +73,13 @@ test('floating viewer keeps the file-name + "⋯ + ✕" title row and drops the 
   assert.match(preview, /xlsx\/dist\/xlsx\.mini\.min\.js/);
 });
 
+test('Android back stows a floating document instead of removing it, and exits fullscreen first', () => {
+  assert.equal(shelf.viewerBackAction(false), 'stow');
+  assert.equal(shelf.viewerBackAction(true), 'exitFullscreen');
+  const src = read('src/components/FloatingDocumentViewer.tsx');
+  assert.match(src, /onRequestClose=\{\(\) => \{\s*if \(viewerBackAction\(fullscreen\) === 'exitFullscreen'\) setFullscreenMode\(false\);\s*else onBackdropPress\(\);\s*\}\}/);
+});
+
 // ── 小书架数据规则 ────────────────────────────────────────────────────
 
 test('shelf dedupes by normalized reference key and only ✕ removes', () => {
