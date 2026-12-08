@@ -16,7 +16,8 @@ test('calendar approval shows title, both local times and location in the visibl
 test('phone data grants originate only in the settings button and reflect limited photo access', () => {
   const settings = read('src/screens/AgentSettingsScreen.tsx');
   const panel = read('src/components/PhoneDataPermissions.tsx');
-  assert.match(settings, /page === 'phone'[\s\S]*?<PhoneDataPermissions status=\{phone\?\.phoneData\}/);
+  // R27.14：手机数据权限独立成页（门控 phoneData），不再是「手机与副屏」页里的一段。
+  assert.match(settings, /currentPage === 'phoneData'[\s\S]*?<PhoneDataPermissions status=\{phone\?\.phoneData\}/);
   assert.match(panel, /onPress=\{row.ready \? settings : \(\) => void request\(row.perms\)/);
   assert.doesNotMatch(panel, /useEffect|Alert\.alert/);
   for (const text of ['READ_CALENDAR', 'WRITE_CALENDAR', 'READ_CONTACTS', 'READ_MEDIA_IMAGES', 'READ_EXTERNAL_STORAGE',

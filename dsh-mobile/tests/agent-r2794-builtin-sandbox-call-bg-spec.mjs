@@ -135,7 +135,8 @@ test('R27.9.4 Delivery 2: AgentSandboxScreen slims main surface, collapses advan
 
   // Settings screen displays clean sandbox status and updated description
   const settingsSrc = readMobile('src/screens/AgentSettingsScreen.tsx');
-  assert.match(settingsSrc, /key:\s*'sandbox'.*value:\s*sandboxSummary/);
+  // 首页沙箱行的行尾值由屏幕按行 key 现算（注册表驱动），仍然是 sandboxSummary。
+  assert.match(settingsSrc, /sandbox:\s*\{\s*value:\s*sandboxSummary/);
   assert.match(settingsSrc, /内置离线 Alpine \+ Python 3 沙箱/);
 });
 

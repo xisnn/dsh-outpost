@@ -16,6 +16,8 @@ import { useDialog } from './RureaDialog';
 import { HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { switchColors } from '../design/switchColors';
 import { useTheme } from '../design/theme';
+import type { FocusKey } from '../core/settingsFocus';
+import { useFocusHighlight } from './SettingsRows';
 import { brandIds, brandNames, brandPalettes, type BrandId } from '../design/tokens';
 import {
   CUSTOM_NAME_MAX,
@@ -55,10 +57,11 @@ const BRAND_BLURB: Record<BrandId, { tagline: string; light: string; dark: strin
   },
 };
 
-export function BrandSettingsPanel() {
+export function BrandSettingsPanel({ focusKey }: { focusKey?: FocusKey } = {}) {
   const tv = useTheme();
   const { colors: C, space, radius, type } = tv;
   const showDialog = useDialog();
+  const focus = useFocusHighlight(focusKey);
   const identity = useBrandIdentity();
   const displayName = resolveDisplayName(identity);
   const [draft, setDraft] = useState(identity.customName ?? '');
@@ -171,7 +174,8 @@ export function BrandSettingsPanel() {
   return (
     <>
       <SectionLabel text="官方品牌主题" />
-      <View style={styles.card}>
+      <View style={styles.card} onLayout={focus.onLayout}>
+        {focus.overlay}
         <View style={{ gap: space.sm + 2 }}>
           {brandIds.map(brand => {
             const selected = identity.brand === brand;

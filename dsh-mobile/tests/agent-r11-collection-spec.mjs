@@ -40,7 +40,25 @@ test('WeChat opt-in defaults off and renders native preference and saved toggle 
       ...components,
       'react-native': {
         NativeModules: { OutpostAgent: bridge }, Platform: { OS: 'android' },
-        StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
+        AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+        BackHandler: { addEventListener: () => ({ remove() {} }) },
+        StyleSheet: {
+          create: (styles) => styles,
+          hairlineWidth: 1,
+          absoluteFill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+        },
+        // 设置行骨架（components/SettingsRows）里的页内定位高亮要用到这几个动画原语。
+        Animated: {
+          Value: class {
+            constructor(value = 0) { this._value = value; }
+            setValue(value) { this._value = value; }
+            interpolate() { return 0; }
+          },
+          View: 'Animated.View',
+          timing: () => ({ start: (cb) => cb?.({ finished: true }), stop: () => undefined }),
+          sequence: () => ({ start: (cb) => cb?.({ finished: true }), stop: () => undefined }),
+          delay: () => 0,
+        },
         ...Object.fromEntries(['ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map((name) => [name, name])),
       },
     });

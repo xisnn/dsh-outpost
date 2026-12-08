@@ -282,9 +282,12 @@ test('Settings home, LocalConfigurationPanel, and settingsHealth enforce copy sl
   // Single-line header on settings home (no brand subtitle)
   assert.match(settingsSrc, /<Header title="设置" \/>/);
   assert.doesNotMatch(settingsSrc, /<Header title="设置" subtitle=/);
-  // Outside-above-card group title for 手机准备; no inside-card double header or heavy ochre pills
-  assert.match(settingsSrc, /手机准备/);
+  // R27.14：设置首页改成「搜索框 + 总状态卡 + 5 组 + 3 张独立卡」，
+  // 旧的「手机准备」逐项清单不再画在首页；状态卡只显示第一个问题。
+  assert.doesNotMatch(settingsSrc, /手机准备/);
   assert.doesNotMatch(settingsSrc, /查看手机准备情况|系统健康|healthSummaryPill|healthTag/);
+  assert.match(settingsSrc, /SettingsStatusCard/);
+  assert.match(settingsSrc, /HOME_GROUPS/);
   // Zero static filler descriptions on right side of settings rows
   assert.doesNotMatch(
     settingsSrc,

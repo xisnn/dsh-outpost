@@ -100,7 +100,9 @@ test('4. PeopleContext is wired into LocalConfiguration backup, AgentModule brid
 
   assert.match(read('src/rurea/RureaApp.tsx'), /case 'PeopleContext':/);
   assert.match(read('src/screens/AgentMemoryScreen.tsx'), /nav\.push\('PeopleContext'\)/);
-  assert.match(read('src/screens/AgentSettingsScreen.tsx'), /nav\.push\('PeopleContext'\)/);
+  // 设置首页入口改成注册表驱动：常聊对象这一行在 settingsHome 里，屏幕按注册表 push。
+  assert.match(read('src/core/settingsHome.ts'), /screen: 'PeopleContext'/);
+  assert.match(read('src/screens/AgentSettingsScreen.tsx'), /nav\.push\(row\.target\.screen, row\.target\.params\)/);
 
   // HIG compliance for PeopleContextScreen
   const screenSrc = read('src/screens/PeopleContextScreen.tsx');

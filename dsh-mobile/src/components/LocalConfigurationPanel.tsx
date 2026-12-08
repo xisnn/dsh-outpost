@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useTheme } from '../design/theme';
 import {
   HIG_ACTION_ROW,
@@ -18,12 +18,24 @@ import { ThemedTextInput } from './ThemedTextInput';
 import { useDialog } from './RureaDialog';
 import { AgentDeliverableCard } from './AgentDeliverableCard';
 import { useDisplayName } from '../core/useBrand';
+import type { FocusKey } from '../core/settingsFocus';
+import { useFocusHighlight } from './SettingsRows';
 
-export function LocalConfigurationPanel() {
+export function LocalConfigurationPanel({
+  showPause = true,
+  focusKeys,
+}: {
+  /** 少用的总闸在设置首页单独成卡；文件与备份页不再重复画它 */
+  showPause?: boolean;
+  /** 页内定位：产出文件库 / 备份与迁移 */
+  focusKeys?: { files?: FocusKey; backup?: FocusKey };
+} = {}) {
   const tv = useTheme();
   const { colors } = tv;
   const dialog = useDialog();
   const displayName = useDisplayName();
+  const filesFocus = useFocusHighlight(focusKeys?.files);
+  const backupFocus = useFocusHighlight(focusKeys?.backup);
   const [paused, setPaused] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [section, setSection] = useState<'files' | 'backup' | null>(null);
@@ -76,46 +88,50 @@ export function LocalConfigurationPanel() {
     open: boolean,
     press: () => void,
     disabled = false,
+    focus?: { onLayout: (event: LayoutChangeEvent) => void; overlay: React.ReactNode },
   ) => (
-    <MotionPressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ expanded: open, disabled }}
-      feedback="row"
-      disabled={disabled}
-      onPress={press}
-      style={{
-        minHeight: HIG_ROW_MIN_HEIGHT,
-        paddingHorizontal: HIG_ROW_PADDING_H,
-        paddingVertical: 10,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 12,
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      <Text
+    <View onLayout={focus?.onLayout} style={{ position: 'relative' }}>
+      {focus?.overlay}
+      <MotionPressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ expanded: open, disabled }}
+        feedback="row"
+        disabled={disabled}
+        onPress={press}
         style={{
-          flex: 1,
-          color: colors.text,
-          fontSize: HIG_ROW_TITLE_SIZE,
-          fontWeight: '500',
-        }}
-        numberOfLines={1}
-      >
-        {label}
-      </Text>
-      <Text
-        style={{
-          color: colors.textFaint,
-          fontSize: 15,
-          fontWeight: '500',
+          minHeight: HIG_ROW_MIN_HEIGHT,
+          paddingHorizontal: HIG_ROW_PADDING_H,
+          paddingVertical: 10,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          opacity: disabled ? 0.5 : 1,
         }}
       >
-        {open ? '▴' : '▾'}
-      </Text>
-    </MotionPressable>
+        <Text
+          style={{
+            flex: 1,
+            color: colors.text,
+            fontSize: HIG_ROW_TITLE_SIZE,
+            fontWeight: '500',
+          }}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+        <Text
+          style={{
+            color: colors.textFaint,
+            fontSize: 15,
+            fontWeight: '500',
+          }}
+        >
+          {open ? '▴' : '▾'}
+        </Text>
+      </MotionPressable>
+    </View>
   );
 
   const actionBtn = (
@@ -179,6 +195,7 @@ export function LocalConfigurationPanel() {
 
   return (
     <>
+      {showPause ? (
       <View
         style={[
           groupCard,
@@ -224,6 +241,7 @@ export function LocalConfigurationPanel() {
           }}
         />
       </View>
+      ) : null}
 
       <View style={groupCard}>
         {accordionRow(
@@ -235,6 +253,7 @@ export function LocalConfigurationPanel() {
             void refresh();
           },
           busy,
+          filesFocus,
         )}
         {section === 'files' && (
           <View
@@ -294,6 +313,7 @@ export function LocalConfigurationPanel() {
             setPassword('');
           },
           busy,
+          backupFocus,
         )}
         {section === 'backup' && (
           <View

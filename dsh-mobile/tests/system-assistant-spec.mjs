@@ -11,7 +11,15 @@ test('default assistant status refreshes after returning from system settings', 
   const bridge = {isDefaultAssistant: async () => selected, openAssistantSettings: async () => { opens++; }};
   const harness = componentHarness('components/AssistantSettings.tsx', 'AssistantSettings', {active: true}, {
     'react-native': {Text: 'Text', View: 'View', StyleSheet: {create: value => value},
-      NativeModules: {OutpostAgent: bridge}, AppState: appState},
+      NativeModules: {OutpostAgent: bridge}, AppState: appState,
+      // 设置行骨架（components/SettingsRows）里的页内定位高亮要用到这几个动画原语。
+      Animated: {
+        Value: class { constructor(value = 0) { this._value = value; } setValue(value) { this._value = value; } interpolate() { return 0; } },
+        View: 'Animated.View',
+        timing: () => ({start: cb => cb?.({finished: true}), stop: () => undefined}),
+        sequence: () => ({start: cb => cb?.({finished: true}), stop: () => undefined}),
+        delay: () => 0,
+      }},
   });
   const cleanup = harness.effects[0]();
   await Promise.resolve(); await Promise.resolve();

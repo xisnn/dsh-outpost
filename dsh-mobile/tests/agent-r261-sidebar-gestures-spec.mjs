@@ -231,6 +231,9 @@ test('AgentButlerScreen enforces minimalist top bar (zero top-right buttons), st
   assert.doesNotMatch(toolsBlock, /title:\s*'快捷通过'/);
 
   // Full Settings reachability (zero feature loss)
+  // 首页入口改成注册表驱动：屏幕里直接 push 的算可达，注册表里的首页行 + 数据驱动 push 也算可达。
+  const home = read('src/core/settingsHome.ts');
+  assert.match(settings, /nav\.push\(row\.target\.screen, row\.target\.params\)/);
   for (const route of [
     "nav.push('AgentMemory')",
     "nav.push('AgentPlaybooks')",
@@ -246,7 +249,9 @@ test('AgentButlerScreen enforces minimalist top bar (zero top-right buttons), st
     '<LocalConfigurationPanel',
     '<AssistantSettings',
   ]) {
-    assert.ok(settings.includes(route), `AgentSettingsScreen must keep reachable entry: ${route}`);
+    const screenName = route.match(/nav\.push\('([^']+)'/)?.[1];
+    const reachable = settings.includes(route) || (screenName !== undefined && home.includes(`screen: '${screenName}'`));
+    assert.ok(reachable, `AgentSettingsScreen must keep reachable entry: ${route}`);
   }
 
   // Gesture upgrades & zero-regression guards

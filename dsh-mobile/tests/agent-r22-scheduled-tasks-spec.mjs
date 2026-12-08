@@ -43,9 +43,11 @@ test('assistant runs use unattended approval and handoff safeguards', () => {
 });
 
 test('chat and settings lead to the shared workbench management panel', () => {
-  for (const screen of ['AgentButlerScreen', 'AgentSettingsScreen']) {
-    assert.match(read('src/screens/' + screen + '.tsx'), /nav\.push\('AgentWorkspace', \{ initialTab: 'reminders'(?:, manageAllSkills: (?:true|false))? \}\)/);
-  }
+  // 聊天页仍直接 push；设置页改成数据驱动（首页行注册表），断言「注册表里有这一行 + 屏幕按注册表 push」。
+  assert.match(read('src/screens/AgentButlerScreen.tsx'), /nav\.push\('AgentWorkspace', \{ initialTab: 'reminders'(?:, manageAllSkills: (?:true|false))? \}\)/);
+  const home = read('src/core/settingsHome.ts');
+  assert.match(home, /screen: 'AgentWorkspace',\s*params: \{ initialTab: 'reminders' \}/);
+  assert.match(read('src/screens/AgentSettingsScreen.tsx'), /nav\.push\(row\.target\.screen, row\.target\.params\)/);
   assert.match(read('src/screens/AgentWorkspaceScreen.tsx'), /<AgentScheduledTasksPanel visible=\{remindersVisible\}/);
   const panel = read('src/components/AgentScheduledTasksPanel.tsx');
   for (const operation of ['pause', 'resume', 'runNow', 'edit', 'delete']) assert.ok(panel.includes("'" + operation + "'"));

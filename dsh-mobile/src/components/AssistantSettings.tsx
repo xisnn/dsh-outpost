@@ -5,13 +5,15 @@ import {useTheme} from '../design/theme';
 import {useDialog} from './RureaDialog';
 import {MotionPressable} from './MotionPressable';
 import {SectionLabel} from './ui';
+import type {FocusKey} from '../core/settingsFocus';
+import {useFocusHighlight} from './SettingsRows';
 
 const bridge = NativeModules.OutpostAgent as {
   isDefaultAssistant(): Promise<boolean>;
   openAssistantSettings(): Promise<void>;
 };
 
-export function AssistantSettings({active}: {active: boolean}) {
+export function AssistantSettings({active, focusKey}: {active: boolean; focusKey?: FocusKey}) {
   const {colors, layout, radius, space} = useTheme();
   const showDialog = useDialog();
   const [selected, setSelected] = useState<boolean | null>(null);
@@ -31,9 +33,12 @@ export function AssistantSettings({active}: {active: boolean}) {
   }, [active]);
   const badgeBg = selected === true ? colors.successWash : selected === false ? colors.warningWash : colors.fillControl;
   const badgeInk = selected === true ? colors.success : selected === false ? colors.warning : colors.textSecondary;
+  const focus = useFocusHighlight(focusKey);
   return <>
     <SectionLabel text="默认数字助理" />
-    <View style={{
+    <View
+      onLayout={focus.onLayout}
+      style={{
       marginHorizontal: HIG_INSET_MARGIN,
       backgroundColor: colors.surfaceElevated,
       borderColor: colors.border,
@@ -42,6 +47,7 @@ export function AssistantSettings({active}: {active: boolean}) {
       borderRadius: HIG_GROUP_RADIUS,
       gap: space.sm + 2,
     }}>
+      {focus.overlay}
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
         <View style={{paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: badgeBg, flexDirection: 'row', alignItems: 'center', gap: 6}}>
           <View style={{width: 6.5, height: 6.5, borderRadius: 3.25, backgroundColor: badgeInk}} />

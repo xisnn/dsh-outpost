@@ -7,6 +7,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 describe('R27.9 standard skill management UI', () => {
   const screen = read('../src/screens/AgentWorkspaceScreen.tsx');
   const settings = read('../src/screens/AgentSettingsScreen.tsx');
+  const home = read('../src/core/settingsHome.ts');
   const chat = read('../src/screens/AgentButlerScreen.tsx');
   const host = read('../src/rurea/RureaApp.tsx');
   const agent = read('../src/core/agent.ts');
@@ -55,12 +56,14 @@ describe('R27.9 standard skill management UI', () => {
   it('hides workspace tabs on standalone skill routes and keeps them in the phone workspace', () => {
     assert.match(screen, /showWorkspaceSwitcher = initialTab !== 'skills'/);
     assert.match(screen, /showWorkspaceSwitcher \? \([\s\S]*?SlideSegmented<WorkspaceTab>/);
-    assert.match(settings, /nav\.push\('AgentWorkspace', \{ initialTab: 'skills', manageAllSkills: true \}\)/);
-    assert.match(settings, /nav\.push\('AgentWorkspace', \{ manageAllSkills: true \}\)/);
+    // 设置首页入口改成注册表驱动：两个工作台入口都在 settingsHome 里，屏幕按注册表 push。
+    assert.match(home, /screen: 'AgentWorkspace',\s*params: \{ initialTab: 'skills', manageAllSkills: true \}/);
+    assert.match(home, /screen: 'AgentWorkspace',\s*params: \{ manageAllSkills: true \}/);
+    assert.match(settings, /nav\.push\(row\.target\.screen, row\.target\.params\)/);
   });
 
   it('keeps settings lazy loading and filters slash suggestions to the active buddy', () => {
-    assert.match(settings, /title: '技能'.*nav\.push\('AgentWorkspace', \{ initialTab: 'skills', manageAllSkills: true \}\)/);
+    assert.match(home, /pageRow\('skills',[\s\S]*?screen: 'AgentWorkspace',\s*params: \{ initialTab: 'skills', manageAllSkills: true \}/);
     assert.match(host, /case 'AgentWorkspace':[\s\S]*?require\('\.\.\/screens\/AgentWorkspaceScreen'\)/);
     assert.match(chat, /listSkillsForBuddy\(buddyId\)/);
     assert.match(chat, /manageAllSkills: false/);

@@ -10,6 +10,54 @@ import { MotionPressable as Pressable } from './MotionPressable';
 import { useTheme } from '../design/theme';
 import type { BackgroundDisplayStatus, PhoneCapabilities } from '../core/agent';
 import { buildHealthChecklist, type HealthItemAction } from '../core/agentR4';
+import type { FocusKey } from '../core/settingsFocus';
+import { useFocusHighlight } from './SettingsRows';
+
+/** 一行自检项：页内定位的高亮挂在这一行上（卡片里面的行，不是卡片外层）。 */
+function HealthRow({
+  item,
+  separated,
+  styles,
+  tv,
+  onAction,
+  focusKey,
+}: {
+  item: ReturnType<typeof buildHealthChecklist>[number];
+  separated: boolean;
+  styles: ReturnType<typeof makeStyles>;
+  tv: ReturnType<typeof useTheme>;
+  onAction: (action: HealthItemAction) => void;
+  focusKey?: FocusKey;
+}) {
+  const focus = useFocusHighlight(focusKey);
+  return (
+    <View style={[styles.row, separated ? styles.rowSep : null]} onLayout={focus.onLayout}>
+      {focus.overlay}
+      <View style={styles.rowMain}>
+        <View style={styles.rowTitleWrap}>
+          <View
+            style={[
+              styles.statusDot,
+              { backgroundColor: item.ok ? tv.colors.success : tv.colors.warning },
+            ]}
+          />
+          <Text style={styles.rowLabel}>{item.label}</Text>
+        </View>
+        <Text style={styles.rowDetail}>{item.detail}</Text>
+      </View>
+      <Pressable
+        onPress={() => onAction(item.action)}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.label} ${item.actionLabel}`}
+        style={[styles.actionBtn, !item.ok ? styles.actionBtnAccent : null]}
+      >
+        <Text style={[styles.actionText, !item.ok ? styles.actionTextAccent : null]}>
+          {item.actionLabel}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
 
 export function AgentHealthChecklistCard({
   modelConfigured,
@@ -19,6 +67,7 @@ export function AgentHealthChecklistCard({
   onAction,
   onRefresh,
   compact = false,
+  focusKeys,
 }: {
   modelConfigured: boolean;
   modelSummary?: string | null;
@@ -27,6 +76,8 @@ export function AgentHealthChecklistCard({
   onAction: (action: HealthItemAction) => void;
   onRefresh?: () => void;
   compact?: boolean;
+  /** 页内定位：自检项 key → 定位标识 */
+  focusKeys?: Readonly<Record<string, FocusKey>>;
 }) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv, compact), [tv, compact]);
@@ -64,30 +115,15 @@ export function AgentHealthChecklistCard({
       </View>
 
       {items.map((item, idx) => (
-        <View key={item.key} style={[styles.row, idx > 0 ? styles.rowSep : null]}>
-          <View style={styles.rowMain}>
-            <View style={styles.rowTitleWrap}>
-              <View
-                style={[
-                  styles.statusDot,
-                  { backgroundColor: item.ok ? tv.colors.success : tv.colors.warning },
-                ]}
-              />
-              <Text style={styles.rowLabel}>{item.label}</Text>
-            </View>
-            <Text style={styles.rowDetail}>{item.detail}</Text>
-          </View>
-          <Pressable
-            onPress={() => onAction(item.action)}
-            accessibilityRole="button"
-            accessibilityLabel={`${item.label} ${item.actionLabel}`}
-            style={[styles.actionBtn, !item.ok ? styles.actionBtnAccent : null]}
-          >
-            <Text style={[styles.actionText, !item.ok ? styles.actionTextAccent : null]}>
-              {item.actionLabel}
-            </Text>
-          </Pressable>
-        </View>
+        <HealthRow
+          key={item.key}
+          item={item}
+          separated={idx > 0}
+          styles={styles}
+          tv={tv}
+          onAction={onAction}
+          focusKey={focusKeys?.[item.key]}
+        />
       ))}
     </View>
   );

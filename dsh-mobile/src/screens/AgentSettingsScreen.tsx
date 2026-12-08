@@ -10,7 +10,9 @@ import { switchColors } from '../design/switchColors';
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   AppState,
+  BackHandler,
   Platform,
   ScrollView,
   StyleSheet,
@@ -27,7 +29,53 @@ import { AgentScreenOffNotice } from '../components/AgentScreenOffNotice';
 import { PhoneDataPermissions } from '../components/PhoneDataPermissions';
 import { SoulPersonaEditor } from '../components/SoulPersonaEditor';
 import { BackgroundDisplayScreen } from './BackgroundDisplayScreen';
-import { settingsGroups, settingsHealth, type SettingsPage } from '../core/settingsHealth';
+import { type SettingsPage } from '../core/settingsHealth';
+import {
+  ALL_HOME_ROWS,
+  HOME_ABOUT_ROW,
+  HOME_GROUPS,
+  HOME_MASTER_SWITCH,
+  homeRowsOf,
+  type HomeRowDef,
+  type HomeRowState,
+} from '../core/settingsHome';
+import {
+  availableSearchEntries,
+  resolveSearchItems,
+  searchSettings,
+} from '../core/settingsSearch';
+import {
+  FOCUS_KEYS,
+  FocusTargetHost,
+  type FocusKey,
+  type FocusTarget,
+} from '../core/settingsFocus';
+import {
+  settingsDepth,
+  settingsPageId,
+  settingsPageTitle,
+  settingsParent,
+  settingsRequirementMet,
+  settingsResolveVisiblePage,
+  type SettingsPageId,
+  type SettingsRequirement,
+} from '../core/settingsPages';
+import { settingsText } from '../core/settingsStrings';
+import { APP_VERSION as APP_VERSION_FROM_CORE } from '../core/version';
+import { buildPreconditions, statusCardProblem } from '../core/settingsPreflight';
+import {
+  DangerSwitchCard,
+  SettingsCard,
+  SettingsFocusContext,
+  SettingsGroupTitle,
+  SettingsRow,
+  SettingsSearchField,
+  SettingsSearchResultRow,
+  SettingsStatusCard,
+  useFocusHighlight,
+} from '../components/SettingsRows';
+import { DANGEROUS_SWITCHES, dangerSwitchNeedsConfirm } from '../core/settingsDanger';
+import { localConfiguration } from '../core/localConfiguration';
 import { sandboxClient } from '../core/sandbox';
 import { AssistantSettings } from '../components/AssistantSettings';
 import { AppAccessPanel } from '../components/AppAccessPanel';
@@ -64,6 +112,7 @@ import {
 } from '../design/higLayout';
 import { useDisplayName } from '../core/useBrand';
 import { useTheme } from '../design/theme';
+import { useReduceMotion } from '../design/useReduceMotion';
 import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 import { type ThemeMode } from '../design/tokens';
 import { useNav } from '../nav/NavHost';
@@ -130,6 +179,9 @@ const HAPTIC_INTENSITY_OPTIONS: Array<{ value: HapticIntensity; label: string }>
   { value: 'crisp', label: '清晰' },
 ];
 
+/** 界面版本号：首页「关于」行尾和高级页脚注共用。 */
+const APP_VERSION: string = APP_VERSION_FROM_CORE;
+
 function cloudBaseUrlAllowed(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -147,6 +199,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();
+  // 设置内部的多层页面在这里走，不进导航栈：顶栏返回和系统返回键共用同一张 parent 表。
+  const [currentPage, setCurrentPage] = useState<SettingsPageId>(settingsPageId(page) ?? 'home');
+  const [searchQuery, setSearchQuery] = useState('');
+  const focusHost = useRef(new FocusTargetHost()).current;
+  const [focusRequest, setFocusRequest] = useState<FocusTarget | null>(null);
+  const settingsScrollRef = useRef<ScrollView | null>(null);
+  const [paused, setPaused] = useState<boolean | null>(null);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const displayName = useDisplayName();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [profilesState, setProfilesState] = useState<AgentModelProfilesState | null>(null);
@@ -196,7 +256,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const [backgroundReady, setBackgroundReady] = useState<boolean | null>(null);
   const [sandboxSummary, setSandboxSummary] = useState<string>('内置');
   useEffect(() => {
-    if (!active || page) return;
+    if (!active || currentPage !== 'home') return;
     let live = true;
     const refresh = () => {
       void agentClient.backgroundStatus().then(status => { if (live) setBackgroundReady(status.connected || Boolean(status.builtinPaired && status.builtinAvailable)); }).catch(() => { if (live) setBackgroundReady(null); });
@@ -204,11 +264,12 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         if (!live) return;
         setSandboxSummary(status.installed ? (status.executionAvailable === false ? '已停用' : '已就绪') : '未安装');
       }).catch(() => undefined);
+      void localConfiguration.paused().then(value => { if (live) setPaused(value); }).catch(() => undefined);
     };
     refresh();
     const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
     return () => { live = false; sub.remove(); };
-  }, [active, page]);
+  }, [active, currentPage]);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
   // 联网搜索设置（独立 Keystore 凭据）
@@ -985,18 +1046,234 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
   const configured = hasKey && model.trim().length > 0;
 
-  const health = settingsHealth(modelReady, phone?.accessibilityConnected ?? null, backgroundReady, phone?.ignoringBatteryOptimizations ?? null);
-  const readyCount = health.items.filter(i => i.ready).length;
-  const summaries: Record<SettingsPage, string> = {
-    model: modelReady ? model : '待配置',
-    phone: phone?.accessibilityConnected ? '已开启' : '待设置',
-    packs: '',
-    persona: '',
-    safety: APPROVAL_MODE_OPTIONS.find(option => option.value === approvalMode)?.label ?? '',
-    access: '',
-    appearance: THEME_OPTIONS.find(option => option.value === tv.mode)?.label ?? '',
-    advanced: '',
+  // ── 门控：UI 显示条件和搜索索引共用这一份能力集合 ──────────────
+  const have = useMemo(() => {
+    const set = new Set<SettingsRequirement>();
+    if (showDshEntry) {
+      set.add('speech');
+      set.add('dshClient');
+    }
+    if (phone?.phoneData) set.add('phoneData');
+    return set;
+  }, [showDshEntry, phone?.phoneData]);
+
+  // 能力消失时不允许停在隐藏页，直接降级到上一层。
+  const visiblePage = settingsResolveVisiblePage(currentPage, have);
+  useEffect(() => {
+    if (visiblePage !== currentPage) setCurrentPage(visiblePage);
+  }, [visiblePage, currentPage]);
+
+  const goPage = useCallback(
+    (target: SettingsPageId, focus?: FocusKey) => {
+      // 跳转前先 clear 再 request：同一个条目连点两次也能再次触发。
+      focusHost.clear();
+      setFocusRequest(null);
+      setCurrentPage(target);
+      if (focus) {
+        focusHost.request(focus);
+        setFocusRequest(focusHost.current);
+      }
+    },
+    [focusHost],
+  );
+
+  // 顶栏返回和系统返回键共用这一条；只有一张 parent 表。
+  const back = useCallback(() => {
+    if (searchQuery.length > 0) {
+      // 搜索框非空时先清空搜索词，而不是退出页面。
+      setSearchQuery('');
+      return;
+    }
+    if (currentPage === 'home') {
+      nav.pop();
+      return;
+    }
+    focusHost.clear();
+    setFocusRequest(null);
+    setCurrentPage(settingsParent(currentPage));
+  }, [currentPage, focusHost, nav, searchQuery]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (searchQuery.length > 0 || currentPage !== 'home') {
+        back();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [back, currentPage, searchQuery]);
+
+  const focusContext = useMemo(
+    () => ({ host: focusHost, scrollRef: settingsScrollRef, request: focusRequest }),
+    [focusHost, focusRequest],
+  );
+
+  // 页内定位：每个条目一份高亮，挂在各自那一行上。
+  const focusTheme = useFocusHighlight(FOCUS_KEYS.THEME);
+  const focusHaptics = useFocusHighlight(FOCUS_KEYS.HAPTICS);
+  const focusHapticIntensity = useFocusHighlight(FOCUS_KEYS.HAPTIC_INTENSITY);
+  const focusApproval = useFocusHighlight(FOCUS_KEYS.APPROVAL_MODE);
+  const focusLegacyClient = useFocusHighlight(FOCUS_KEYS.LEGACY_CLIENT);
+  const focusDiagnostics = useFocusHighlight(FOCUS_KEYS.DIAGNOSTICS);
+  const healthFocusKeys = useMemo(
+    () => ({
+      accessibility: FOCUS_KEYS.ACCESSIBILITY,
+      battery: FOCUS_KEYS.BATTERY,
+    }),
+    [],
+  );
+
+  // 滑动方向由 depth() 决定：往更深走从右侧进来，返回从左侧进来。
+  const reduceMotion = useReduceMotion();
+  const depth = settingsDepth(currentPage);
+  const previousDepth = useRef(depth);
+  const slide = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const from = previousDepth.current;
+    previousDepth.current = depth;
+    if (from === depth) return;
+    if (reduceMotion) {
+      slide.setValue(0);
+      return;
+    }
+    slide.setValue(depth > from ? 1 : -1);
+    const animation = Animated.timing(slide, { toValue: 0, duration: 220, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [depth, reduceMotion, slide]);
+  const slideStyle = useMemo(
+    () => ({
+      flex: 1,
+      transform: [{ translateX: slide.interpolate({ inputRange: [-1, 1], outputRange: [-24, 24] }) }],
+    }),
+    [slide],
+  );
+
+  const openRow = useCallback(
+    (row: HomeRowDef) => {
+      if (row.target.kind === 'page') {
+        goPage(row.target.page, row.target.focus);
+        return;
+      }
+      nav.push(row.target.screen, row.target.params);
+    },
+    [goPage, nav],
+  );
+
+  const togglePaused = useCallback(
+    async (value: boolean) => {
+      setPauseBusy(true);
+      try {
+        setPaused(await localConfiguration.setPaused(value));
+      } catch (failure) {
+        showDialog('暂停设置', String((failure as Error)?.message ?? failure));
+      } finally {
+        setPauseBusy(false);
+      }
+    },
+    [showDialog],
+  );
+
+  // 开启前要过确认弹窗的危险开关（Root 命令这一类）。
+  const enableDanger = useCallback(
+    (def: (typeof DANGEROUS_SWITCHES)[number] | undefined, next: boolean, apply: (value: boolean) => void) => {
+      if (next && dangerSwitchNeedsConfirm(def)) {
+        showDialog(settingsText('danger.confirm.title'), settingsText('danger.confirm.body'), [
+          { text: settingsText('danger.confirm.cancel'), style: 'cancel' },
+          { text: settingsText('danger.confirm.ok'), onPress: () => apply(true) },
+        ]);
+        return;
+      }
+      apply(next);
+    },
+    [showDialog],
+  );
+
+  const approvalOption = APPROVAL_MODE_OPTIONS.find((option) => option.value === approvalMode);
+  const rowStates: Record<string, HomeRowState> = useMemo(
+    () => ({
+      model: {
+        value: modelReady ? model : settingsText('value.unset'),
+        tone: modelReady ? 'neutral' : 'warn',
+      },
+      sandbox: {
+        value: sandboxSummary,
+        tone: sandboxSummary === '未安装' ? 'warn' : 'neutral',
+      },
+      haptics: { value: hapticsEnabled ? settingsText('value.on') : settingsText('value.off') },
+      safety: {
+        capsule: {
+          label: approvalOption?.label ?? '',
+          tone: approvalMode === 'full_access' ? 'warn' : 'neutral',
+        },
+      },
+      about: { value: APP_VERSION },
+    }),
+    [approvalMode, approvalOption?.label, hapticsEnabled, model, modelReady, sandboxSummary],
+  );
+
+  const searchItems = useMemo(
+    () => resolveSearchItems(availableSearchEntries(have), settingsText),
+    [have],
+  );
+  const searchHits = useMemo(() => searchSettings(searchItems, searchQuery), [searchItems, searchQuery]);
+
+  const preconditions = useMemo(
+    () =>
+      buildPreconditions({
+        modelReady,
+        sdkInt: typeof Platform.Version === 'number' ? Platform.Version : 0,
+        assistantRunning: backgroundReady,
+        accessibility:
+          phone == null
+            ? null
+            : !phone.accessibilityEnabled
+              ? 'off'
+              : phone.accessibilityConnected
+                ? 'on'
+                : 'enabledNotRunning',
+        notificationsEnabled: phone?.notificationsEnabled ?? null,
+        notificationChannelMuted: null,
+        focusMayLeak: phone?.accessibilityDiagnostic === 'ui_automation_conflict',
+      }),
+    [backgroundReady, modelReady, phone],
+  );
+  const problem = statusCardProblem(preconditions);
+
+  const renderHomeRow = (row: HomeRowDef, first: boolean) => {
+    const state = rowStates[row.key];
+    const title = settingsText(row.titleKey);
+    return (
+      <SettingsRow
+        key={row.key}
+        first={first}
+        icon={row.icon}
+        title={title}
+        trailing={row.trailing}
+        value={state?.value}
+        tone={state?.tone}
+        capsule={state?.capsule}
+        accessibilityLabel={title}
+        onPress={row.trailing === 'switch' ? undefined : () => openRow(row)}
+      />
+    );
   };
+
+  const fixProblem = useCallback(() => {
+    if (!problem) return;
+    const fix = problem.fix;
+    if (fix.kind === 'page') {
+      goPage(fix.page, fix.focus as FocusKey | undefined);
+    } else if (fix.kind === 'screen') {
+      nav.push(fix.screen, fix.params);
+    } else if (fix.kind === 'native') {
+      if (fix.action === 'openAccessibility') openAccessibility();
+      else if (fix.action === 'openBattery') void agentClient.openBatteryOptimizationSettings().catch(() => undefined);
+      else void requestOrOpenNotificationPermission(Boolean(phone?.notificationsEnabled)).catch(() => undefined);
+    }
+  }, [goPage, nav, openAccessibility, phone?.notificationsEnabled, problem]);
+
   const renderInsetRow = (opts: {
     key: string;
     icon: string;
@@ -1026,116 +1303,107 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
       </Pressable>
     </React.Fragment>
   );
-  if (!page) {
-    const primaryRows: Array<{
-      key: string;
-      icon: string;
-      title: string;
-      value?: string;
-      accessibilityLabel?: string;
-      onPress: () => void;
-    }> = [
-      ...(showDshEntry
-        ? [{
-            key: 'speech',
-            icon: '♪',
-            title: '语音与通话',
-            onPress: () => nav.push('SpeechSettings'),
-          }]
-        : []),
-      ...(Object.keys(settingsGroups) as SettingsPage[]).map((key) => ({
-        key,
-        icon: settingsGroups[key][0],
-        title: settingsGroups[key][1],
-        value: summaries[key],
-        onPress: () => nav.push('AgentSettings', { page: key }),
-      })),
-      {
-        key: 'reminders',
-        icon: '◷',
-        title: '定时任务',
-        onPress: () => nav.push('AgentWorkspace', { initialTab: 'reminders' }),
-      },
-    ];
-    const dataRows: Array<{
-      key: string;
-      icon: string;
-      title: string;
-      value?: string;
-      accessibilityLabel: string;
-      onPress: () => void;
-    }> = [
-      { key: 'memory', icon: '❖', title: '记忆', accessibilityLabel: `打开 ${displayName} 记忆`, onPress: () => nav.push('AgentMemory') },
-      { key: 'people', icon: '◎', title: '常聊对象', accessibilityLabel: '打开常聊对象', onPress: () => nav.push('PeopleContext') },
-      { key: 'playbooks', icon: '▤', title: '应用手册', accessibilityLabel: '打开应用手册', onPress: () => nav.push('AgentPlaybooks') },
-      { key: 'history', icon: '◴', title: '任务历史', accessibilityLabel: '打开任务历史', onPress: () => nav.push('AgentHistory') },
-      { key: 'nodes', icon: '⌘', title: '远程 MCP', accessibilityLabel: '打开电脑节点与 MCP 管理', onPress: () => nav.push('AgentNodes') },
-      { key: 'sandbox', icon: '▢', title: 'Linux 沙箱', value: sandboxSummary, accessibilityLabel: '打开本地 Linux 沙箱', onPress: () => nav.push('AgentSandbox') },
-      { key: 'skills', icon: '✦', title: '技能', accessibilityLabel: '管理技能', onPress: () => nav.push('AgentWorkspace', { initialTab: 'skills', manageAllSkills: true }) },
-      { key: 'workspace', icon: '▦', title: '手机工作台', accessibilityLabel: '打开手机工作台', onPress: () => nav.push('AgentWorkspace', { manageAllSkills: true }) },
-    ];
+  if (currentPage === 'home') {
+    const searching = searchQuery.trim().length > 0;
     return (
-      <View style={styles.root}>
-        <Header title="设置" />
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <LocalConfigurationPanel />
-          <SectionLabel text={`手机准备  ${readyCount}/${health.items.length}`} />
-          <View style={styles.groupedCard}>
-            {health.items.map((item, idx) => (
-              <React.Fragment key={item.key}>
-                {idx > 0 ? <View style={styles.insetDotDivider} /> : null}
-                <Pressable
-                  accessibilityRole="button"
-                  feedback="row"
-                  accessibilityLabel={`${item.label} ${item.ready === null ? '检查中' : item.ready ? '已就绪' : '去设置'}`}
-                  onPress={() =>
-                    item.key === 'battery' && !item.ready
-                      ? void agentClient.openBatteryOptimizationSettings().catch((e) => showDialog('电池设置', String(e)))
-                      : item.key === 'accessibility' && !item.ready
-                        ? openAccessibility()
-                        : nav.push('AgentSettings', { page: item.page })
-                  }
-                  style={styles.healthRow}
-                >
-                  <View style={[styles.healthDot, { backgroundColor: item.ready ? tv.colors.success : tv.colors.warning }]} />
-                  <Text style={styles.groupTitle} numberOfLines={1}>{item.label}</Text>
-                  <Text
-                    style={[
-                      styles.healthStatusText,
-                      item.ready === null
-                        ? null
-                        : item.ready
-                          ? styles.healthStatusReady
-                          : styles.healthStatusAction,
-                    ]}
-                  >
-                    {item.ready === null ? '检查中' : item.ready ? '已就绪' : '去设置'}
+      <SettingsFocusContext.Provider value={focusContext}>
+        <View style={styles.root}>
+          <Header title="设置" />
+          <Animated.View style={slideStyle}>
+          <ScrollView
+            ref={settingsScrollRef}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+          >
+            <SettingsSearchField
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder={settingsText('search.placeholder')}
+              accessibilityLabel={settingsText('search.placeholder')}
+            />
+            {searching ? (
+              <SettingsCard>
+                {searchHits.length === 0 ? (
+                  <Text style={[styles.hint, { paddingHorizontal: 16, paddingVertical: 12 }]}>
+                    {settingsText('search.empty')}
                   </Text>
-                  {!item.ready && item.ready !== null ? (
-                    <Text style={styles.groupChevron} accessible={false}>›</Text>
-                  ) : null}
-                </Pressable>
-              </React.Fragment>
-            ))}
-          </View>
-          <SectionLabel text="偏好与能力" />
-          <View style={styles.groupedCard}>
-            {primaryRows.map((row, idx) => renderInsetRow({ ...row, divider: idx > 0 }))}
-          </View>
-          <SectionLabel text="数据与扩展" />
-          <View style={styles.groupedCard}>
-            {dataRows.map((row, idx) => renderInsetRow({ ...row, divider: idx > 0 }))}
-          </View>
-        </ScrollView>
-      </View>
+                ) : (
+                  searchHits.map((hit, index) => (
+                    <SettingsSearchResultRow
+                      key={hit.item.entry.id}
+                      title={hit.item.title}
+                      path={hit.item.path}
+                      titleRanges={hit.titleRanges}
+                      pathRanges={hit.pathRanges}
+                      onPress={() => {
+                        const destination = hit.item.entry.destination;
+                        if (destination.kind === 'page') goPage(destination.page, destination.focus);
+                        else nav.push(destination.screen, destination.params);
+                      }}
+                    />
+                  ))
+                )}
+              </SettingsCard>
+            ) : (
+              <>
+                <SettingsStatusCard
+                  ready={problem === null}
+                  readyLabel={settingsText('status.ready')}
+                  title={problem ? settingsText(problem.titleKey) : ''}
+                  detail={problem ? settingsText(problem.detailKey) : ''}
+                  fixLabel={settingsText('status.fix')}
+                  onFix={fixProblem}
+                />
+                {HOME_GROUPS.map((group) => {
+                  const rows = homeRowsOf(group.id).filter((row) => settingsRequirementMet(row.requires, have));
+                  if (rows.length === 0) return null;
+                  return (
+                    <React.Fragment key={group.id}>
+                      <SettingsGroupTitle text={settingsText(group.titleKey)} />
+                      <SettingsCard>
+                        {rows.map((row, index) => renderHomeRow(row, index === 0))}
+                      </SettingsCard>
+                    </React.Fragment>
+                  );
+                })}
+                {/* 独立卡：少用的总闸 */}
+                <SettingsCard>
+                  <SettingsRow
+                    first
+                    icon={HOME_MASTER_SWITCH.icon}
+                    title={settingsText(HOME_MASTER_SWITCH.titleKey)}
+                    trailing="switch"
+                    checked={paused === true}
+                    busy={pauseBusy || paused === null}
+                    onValueChange={(value) => void togglePaused(value)}
+                    accessibilityLabel={settingsText(HOME_MASTER_SWITCH.titleKey)}
+                  />
+                </SettingsCard>
+                {/* 独立卡：关于 */}
+                <SettingsCard>
+                  {renderHomeRow(HOME_ABOUT_ROW, true)}
+                </SettingsCard>
+              </>
+            )}
+          </ScrollView>
+          </Animated.View>
+        </View>
+      </SettingsFocusContext.Provider>
     );
   }
   const guided = Boolean(onModelSaved);
-  return <View style={styles.root}>
-    {!guided && <Header title={settingsGroups[page][1]} />}
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      {page === 'packs' && <ToolPackPanel />}
-      {page === 'persona' && <>
+  return (
+    <SettingsFocusContext.Provider value={focusContext}>
+    <View style={styles.root}>
+    {!guided && <Header title={settingsPageTitle(currentPage)} onBack={back} />}
+    <Animated.View style={slideStyle}>
+    <ScrollView
+      ref={settingsScrollRef}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      {currentPage === 'packs' && <ToolPackPanel />}
+      {currentPage === 'persona' && <>
         <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
           {renderInsetRow({
             key: 'persona-memory',
@@ -1148,7 +1416,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
         <SoulPersonaEditor />
       </>}
-      {page === 'model' && <>
+      {currentPage === 'model' && <>
       {!guided && <>
         <View style={styles.noticeBox}>
           <View style={styles.noticeDot} />
@@ -1973,11 +2241,12 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
       </>}
       </>}
-      {page === 'appearance' && <>
-        <BrandSettingsPanel />
+      {currentPage === 'appearance' && <>
+        <BrandSettingsPanel focusKey={FOCUS_KEYS.BRAND} />
 
         <SectionLabel text="外观主题" />
-        <View style={styles.card}>
+        <View style={styles.card} onLayout={focusTheme.onLayout}>
+          {focusTheme.overlay}
           <SlideSegmented<ThemeMode>
             options={THEME_OPTIONS}
             value={tv.mode}
@@ -1989,13 +2258,15 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
         <SectionLabel text="交互手感" />
         <View style={styles.card}>
-          <View style={styles.approvalHead}>
+          <View style={styles.approvalHead} onLayout={focusHaptics.onLayout}>
+            {focusHaptics.overlay}
             <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
             <Switch value={hapticsEnabled} {...switchColors(tv.colors, hapticsEnabled)} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
               onValueChange={next => { setHapticsEnabled(next); void setHapticEnabled(next).then(() => { if (next) haptic('tick'); }); }} />
           </View>
           {hapticsEnabled ? (
-            <View style={{ marginTop: tv.space.md, gap: tv.space.sm }}>
+            <View style={{ marginTop: tv.space.md, gap: tv.space.sm }} onLayout={focusHapticIntensity.onLayout}>
+              {focusHapticIntensity.overlay}
               <View style={styles.approvalHead}>
                 <Text style={[styles.capSub, { flex: 1 }]}>震感档位</Text>
                 <Pressable
@@ -2021,7 +2292,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <Text style={styles.hint}>按机型马达手感调节震动强度。</Text>
         </View>
       </>}
-      {page === 'safety' && <>
+      {currentPage === 'safety' && <>
         <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
           {renderInsetRow({
             key: 'safety-history',
@@ -2034,7 +2305,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
         <SectionLabel text="审批策略" />
         <View style={styles.card}>
-          <View style={styles.approvalList}>
+          <View style={styles.approvalList} onLayout={focusApproval.onLayout}>
+            {focusApproval.overlay}
             {APPROVAL_MODE_OPTIONS.map((option) => {
               const selected = approvalMode === option.value;
               return (
@@ -2070,23 +2342,27 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
               完全访问已开启：外发、分享、删除等动作将不再逐次询问，请确认当前任务可信。如需收回，随时切回均衡或严格。
             </Text>
           ) : null}
-          <View style={styles.approvalHead}>
-            <Text style={[styles.capTitle, { flex: 1 }]}>允许自动发送到微信文件传输助手</Text>
-            <Switch
-              value={allowWeChatFileTransfer} {...switchColors(tv.colors, allowWeChatFileTransfer)}
-              disabled={savingWeChatPermission}
-              onValueChange={(allowed) => void toggleWeChatFileTransfer(allowed)}
-              accessibilityLabel="允许自动发送到微信文件传输助手"
-              accessibilityHint="均衡模式下，仅在核实唯一收件人为文件传输助手时自动发送文档"
-              testID="agent-allow-wechat-file-transfer"
-            />
-          </View>
-          <Text style={styles.hint}>
-            均衡模式下核实唯一收件人为文件传输助手时自动发送文档；严格模式逐次确认；完全访问模式按完全访问策略自主执行。
-          </Text>
         </View>
+        {/* 危险开关：各自独立成卡 + 一条脚注 */}
+        <DangerSwitchCard
+          title={settingsText('danger.wechat.title')}
+          footnote={settingsText('danger.wechat.footnote')}
+          checked={allowWeChatFileTransfer}
+          busy={savingWeChatPermission}
+          focusKey={FOCUS_KEYS.WECHAT_TRANSFER}
+          accessibilityLabel={settingsText('danger.wechat.title')}
+          accessibilityHint={settingsText('danger.wechat.hint')}
+          testID="agent-allow-wechat-file-transfer"
+          onValueChange={(allowed) =>
+            enableDanger(
+              DANGEROUS_SWITCHES.find((item) => item.id === 'wechatFileTransfer'),
+              allowed,
+              (value) => void toggleWeChatFileTransfer(value),
+            )
+          }
+        />
       </>}
-      {page === 'access' && <>
+      {currentPage === 'access' && <>
         <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
           {renderInsetRow({
             key: 'access-quickpass',
@@ -2107,9 +2383,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
         <AppAccessPanel />
       </>}
-      {page === 'phone' && <>
-        <AssistantSettings active={active} />
-        <PhoneDataPermissions status={phone?.phoneData} refresh={loadPhone} />
+      {currentPage === 'phone' && <>
+        <AssistantSettings active={active} focusKey={FOCUS_KEYS.ASSISTANT} />
         <BackgroundDisplayScreen embedded phoneReady={Boolean(phone?.accessibilityConnected)} />
         {/* 息屏语义说明：R26.3 起从聊天底栏移到这里，不再霸占主聊天页底部。 */}
         <AgentScreenOffNotice />
@@ -2124,10 +2399,11 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             phone={phone}
             onAction={handleHealthAction}
             onRefresh={() => void loadPhone()}
+            focusKeys={healthFocusKeys}
           />
         </View>
       </>}
-      {page === 'advanced' && <>
+      {currentPage === 'advanced' && <>
         <SectionLabel text="电脑协同" />
         <View style={styles.card}>
           <View style={styles.capRow}>
@@ -2205,7 +2481,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         {showDshEntry ? (
           <>
             <SectionLabel text="其它入口" />
-            <View style={styles.card}>
+            <View style={styles.card} onLayout={focusLegacyClient.onLayout}>
+              {focusLegacyClient.overlay}
               <Text style={styles.capTitle}>旧版 dsh 客户端</Text>
               <Text style={styles.hint}>
                 需要连接旧版电脑工作区时从这里进入。
@@ -2227,7 +2504,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <Text style={styles.footnote}>
           当前状态：{configured ? `已配置（${model.trim()}）` : '尚未完成模型与 Key 配置'}。
         </Text>
-        <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
+        <View style={[styles.groupedCard, { marginTop: tv.space.md }]} onLayout={focusDiagnostics.onLayout}>
+          {focusDiagnostics.overlay}
           {renderInsetRow({
             key: 'advanced-diag',
             icon: '▣',
@@ -2237,10 +2515,40 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
             divider: false,
           })}
         </View>
-        <Text style={styles.footnote}>界面版本 {require('../../package.json').version}</Text>
+        <Text style={styles.footnote}>界面版本 {APP_VERSION}</Text>
+      </>}
+      {currentPage === 'data' && <>
+        <LocalConfigurationPanel showPause={false} focusKeys={{ files: FOCUS_KEYS.OUTPUTS, backup: FOCUS_KEYS.BACKUP }} />
+      </>}
+      {currentPage === 'phoneData' && <>
+        <PhoneDataPermissions status={phone?.phoneData} refresh={loadPhone} />
+        {phoneError && <Text style={styles.inlineError}>{phoneError}</Text>}
+      </>}
+      {currentPage === 'about' && <>
+        <SettingsCard style={{ marginTop: tv.space.md }}>
+          <SettingsRow
+            first
+            icon="ⓘ"
+            title={settingsText('about.version')}
+            trailing="value"
+            value={APP_VERSION}
+            focusKey={FOCUS_KEYS.VERSION}
+            onPress={() => goPage('advanced')}
+          />
+          <SettingsRow
+            icon="⚙"
+            title={settingsText('row.advanced')}
+            trailing="arrow"
+            onPress={() => goPage('advanced')}
+          />
+        </SettingsCard>
+        <Text style={styles.footnote}>界面版本 {APP_VERSION}</Text>
       </>}
       </ScrollView>
-    </View>;
+    </Animated.View>
+    </View>
+    </SettingsFocusContext.Provider>
+  );
 }
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {

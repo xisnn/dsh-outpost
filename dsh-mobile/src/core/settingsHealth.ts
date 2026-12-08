@@ -1,15 +1,20 @@
-export const settingsGroups = {
-  model: ['✧', '模型与搜索'],
-  phone: ['▣', '手机与副屏'],
-  packs: ['▦', '工具包'],
-  persona: ['✎', '人格'],
-  safety: ['◇', '安全与审批'],
-  access: ['☷', '应用访问'],
-  appearance: ['✿', '外观与品牌'],
-  advanced: ['⚙', '高级与诊断'],
-} as const;
+/**
+ * 设置页分组与就绪清单。
+ *
+ * `settingsGroups` 从设置页注册表（core/settingsPages）派生：
+ * 页面、首页行、搜索索引只有一张表，不会各写一份标题。
+ */
+import { SETTINGS_PAGES, type SettingsPageId } from './settingsPages';
+import { settingsText } from './settingsStrings';
 
-export type SettingsPage = keyof typeof settingsGroups;
+export const settingsGroups = Object.fromEntries(
+  SETTINGS_PAGES.filter((page) => page.id !== 'home').map((page) => [
+    page.id,
+    [page.icon, settingsText(page.titleKey)] as const,
+  ]),
+) as Record<Exclude<SettingsPageId, 'home'>, readonly [string, string]>;
+
+export type SettingsPage = Exclude<SettingsPageId, 'home'>;
 
 export function settingsPage(value: unknown): SettingsPage | undefined {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(settingsGroups, value)

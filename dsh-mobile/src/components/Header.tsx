@@ -16,6 +16,7 @@ export function Header({
   metadata,
   right,
   showBack,
+  onBack,
   compact,
 }: {
   title: string;
@@ -23,15 +24,18 @@ export function Header({
   metadata?: React.ReactNode;
   right?: React.ReactNode;
   showBack?: boolean;
+  /** 自己接管返回（例如设置内部多层页面）；不给就走导航栈 */
+  onBack?: () => void;
   compact?: boolean;
 }) {
   const tv = useTheme();
   const insets = useSafeAreaInsets();
   const nav = useNav();
-  const back = showBack ?? nav.canGoBack;
+  const back = showBack ?? (onBack ? true : nav.canGoBack);
   const inColumn = nav.column !== undefined;
   const [sideWidth, setSideWidth] = useState(44);
   const styles = useMemo(() => makeStyles(tv), [tv]);
+  const goBack = onBack ?? nav.pop;
 
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + (compact ? 4 : 8) }]}>
@@ -39,7 +43,7 @@ export function Header({
         <View style={[styles.left, { width: inColumn ? (back ? 44 : 8) : sideWidth }]}>
           {back ? (
             <Pressable
-              onPress={nav.pop}
+              onPress={goBack}
               accessibilityRole="button"
               accessibilityLabel="返回上一页"
               feedback="icon"
