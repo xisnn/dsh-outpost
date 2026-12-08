@@ -9,7 +9,8 @@ package com.dshpocket.agent.core
  *   UI 上必须给出明确的「用电脑执行这一条命令」引导（[grantCommand]）。
  * - **写完要 settle 观察 3 秒**：系统可能立刻拨回 0 并弹框问用户。被拨回就停下并记原因，
  *   **不再反复写**（每写一次系统就弹一次框）。退避 10s · 2^(n-1) 封顶 5 分钟，最多写 3 次。
- * - 拿到该权限后还能写无障碍列表、电池白名单；**解除配对时必须全部收回**（[revokeAll]）。
+ * - 拿到该权限后还能写无障碍列表、电池白名单；**解除配对时必须全部收回**（[revokeAll]），
+ *   收不回要如实报出来（[WriteResult.permissionRevoked]），不能当成已经收回。
  * - 「去掉再加回」让系统重新绑定：先 without 去掉，等 gap，重读列表再 with 加回；
  *   加回失败把原列表写回（宁可回到「有却没绑定」，也不让 Rurea 从列表里消失）。
  * - exec 服务拿不到退出码，命令要带退出码标记：`$command 2>&1; echo $EXIT_MARK$?`。
@@ -151,6 +152,7 @@ object SystemSettingsAutoWrite {
         var writes = 0
         var status = WriteStatus.REFUSED
         var reason: String? = null
+        var revoked = false
         try {
             while (writes < MAX_WRITES) {
                 writes += 1
@@ -170,9 +172,13 @@ object SystemSettingsAutoWrite {
                 }
             }
         } finally {
-            if (borrowed) revokeAll(host)
+            // 收回的结果不能想当然：pm revoke 失败（退出码非 0 / 读不到退出码）时权限还在，必须让调用方知道。
+            if (borrowed) revoked = revokeAll(host)
         }
-        return WriteResult(status, writes, reason, borrowed, borrowed)
+        if (borrowed && !revoked) {
+            reason = listOfNotNull(reason, "借来的权限没能收回（pm revoke 失败），请在电脑上手动收回").joinToString("；")
+        }
+        return WriteResult(status, writes, reason, borrowed, borrowed && revoked)
     }
 
     private enum class Observe { ON, REVERTED, UNCHANGED }

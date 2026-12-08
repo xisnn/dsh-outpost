@@ -13,6 +13,7 @@ export function loadSource(file, modules = {}) {
   }).outputText;
   vm.runInNewContext(code, { exports, console,
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timer.unref(); return timer; }, clearTimeout,
+    requestAnimationFrame: globalThis.requestAnimationFrame?.bind(globalThis), cancelAnimationFrame: globalThis.cancelAnimationFrame?.bind(globalThis),
     require(name) {
     if (name in modules) return modules[name];
     if (name.endsWith('/ThemedTextInput')) return { ThemedTextInput: modules['react-native'].TextInput };
@@ -55,7 +56,7 @@ export function loadSource(file, modules = {}) {
   return exports;
 }
 const tokens = loadSource('design/tokens.ts');
-export function componentHarness(file, exported, initialProps, extraModules = {}) {
+export function componentHarness(file, exported, initialProps, extraModules = {}, wrapReact = (react) => react) {
   const rootState = { slots: [], refs: [], cursor: 0, refCursor: 0 };
   const childStates = new Map();
   let activeState = rootState;
@@ -79,6 +80,10 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
   };
   react.default = react;
+  // 需要观察某个 hook / context 时用 wrapReact 包一层：包出来的对象必须仍是本 harness 的那一份，
+  // 否则 hooks 的闭包会绑到别的 harness 上（effects 收不到）。
+  const wrappedReact = wrapReact(react);
+  wrappedReact.default = wrappedReact;
   const theme = { ...tokens, colors: tokens.lightPalette };
   const native = { ...Object.fromEntries(['ActivityIndicator', 'Image', 'ScrollView', 'Switch', 'Text', 'TextInput', 'View'].map(name => [name, name])),
     AccessibilityInfo: {
@@ -106,6 +111,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
       Image: 'Animated.Image',
       multiply: (a) => a,
       timing: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
+      delay: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
       spring: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
       sequence: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
       parallel: () => ({ start: cb => cb?.({ finished: true }), stop: () => undefined }),
@@ -114,7 +120,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     useWindowDimensions: () => ({ width: 360, height: 800 }),
     setInterval: () => 0,
   };
-  const modules = { react, 'react-native': native, '../design/theme': { useTheme: () => theme },
+  const modules = { react: wrappedReact, 'react-native': native, '../design/theme': { useTheme: () => theme },
     '../design/motion': { useMotionPreference: () => true, animateListEdit: () => undefined, MOTION: { toggle: 200 } },
     '../design/useReduceMotion': { useReduceMotion: () => false },
     './MotionCollapse': { MotionCollapse: 'Collapse' },
@@ -159,7 +165,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     return tree;
   };
   render();
-  return { render, theme, effects, nodes: () => nodes(tree),
+  return { render, theme, effects, react: wrappedReact, nodes: () => nodes(tree),
     find: predicate => nodes(tree).find(predicate),
     button: label => nodes(tree).find(node => node.props.accessibilityLabel === label),
     text: () => nodes(tree).filter(node => node.type === 'Text').map(node => node.children.filter(child => typeof child !== 'object').join('')).join('\n'),

@@ -189,12 +189,12 @@ const EXPECTED = {
   'R2713VisionAndEvidenceTest.kt': 18,
   'R2713SafetyAndBudgetTest.kt': 21,
   'R2713ResearchAndTaskTest.kt': 16,
-  // R27.14 手机设置自动化三层：厂商适配表四张（10）/ 无障碍代点编排 11 条铁律与失败处理（17）/
-  // 直接写系统设置的 settle·退避·收回·去掉再加回·退出码标记（11）/
+  // R27.14 手机设置自动化三层：厂商适配表四张（10）/ 无障碍代点编排 11 条铁律与失败处理（22）/
+  // 直接写系统设置的 settle·退避·收回·去掉再加回·退出码标记（12）/
   // 检测改推送·配对码·厂商 ROM 字符串·高亮跳转（9）。
   'R2714VendorSetupProfileTest.kt': 10,
-  'R2714AssistedVendorSetupTest.kt': 17,
-  'R2714SystemSettingsWriteTest.kt': 11,
+  'R2714AssistedVendorSetupTest.kt': 22,
+  'R2714SystemSettingsWriteTest.kt': 12,
   'R2714SetupProbeAndPairingTest.kt': 9,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);

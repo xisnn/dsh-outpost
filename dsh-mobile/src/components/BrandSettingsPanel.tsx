@@ -174,7 +174,7 @@ export function BrandSettingsPanel({ focusKey }: { focusKey?: FocusKey } = {}) {
   return (
     <>
       <SectionLabel text="官方品牌主题" />
-      <View style={styles.card} onLayout={focus.onLayout}>
+      <View style={styles.card}>
         {focus.overlay}
         <View style={{ gap: space.sm + 2 }}>
           {brandIds.map(brand => {

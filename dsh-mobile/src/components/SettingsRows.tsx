@@ -5,7 +5,7 @@
  * 行尾只有四种形态（arrow / value / capsule / switch），由 settingsHome 的注册表决定，
  * 组件只负责画。
  */
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   ScrollView,
@@ -60,10 +60,12 @@ import {
   type RowTrailingForm,
 } from '../core/settingsLayout';
 
-/** 页内定位的协调者：屏幕提供 host、滚动容器和当前请求。 */
+/** 页内定位的协调者：屏幕提供 host、滚动容器、内容容器宿主和当前请求。 */
 export interface SettingsFocusContextValue {
   host: FocusTargetHost;
   scrollRef: React.RefObject<ScrollView | null>;
+  /** ScrollView 内容容器的宿主：行的位置要相对它量，onLayout 给的 y 只相对父级卡片 */
+  contentRef: React.RefObject<View>;
   request: FocusTarget | null;
 }
 
@@ -141,24 +143,71 @@ export function SettingsDivider({ hasIcon }: { hasIcon: boolean }) {
   );
 }
 
-/** 高亮 modifier 挂在卡片里面的行上；不能挂在有实色背景的卡片外层。 */
+type Measurable = {
+  measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void;
+};
+
+/** 量一个节点在窗口里的 y；没挂上、或还没量出高度时给 null。 */
+function windowY(node: Measurable | null): Promise<number | null> {
+  return new Promise((resolve) => {
+    const measure = node?.measureInWindow;
+    if (typeof measure !== 'function') {
+      resolve(null);
+      return;
+    }
+    try {
+      measure.call(node, (_x, y, _width, height) => resolve(height > 0 ? y : null));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * 高亮 modifier 挂在卡片里面的行上；不能挂在有实色背景的卡片外层。
+ *
+ * 定位滚动按「行在 ScrollView 内容里的坐标」算：onLayout 的 y 只相对父级（卡片），
+ * 嵌在卡片里的行拿到的都是 ≈0，所以这里量行与内容容器的窗口坐标之差。
+ * 请求一到就先量一次（已经排版好的行直接命中）；排版还没落地（高度为 0）时，
+ * 等 overlay 排版完成再量一次。
+ */
 function useRowFocus(focusKey: FocusKey | undefined) {
   const ctx = useContext(SettingsFocusContext);
   const reduceMotion = useReduceMotion();
   const anim = useRef(new Animated.Value(0)).current;
-  const [y, setY] = useState(0);
+  const overlayRef = useRef<View | null>(null);
+  const activeNonce = useRef<number | null>(null);
+  const scrolledNonce = useRef<number | null>(null);
   const request = ctx?.request ?? null;
+
+  const scrollIntoView = useCallback(
+    (nonce: number) => {
+      if (!ctx || scrolledNonce.current === nonce) return;
+      const scroll = ctx.scrollRef.current;
+      void Promise.all([windowY(overlayRef.current), windowY(ctx.contentRef.current)]).then(([rowY, contentY]) => {
+        if (rowY === null || contentY === null || scrolledNonce.current === nonce) return;
+        scrolledNonce.current = nonce;
+        scroll?.scrollTo({
+          y: Math.max(0, rowY - contentY - SETTINGS_FOCUS_SCROLL_PADDING),
+          animated: !reduceMotion,
+        });
+      });
+    },
+    [ctx, reduceMotion],
+  );
+
   useEffect(() => {
     if (!ctx || !focusKey || !request || request.id !== focusKey) return;
     ctx.host.consume(request);
-    ctx.scrollRef.current?.scrollTo({
-      y: Math.max(0, y - SETTINGS_FOCUS_SCROLL_PADDING),
-      animated: !reduceMotion,
-    });
+    activeNonce.current = request.nonce;
+    const frame = requestAnimationFrame(() => scrollIntoView(request.nonce));
     if (reduceMotion) {
       anim.setValue(1);
       const timer = setTimeout(() => anim.setValue(0), SETTINGS_FOCUS_HOLD_MS);
-      return () => clearTimeout(timer);
+      return () => {
+        cancelAnimationFrame(frame);
+        clearTimeout(timer);
+      };
     }
     const animation = Animated.sequence([
       Animated.timing(anim, { toValue: 1, duration: SETTINGS_FOCUS_FADE_IN_MS, useNativeDriver: false }),
@@ -166,27 +215,32 @@ function useRowFocus(focusKey: FocusKey | undefined) {
       Animated.timing(anim, { toValue: 0, duration: SETTINGS_FOCUS_FADE_OUT_MS, useNativeDriver: false }),
     ]);
     animation.start();
-    return () => animation.stop();
-    // y 变化不该重启动画；只在请求变化时跑一次。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request?.nonce, request?.id, focusKey]);
-  const onLayout = (event: LayoutChangeEvent) => setY(event.nativeEvent.layout.y);
-  return { anim, onLayout };
+    return () => {
+      cancelAnimationFrame(frame);
+      animation.stop();
+    };
+  }, [request?.nonce, request?.id, focusKey, scrollIntoView]);
+
+  const onLayout = useCallback(() => {
+    const nonce = activeNonce.current;
+    if (nonce !== null) scrollIntoView(nonce);
+  }, [scrollIntoView]);
+
+  return { anim, overlayRef, onLayout };
 }
 
 /**
- * 给手写的行接上页内定位：`onLayout` 挂在行容器上，`overlay` 必须放在行的**里面**
- * （卡片实色背景之上），否则会被卡片底色盖住。
+ * 给手写的行接上页内定位：`overlay` 必须放在行的**里面**（卡片实色背景之上），
+ * 否则会被卡片底色盖住。位置按 overlay 所在的行量，调用方不用再传 onLayout。
  */
-export function useFocusHighlight(focusKey?: FocusKey): {
-  onLayout: (event: LayoutChangeEvent) => void;
-  overlay: React.ReactNode;
-} {
+export function useFocusHighlight(focusKey?: FocusKey): { overlay: React.ReactNode } {
   const tv = useTheme();
-  const { anim, onLayout } = useRowFocus(focusKey);
+  const { anim, overlayRef, onLayout } = useRowFocus(focusKey);
   const peak = tv.isDark ? SETTINGS_FOCUS_PEAK_ALPHA_DARK : SETTINGS_FOCUS_PEAK_ALPHA_LIGHT;
   const overlay = (
     <Animated.View
+      ref={overlayRef}
+      onLayout={onLayout}
       pointerEvents="none"
       style={[
         StyleSheet.absoluteFill,
@@ -197,9 +251,8 @@ export function useFocusHighlight(focusKey?: FocusKey): {
       ]}
     />
   );
-  return { onLayout, overlay };
+  return { overlay };
 }
-
 export interface SettingsRowProps {
   title: string;
   /** 会随状态变化的那句话才给；首页各行不给静态副标题 */
@@ -247,13 +300,15 @@ export function SettingsRow({
   first,
 }: SettingsRowProps) {
   const tv = useTheme();
-  const { anim, onLayout } = useRowFocus(focusKey);
+  const { anim, overlayRef, onLayout } = useRowFocus(focusKey);
   const peak = tv.isDark ? SETTINGS_FOCUS_PEAK_ALPHA_DARK : SETTINGS_FOCUS_PEAK_ALPHA_LIGHT;
   const highlight = anim.interpolate({ inputRange: [0, 1], outputRange: [0, peak] });
   const pressable = trailing !== 'switch';
   const body = (
-    <View style={styles.row} onLayout={onLayout}>
+    <View style={styles.row}>
       <Animated.View
+        ref={overlayRef}
+        onLayout={onLayout}
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, { backgroundColor: tv.colors.brand, opacity: highlight }]}
       />

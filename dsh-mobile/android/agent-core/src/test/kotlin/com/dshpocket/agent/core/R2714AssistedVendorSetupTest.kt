@@ -77,6 +77,8 @@ class R2714AssistedVendorSetupTest {
         var broughtToFront = 0
         val overlays = mutableListOf<OverlayHint>()
         val clickedIds = mutableListOf<Long>()
+        val gestureTargets = mutableListOf<UiNode>()
+        var afterClickWindows: List<UiWindow>? = null
 
         override fun snapshot() = UiSnapshot(windows)
         override fun settingsPackage() = "com.android.settings"
@@ -87,11 +89,13 @@ class R2714AssistedVendorSetupTest {
             if (!actionClickWorks) return false
             actionClicks += 1
             clickedIds.add(target.id)
+            afterClickWindows?.let { windows = it }
             return true
         }
 
         override fun gestureClick(target: UiNode): Boolean {
             gestureClicks += 1
+            gestureTargets.add(target)
             clickedIds.add(target.id)
             return true
         }
@@ -265,6 +269,14 @@ class R2714AssistedVendorSetupTest {
         assertFalse(
             AssistedVendorSetup.revalidate(target.copy(left = 900, right = 1000), target, 1, root),
         )
+        // 只露出 1px：相交但没法点，手势点下去会落在别处
+        assertFalse(
+            AssistedVendorSetup.revalidate(target.copy(top = 799, bottom = 850), target, 1, root),
+        )
+        // 刷新回来的是另一行（同路径、不同文案）或状态已变：不是找到它时的那个控件
+        assertFalse(AssistedVendorSetup.revalidate(target.copy(text = "关于本机"), target, 1, root))
+        assertFalse(AssistedVendorSetup.revalidate(target.copy(isChecked = true), target, 1, root))
+        assertFalse(AssistedVendorSetup.revalidate(target.copy(isPassword = true), target, 1, root))
     }
 
     // ── 铁律 9 / 10 / 11 + 失败处理 ───────────────────────────
@@ -432,4 +444,110 @@ class R2714AssistedVendorSetupTest {
         assertTrue(VendorSetupBoundaries.MODAL_IDS.contains("password_entry"))
         assertNotNull(AssistedVendorSetup.MODAL_IDS)
     }
-}
+
+    // ── 复审补的用例：铁律 3 / 8 的漏洞 ──────────────────────
+
+    @Test
+    fun pageBlockedScansTheWholeTreeBeyondTheNodeCap() {
+        // 第 401 个节点之后才出现密码框 / 确认框标题：MAX_NODES 只限制找目标，不限制安全检查。
+        val filler = (1L..450L).map { id -> node(id, parentId = 0, text = "行 $id") }
+        val password = node(451, parentId = 0, password = true)
+        val dialogTitle = node(452, parentId = 0, viewId = "android:id/alertTitle", text = "允许 USB 调试吗")
+        assertTrue(AssistedVendorSetup.pageBlocked(node(0, children = filler + password)))
+        assertTrue(AssistedVendorSetup.pageBlocked(node(0, children = filler + dialogTitle)))
+        assertFalse(AssistedVendorSetup.pageBlocked(node(0, children = filler)))
+        // 找目标的范围仍然受上限约束
+        assertEquals(AssistedVendorSetup.MAX_NODES, AssistedVendorSetup.flatten(node(0, children = filler)).size)
+    }
+
+    @Test
+    fun systemConfirmationDialogIsBlockedInsteadOfPolledUntilTimeout() {
+        val host = FakeHost()
+        val settingsBehind = settingsWindow(node(0, children = listOf(node(1, parentId = 0, text = "USB 调试"))), layer = 10)
+            .copy(isFocused = false)
+        val systemDialog = UiWindow(
+            id = 9,
+            type = AssistedVendorSetup.WINDOW_TYPE_APPLICATION,
+            layer = 30,
+            isActive = true,
+            isFocused = true,
+            packageName = "android",
+            root = node(2, text = "允许 USB 调试吗？"),
+        )
+        host.windows = listOf(settingsBehind, systemDialog)
+        val outcome = AssistedSetupRunner(host).run(
+            AssistedVendorSetup.AssistedPlan(needUsbDebugging = true),
+            route = null,
+        )
+        assertEquals(AssistedVendorSetup.AssistedOutcome.Failed(AssistedVendorSetup.AssistedFailure.BLOCKED), outcome)
+        assertTrue(host.overlays.contains(OverlayHint.CONFIRM))
+        assertEquals(0, host.actionClicks)
+        assertEquals(0, host.gestureClicks)
+        // 不是干等到 60 秒超时才放弃
+        assertTrue(host.now < AssistedVendorSetup.TOTAL_TIMEOUT_MS)
+    }
+
+    @Test
+    fun systemDialogAppearingAfterTheClickIsReportedAsBlocked() {
+        val host = FakeHost()
+        val label = node(2, parentId = 1, text = "USB 调试")
+        val switch = node(1, className = "android.widget.Switch", checkable = true, checked = false, children = listOf(label))
+        host.windows = listOf(settingsWindow(node(0, children = listOf(switch))))
+        host.usbOn = false
+        host.afterClickWindows = listOf(
+            UiWindow(9, AssistedVendorSetup.WINDOW_TYPE_APPLICATION, 30, isActive = true, isFocused = true, packageName = "android"),
+        )
+        val outcome = AssistedSetupRunner(host).run(
+            AssistedVendorSetup.AssistedPlan(needUsbDebugging = true),
+            route = null,
+        )
+        // 点到了，但系统弹出确认框在等用户：必须说 BLOCKED，不能说「系统没接受」
+        assertEquals(AssistedVendorSetup.AssistedOutcome.Failed(AssistedVendorSetup.AssistedFailure.BLOCKED), outcome)
+        assertEquals(1, host.actionClicks)
+        assertTrue(host.overlays.contains(OverlayHint.CONFIRM))
+    }
+
+    @Test
+    fun onlyApplicationWindowsFromSystemPackagesCountAsSystemDialogs() {
+        val settings = settingsWindow(node(0), layer = 10)
+        val systemDialog = UiWindow(5, AssistedVendorSetup.WINDOW_TYPE_APPLICATION, 99, isActive = true, isFocused = true, packageName = "com.android.systemui")
+        assertTrue(AssistedVendorSetup.systemWindowOnTop(systemDialog, settingsPackage))
+        assertTrue(AssistedVendorSetup.systemWindowOnTop(systemDialog.copy(packageName = "android"), settingsPackage))
+        assertFalse(AssistedVendorSetup.systemWindowOnTop(AssistedVendorSetup.topWindow(listOf(settings)), settingsPackage))
+        assertFalse(AssistedVendorSetup.systemWindowOnTop(null, settingsPackage))
+        // 设置包本身永远不会被当成「别的系统窗口」
+        assertFalse(AssistedVendorSetup.systemWindowOnTop(systemDialog.copy(packageName = settingsPackage), settingsPackage))
+        // 设置包解析不到时：系统窗口压在上面同样按 BLOCKED 处理（宁可不点）
+        assertTrue(AssistedVendorSetup.systemWindowOnTop(systemDialog, null))
+    }
+
+    @Test
+    fun gestureFallbackTapsInsideTheVisiblePartOfTheRow() {
+        val host = FakeHost()
+        host.actionClickWorks = false
+        val label = node(2, parentId = 1, text = "USB 调试")
+        val switch = node(
+            1,
+            className = "android.widget.Switch",
+            checkable = true,
+            checked = false,
+            left = 300,
+            top = 780,
+            right = 380,
+            bottom = 860,
+            children = listOf(label),
+        )
+        val root = node(0, left = 0, top = 0, right = 400, bottom = 800, children = listOf(switch))
+        host.windows = listOf(settingsWindow(root))
+        host.usbOn = true
+        val outcome = AssistedSetupRunner(host).run(
+            AssistedVendorSetup.AssistedPlan(needUsbDebugging = true),
+            route = null,
+        )
+        assertEquals(AssistedVendorSetup.AssistedOutcome.Done, outcome)
+        assertEquals(1, host.gestureTargets.size)
+        val tapped = host.gestureTargets.single()
+        // 开关有一半在窗口外（bottom 860 > 窗口 800）：手势点落在可见交集 (780..800) 的中心，不是屏幕外的 820
+        assertEquals(790, tapped.centerY)
+        assertTrue(tapped.top >= 0 && tapped.bottom <= 800)
+    }}

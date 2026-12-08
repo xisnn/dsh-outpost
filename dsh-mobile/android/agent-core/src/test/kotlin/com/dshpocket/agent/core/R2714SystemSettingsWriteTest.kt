@@ -21,6 +21,7 @@ class R2714SystemSettingsWriteTest {
         var grantSucceeds = false
         var writesTakeEffect = true
         var revertAfterFirstRead = false
+        var revokeFails = false
         private var readsSinceWrite = 0
 
         override fun packageName() = pkg
@@ -50,6 +51,8 @@ class R2714SystemSettingsWriteTest {
                 } else {
                     1
                 }
+            } else if (command.startsWith("pm revoke") && revokeFails) {
+                1
             } else {
                 0
             }
@@ -188,6 +191,27 @@ class R2714SystemSettingsWriteTest {
         assertTrue(host.execCommands[0].contains("pm revoke"))
         assertTrue(host.execCommands[1].contains("deviceidle whitelist -"))
         assertFalse(SystemSettingsAutoWrite.revokeCommands("com.dshpocket").isEmpty())
+    }
+    @Test
+    fun failedRevokeIsReportedNotAssumed() {
+        // 收不回（pm revoke 退出码非 0 / 读不到退出码）时，permissionRevoked 必须是 false，不能当成已经收回。
+        val host = FakeSettingsHost(canWrite = false)
+        host.grantSucceeds = true
+        host.revokeFails = true
+        val result = SystemSettingsAutoWrite.enableWireless(host)
+        assertEquals(SystemSettingsAutoWrite.WriteStatus.WRITTEN, result.status)
+        assertTrue(result.permissionBorrowed)
+        assertFalse(result.permissionRevoked)
+        assertTrue(result.reason?.contains("没能收回") == true)
+        assertFalse(SystemSettingsAutoWrite.revokeAll(host))
+
+        // 收得回时才是 true
+        val ok = FakeSettingsHost(canWrite = false)
+        ok.grantSucceeds = true
+        val fine = SystemSettingsAutoWrite.enableWireless(ok)
+        assertTrue(fine.permissionRevoked)
+        // 没借过：无所谓收回，字段保持 false
+        assertFalse(SystemSettingsAutoWrite.enableWireless(FakeSettingsHost()).permissionRevoked)
     }
 
     @Test

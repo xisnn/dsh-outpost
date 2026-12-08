@@ -65,6 +65,7 @@ import {
   indexedPages,
   resolveSearchItems,
   searchSettings,
+  settingsHomeCoverage,
   settingsSearchCoverage,
 } from '../src/core/settingsSearch.ts';
 import {
@@ -113,6 +114,57 @@ const kotlinTest = (rel) =>
   );
 
 // ── 交付 A ────────────────────────────────────────────────────
+
+// ── 复审补：页内定位的滚动坐标 ──────────────────────────────────
+
+test('页内定位滚动：按「行 − 内容容器」量，不拿父级相对 y；排版没落地时不乱滚', async () => {
+  const { componentHarness } = await import('./support/component-harness.mjs');
+  const focusHost = new FocusTargetHost();
+  focusHost.request(FOCUS_KEYS.THEME);
+  const scrolls = [];
+  const scrollRef = { current: { scrollTo: (options) => scrolls.push(options) } };
+  // 内容容器顶在窗口 y=1000（上面还有搜索框 / 状态卡 / 组标题）；行嵌在卡片里，父级相对 y 永远 ≈0
+  const contentRef = { current: { measureInWindow: (cb) => cb(0, 1000, 360, 4000) } };
+  const pendingFrames = [];
+  const originalRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (fn) => (pendingFrames.push(fn), pendingFrames.length);
+  try {
+    let context;
+    // 把 context 对象抓出来：wrapReact 包出来的仍是本 harness 的那一份桩，hooks 闭包不会串
+    const harness = componentHarness(
+      'components/SettingsRows.tsx',
+      'SettingsRow',
+      { title: '外观主题', trailing: 'arrow', focusKey: FOCUS_KEYS.THEME },
+      {},
+      (react) => ({ ...react, createContext: (initial) => (context = { _currentValue: initial, Provider: 'Context.Provider' }) }),
+    );
+    context._currentValue = { host: focusHost, scrollRef, contentRef, request: focusHost.current };
+    // harness 构造时已经渲染过一次（那时还没有 context），这里重新渲染以收集本轮 effect
+    harness.render();
+    const overlay = harness.find((node) => node.type === 'Animated.View' && node.props.onLayout);
+    assert.ok(overlay, '行里必须有一个带 onLayout 的高亮层');
+    let rowY = 0;
+    overlay.props.ref.current = { measureInWindow: (cb) => cb(0, rowY, 360, rowY ? 44 : 0) };
+    for (const effect of harness.effects) effect();
+    assert.equal(focusHost.current, null, '目标行接手后消费掉这次请求');
+    // 量测 → Promise.all → then 要跨好几跳微任务，这里等一个宏任务让它们全部落地
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    pendingFrames.splice(0).forEach((fn) => fn());
+    await settle();
+    assert.deepEqual(scrolls, [], '还没排版（高度 0）时不乱滚');
+    rowY = 1230;
+    overlay.props.onLayout();
+    await settle();
+    // 对象是 vm 沙箱里创建的（原型不同），按 JSON 比较
+    assert.equal(
+      JSON.stringify(scrolls),
+      JSON.stringify([{ y: 1230 - 1000 - SETTINGS_FOCUS_SCROLL_PADDING, animated: true }]),
+    );
+  } finally {
+    globalThis.requestAnimationFrame = originalRaf;
+  }
+});
+
 
 test('设置首页骨架：5 组 + 独立卡，首页行不传静态副标题', () => {
   assert.equal(HOME_GROUPS.length, 5);
@@ -212,6 +264,14 @@ test('尺寸常量写死一组：留白 / 行高 / 开关 / 高亮三段式', ()
 test('设置搜索：AND 语义、排序阶梯、路径显示、每个页面都登记', () => {
   // 每个页面都登记：漏登记的页必须为空
   assert.deepEqual(settingsSearchCoverage(), []);
+  // 首页每一行在搜索里都要找得到（按目的地核对，直接跳屏的行也算）
+  assert.deepEqual(settingsHomeCoverage(), []);
+  // 检查器本身要能拦住：首页多一行而搜索没登记 → 报出那一行的 key；
+  // 只改 params 的同名屏（技能 / 工作区 / 提醒都走 AgentWorkspace）也要分得清
+  const extraRow = { key: 'brandNew', target: { kind: 'screen', screen: 'AgentWorkspace', params: { initialTab: 'brandNew' } } };
+  assert.deepEqual(settingsHomeCoverage([...ALL_HOME_ROWS, extraRow]), ['brandNew']);
+  assert.deepEqual(settingsHomeCoverage(ALL_HOME_ROWS, SETTINGS_SEARCH_INDEX.filter((entry) => entry.id !== 'speech')), ['speech']);
+  assert.deepEqual(settingsHomeCoverage([], []), []);
   const indexed = indexedPages();
   for (const page of SETTINGS_PAGES) {
     if (page.id === 'home') {
@@ -647,7 +707,8 @@ test('代点铁律：只认设置包、排除模态框、有歧义不动、点�
 
   const runner = kotlin('AssistedSetupRunner.kt');
   // 两种点击方式：先 ACTION_CLICK，再手势兜底
-  assert.match(runner, /actionClick\(node\) \|\| host\.gestureClick\(node\)/);
+  // 手势兜底只点节点与窗口可见交集的中心（复审补），顺序仍是 ACTION_CLICK → 手势
+  assert.match(runner, /actionClick\(node\) \|\| host\.gestureClick\(clipToWindow\(node, probe\.root\)\)/);
   // 代点失败把 Rurea 叫回前台
   assert.match(runner, /bringOwnAppToFront/);
   // 浮层提示

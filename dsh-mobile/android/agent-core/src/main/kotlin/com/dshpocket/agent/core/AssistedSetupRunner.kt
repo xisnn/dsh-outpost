@@ -13,6 +13,7 @@ import com.dshpocket.agent.core.AssistedVendorSetup.TOTAL_TIMEOUT_MS
 import com.dshpocket.agent.core.AssistedVendorSetup.WINDOW_POLL_MS
 import com.dshpocket.agent.core.AssistedVendorSetup.findByLabels
 import com.dshpocket.agent.core.AssistedVendorSetup.findClickableAncestor
+import com.dshpocket.agent.core.AssistedVendorSetup.clipToWindow
 import com.dshpocket.agent.core.AssistedVendorSetup.flatten
 import com.dshpocket.agent.core.AssistedVendorSetup.foreignAppOnTop
 import com.dshpocket.agent.core.AssistedVendorSetup.isSettingsWindow
@@ -21,6 +22,7 @@ import com.dshpocket.agent.core.AssistedVendorSetup.pageBlocked
 import com.dshpocket.agent.core.AssistedVendorSetup.parentMap
 import com.dshpocket.agent.core.AssistedVendorSetup.revalidate
 import com.dshpocket.agent.core.AssistedVendorSetup.switchMatchesLabels
+import com.dshpocket.agent.core.AssistedVendorSetup.systemWindowOnTop
 import com.dshpocket.agent.core.AssistedVendorSetup.topWindow
 import com.dshpocket.agent.core.AssistedVendorSetup.unambiguous
 
@@ -161,6 +163,11 @@ class AssistedSetupRunner(private val host: AssistedSetupHost) {
         // 再等一个稳定期：区分「没点动」和「被系统拨回去」。
         host.sleepMs(STABLE_MS)
         if (verify()) return AssistedOutcome.Done
+        if (systemWindowOnTop(topWindow(host.snapshot().windows), host.settingsPackage())) {
+            // 点是点到了，但系统弹出确认框在等用户（AOSP 的「允许 USB 调试吗」就是这种）：不是「没点动」。
+            host.overlay(OverlayHint.CONFIRM)
+            return AssistedOutcome.Failed(AssistedFailure.BLOCKED)
+        }
         return if (offSwitchStillVisible(labels)) {
             AssistedOutcome.Failed(AssistedFailure.TURNED_BACK)
         } else {
@@ -196,7 +203,7 @@ class AssistedSetupRunner(private val host: AssistedSetupHost) {
         data class Stop(val outcome: AssistedOutcome) : Step
     }
 
-    /** 铁律 1–4：等到「最上层的活动窗口就是系统设置，且页面没被模态框占住」。 */
+    /** 铁律 1–4：等到「最上层的活动窗口就是系统设置，且页面没被模态框 / 系统确认框占住」。 */
     private fun nextProbe(deadline: Long): Step {
         val settingsPackage = host.settingsPackage()
         while (true) {
@@ -208,6 +215,11 @@ class AssistedSetupRunner(private val host: AssistedSetupHost) {
                 return Step.Stop(AssistedOutcome.Failed(AssistedFailure.OTHER_APP))
             }
             val window = topWindow(snapshot.windows)
+            if (systemWindowOnTop(window, settingsPackage)) {
+                // 系统进程弹的确认框（「允许 USB 调试吗」）压在设置上面：不代点，也不干等超时。
+                host.overlay(OverlayHint.CONFIRM)
+                return Step.Stop(AssistedOutcome.Failed(AssistedFailure.BLOCKED))
+            }
             if (window == null || !isSettingsWindow(window, settingsPackage)) {
                 host.sleepMs(WINDOW_POLL_MS)
                 continue
@@ -318,12 +330,12 @@ class AssistedSetupRunner(private val host: AssistedSetupHost) {
         }
     }
 
-    /** 铁律 8：点击前重新校验；两种点击方式（ACTION_CLICK → 手势兜底）。 */
+    /** 铁律 8：点击前重新校验；两种点击方式（ACTION_CLICK → 手势兜底，手势只点可见交集的中心）。 */
     private fun clickSafely(target: UiNode, probe: Probe): Boolean {
         val refreshed = host.refresh(target)
         if (!revalidate(refreshed, target, probe.window.id, probe.root)) return false
         val node = refreshed ?: return false
-        return host.actionClick(node) || host.gestureClick(node)
+        return host.actionClick(node) || host.gestureClick(clipToWindow(node, probe.root))
     }
 
     companion object {

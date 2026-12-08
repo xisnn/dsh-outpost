@@ -10,6 +10,7 @@
  */
 
 import type { FocusKey } from './settingsFocus';
+import { ALL_HOME_ROWS, type HomeTarget } from './settingsHome';
 import {
   ALL_SETTINGS_REQUIREMENTS,
   SETTINGS_PAGES,
@@ -181,6 +182,12 @@ export function indexedPages(): Set<SettingsPageId> {
   return pages;
 }
 
+/** 不进索引的理由必须是写出来的，空串不算。 */
+function unindexedReason(id: SettingsPageId): string | undefined {
+  const reason = UNINDEXED_PAGES[id];
+  return typeof reason === 'string' && reason.trim().length > 0 ? reason : undefined;
+}
+
 /**
  * 漏登记的页：既没有条目、又没写明理由。
  * 新增页面忘了登记时这里非空，测试必须失败。
@@ -188,8 +195,31 @@ export function indexedPages(): Set<SettingsPageId> {
 export function settingsSearchCoverage(): SettingsPageId[] {
   const indexed = indexedPages();
   return SETTINGS_PAGES.map((page) => page.id).filter(
-    (id) => !indexed.has(id) && UNINDEXED_PAGES[id] === undefined,
+    (id) => !indexed.has(id) && unindexedReason(id) === undefined,
   );
+}
+
+/** 两个目的地是不是同一个（页 + 定位行，或屏 + 参数）。 */
+function sameDestination(a: SearchDestination, b: HomeTarget): boolean {
+  if (a.kind === 'page' && b.kind === 'page') return a.page === b.page && a.focus === b.focus;
+  if (a.kind === 'screen' && b.kind === 'screen') {
+    return a.screen === b.screen && JSON.stringify(a.params ?? null) === JSON.stringify(b.params ?? null);
+  }
+  return false;
+}
+
+/**
+ * 首页有、搜索里却找不到的入口（按首页行 key）。
+ * 只查「页」会漏掉首页上那些直接跳屏的行（节点 / 沙箱 / 技能 / 历史……），
+ * 所以这里按目的地逐行核对：首页加一行、搜索没加，这里就非空。
+ */
+export function settingsHomeCoverage(
+  rows: readonly { key: string; target: HomeTarget }[] = ALL_HOME_ROWS,
+  index: readonly SettingsSearchEntry[] = SETTINGS_SEARCH_INDEX,
+): string[] {
+  return rows.filter(
+    (row) => !index.some((entry) => sameDestination(entry.destination, row.target)),
+  ).map((row) => row.key);
 }
 
 /** 在 [have] 这些能力下设置里看得到的条目。 */

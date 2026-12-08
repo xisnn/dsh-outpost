@@ -10,15 +10,18 @@ package com.dshpocket.agent.core
  *  1. 只认系统设置包      —— 窗口 packageName 必须等于 resolveActivity(ACTION_SETTINGS) 的包
  *  2. 窗口选最上层        —— filter { isActive || isFocused }.maxByOrNull { layer }，
  *                            且必须 TYPE_APPLICATION && isActive && isFocused
- *  3. 排除模态 / 密码框   —— isPassword 或 viewIdResourceName 命中 [MODAL_IDS] → 整页不可操作
+ *  3. 排除模态 / 密码框   —— isPassword 或 viewIdResourceName 命中 [MODAL_IDS] → 整页不可操作；
+ *                            这条安全检查扫整棵树，不受 [MAX_NODES] 限制；
+ *                            设置包之外由系统进程（android / SystemUI）弹的确认框同样 BLOCKED
  *  4. 其他 App 出现即失败 —— 包名既不是设置、也不是 android / com.android.systemui，
  *                            且（见过设置后 或 不是 Rurea 自己）
  *  5. 找可点祖先          —— 标签节点向上找 3 层内第一个 isClickable && !isCheckable 的祖先
  *  6. 找关着的开关        —— isCheckable && !isChecked && className.endsWith("Switch")，
  *                            标签匹配自己或父节点子树（12 层 BFS）内
  *  7. 有歧义就不动        —— distinct().take(2).singleOrNull()，找到两个候选就放弃
- *  8. 点击前重新校验      —— refresh() && isVisibleToUser && isEnabled && windowId 匹配
- *                            && 边界与根窗口相交 && 宽高 ≥ 2
+ *  8. 点击前重新校验      —— refresh() && isVisibleToUser && isEnabled && 不是密码框 && windowId 匹配
+ *                            && 还是找到它时的那个控件（同类 / 同文案 / 同勾选状态）
+ *                            && 与根窗口的可见交集宽高 ≥ 2（手势只点这块可见区的中心）
  *  9. 开关稳定期          —— 同一开关同一 windowId 连续两次相同才点（1.2s）
  * 10. 配对入口稳定期      —— 配对行连续两次可见才点
  * 11. 翻到底就放弃        —— 最多滚 6 / 10 次；空转 4 次就返回失败交回手动，不干等超时
@@ -26,6 +29,7 @@ package com.dshpocket.agent.core
  * ## 明确不做的（边界）
  * - **不代点系统安全确认弹窗**（「允许 USB 调试吗」「允许在此网络上使用无线调试吗」）——
  *   检测到模态框只提示用户，由 [AssistedSetupRunner] 返回 BLOCKED；
+ *   AOSP 的确认框由系统进程弹出（包名 android，不是设置包），同样只提示、不干等超时；
  * - **不碰密码输入框** —— [MODAL_IDS] 整页排除；
  * - 不替用户启动 Shizuku、不代点 su 授权框；
  * - 不代开通知监听、不申请悬浮窗权限（提示浮层跟着无障碍服务走）。
@@ -160,12 +164,29 @@ object AssistedVendorSetup {
 
     // ── 铁律 3 ────────────────────────────────────────────────
 
-    /** 铁律 3：模态框 / 密码框 → 整页不可操作。 */
+    /** 铁律 3：模态框 / 密码框 → 整页不可操作。扫整棵树，不受 [MAX_NODES] 限制。 */
     fun pageBlocked(root: UiNode?): Boolean {
         if (root == null) return true
-        return flatten(root).any { node ->
-            node.isPassword || (node.viewIdResourceName?.substringAfterLast('/') in MODAL_IDS)
-        }
+        return walkAll(root).any { node -> node.isPassword || isModalResource(node) }
+    }
+
+    /**
+     * 铁律 3 的另一半：系统进程（android / SystemUI）自己的窗口压在设置上面。
+     * 「允许 USB 调试吗」「允许在此网络上使用无线调试吗」就是系统进程弹的，包名不是设置；
+     * 这时不代点、也不干等超时，直接按 BLOCKED 交回用户。
+     */
+    fun systemWindowOnTop(window: UiWindow?, settingsPackage: String?): Boolean {
+        val packageName = window?.packageName ?: return false
+        return packageName in SYSTEM_PACKAGES && packageName != settingsPackage
+    }
+
+    private fun isModalResource(node: UiNode): Boolean =
+        node.viewIdResourceName?.substringAfterLast('/') in MODAL_IDS
+
+    /** 不设节点上限的先序遍历：只给安全检查用，找目标仍走 [flatten]。 */
+    private fun walkAll(root: UiNode): Sequence<UiNode> = sequence {
+        yield(root)
+        for (child in root.children) yieldAll(walkAll(child))
     }
 
     // ── 铁律 5 ────────────────────────────────────────────────
@@ -210,18 +231,37 @@ object AssistedVendorSetup {
 
     // ── 铁律 8 ────────────────────────────────────────────────
 
-    /** 铁律 8：点击前重新校验。 */
+    /** 铁律 8：点击前重新校验（含「还是找到它时的那个控件」与「可见交集 ≥ 2px」）。 */
     fun revalidate(refreshed: UiNode?, node: UiNode, windowId: Int, root: UiNode?): Boolean {
         if (refreshed == null) return false
-        if (!refreshed.isVisibleToUser || !refreshed.isEnabled) return false
+        if (!refreshed.isVisibleToUser || !refreshed.isEnabled || refreshed.isPassword) return false
         if (refreshed.windowId != windowId || node.windowId != windowId) return false
         if (root == null) return false
+        if (!sameTarget(refreshed, node)) return false
         if (refreshed.right - refreshed.left < 2 || refreshed.bottom - refreshed.top < 2) return false
-        return intersects(refreshed, root)
+        val visible = clipToWindow(refreshed, root)
+        return visible.right - visible.left >= 2 && visible.bottom - visible.top >= 2
     }
 
-    private fun intersects(node: UiNode, root: UiNode): Boolean =
-        node.left < root.right && node.right > root.left && node.top < root.bottom && node.bottom > root.top
+    /**
+     * 点之前它还得是找到它时的那个控件。
+     * 节点 id 是「从窗口根出发的路径」，不是控件身份：列表滚动后同一条路径上可能是别的行。
+     */
+    fun sameTarget(refreshed: UiNode, node: UiNode): Boolean =
+        refreshed.className == node.className &&
+            refreshed.text == node.text &&
+            refreshed.contentDescription == node.contentDescription &&
+            refreshed.isCheckable == node.isCheckable &&
+            refreshed.isChecked == node.isChecked &&
+            refreshed.isPassword == node.isPassword
+
+    /** 节点与根窗口的可见交集：手势兜底只点这块区域的中心，不点屏幕外的那一半。 */
+    fun clipToWindow(node: UiNode, root: UiNode): UiNode = node.copy(
+        left = maxOf(node.left, root.left),
+        top = maxOf(node.top, root.top),
+        right = minOf(node.right, root.right),
+        bottom = minOf(node.bottom, root.bottom),
+    )
 
     // ── 树工具 ────────────────────────────────────────────────
 

@@ -205,6 +205,8 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   const focusHost = useRef(new FocusTargetHost()).current;
   const [focusRequest, setFocusRequest] = useState<FocusTarget | null>(null);
   const settingsScrollRef = useRef<ScrollView | null>(null);
+  /** ScrollView 内容容器的宿主：页内定位按它量行的内容坐标（innerViewRef 的类型不带 null）。 */
+  const settingsContentRef = useRef<View>(null) as React.RefObject<View>;
   const [paused, setPaused] = useState<boolean | null>(null);
   const [pauseBusy, setPauseBusy] = useState(false);
   const displayName = useDisplayName();
@@ -1105,7 +1107,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
   }, [back, currentPage, searchQuery]);
 
   const focusContext = useMemo(
-    () => ({ host: focusHost, scrollRef: settingsScrollRef, request: focusRequest }),
+    () => ({ host: focusHost, scrollRef: settingsScrollRef, contentRef: settingsContentRef, request: focusRequest }),
     [focusHost, focusRequest],
   );
 
@@ -1312,6 +1314,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
           <Animated.View style={slideStyle}>
           <ScrollView
             ref={settingsScrollRef}
+            innerViewRef={settingsContentRef}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
           >
@@ -1399,6 +1402,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
     <Animated.View style={slideStyle}>
     <ScrollView
       ref={settingsScrollRef}
+      innerViewRef={settingsContentRef}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
@@ -2245,7 +2249,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <BrandSettingsPanel focusKey={FOCUS_KEYS.BRAND} />
 
         <SectionLabel text="外观主题" />
-        <View style={styles.card} onLayout={focusTheme.onLayout}>
+        <View style={styles.card}>
           {focusTheme.overlay}
           <SlideSegmented<ThemeMode>
             options={THEME_OPTIONS}
@@ -2258,14 +2262,14 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
 
         <SectionLabel text="交互手感" />
         <View style={styles.card}>
-          <View style={styles.approvalHead} onLayout={focusHaptics.onLayout}>
+          <View style={styles.approvalHead}>
             {focusHaptics.overlay}
             <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
             <Switch value={hapticsEnabled} {...switchColors(tv.colors, hapticsEnabled)} accessibilityLabel="交互触感反馈" testID="agent-haptics-enabled"
               onValueChange={next => { setHapticsEnabled(next); void setHapticEnabled(next).then(() => { if (next) haptic('tick'); }); }} />
           </View>
           {hapticsEnabled ? (
-            <View style={{ marginTop: tv.space.md, gap: tv.space.sm }} onLayout={focusHapticIntensity.onLayout}>
+            <View style={{ marginTop: tv.space.md, gap: tv.space.sm }}>
               {focusHapticIntensity.overlay}
               <View style={styles.approvalHead}>
                 <Text style={[styles.capSub, { flex: 1 }]}>震感档位</Text>
@@ -2305,7 +2309,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         </View>
         <SectionLabel text="审批策略" />
         <View style={styles.card}>
-          <View style={styles.approvalList} onLayout={focusApproval.onLayout}>
+          <View style={styles.approvalList}>
             {focusApproval.overlay}
             {APPROVAL_MODE_OPTIONS.map((option) => {
               const selected = approvalMode === option.value;
@@ -2481,7 +2485,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         {showDshEntry ? (
           <>
             <SectionLabel text="其它入口" />
-            <View style={styles.card} onLayout={focusLegacyClient.onLayout}>
+            <View style={styles.card}>
               {focusLegacyClient.overlay}
               <Text style={styles.capTitle}>旧版 dsh 客户端</Text>
               <Text style={styles.hint}>
@@ -2504,7 +2508,7 @@ export function AgentSettingsScreen({ showDshEntry = false, page, active = true,
         <Text style={styles.footnote}>
           当前状态：{configured ? `已配置（${model.trim()}）` : '尚未完成模型与 Key 配置'}。
         </Text>
-        <View style={[styles.groupedCard, { marginTop: tv.space.md }]} onLayout={focusDiagnostics.onLayout}>
+        <View style={[styles.groupedCard, { marginTop: tv.space.md }]}>
           {focusDiagnostics.overlay}
           {renderInsetRow({
             key: 'advanced-diag',

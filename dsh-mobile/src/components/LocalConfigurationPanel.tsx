@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Switch, Text, View, type LayoutChangeEvent } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useTheme } from '../design/theme';
 import {
   HIG_ACTION_ROW,
@@ -88,9 +88,9 @@ export function LocalConfigurationPanel({
     open: boolean,
     press: () => void,
     disabled = false,
-    focus?: { onLayout: (event: LayoutChangeEvent) => void; overlay: React.ReactNode },
+    focus?: { overlay: React.ReactNode },
   ) => (
-    <View onLayout={focus?.onLayout} style={{ position: 'relative' }}>
+    <View style={{ position: 'relative' }}>
       {focus?.overlay}
       <MotionPressable
         accessibilityRole="button"

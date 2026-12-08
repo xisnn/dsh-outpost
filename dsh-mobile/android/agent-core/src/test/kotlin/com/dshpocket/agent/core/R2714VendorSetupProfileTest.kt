@@ -137,6 +137,9 @@ class R2714VendorSetupProfileTest {
         assertNull(VendorSetupProfile.developerOptions(profile(VendorFamily.SAMSUNG, SystemSkin.ONE_UI, 0)))
         // OxygenOS 全手动
         assertNull(VendorSetupProfile.developerOptions(profile(VendorFamily.OPLUS, SystemSkin.OXYGEN_OS, 13)))
+        // 认不出的厂商族同样 null：没有核对过的走法就不代点（复审补）
+        assertNull(VendorSetupProfile.developerOptions(profile(VendorFamily.GENERIC, SystemSkin.AOSP, 0)))
+        assertNull(VendorSetupProfile.developerOptions(profile(VendorFamily.GENERIC, SystemSkin.AOSP, 14)))
     }
 
     @Test
@@ -144,10 +147,6 @@ class R2714VendorSetupProfileTest {
         assertEquals(
             VendorSetupProfile.AOSP_MAX_TAPS,
             VendorSetupProfile.developerOptions(profile(VendorFamily.GOOGLE, SystemSkin.AOSP, 0))!!.maxTaps,
-        )
-        assertEquals(
-            VendorSetupProfile.AOSP_MAX_TAPS,
-            VendorSetupProfile.developerOptions(profile(VendorFamily.GENERIC, SystemSkin.AOSP, 0))!!.maxTaps,
         )
         assertEquals(
             VendorSetupProfile.AOSP_MAX_TAPS,

@@ -31,7 +31,7 @@ function HealthRow({
 }) {
   const focus = useFocusHighlight(focusKey);
   return (
-    <View style={[styles.row, separated ? styles.rowSep : null]} onLayout={focus.onLayout}>
+    <View style={[styles.row, separated ? styles.rowSep : null]}>
       {focus.overlay}
       <View style={styles.rowMain}>
         <View style={styles.rowTitleWrap}>

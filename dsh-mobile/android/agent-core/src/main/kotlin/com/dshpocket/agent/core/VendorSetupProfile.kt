@@ -265,12 +265,14 @@ object VendorSetupProfile {
 
     /**
      * 不在核对过的大版本区间一律返回 null 走手动 —— 这是不点错的关键。
+     * 认不出的厂商族（[VendorFamily.GENERIC]）同样返回 null：没有核对过的走法就不代点。
+     * Google / 华为的「关于手机 → 版本号」连点在各版本一致，不按大版本设区间。
      */
     fun developerOptions(profile: VendorDeviceProfile): DeveloperOptionsRoute? {
         val major = profile.skinMajor
         return when (profile.family) {
-            // Google / Huawei / Generic：关于手机 → 版本号，连点 7 次，Standard
-            VendorFamily.GOOGLE, VendorFamily.HUAWEI, VendorFamily.GENERIC -> DeveloperOptionsRoute(
+            // Google / Huawei：关于手机 → 版本号，连点 7 次，Standard
+            VendorFamily.GOOGLE, VendorFamily.HUAWEI -> DeveloperOptionsRoute(
                 start = RouteStart.ABOUT_PHONE,
                 intermediateLabel = null,
                 targetLabels = listOf("版本号", "Build number"),
@@ -278,6 +280,9 @@ object VendorSetupProfile {
                 wirelessLayout = WirelessLayout.STANDARD,
                 maxTaps = AOSP_MAX_TAPS,
             )
+
+            // 认不出的厂商没有核对过的走法：一律 null 走手动，不猜。
+            VendorFamily.GENERIC -> null
 
             VendorFamily.SAMSUNG -> if (major <= 0) {
                 null

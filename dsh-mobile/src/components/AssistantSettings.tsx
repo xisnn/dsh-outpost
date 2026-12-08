@@ -37,7 +37,6 @@ export function AssistantSettings({active, focusKey}: {active: boolean; focusKey
   return <>
     <SectionLabel text="默认数字助理" />
     <View
-      onLayout={focus.onLayout}
       style={{
       marginHorizontal: HIG_INSET_MARGIN,
       backgroundColor: colors.surfaceElevated,
