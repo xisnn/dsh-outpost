@@ -69,6 +69,10 @@ object ActionSafetyPolicy {
         val selfScreen: Boolean = false,
         val blockedPackages: Set<String> = emptySet(),
         val unattended: Boolean = false,
+        /** R27.13: a numeric keypad is on screen right now. */
+        /** R27.13: this run is read-only research, so outward and irreversible actions are denied outright. */
+        val readOnlyRun: Boolean = false,
+        val screenKeypadPresent: Boolean = false,
     )
 
     const val UNATTENDED_APPROVAL_UNAVAILABLE = "UNATTENDED_APPROVAL_UNAVAILABLE"
@@ -403,7 +407,28 @@ object ActionSafetyPolicy {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment action is hard-denied")
                 }
             }
-            if (ctx.toolName == "phone_open") {
+            // R27.13: in a read-only run the irreversible vocabulary is a code-level deny, not a prompt rule.
+            // Outside a read-only run the existing approval contract is untouched.
+            if (ctx.readOnlyRun && ctx.toolName in setOf("phone_tap", "phone_tap_xy", "phone_type", "phone_gesture")) {
+                if (IrreversibleActionPolicy.isIrreversibleActionTarget(ctx.semanticLabels())) {
+                    return Verdict(
+                        Tier.HARD_DENY,
+                        IrreversibleActionPolicy.IRREVERSIBLE_DENIED,
+                        "irreversible action is hard-denied in a read-only run",
+                    )
+                }
+            }
+            // Numeric keypad editing of a price or stock field is denied on its own, in every mode.
+            if (ctx.toolName in setOf("phone_tap", "phone_tap_xy", "phone_type") && ctx.targetEditable &&
+                IrreversibleActionPolicy.isNumericKeypadEditing(true, ctx.screenKeypadPresent, ctx.semanticLabels())
+            ) {
+                return Verdict(
+                    Tier.HARD_DENY,
+                    IrreversibleActionPolicy.NUMERIC_KEYPAD_DENIED,
+                    "price and stock editing is hard-denied",
+                )
+            }
+if (ctx.toolName == "phone_open") {
                 val argPkg = ctx.arguments["package"] as? String
                 if (isPaymentPackage(argPkg)) {
                     return Verdict(Tier.HARD_DENY, "PAYMENT_HARD_DENIED", "payment or banking app cannot be opened")

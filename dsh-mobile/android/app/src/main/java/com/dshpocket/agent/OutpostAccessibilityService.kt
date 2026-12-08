@@ -61,6 +61,8 @@ data class PhoneElement(
     val browsingContent: Boolean = false,
     val paymentTarget: Boolean = false,
     val actionablePayment: Boolean = false,
+    /** R27.13 stable address, w<windowId>/<childIndex>/... so a node keeps its identity across reads. */
+    val path: String = "",
 ) {
     val masked get() = ScreenSensitivity.MASK in listOf(text, description, hintText)
 }
@@ -375,7 +377,8 @@ class OutpostAccessibilityService : AccessibilityService() {
         var truncated = false
         var pixelsVerified = true
         var visited = 0
-        fun visit(node: AccessibilityNodeInfo?, depth: Int, clickableParent: Boolean = false) {
+        val rootPath = "w" + root.windowId
+        fun visit(node: AccessibilityNodeInfo?, depth: Int, clickableParent: Boolean = false, path: String = rootPath) {
             if (node == null || ++visited > MAX_ELEMENTS * 4 || elements.size >= MAX_ELEMENTS) {
                 truncated = true
                 return
@@ -417,12 +420,13 @@ class OutpostAccessibilityService : AccessibilityService() {
                     browsingContent = isBrowsingContent(node),
                     paymentTarget = payment,
                     actionablePayment = payment && (node.isClickable || clickableParent),
+                    path = path,
                 )
             }
             for (index in 0 until node.childCount) {
                 if (truncated) break
                 val child = node.getChild(index)
-                try { visit(child, depth + 1, node.isClickable || clickableParent) } finally { if (Build.VERSION.SDK_INT < 33) child?.recycle() }
+                try { visit(child, depth + 1, node.isClickable || clickableParent, path + "/" + index) } finally { if (Build.VERSION.SDK_INT < 33) child?.recycle() }
             }
         }
         visit(root, 0)

@@ -48,6 +48,8 @@ internal class PhoneTools(
     private val appPlaybooks: AppPlaybookStore,
     private val documents: AgentWorkspaceDocuments,
     private val handoff: HandoffGate,
+    /** R27.13 vision roles. Null means no vision model is configured, so the role tools are absent. */
+    private val vision: ((com.dshpocket.agent.core.ModelRequest) -> com.dshpocket.agent.core.ModelReply)? = null,
 ) {
     fun all(): List<AgentTool> = listOf(
         PhoneScreenTool(context, handoff),
@@ -62,7 +64,14 @@ internal class PhoneTools(
         PhoneScrollTool(handoff),
         PhoneKeyTool(handoff),
         PhoneHandoffTool(handoff),
-    )
+    ) + (vision?.let { PhoneVisionTools(context, it).all() } ?: emptyList())
+}
+
+/** R27.13: an action result carries what changed on screen, not the whole tree. */
+private fun actionReceipt(screen: PhoneSnapshot): String {
+    val json = org.json.JSONObject(PhoneBridge.screenJson(screen))
+    json.put("treeChanges", org.json.JSONObject(PhoneTreeReceipts.changes(screen).toJson().toString()))
+    return json.toString()
 }
 
 private fun guard(handoff: HandoffGate, screen: PhoneSnapshot = PhoneBridge.stableSnapshot()): ToolOutput? {
@@ -98,7 +107,7 @@ private fun screenOutput(
     if (screen.sensitiveReason == "APP_BLOCKED") return ToolOutput(ToolStatus.DENIED, AppAccessPolicy.blockedMessage(screen.packageName.orEmpty()))
     if (ActionSafetyPolicy.isPaymentPackage(screen.packageName)) return paymentDenied()
     if (screen.error == null) return ToolOutput(
-        ToolStatus.OK, "$prefix\n" + PhoneBridge.screenJson(screen),
+        ToolStatus.OK, "$prefix\n" + actionReceipt(screen),
         playbookObservation = navigation?.takeIf {
             it.packageName == screen.packageName && !screen.locked && !screen.sensitive &&
                 !PhoneBridge.isCancelled() && !PhoneBridge.isSensitivePackage(it.packageName) &&
@@ -205,12 +214,24 @@ private class PhoneScreenTool(private val context: Context, private val handoff:
                 SensitiveEscapePolicy.sensitiveDenial(reason, "screen content is not sent to the model"),
             )
         }
-        val lines = PhoneOcr.supplement(context, screen, call.arguments["ocr"] == true)
+        // R27.13: whether to read the text on screen is decided by tree quality, not by a timer.
+        val assessment = PhoneTreeReceipts.assess(screen, call.arguments["ocr"] == true)
+        val lines = if (assessment.readsText) PhoneOcr.supplement(context, screen, true) else null
         val fresh = PhoneBridge.snapshot()
         guard(handoff, fresh)?.let { return it }
         val result = org.json.JSONObject(PhoneBridge.screenJson(fresh))
         if (screen.windowId != fresh.windowId || OutpostAccessibilityService.fingerprintOf(screen) != OutpostAccessibilityService.fingerprintOf(fresh)) return ToolOutput(ToolStatus.OK, result.toString())
-        if (lines != null && lines.length() > 0) result.put("ocrLines", lines)
+        // An explicit observe is the only place the whole tree is returned, grouped by window.
+        result.put("tree", org.json.JSONObject(PhoneTreeReceipts.observe(fresh)))
+        result.put("treeQuality", assessment.decision.name.lowercase())
+        result.put("treeQualityReason", assessment.reason)
+        if (assessment.readsText) {
+            val dims = PhoneBridge.resolveDisplayDimensions(context, fresh.displayId) ?: (1 to 1)
+            val supplement = PhoneTreeReceipts.visibleText(fresh, lines, dims.first, dims.second)
+            result.put("visibleText", org.json.JSONArray(supplement.visibleText))
+            result.put("textStatus", supplement.status.name.lowercase())
+            if (lines != null && lines.length() > 0) result.put("ocrLines", lines)
+        }
         return ToolOutput(ToolStatus.OK, result.toString())
     }
 }

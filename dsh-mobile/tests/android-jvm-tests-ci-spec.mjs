@@ -183,6 +183,12 @@ const EXPECTED = {
   // R27.10：无感做梦 2.0 语义记忆沉淀（6）+ 原生本地视频理解契约与采样策略（4）。
   'SemanticDreamTest.kt': 6,
   'VideoInspectPolicyTest.kt': 4,
+  // R27.13 副屏资料搜索：增量读屏回执与树质量读字（17）/ 视觉双角色与证据账本核查（18）/
+  // 不可逆硬拒、页数预算、屏幕诊断、停滞熔断与唯一执行入口（18）/ 资料研究编排、任务卡与运行记录（16）。
+  'R2713ScreenReadTest.kt': 17,
+  'R2713VisionAndEvidenceTest.kt': 18,
+  'R2713SafetyAndBudgetTest.kt': 21,
+  'R2713ResearchAndTaskTest.kt': 16,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

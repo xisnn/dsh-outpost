@@ -12,6 +12,12 @@ if (providers.gradleProperty('DSH_TEST_APPLICATION_ID').orNull in ['com.dshoutpo
     project(':r271-fixture').projectDir = file('../tests/acceptance/r271-fixture')
 }
 
+// R27.13 offline synthetic research source, used only by the emulator acceptance.
+if (providers.gradleProperty('DSH_R2713_FIXTURE').isPresent()) {
+    include ':r2713-fixture'
+    project(':r2713-fixture').projectDir = file('../tests/acceptance/r2713-fixture')
+}
+
 if (providers.gradleProperty('DSH_R21_FIXTURE').isPresent()) {
     include ':r21-fixture'
     project(':r21-fixture').projectDir = file('../tests/acceptance/r21-fixture')

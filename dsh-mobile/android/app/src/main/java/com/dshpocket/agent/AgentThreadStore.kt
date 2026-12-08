@@ -332,6 +332,28 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         saveState(state)
     }
 
+    /**
+     * R27.13 research material lands in the standalone quick inbox, never in a
+     * human conversation. The inbox session is created on first use and is
+     * always excluded from memory.
+     */
+    @Synchronized
+    fun appendResearchInbox(text: String) {
+        if (!writable) return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val state = loadState()
+        val now = System.currentTimeMillis()
+        val inbox = state.sessions.firstOrNull { it.id == QUICK_INBOX_ID && it.systemInbox } ?: SessionRecord(
+            id = QUICK_INBOX_ID, title = QUICK_INBOX_TITLE, createdAt = now, updatedAt = now,
+            messages = mutableListOf(), avatar = "inbox", systemInbox = true, excludeFromMemory = true,
+        ).also(state.sessions::add)
+        if (inbox.messages.size >= MAX_MESSAGES) inbox.archived += inbox.messages.removeAt(0)
+        inbox.messages += AgentThreadMessage("assistant", clean, now, excludeFromMemory = true)
+        inbox.updatedAt = now
+        saveState(state)
+    }
+
     data class CompactionInput(val sessionId: String, val summary: String?, val messages: List<AgentThreadMessage>, val privacyVersion: String)
 
     @Synchronized

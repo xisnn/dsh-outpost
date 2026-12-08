@@ -394,7 +394,8 @@ test('PhoneOpenTool reads playbooks only on the successful phone_open path', () 
   const runtime = readMobile(`${nativePath}/AgentRuntime.kt`);
   const tools = readMobile(`${nativePath}/PhoneTools.kt`);
   assert.match(runtime, /val appPlaybooks by lazy\s*\{/);
-  assert.match(runtime, /PhoneTools\(app,\s*::installedApps,\s*appPlaybooks,\s*workspaceDocuments\)\s*\{[^}]*\}\.all\(\)/);
+  // R27.13：PhoneTools 新增可选 vision 形参，探索器这条只读构造改用具名 handoff，行为不变。
+  assert.match(runtime, /PhoneTools\(app,\s*::installedApps,\s*appPlaybooks,\s*workspaceDocuments,\s*handoff\s*=\s*\{\s*false\s*\}\)\.all\(\)/);
   assert.match(tools, /PhoneOpenTool\(context,\s*handoff,\s*appPlaybooks\)/);
   const open = tools.slice(tools.indexOf('private class PhoneOpenTool'), tools.indexOf('internal class AppShortcutOpenTool'));
   assert.match(open, /name = "phone_open"[\s\S]*?"required" to listOf\("package"\)/);
