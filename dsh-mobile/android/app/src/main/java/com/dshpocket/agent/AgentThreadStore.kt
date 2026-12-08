@@ -250,7 +250,13 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
         val sensitive = excludeFromMemory || files.any { !searchable(com.dshpocket.agent.core.ChatSearchText.visiblePath(it.relativePath)) } || fields(target.id, full).filter(String::isNotBlank).any { !searchable(it) } ||
             (prompt?.excludeFromMemory == true) || (role == "assistant" && runId != null && prompts.any { it.runId == runId && it.excludeFromMemory }) ||
             (source != null && (source.archived + source.messages).lastOrNull { it.role == "assistant" && it.runId == runId }?.excludeFromMemory != false)
-        val message = if (sensitive && childId != null) privateReceipt(full) else full.copy(text = clean.take(12_000), excludeFromMemory = sensitive)
+        // A private turn must not leave its original prompt, attachment appendix, recalls, or
+        // dynamic context in a second plaintext field. Redaction at replay time is too late.
+        val message = if (sensitive && childId != null) privateReceipt(full) else full.copy(
+            text = clean.take(12_000),
+            excludeFromMemory = sensitive,
+            modelContext = full.modelContext.takeUnless { sensitive },
+        )
         target.messages.add(if (end < 0) target.messages.size else end, message)
         trimSessionMessages(target, now)
         target.updatedAt = now
@@ -714,10 +720,22 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
 
     private fun loadState(): ThreadState {
         val state = readState()
+        var scrubbedModelContext = false
+        for (session in state.sessions) for (rows in listOf(session.archived, session.messages)) {
+            for (i in rows.indices) {
+                val item = rows[i]
+                val sensitiveContext = item.modelContext != null &&
+                    (session.excludeFromMemory || item.excludeFromMemory || !searchable(item.modelContext))
+                if (sensitiveContext) {
+                    rows[i] = item.copy(excludeFromMemory = true, modelContext = null)
+                    scrubbedModelContext = true
+                }
+            }
+        }
         if (!writable) return state.also(::remember)
         updateExclusions()
         val version = "2/" + credentialVersion
-        if (state.privacyVersion != version) {
+        if (state.privacyVersion != version || scrubbedModelContext) {
             val withheld = index.withheldAnchors()
             val replies = mutableMapOf<Pair<String, String?>, Boolean>()
             for (session in state.sessions.sortedBy { it.parentId == null }) {
@@ -734,7 +752,7 @@ class AgentThreadStore(context: Context, private val writable: Boolean = true) {
                     }
                     val privateReply = item.role == "assistant" && ((promptByRun[item.runId] == true || privatePrompt) ||
                         (item.childId != null && replies[item.childId to item.runId] != false))
-                    if (sensitive || privateReply) rows[i] = if (item.childId != null) privateReceipt(item) else item.copy(excludeFromMemory = true)
+                    if (sensitive || privateReply) rows[i] = if (item.childId != null) privateReceipt(item) else item.copy(excludeFromMemory = true, modelContext = null)
                     if (session.parentId != null && item.role == "assistant") replies[session.id to item.runId] = rows[i].excludeFromMemory
                 }
                 val summary = session.compactedSummary

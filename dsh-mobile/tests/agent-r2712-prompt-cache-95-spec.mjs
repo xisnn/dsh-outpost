@@ -74,14 +74,17 @@ test('2. 跨轮逐字节一致：modelContext 只作模型回放，绝不污染 
   // 持久化走独立方法。
   assert.match(threadStore, /private fun JSONObject\.putModelContext/);
 
-  // 敏感轮次回放时一并抹掉 modelContext。
+  // 敏感轮次在落盘前和旧数据重载时都抹掉 modelContext，而不只依赖回放脱敏。
   assert.match(threadStore, /modelContext = null\)/);
+  assert.match(threadStore, /modelContext = full\.modelContext\.takeUnless \{ sensitive \}/);
+  assert.match(threadStore, /val sensitiveContext = item\.modelContext != null &&[\s\S]*?!searchable\(item\.modelContext\)/);
+  assert.match(threadStore, /state\.privacyVersion != version \|\| scrubbedModelContext/);
 
   // 写侧：executeRun 存的是「去掉时间后缀」的真实字节。
   assert.match(runtime, /val modelContext = composeModelUserText\(/);
-  assert.match(runtime, /excludeFromMemory = privateInput, modelContext = modelContext\)/);
+  assert.match(runtime, /excludeFromMemory = privateInput, modelContext = modelContext\.takeUnless \{ privateInput \}/);
   // 插话路径同样持久化含 checkpoint 的真实字节。
-  assert.match(runtime, /modelContext = message\.text \+ checkpoint\)/);
+  assert.match(runtime, /modelContext = \(message\.text \+ checkpoint\)\.takeUnless \{ privateTurn \}/);
 });
 
 test('3. Anthropic 第 4 个尾部移动断点，总数恒 ≤ 4', () => {

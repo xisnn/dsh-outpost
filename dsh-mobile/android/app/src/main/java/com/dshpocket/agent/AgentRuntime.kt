@@ -1228,7 +1228,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
             }
             if (recordThread) {
                 val shownGoal = if (unattended) "定时任务 · ${scheduledStarted?.title}\n$cleanGoal" else cleanGoal
-                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id, steerStatus = if (forwarded) "forwarded" else null, clockLabel = clockLabel, excludeFromMemory = privateInput, modelContext = modelContext)
+                thread.appendToSession(targetSessionId, "user", shownGoal, attachments, runId = id, steerStatus = if (forwarded) "forwarded" else null, clockLabel = clockLabel, excludeFromMemory = privateInput, modelContext = modelContext.takeUnless { privateInput })
                 emitThreadChanged()
             }
             val skillBuddyId = targetSessionId?.let(thread::buddyOf)
@@ -1989,7 +1989,7 @@ class AgentRuntime private constructor(private val process: Process, val threadI
                         if (recordThread) steered.forEach { (task, message, privateTurn) ->
                             thread.appendToSession(targetSessionId, "user", task.goal, task.attachments,
                                 runId = id, steerStatus = "applied", clockLabel = steerClock, excludeFromMemory = privateTurn,
-                                modelContext = message.text + checkpoint)
+                                modelContext = (message.text + checkpoint).takeUnless { privateTurn })
                         }
                         return steered.map { (_, message, _) -> message.copy(text = message.text + checkpoint + modelTimeSuffix(steerClock)) }
                     }

@@ -11,6 +11,7 @@ package com.dshpocket.agent.core
  * [AgentThreadMessage.modelContext]；回放侧（AgentThreadStore 读回 prior）把该字段原样喂回
  * 同一个函数，用同一条消息的 clockLabel 补回同一份后缀。
  * 两侧共用这一份逻辑 → Turn N 发送给模型的 User 消息 === Turn N+1 的 prior[k]。
+ * 敏感轮次不得持久化这份上下文；存储层负责在写入及旧数据重载时将其清除。
  */
 object ModelUserText {
 
