@@ -11,12 +11,12 @@
 import { settingsText } from './settingsStrings';
 
 /** 只在某种能力在时才出现的入口；和设置里对应那一行的显示条件一一对应。 */
-export type SettingsRequirement = 'speech' | 'phoneData' | 'dshClient';
+export type SettingsRequirement = 'speech' | 'phoneData' | 'floatingCapsule';
 
 export const ALL_SETTINGS_REQUIREMENTS: readonly SettingsRequirement[] = [
   'speech',
   'phoneData',
-  'dshClient',
+  'floatingCapsule',
 ];
 
 export type SettingsPageId =
@@ -52,9 +52,9 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
   { id: 'home', titleKey: 'page.home', icon: '⚙', parent: 'home' },
   { id: 'model', titleKey: 'page.model', icon: '✧', parent: 'home' },
   { id: 'phone', titleKey: 'page.phone', icon: '▣', parent: 'home' },
-  { id: 'phoneData', titleKey: 'page.phoneData', icon: '☷', parent: 'phone', requires: 'phoneData' },
-  { id: 'packs', titleKey: 'page.packs', icon: '▦', parent: 'home' },
-  { id: 'access', titleKey: 'page.access', icon: '☷', parent: 'home' },
+  { id: 'phoneData', titleKey: 'page.phoneData', icon: '☷', parent: 'home', requires: 'phoneData' },
+  { id: 'packs', titleKey: 'page.packs', icon: '▦', parent: 'advanced' },
+  { id: 'access', titleKey: 'page.access', icon: '☷', parent: 'safety' },
   { id: 'persona', titleKey: 'page.persona', icon: '✎', parent: 'home' },
   { id: 'safety', titleKey: 'page.safety', icon: '◇', parent: 'home' },
   { id: 'appearance', titleKey: 'page.appearance', icon: '✿', parent: 'home' },

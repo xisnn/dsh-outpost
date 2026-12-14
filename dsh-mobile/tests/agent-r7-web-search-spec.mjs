@@ -138,13 +138,14 @@ test('AgentModelEffortSheet houses quick web search mode toggle across themes wi
 test('Phase R7 zero composer clutter invariant and cross-layer security wiring hold', () => {
   const readRel = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
 
-  const butler = readRel('../src/screens/AgentButlerScreen.tsx');
-  assert.match(butler, /onSelectWebSearchMode=\{\(mode\) => void selectQuickWebSearchMode\(mode\)\}/);
+  const butlerOverlays = readRel('../src/screens/AgentButlerOverlays.tsx');
+  const butlerComposer = readRel('../src/screens/AgentButlerComposer.tsx');
+  assert.match(butlerOverlays, /onSelectWebSearchMode=\{\(mode\) => void onSelectWebSearchMode\(mode\)\}/);
   // Assert zero web search pill was added inside the composer footer bar.
-  const footerStart = butler.indexOf('footerLeft={');
-  const footerEnd = butler.indexOf('onChangeText={handleDraftChange}', footerStart);
+  const footerStart = butlerComposer.indexOf('footerLeft={');
+  const footerEnd = butlerComposer.indexOf('onChangeText={onDraftChange}', footerStart);
   assert.ok(footerStart > 0 && footerEnd > footerStart);
-  const footerBlock = butler.slice(footerStart, footerEnd);
+  const footerBlock = butlerComposer.slice(footerStart, footerEnd);
   assert.doesNotMatch(footerBlock, /webSearchMode|selectQuickWebSearchMode|联网搜索|Web Search/);
 
   const urlPolicy = readRel('../android/agent-core/src/main/kotlin/com/dshpocket/agent/core/WebUrlPolicy.kt');

@@ -230,7 +230,7 @@ export function formatHistoryPhase(phase: AgentPhase): {
     case 'running':
       return { label: '执行中', tone: 'accent' };
     case 'waiting_phone_seat':
-      return { label: '等待手机座位', tone: 'warning' };
+      return { label: '等待手机空闲', tone: 'warning' };
     case 'waiting_user':
       return { label: '等待确认', tone: 'warning' };
     case 'stopping':

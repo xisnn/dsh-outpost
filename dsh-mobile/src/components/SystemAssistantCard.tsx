@@ -5,9 +5,10 @@
  * 不写参数说明 —— 那是 SKILL.md 的事。
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { NativeModules, Platform, StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, StyleSheet, Switch, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
+import { getOutpostAgentNative } from '../core/outpostBridge';
 import { switchColors } from '../design/switchColors';
 import { useTheme } from '../design/theme';
 
@@ -43,14 +44,14 @@ const TOOL_LABELS: Record<string, string> = {
   assistant_ask: '生活服务',
 };
 
-const bridge = NativeModules.OutpostAgent as
-  | {
-      getSystemAssistantStatus(): Promise<string>;
-      setSystemAssistantEnabled(enabled: boolean): Promise<boolean>;
-      setSystemAssistantForegroundFallback(enabled: boolean): Promise<boolean>;
-      clearSystemAssistantLog(): Promise<boolean>;
-    }
-  | undefined;
+type SystemAssistantBridge = {
+  getSystemAssistantStatus(): Promise<string>;
+  setSystemAssistantEnabled(enabled: boolean): Promise<boolean>;
+  setSystemAssistantForegroundFallback(enabled: boolean): Promise<boolean>;
+  clearSystemAssistantLog(): Promise<boolean>;
+};
+
+const getBridge = () => getOutpostAgentNative<SystemAssistantBridge>();
 
 const EMPTY: SystemAssistantStatus = {
   detected: false,
@@ -72,13 +73,14 @@ function formatTime(at: number): string {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function SystemAssistantCard({ active }: { active: boolean }) {
+export function SystemAssistantCard({ active, style }: { active: boolean; style?: StyleProp<ViewStyle> }) {
   const tv = useTheme();
   const styles = React.useMemo(() => makeStyles(tv), [tv]);
   const [status, setStatus] = useState<SystemAssistantStatus>(EMPTY);
   const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(() => {
+    const bridge = getBridge();
     if (Platform.OS !== 'android' || !bridge) return;
     let live = true;
     bridge
@@ -103,6 +105,7 @@ export function SystemAssistantCard({ active }: { active: boolean }) {
 
   const toggle = useCallback(
     async (key: 'enabled' | 'foregroundFallback', value: boolean) => {
+      const bridge = getBridge();
       if (!bridge) return;
       // 乐观更新：开关立刻跟手，不等原生回执，避免闪烁。
       setStatus(prev => ({ ...prev, [key]: value }));
@@ -119,6 +122,7 @@ export function SystemAssistantCard({ active }: { active: boolean }) {
   );
 
   const clearLog = useCallback(async () => {
+    const bridge = getBridge();
     if (!bridge) return;
     setStatus(prev => ({ ...prev, recent: [] }));
     try {
@@ -128,19 +132,19 @@ export function SystemAssistantCard({ active }: { active: boolean }) {
     }
   }, [refresh]);
 
-  if (Platform.OS !== 'android' || !bridge) return null;
+  if (Platform.OS !== 'android' || !getBridge()) return null;
 
   return (
-    <View style={styles.card}>
+    <View style={[style ?? styles.card, styles.content]}>
       <View style={styles.headerRow}>
         <View style={styles.titleWrap}>
+          <Text style={styles.title}>本机系统助手 MCP</Text>
           <View
             style={[
               styles.dot,
               { backgroundColor: status.available ? tv.colors.success : tv.colors.textFaint },
             ]}
           />
-          <Text style={styles.title}>本机系统助手 MCP</Text>
         </View>
         <Switch
           value={status.enabled}
@@ -222,21 +226,22 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
-      gap: 8,
     },
-    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    titleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
+    content: { gap: tv.space.sm },
+    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: tv.space.sm },
+    titleWrap: { flexDirection: 'row', alignItems: 'center', gap: tv.space.sm, flex: 1 },
     dot: { width: 8, height: 8, borderRadius: 4 },
-    title: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', flexShrink: 1 },
-    sub: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.5 },
+    title: { color: C.text, fontSize: tv.type.sm, lineHeight: tv.type.sm * 1.4, fontWeight: '600', flexShrink: 1 },
+    sub: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.6 },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       minHeight: 44,
+      gap: tv.space.sm,
     },
-    rowTitle: { color: C.text, fontSize: tv.type.xs, flexShrink: 1 },
-    toolsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    rowTitle: { color: C.text, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.6, flexShrink: 1 },
+    toolsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: tv.space.xs },
     chip: {
       paddingHorizontal: 9,
       paddingVertical: 5,
@@ -244,8 +249,8 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       backgroundColor: C.fillControl,
     },
     chipText: { color: C.textSecondary, fontSize: tv.type.xs },
-    logWrap: { gap: 6, marginTop: 2 },
-    logRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+    logWrap: { gap: tv.space.xs },
+    logRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: tv.space.sm },
     logText: { color: C.textSecondary, fontSize: tv.type.xs, flexShrink: 1 },
     logStatus: { fontSize: tv.type.xs, fontWeight: '500' },
     // 表单操作按钮右对齐（铁律 4）。

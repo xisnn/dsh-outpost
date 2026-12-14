@@ -185,27 +185,35 @@ test('A workspace .PDF file opens the PDF viewer on filename press and Preview',
     listWorkspaceFiles: async () => [listed, { ...listed, path: 'folder.pdf', name: 'folder.pdf', isDirectory: true }],
     readWorkspaceFile: () => assert.fail('PDF must use the image page viewer'),
   };
-  const h = hookHarness((react) => loadSource('screens/AgentWorkspaceScreen.tsx', {
+  const noopStyles = new Proxy({}, { get: () => ({}) });
+  const h = hookHarness((react) => loadSource('screens/AgentWorkspaceFilesTab.tsx', {
     react: Object.assign(react, { useCallback: (fn, deps) => react.useMemo(() => fn, deps) }),
     'react-native': native({ AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } }),
     '../core/agent': { agentClient: client },
-    '../core/agentCapabilities': {},
     '../components/BuddyFileLibrary': { BuddyFileLibrary: 'FileLibrary' },
-    '../components/AgentScheduledTasksPanel': { AgentScheduledTasksPanel: 'ScheduledTasks' },
     '../components/AgentDeliverableCard': { AgentDeliverableCard: 'DeliverableCard' },
-    '../components/AgentHealthChecklistCard': { AgentHealthChecklistCard: 'Checklist' },
-    '../components/Header': { Header: 'Header' },
     '../components/MarkdownView': { MarkdownView: 'MarkdownView' },
     '../components/MotionModal': { MotionModal: 'Modal' },
     '../components/MotionPressable': { MotionPressable: 'Pressable' },
-    '../components/OpticalCapsule': { OpticalCapsule: 'OpticalCapsule' },
-    '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
+    '../components/RureaDialog': { useDialog: () => () => {} },
+    '../components/ThemedTextInput': { ThemedTextInput: 'TextInput' },
     '../components/clipboard': {},
     '../design/theme': { useTheme: () => ({ ...palettes, colors: palettes.lightPalette }) },
-    '../nav/NavHost': { useNav: () => ({}) },
-  }).AgentWorkspaceScreen, {});
+  }).AgentWorkspaceFilesTab, {
+    active: true,
+    visible: true,
+    styles: noopStyles,
+    actionsRef: { current: null },
+    onOwnerReadyChange: () => {},
+    onError: () => {},
+    onToast: () => {},
+  });
+  const library = () => nodes(h.render()).find(node => node.type === 'FileLibrary').props;
+  library().onOwner('public');
+  h.render();
   await afterAction();
-  const tree = h.render();
+  const {files, renderFile} = library();
+  const tree = {props: {}, children: files.map(renderFile)};
   const row = nodes(tree).find((node) => node.type === 'DeliverableCard');
   assert.equal(row?.props.deliverable.kind, 'pdf');
   assert.ok(button(tree, '打开目录 folder.pdf'));
@@ -217,7 +225,7 @@ test('A workspace .PDF file opens the PDF viewer on filename press and Preview',
     card.button(`${action} ${listed.name}`).props.onPress();
     card.render();
     const preview = card.find((node) => node.type === 'PdfViewer');
-    assert.equal(preview?.props.file.relativePath, listed.path);
+    assert.equal(preview?.props.file.relativePath, '@library/public/' + listed.path);
     preview.props.onClose();
     card.render();
     assert.equal(card.find((node) => node.type === 'PdfViewer'), undefined);

@@ -12,10 +12,13 @@ test('AgentScreenOffNotice renders the screen-off semantics verbatim', () => {
 });
 
 test('R26.3: screen-off notice lives in settings, not pinned under the chat composer', () => {
-  const chat = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const chat = [
+    '../src/screens/AgentButlerScreen.tsx',
+    '../src/screens/AgentButlerComposer.tsx',
+  ].map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8')).join('\n');
   assert.doesNotMatch(chat, /<AgentScreenOffNotice\s*\/>/);
 
-  const settings = fs.readFileSync(new URL('../src/screens/AgentSettingsScreen.tsx', import.meta.url), 'utf8');
+  const settings = fs.readFileSync(new URL('../src/screens/AgentSettingsSubpages.tsx', import.meta.url), 'utf8');
   assert.match(settings, /import \{ AgentScreenOffNotice \} from '\.\.\/components\/AgentScreenOffNotice';/);
   assert.match(settings, /<AgentScreenOffNotice \/>/);
 });

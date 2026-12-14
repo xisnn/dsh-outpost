@@ -103,11 +103,11 @@ test('Approval UI surfaces (overlay + RN screens) enforce expiresAt countdown an
   assert.match(overlay, /val allowDisabled = backgroundLost \|\| expired/);
 
   for (const [rel, src] of [
-    ['../src/screens/AgentButlerScreen.tsx', fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8')],
+    ['../src/screens/AgentButlerFeed.tsx', fs.readFileSync(new URL('../src/screens/AgentButlerFeed.tsx', import.meta.url), 'utf8')],
     ['../src/components/AgentApprovalPrompt.tsx', fs.readFileSync(new URL('../src/components/AgentApprovalPrompt.tsx', import.meta.url), 'utf8')],
     ['../src/screens/AgentDemoScreen.tsx', fs.readFileSync(new URL('../src/screens/AgentDemoScreen.tsx', import.meta.url), 'utf8')],
   ]) {
-    if (rel.endsWith('AgentButlerScreen.tsx')) {
+    if (rel.endsWith('AgentButlerFeed.tsx')) {
       assert.match(src, /AgentApprovalPrompt/, `${rel} should wire AgentApprovalPrompt`);
       continue;
     }

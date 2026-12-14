@@ -172,11 +172,13 @@ test('设置首页骨架：5 组 + 独立卡，首页行不传静态副标题', 
     HOME_GROUPS.map((group) => group.id),
     ['model', 'capability', 'preference', 'data', 'advanced'],
   );
+  // Wave 3 瘦身：5 组共 10 行高频日常项 + 2 张独立卡 = 12 项，零重复入口
   assert.equal(homeRowsOf('model').length, 1);
-  assert.equal(homeRowsOf('capability').length, 9);
-  assert.equal(homeRowsOf('preference').length, 7);
-  assert.equal(homeRowsOf('data').length, 6);
+  assert.equal(homeRowsOf('capability').length, 3);
+  assert.equal(homeRowsOf('preference').length, 3);
+  assert.equal(homeRowsOf('data').length, 2);
   assert.equal(homeRowsOf('advanced').length, 1);
+  assert.ok(ALL_HOME_ROWS.length >= 10 && ALL_HOME_ROWS.length <= 12);
 
   // 独立卡：少用的总闸 + 关于（状态卡由屏幕单独画）
   assert.equal(ALL_HOME_ROWS.length, HOME_ROWS.length + 2);
@@ -327,6 +329,21 @@ test('设置搜索：AND 语义、排序阶梯、路径显示、每个页面都�
   assert.equal(hit.item.title.slice(start, end + 1), '无线');
 });
 
+test('phone settings search resolves the capsule, secondary display and data permissions to their actual destinations', () => {
+  const items = resolveSearchItems(availableSearchEntries(), settingsText);
+  for (const query of ['悬浮胶囊', '全局悬浮胶囊', '悬浮球']) {
+    const [hit] = searchSettings(items, query);
+    assert.equal(hit.item.title, '全局悬浮胶囊');
+    assert.deepEqual(hit.item.entry.destination, { kind: 'page', page: 'phone', focus: FOCUS_KEYS.FLOATING_CAPSULE });
+  }
+  assert.deepEqual(searchSettings(items, '后台副屏')[0].item.entry.destination,
+    { kind: 'screen', screen: 'BackgroundDisplay' });
+  assert.deepEqual(searchSettings(items, '手机数据权限')[0].item.entry.destination,
+    { kind: 'page', page: 'phoneData' });
+  const unsupported = resolveSearchItems(availableSearchEntries(new Set(['phoneData'])), settingsText);
+  assert.equal(searchSettings(unsupported, '悬浮球').length, 0);
+});
+
 test('页内定位：nonce 连点两次仍触发，只清匹配的 target', () => {
   const host = new FocusTargetHost();
   assert.equal(host.current, null);
@@ -368,16 +385,22 @@ test('返回栈：单张 parent 表、无环、每页都能回首页', () => {
   assert.equal(settingsParentHasCycle(), false);
   assert.equal(settingsParent('home'), 'home');
   assert.equal(settingsDepth('home'), 0);
-  // 手机数据权限独立成页，parent 是「手机与副屏」——真实的两层深度
-  assert.equal(settingsParent('phoneData'), 'phone');
-  assert.equal(settingsDepth('phoneData'), 2);
+  // 手机数据权限由首页数据分组直达，返回栈不能插入手机与副屏。
+  assert.equal(settingsParent('phoneData'), 'home');
+  assert.equal(settingsDepth('phoneData'), 1);
 
   for (const page of SETTINGS_PAGES) {
     const chain = settingsPageChain(page.id);
     assert.equal(chain[0], page.id);
     assert.equal(chain[chain.length - 1], 'home', `${page.id} 必须能一路回到首页`);
-    // 单张表：除首页和 phoneData 外，全部直接挂在首页下
-    if (page.id !== 'home' && page.id !== 'phoneData') {
+    // Wave 3 精简层级：除 packs -> advanced、access -> safety 两处二级子页外，其余直接挂在首页下
+    if (page.id === 'packs') {
+      assert.equal(settingsParent(page.id), 'advanced');
+      assert.equal(settingsDepth(page.id), 2);
+    } else if (page.id === 'access') {
+      assert.equal(settingsParent(page.id), 'safety');
+      assert.equal(settingsDepth(page.id), 2);
+    } else if (page.id !== 'home') {
       assert.equal(settingsParent(page.id), 'home');
     }
   }
@@ -388,7 +411,7 @@ test('门控：能力不在时入口不显示、搜索也不出现，共用同�
   const all = new Set(ALL_SETTINGS_REQUIREMENTS);
 
   // 共用枚举
-  assert.deepEqual([...ALL_SETTINGS_REQUIREMENTS], ['speech', 'phoneData', 'dshClient']);
+  assert.deepEqual([...ALL_SETTINGS_REQUIREMENTS], ['speech', 'phoneData', 'floatingCapsule']);
   assert.equal(settingsRequirementMet(undefined, none), true);
   assert.equal(settingsRequirementMet('speech', none), false);
   assert.equal(settingsRequirementMet('speech', all), true);
@@ -397,7 +420,7 @@ test('门控：能力不在时入口不显示、搜索也不出现，共用同�
   assert.equal(settingsPageVisible('phoneData', none), false);
   assert.equal(settingsPageVisible('phoneData', all), true);
   // 能力消失时不允许停在隐藏页
-  assert.equal(settingsResolveVisiblePage('phoneData', none), 'phone');
+  assert.equal(settingsResolveVisiblePage('phoneData', none), 'home');
 
   // 搜索也不出现
   const gated = SETTINGS_SEARCH_INDEX.filter((entry) => entry.requires);
@@ -443,7 +466,7 @@ test('前置条件：顺序即严重度，Android 11 及以下只报系统太旧
   const ready = {
     modelReady: true,
     sdkInt: 34,
-    assistantRunning: true,
+    backgroundIssue: null,
     accessibility: 'on',
     notificationsEnabled: true,
     notificationChannelMuted: false,
@@ -462,7 +485,7 @@ test('前置条件：顺序即严重度，Android 11 及以下只报系统太旧
   const old = buildPreconditions({
     ...ready,
     sdkInt: PHONE_MIN_SDK - 1,
-    assistantRunning: false,
+    backgroundIssue: 'pairing',
     accessibility: 'off',
   });
   assert.equal(old.length, 1);

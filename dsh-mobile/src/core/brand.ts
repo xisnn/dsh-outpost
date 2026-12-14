@@ -2,7 +2,7 @@
  * 品牌身份（双品牌主题 + 用户自定义名称/图标）的持久化与原生桥接。
  *
  * 三层数据：
- *   1. 官方内置品牌（`rurea` / `hotaru`）—— 整套色板、头像、通话立绘与桌面启动别名；
+ *   1. 官方内置品牌（`rurea` / `hotaru`）—— 整套色板、头像、通话立绘；
  *   2. 用户自定义显示名 —— App 内全站实时生效（欢迎页问候、输入框引导、通话页标题、前台通知标题）；
  *   3. 用户自选本地图片 —— 经系统选择器安全导入，缩放拷贝到应用私有目录后作为 App 内头像。
  *
@@ -11,8 +11,9 @@
  * 生成一个专属桌面入口，而不是伪装成主图标。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { NativeModules } from 'react-native';
 import { brandNames, isBrandId, type BrandId } from '../design/tokens';
+import { getOutpostAgentNative } from './outpostBridge';
+import { createPersistedAtom } from './persistedAtom';
 
 const BRAND_KEY = 'dsBot-p1-polish.brand.v1';
 const NAME_KEY = 'dsBot-p1-polish.customName.v1';
@@ -29,13 +30,13 @@ export interface BrandIdentity {
   customIcon: string | null;
 }
 
-// The native module exposes the enabled launcher alias synchronously. Reading it
+// The native module exposes the last overlay skin synchronously. Reading it
 // before AsyncStorage hydration keeps the first RN render on the selected brand.
 function readNativeInitialBrand(): unknown {
-  const module = NativeModules?.OutpostAgent as {
+  const module = getOutpostAgentNative<{
     initialBrand?: unknown;
-    getConstants?: () => {initialBrand?: unknown};
-  } | undefined;
+    getConstants?: () => { initialBrand?: unknown };
+  }>();
   if (!module) return null;
   try {
     return typeof module.getConstants === 'function'
@@ -84,59 +85,53 @@ function readIdentity(): Promise<BrandIdentity> {
     .catch(() => defaultIdentity);
 }
 
-// ── 极简外部订阅：与 useSyncExternalStore 配合，避免给整棵树加 Context ─────────
-let current: BrandIdentity = defaultIdentity;
-let hydrated = false;
-let hydration: Promise<BrandIdentity> | null = null;
-const listeners = new Set<() => void>();
-
-function publish(next: BrandIdentity) {
-  current = next;
-  listeners.forEach(listener => listener());
-}
-
-export function subscribeBrand(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function getBrandSnapshot(): BrandIdentity {
-  return current;
-}
-
-/** 首次读取已持久化的品牌身份；重复调用复用同一个 Promise。 */
-export function hydrateBrand(): Promise<BrandIdentity> {
-  hydration ??= readIdentity().then(identity => {
-    hydrated = true;
-    publish(identity);
-    return identity;
-  });
-  return hydration;
-}
-
-export function isBrandHydrated(): boolean {
-  return hydrated;
-}
-
-async function persist(patch: Partial<BrandIdentity>): Promise<BrandIdentity> {
-  await hydrateBrand();
-  const next: BrandIdentity = { ...current, ...patch };
+async function writeIdentity(next: BrandIdentity): Promise<void> {
   const writes: [string, string | null][] = [
     [BRAND_KEY, next.brand],
     [NAME_KEY, next.customName],
     [ICON_KEY, next.customIcon],
   ];
-  await AsyncStorage.multiSet(writes.filter(([, value]) => value !== null) as [string, string][]);
-  await AsyncStorage.multiRemove(writes.filter(([, value]) => value === null).map(([key]) => key));
-  publish(next);
+  const toSet = writes.filter(([, value]) => value !== null) as [string, string][];
+  const toRemove = writes.filter(([, value]) => value === null).map(([key]) => key);
+  if (toSet.length > 0) await AsyncStorage.multiSet(toSet);
+  if (toRemove.length > 0) await AsyncStorage.multiRemove(toRemove);
+}
+
+// ── 共享持久化 Atom：与 useSyncExternalStore 配合，避免给整棵树加 Context ──────
+const atom = createPersistedAtom<BrandIdentity>({
+  initial: defaultIdentity,
+  load: readIdentity,
+  save: writeIdentity,
+  equals: (a, b) =>
+    a.brand === b.brand && a.customName === b.customName && a.customIcon === b.customIcon,
+});
+
+export function subscribeBrand(listener: () => void) {
+  return atom.subscribe(listener);
+}
+
+export function getBrandSnapshot(): BrandIdentity {
+  return atom.getSnapshot();
+}
+
+/** 首次读取已持久化的品牌身份；重复调用复用同一个 Promise。 */
+export function hydrateBrand(): Promise<BrandIdentity> {
+  return atom.hydrate();
+}
+
+export function isBrandHydrated(): boolean {
+  return atom.isHydrated();
+}
+
+async function persist(patch: Partial<BrandIdentity>): Promise<BrandIdentity> {
+  await atom.hydrate();
+  const next = await atom.set(prev => ({ ...prev, ...patch }));
   // 前台常驻通知标题由原生侧读取，名字变化后立即同步。
   void nativeBridge.syncDisplayName(resolveDisplayName(next)).catch(() => {});
   return next;
 }
 
-/** 切换官方内置品牌（同时更新原生桌面启动别名与悬浮层主题）。 */
+/** 切换应用内主题，订阅者同步收到新外观。 */
 export function setBrand(brand: BrandId): Promise<BrandIdentity> {
   return persist({ brand });
 }
@@ -153,10 +148,6 @@ export function setCustomIcon(uri: string | null): Promise<BrandIdentity> {
 
 // ── 原生桥接 ──────────────────────────────────────────────────────────
 interface NativeBrandBridge {
-  /** 当前启用的桌面启动别名品牌 */
-  activeLauncherBrand(): Promise<string>;
-  /** 切换桌面启动别名（会触发系统桌面刷新与应用重启） */
-  switchLauncherBrand(brand: string): Promise<boolean>;
   /** 把当前显示名同步给前台常驻通知 */
   syncDisplayName(name: string): Promise<boolean>;
   /** 打开系统图片选择器，安全导入并缩放一张自定义头像，返回 file:// URI */
@@ -166,33 +157,28 @@ interface NativeBrandBridge {
   requestPinnedShortcut(name: string, iconUri: string | null): Promise<boolean>;
 }
 
-const native = (NativeModules?.OutpostAgent ?? {}) as Partial<NativeBrandBridge>;
+function getBrandNative(): Partial<NativeBrandBridge> {
+  return getOutpostAgentNative<Partial<NativeBrandBridge>>() ?? {};
+}
 
 function unsupported(method: string): Error {
   return new Error(`当前版本不支持 ${method}`);
 }
 
 export const nativeBridge = {
-  supported: typeof native.activeLauncherBrand === 'function',
-  activeLauncherBrand: async (): Promise<BrandId | null> => {
-    if (typeof native.activeLauncherBrand !== 'function') return null;
-    const raw = await native.activeLauncherBrand();
-    return isBrandId(raw) ? raw : null;
-  },
-  switchLauncherBrand: async (brand: BrandId): Promise<boolean> => {
-    if (typeof native.switchLauncherBrand !== 'function') throw unsupported('桌面图标切换');
-    return native.switchLauncherBrand(brand);
-  },
   syncDisplayName: async (name: string): Promise<boolean> => {
+    const native = getBrandNative();
     if (typeof native.syncDisplayName !== 'function') return false;
     return native.syncDisplayName(name);
   },
-  clearBrandIcon: async () => native.clearBrandIcon?.(),
+  clearBrandIcon: async () => getBrandNative().clearBrandIcon?.(),
   pickBrandIcon: async (): Promise<string | null> => {
+    const native = getBrandNative();
     if (typeof native.pickBrandIcon !== 'function') throw unsupported('自定义图片导入');
     return native.pickBrandIcon();
   },
   requestPinnedShortcut: async (name: string, iconUri: string | null): Promise<boolean> => {
+    const native = getBrandNative();
     if (typeof native.requestPinnedShortcut !== 'function') throw unsupported('发送专属图标到桌面');
     return native.requestPinnedShortcut(name, iconUri);
   },

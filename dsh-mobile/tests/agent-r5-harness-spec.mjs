@@ -289,10 +289,13 @@ test('Phase R5 cross-layer wiring and isolation invariants hold across Kotlin an
   assert.match(agentModule, /fun setProfileContextWindow\(/);
 
   const butler = readRel('../src/screens/AgentButlerScreen.tsx');
-  const sessionsSheet = readRel('../src/components/AgentSessionsSheet.tsx');
-  const butlerUi = `${butler}\n${sessionsSheet}`;
-  assert.match(butler, /resumeFromCheckpoint/);
-  assert.match(butler, /compactActiveSession/);
+  const butlerFeed = readRel('../src/screens/AgentButlerFeed.tsx');
+  const butlerOverlays = readRel('../src/screens/AgentButlerOverlays.tsx');
+  const butlerActions = readRel('../src/screens/useAgentButlerActions.ts');
+  const sidebar = readRel('../src/components/AgentSidebarDrawer.tsx');
+  const butlerUi = `${butler}\n${butlerFeed}\n${butlerOverlays}\n${butlerActions}\n${sidebar}`;
+  assert.match(butlerUi, /resumeFromCheckpoint/);
+  assert.match(butlerUi, /compactActiveSession/);
   assert.match(butlerUi, /切换备用模型并从断点续跑/);
   assert.match(butlerUi, /已压缩/);
 
@@ -306,9 +309,7 @@ test('Phase R5 cross-layer wiring and isolation invariants hold across Kotlin an
     '../src/components/AgentApprovalPrompt.tsx',
     '../src/components/AgentBackgroundRecoveryNotice.tsx',
     '../src/components/AgentButlerStyles.ts',
-    '../src/components/AgentMemoryDraftCard.tsx',
-    '../src/components/AgentMoreMenuSheet.tsx',
-    '../src/components/AgentSessionsSheet.tsx',
+    '../src/components/AgentSidebarDrawer.tsx',
     '../src/components/AgentStreamingReply.tsx',
     '../src/components/AgentThreadMessageRow.tsx',
     '../src/screens/AgentButlerScreen.tsx',

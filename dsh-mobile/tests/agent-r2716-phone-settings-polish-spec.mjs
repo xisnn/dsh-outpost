@@ -12,7 +12,7 @@ const flattenStyle = style => Array.isArray(style)
   : style && typeof style === 'object' ? style : {};
 
 test('R27.16 phone settings are grouped, compact, and keep the full secondary-display surface reachable', () => {
-  const screen = read('src/screens/AgentSettingsScreen.tsx');
+  const screen = `${read('src/screens/AgentSettingsScreen.tsx')}\n${read('src/screens/AgentSettingsSubpages.tsx')}`;
   const common = screen.indexOf("settingsText('group.phoneCommon')");
   const preferences = screen.indexOf("settingsText('group.phonePreferences')");
   const diagnostics = screen.indexOf("settingsText('group.phoneDiagnostics')");
@@ -76,57 +76,231 @@ test('R27.16 attention is only a seven-dp gold dot and disappears without replac
   assert.equal(h.text().includes('已设置'), false);
 });
 
-test('R27.16 default-assistant refresh never prompts and clears both row and home attention after setup', async () => {
-  let isDefault = false;
-  let opened = 0;
-  let listener;
-  const states = [];
-  const dialogs = [];
-  const bridge = {
-    isDefaultAssistant: async () => isDefault,
-    openAssistantSettings: async () => { opened++; },
-  };
-  const h = componentHarness('components/AssistantSettings.tsx', 'AssistantSettings', {
-    active: true,
-    onStatusChange: value => states.push(value),
-  }, {
-    'react-native': {
-      NativeModules: { OutpostAgent: bridge },
-      AppState: { addEventListener: (_type, fn) => { listener = fn; return { remove() {} }; } },
-      StyleSheet: { create: value => value },
-      View: 'View', Text: 'Text', Pressable: 'Pressable',
+test('settings consume native assistant and background receipts independently', async () => {
+  const listeners = new Map();
+  const pushed = [];
+  let openedAssistant = 0;
+  let accessState = true;
+  let selected = false;
+  let assistantRead;
+  let backgroundRead;
+  let poll;
+  const appState = {
+    currentState: 'active',
+    addEventListener(type, fn) {
+      const callbacks = listeners.get(type) ?? new Set();
+      callbacks.add(fn);
+      listeners.set(type, callbacks);
+      return { remove: () => callbacks.delete(fn) };
     },
-    './SettingsRows': { SettingsRow: 'SettingsRow' },
-    './RureaDialog': { useDialog: () => (title, message) => dialogs.push({ title, message }) },
+  };
+  function emit(type, value) {
+    if (type === 'change') appState.currentState = value;
+    for (const listener of listeners.get(type) ?? []) listener(value);
+  }
+  const receipt = {
+    supported: true, connected: false, displayId: -1, permissionGranted: false,
+    builtinPaired: true, builtinAvailable: false, state: 'idle',
+  };
+  let background = receipt;
+  const model = {
+    supported: true, protocol: 'OPENAI_COMPAT', model: 'test', hasKey: true, baseUrl: 'https://example.invalid/v1',
+  };
+  const bridge = {
+    getModelSettings: async () => JSON.stringify(model),
+    getRureaPaused: async () => false,
+    getPhoneCapabilities: async () => JSON.stringify({ supported: true, accessibilityEnabled: accessState, accessibilityConnected: accessState, notificationsEnabled: false }),
+    openAssistantSettings: async () => { openedAssistant += 1; },
+    isDefaultAssistant: () => assistantRead?.() ?? Promise.resolve(selected),
+    backgroundStatus: async () => JSON.stringify(await (backgroundRead?.() ?? Promise.resolve(background))),
+  };
+  const component = componentHarness('screens/AgentSettingsScreen.tsx', 'AgentSettingsScreen', {}, {
+    '../nav/NavHost': { useNav: () => ({ canGoBack: true, pop() {}, push: (...args) => pushed.push(args) }) },
+    '../nav/SettingsPageNavigator': { SettingsPageNavigator: ({ page, children }) => children[0](page) },
+    '../components/LocalConfigurationPanel': { LocalConfigurationPanel: 'local-configuration' },
+    '../components/AppAccessPanel': { AppAccessPanel: 'access' },
+    '../components/PhoneHealthChecklist': { PhoneHealthChecklist: 'health' },
+    '../components/AgentScreenOffNotice': { AgentScreenOffNotice: () => null },
+    '../components/AgentRecoveryCard': { AgentRecoveryCard: () => null },
+    '../components/Header': { Header: 'header' },
+    '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/ui': { SectionLabel: 'section-label' },
+    '../core/agentScreenRefresh': { startAgentScreenPoll: refresh => { poll = refresh; return () => { if (poll === refresh) poll = undefined; }; } },
+    'react-native': {
+      View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView', Switch: 'Switch',
+      NativeModules: { OutpostAgent: bridge },
+      NativeEventEmitter: class { addListener() { return { remove() {} }; } },
+      Platform: { OS: 'android', Version: 36, select: values => values.android ?? values.default },
+      AppState: appState, Keyboard: { dismiss() {} },
+      BackHandler: { addEventListener: () => ({ remove() {} }) },
+      StyleSheet: { create: value => value, hairlineWidth: 1, absoluteFill: {} },
+      Animated: { Value: class { interpolate() { return 0; } }, View: 'animated-view' },
+    },
   });
-  const row = () => h.nodes().find(node => node.type === 'SettingsRow')?.props;
-  await h.effects[0]();
+  let cleanups = component.effects.map(effect => effect());
+  await tick(); component.render();
+  const status = () => component.text();
+  const phone = () => component.button('手机与副屏');
+  const selectPhone = async () => {
+    phone().props.onPress();
+    cleanups.forEach(fn => fn?.());
+    component.render();
+    cleanups = component.effects.map(effect => effect());
+    await tick(); component.render();
+  };
+  const hasAttention = () => component.nodes().some(node => node.props.importantForAccessibility === 'no' && flattenStyle(node.props.style).backgroundColor === component.theme.colors.gold);
+  assert.match(status(), /通知总开关关着/);
+  assert.doesNotMatch(status(), /内置助手|后台副屏需要配对/);
+  assert.equal(hasAttention(), true);
+  await selectPhone();
+  assert.equal(hasAttention(), true);
+  component.button('打开系统默认助理设置').props.onPress();
   await tick();
-  h.render();
-  assert.equal(row().attention, true);
-  assert.equal(row().subtitle, undefined);
-  assert.equal(row().value, undefined);
-  assert.equal(dialogs.length, 0);
-  assert.deepEqual(states, [false]);
+  assert.equal(openedAssistant, 1);
+  selected = true;
+  emit('change', 'background'); emit('change', 'active'); emit('focus');
+  await tick(); component.render();
+  assert.equal(hasAttention(), false);
+  component.find(node => node.type === 'header').props.onBack();
+  cleanups.forEach(fn => fn?.());
+  component.render(); cleanups = component.effects.map(effect => effect());
+  await tick(); component.render();
+  assert.equal(hasAttention(), false);
 
-  h.button('打开系统默认助理设置').props.onPress();
-  await tick();
-  assert.equal(opened, 1);
-  isDefault = true;
-  listener('active');
-  await tick();
-  h.render();
-  assert.equal(row().attention, false);
-  assert.equal(dialogs.length, 0);
-  assert.deepEqual(states, [false, true]);
-  assert.doesNotMatch(JSON.stringify(h.render()), /尚未设为默认助理|Rurea 是当前默认助理/);
+  background = { ...receipt, builtinPaired: false, state: 'wireless_setup_required' };
+  await poll(); component.render();
+  assert.match(status(), /后台副屏需要配对/);
+  component.button('去处理').props.onPress();
+  assert.equal(pushed.at(-1)[0], 'BackgroundDisplay');
+  assert.equal(openedAssistant, 1);
+  background = { ...receipt, state: 'wireless_connect_required' };
+  await poll(); component.render();
+  assert.match(status(), /后台副屏暂未连接/);
 
-  const screen = read('src/screens/AgentSettingsScreen.tsx');
-  assert.match(screen, /phone:\s*\{\s*attention:\s*defaultAssistant === false\s*\}/);
-  assert.match(screen, /onStatusChange=\{setDefaultAssistant\}/);
-  assert.match(screen, /attention=\{state\?\.attention\}/);
-  assert.match(screen, /assistant\.isDefaultAssistant\(\)/);
-  assert.match(read('src/core/settingsHome.ts'), /attention\?: boolean/);
+  let initialBackground;
+  backgroundRead = () => new Promise(resolve => { initialBackground = resolve; });
+  emit('focus');
+  backgroundRead = undefined;
+  background = { ...receipt, connected: true, displayId: 12, state: 'running' };
+  await poll(); component.render();
+  initialBackground({ ...receipt, state: 'permission_revoked' });
+  await tick(); component.render();
+  assert.match(status(), /通知总开关关着/);
+
+  let staleBackground;
+  let staleAssistant;
+  backgroundRead = () => new Promise(resolve => { staleBackground = resolve; });
+  assistantRead = () => new Promise(resolve => { staleAssistant = resolve; });
+  emit('change', 'active');
+  backgroundRead = undefined; assistantRead = undefined;
+  background = { ...receipt, connected: true, displayId: 12, state: 'running' };
+  emit('change', 'background'); emit('change', 'active'); emit('focus');
+  await tick();
+  staleBackground({ ...receipt, state: 'permission_revoked' }); staleAssistant(false);
+  await tick(); component.render();
+  assert.match(status(), /通知总开关关着/);
+  assert.equal(hasAttention(), false);
+  backgroundRead = async () => { throw Error('status unavailable'); };
+  assistantRead = async () => { throw Error('role state unavailable'); };
+  emit('change', 'background'); emit('change', 'active'); emit('focus');
+  await tick(); component.render();
+  assert.match(status(), /通知总开关关着/);
+  assert.equal(hasAttention(), false);
+  cleanups.forEach(fn => fn?.());
+  assert.ok([...listeners.values()].every(callbacks => callbacks.size === 0));
+  assert.equal(poll, undefined);
+});
+
+test('settings search opens the same background screen as the phone row and retains the query for return', () => {
+  const pushed = [];
+  const screen = componentHarness('screens/AgentSettingsScreen.tsx', 'AgentSettingsScreen', {}, {
+    '../nav/NavHost': { useNav: () => ({ canGoBack: true, pop() {}, push: (...args) => pushed.push(args) }) },
+    '../nav/SettingsPageNavigator': { SettingsPageNavigator: ({ page, children }) => children[0](page) },
+    '../components/AppAccessPanel': { AppAccessPanel: 'access' },
+    '../components/PhoneHealthChecklist': { PhoneHealthChecklist: 'health' },
+    '../components/AgentScreenOffNotice': { AgentScreenOffNotice: () => null },
+    '../components/Header': { Header: 'header' },
+    '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    'react-native': {
+      View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView', Switch: 'Switch',
+      NativeModules: { OutpostAgent: { setFloatingCapsule() {} } },
+      Platform: { OS: 'android', Version: 36, select: values => values.android ?? values.default },
+      Keyboard: { dismiss() {} },
+      StyleSheet: { create: value => value, hairlineWidth: 1, absoluteFill: {} },
+      Animated: { Value: class { interpolate() { return 0; } }, View: 'animated-view' },
+    },
+  });
+  const search = () => screen.find(node => node.type === 'TextInput');
+  search().props.onChangeText('后台副屏');
+  screen.render();
+  screen.find(node => node.props.accessibilityLabel?.startsWith('后台副屏，')).props.onPress();
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0][0], 'BackgroundDisplay');
+  screen.render({ active: false });
+  screen.render({ active: true });
+  assert.equal(search().props.value, '后台副屏');
+  search().props.onChangeText('悬浮球');
+  screen.render();
+  screen.find(node => node.props.accessibilityLabel?.startsWith('全局悬浮胶囊，')).props.onPress();
+  screen.render();
+  assert.equal(screen.find(node => node.type === 'header').props.title, '手机与副屏');
+  screen.button('后台副屏').props.onPress();
+  assert.equal(pushed.length, 2);
+  assert.equal(pushed[1][0], 'BackgroundDisplay');
+});
+
+test('the capsule search focus key is on the switch that persists the native setting', async () => {
+  const writes = [];
+  const { FOCUS_KEYS } = loadSource('core/settingsFocus.ts');
+  const panel = componentHarness('components/AppAccessPanel.tsx', 'AppAccessPanel', { section: 'phone' }, {
+    './SettingsRows': { SettingsCard: 'card', SettingsRow: 'settings-row', DangerSwitchCard: 'danger-card' },
+    'react-native': {
+      View: 'View', Text: 'Text', TextInput: 'TextInput', StyleSheet: { create: value => value },
+      NativeModules: { OutpostAgent: { setFloatingCapsule: async value => { writes.push(value); return true; } } },
+    },
+  });
+  const capsule = () => panel.button('全局悬浮胶囊');
+  assert.equal(capsule().props.focusKey, FOCUS_KEYS.FLOATING_CAPSULE);
+  assert.equal(capsule().props.trailing, 'switch');
+  capsule().props.onValueChange(true);
+  await tick(); panel.render();
+  assert.deepEqual(writes, [true]);
+  assert.equal(capsule().props.checked, true);
+});
+
+test('background pairing reuses the native guide and retries without claiming an unavailable launch succeeded', async () => {
+  const calls = [];
+  const launchResults = [{ opened: false, guideShown: true }, { opened: true, guideShown: false }, { opened: false }];
+  let preparation = { action: 'proceed' };
+  const screen = componentHarness('screens/BackgroundDisplayScreen.tsx', 'BackgroundDisplayScreen', { guideOnly: true }, {
+    '../core/agent': { agentClient: {
+      prepareSystemAuthorization: async () => preparation,
+      backgroundStartPairingGuide: async () => { calls.push('notifications'); return null; },
+      openWirelessDebuggingSettings: async () => { calls.push('system-entry'); return launchResults.shift(); },
+    } },
+    '../core/agentCapabilities': {},
+    '../core/agentRecovery': { canStopBackgroundDisplay: () => false, isBackgroundFailureState: () => false },
+    '../core/agentTouchFeedback': { useAgentTouchFeedback: () => [] },
+    '../components/Header': { Header: 'Header' },
+    '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/StableFrameImage': { StableFrameImage: 'Image' },
+    '../components/AgentTouchFeedbackOverlay': { AgentTouchFeedbackOverlay: 'Overlay' },
+    '../components/BackgroundScreenFullscreenModal': { BackgroundScreenFullscreenModal: 'Modal' },
+    '../components/SystemAssistantCard': { SystemAssistantCard: 'SystemAssistantCard' },
+  });
+  const press = async () => {
+    screen.button('开始通知栏配对并打开无线调试').props.onPress();
+    await tick(); screen.render();
+  };
+  for (let step = 0; step < 2; step++) {
+    await press();
+    assert.doesNotMatch(screen.text(), /暂时无法打开/);
+  }
+  await press();
+  assert.match(screen.text(), /暂时无法打开/);
+  preparation = { action: 'blocked', hint: '请先停止任务' };
+  await press();
+  assert.deepEqual(calls, ['notifications', 'system-entry', 'notifications', 'system-entry', 'notifications', 'system-entry']);
 });
 
 test('R27.16 leaves no legacy default-assistant status copy in the mobile source', () => {
@@ -138,4 +312,84 @@ test('R27.16 leaves no legacy default-assistant status copy in the mobile source
   ]) {
     assert.doesNotMatch(read(file), /尚未设为默认助理|尚未设置为默认助手|尚未设置成默认助手|Rurea 是当前默认助理/);
   }
+});
+
+
+test('R27.19 system assistant uses the background page card style and retains its switch', async () => {
+  const tokens = loadSource('design/tokens.ts');
+  for (const palette of [tokens.lightPalette, tokens.darkPalette]) {
+    const theme = { ...tokens, colors: palette };
+    const modules = { '../design/theme': { useTheme: () => theme } };
+    const screen = componentHarness('screens/BackgroundDisplayScreen.tsx', 'BackgroundDisplayScreen', {}, {
+      ...modules,
+      '../core/agent': { agentClient: {} },
+      '../core/agentCapabilities': {},
+      '../core/agentRecovery': { canStopBackgroundDisplay: () => false, isBackgroundFailureState: () => false },
+      '../core/agentTouchFeedback': { useAgentTouchFeedback: () => [] },
+      '../components/Header': { Header: 'Header' },
+      '../components/MotionPressable': { MotionPressable: 'Pressable' },
+      '../components/StableFrameImage': { StableFrameImage: 'Image' },
+      '../components/AgentTouchFeedbackOverlay': { AgentTouchFeedbackOverlay: 'Overlay' },
+      '../components/BackgroundScreenFullscreenModal': { BackgroundScreenFullscreenModal: 'Modal' },
+      '../components/SystemAssistantCard': { SystemAssistantCard: 'SystemAssistantCard' },
+    });
+    const shared = screen.find(node => node.type === 'SystemAssistantCard').props.style;
+    const contents = screen.find(node => node.type === 'ScrollView').props.contentContainerStyle;
+    assert.equal(contents.padding, theme.layout.screenPadding);
+    const dailyCard = screen.find(node => node.type === 'View' && node.children.some(child =>
+      child?.type === 'Text' && child.children.includes('\u65e5\u5e38\u504f\u597d')));
+    assert.equal(shared, dailyCard.props.style);
+    assert.equal(shared.padding, theme.space.lg);
+    assert.equal(shared.borderRadius, theme.radius.xl);
+    assert.equal(shared.backgroundColor, palette.surfaceElevated);
+
+    let saved = null;
+    const card = componentHarness('components/SystemAssistantCard.tsx', 'SystemAssistantCard', { active: true, style: shared }, {
+      ...modules,
+      'react-native': {
+        NativeModules: { OutpostAgent: {
+          getSystemAssistantStatus: async () => JSON.stringify({ detected: true }),
+          setSystemAssistantEnabled: async enabled => { saved = enabled; return enabled; },
+        } },
+        Platform: { OS: 'android' },
+        StyleSheet: { create: styles => styles, hairlineWidth: 1 },
+        View: 'View', Text: 'Text', Switch: 'Switch',
+      },
+    });
+    card.effects[0]();
+    await tick();
+    const root = card.render();
+    assert.equal(flattenStyle(root.props.style).marginHorizontal, undefined);
+    assert.equal(flattenStyle(root.props.style).padding, shared.padding);
+    const titleRow = card.find(node => node.type === 'View' && node.children.some(child =>
+      child?.type === 'Text' && child.children.includes('\u672c\u673a\u7cfb\u7edf\u52a9\u624b MCP')));
+    assert.equal(titleRow.children[0].type, 'Text');
+    const enabled = card.find(node => node.type === 'Switch');
+    assert.equal(enabled.props.disabled, false);
+    enabled.props.onValueChange(true);
+    await tick();
+    assert.equal(saved, true);
+    const standalone = card.render({ style: undefined });
+    assert.equal(flattenStyle(standalone.props.style).marginHorizontal, theme.layout.screenPadding);
+  }
+});
+
+test('R27.19 idle compact avatar hides the online dot and keeps active and setup indicators', () => {
+  const mark = '#01845f';
+  let taps = 0;
+  const avatar = componentHarness('components/RureaLiveAvatar.tsx', 'RureaLiveAvatar', {
+    variant: 'compact', reduceMotionOverride: true, statusDotColor: mark, onTap: () => { taps++; },
+  }, {
+    '../core/useBrand': { useBrandAvatar: () => ({ source: 1, live: 1, blink: null }), useDisplayName: () => 'Rurea' },
+    './BuddyAvatar': { avatars: {}, BuddyAvatar: 'Image', resolveBuddyAvatarSource: () => undefined },
+  });
+  const dot = () => avatar.find(node => flattenStyle(node.props.style).backgroundColor === mark);
+  assert.equal(dot(), undefined);
+  avatar.render({ active: true });
+  assert.ok(dot());
+  avatar.render({ active: false, unconfigured: true });
+  assert.ok(dot());
+  avatar.render({ variant: 'hero', unconfigured: false });
+  avatar.find(node => node.type === 'Pressable').props.onPress();
+  assert.equal(taps, 1);
 });

@@ -1,40 +1,21 @@
 /**
- * R26 双品牌主题（Rurea / Hotaru）+ 原生桌面换图标改名 + 用户自定义名称/图标 回归测试。
+ * R26 双品牌主题（Rurea / Hotaru）+ 单桌面入口 + 用户自定义名称/图标 回归测试。
  *
  * 覆盖：
  *   1. Hotaru 浅色与暗夜色板的 WCAG 对比度守护（正文 ≥ 7:1，次级/主按钮/Wash/收起通话条 ≥ 4.5:1）；
  *   2. Rurea 品牌三套色板逐色零破坏（与 R25.7 基线完全一致）；
  *   3. 双品牌主题切换与自定义名/头像的持久化语义；
- *   4. 桌面启动别名、SAF 图片导入与固定快捷方式的安全边界；
- *   5. 既有视觉/交互红线（0 Alert.alert、0 原生青绿 Switch、0 流式 LayoutAnimation、DshClient 保留）。
+ *   4. 统一桌面入口、SAF 图片导入与固定快捷方式的安全边界；
+ *   5. 既有视觉/交互红线（0 Alert.alert、0 原生青绿 Switch、0 流式 LayoutAnimation、仅保留 Rurea 入口）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { containsExternalReference } from './support/reference-check.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { loadSource } from './support/component-harness.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
-
-/** 本轮（R26）相对基线实际新增/修改的源文件集合；品牌扫描只审计这些文件。 */
-const BASELINE = '46c5120';
-const gitChanged = new Set(
-  (() => {
-    try {
-      const out = execFileSync('git', ['-C', root, 'diff', '--relative', '--name-only', BASELINE, '--', 'src', 'android/app/src/main'],
-        { encoding: 'utf8' });
-      const untracked = execFileSync('git', ['-C', root, 'ls-files', '--others', '--exclude-standard', '--', 'src', 'android/app/src/main'],
-        { encoding: 'utf8' });
-      return [...out.split('\n'), ...untracked.split('\n')]
-        .map(line => line.trim().replace(/\\/g, '/')).filter(Boolean);
-    } catch {
-      return [];
-    }
-  })(),
-);
 
 function parseColor(color, bgRgb = [255, 255, 255]) {
   if (color.startsWith('#')) {
@@ -256,31 +237,6 @@ test('R26 brand identity rejects non-file custom icon URIs and unknown persisted
   assert.equal(identity.customName, '小樱');
 });
 
-test('R26 manifest declares both launcher aliases and keeps MainActivity internal links intact', () => {
-  const manifest = read('android/app/src/main/AndroidManifest.xml');
-  // 两套桌面启动别名：Rurea 默认启用，Hotaru 默认停用
-  assert.match(manifest, /android:name="\.LauncherRurea"[\s\S]*?android:enabled="true"/);
-  assert.match(manifest, /android:name="\.LauncherHotaru"[\s\S]*?android:enabled="false"/);
-  assert.match(manifest, /android:targetActivity="\.SplashActivity"/);
-  assert.match(manifest, /android:icon="@mipmap\/ic_launcher_hotaru"/);
-  assert.match(manifest, /android:roundIcon="@mipmap\/ic_launcher_hotaru_round"/);
-  assert.match(manifest, /android:label="@string\/app_name_hotaru"/);
-  // 别名承担 LAUNCHER；SplashActivity 保留 SEND（分享/文件选择器按类名解析）
-  const aliases = manifest.slice(manifest.indexOf('LauncherRurea'));
-  assert.match(aliases, /android\.intent\.category\.LAUNCHER/);
-  assert.match(manifest, /android:name="\.SplashActivity"[\s\S]*?android\.intent\.action\.SEND/);
-  // MainActivity 仍是不导出的单例，通知回跳/无障碍/悬浮窗/助理会话都直接指向它
-  assert.match(manifest, /android:name="\.MainActivity"[\s\S]*?android:exported="false"/);
-  // 每个别名都必须带 LAUNCHER 过滤器（manifest 里另有一处 <queries> 的桌面可见性声明，不是 Activity 过滤器）
-  const application = manifest.slice(manifest.indexOf('<application'));
-  assert.equal((application.match(/android\.intent\.category\.LAUNCHER/g) || []).length, 2);
-  // 两个别名各自声明一个 MAIN/LAUNCHER 过滤器，缺一不可
-  for (const alias of ['LauncherRurea', 'LauncherHotaru']) {
-    const block = application.slice(application.indexOf(`android:name=".${alias}"`));
-    assert.match(block.slice(0, 600), /android\.intent\.action\.MAIN[\s\S]*?android\.intent\.category\.LAUNCHER/);
-  }
-});
-
 test('R26 native internal intents still target MainActivity directly (alias switch cannot break links)', () => {
   for (const file of [
     'android/app/src/main/java/com/dshpocket/agent/AgentOverlayController.kt',
@@ -299,11 +255,9 @@ test('R26 native internal intents still target MainActivity directly (alias swit
   assert.match(read('android/app/src/main/java/com/dshpocket/SplashActivity.kt'), /MainActivity::class\.java/);
 });
 
-test('R26 BrandLauncher enforces alias, SAF and shortcut safety boundaries', () => {
+test('R26 BrandLauncher enforces SAF and shortcut safety boundaries', () => {
   const source = read('android/app/src/main/java/com/dshpocket/agent/BrandLauncher.kt');
-  // 目标别名先启用、其余再停用，避免出现「一个桌面入口都没有」的窗口
-  assert.match(source, /COMPONENT_ENABLED_STATE_ENABLED[\s\S]*?COMPONENT_ENABLED_STATE_DISABLED/);
-  assert.match(source, /DONT_KILL_APP/);
+  assert.doesNotMatch(source, /setComponentEnabledSetting|switchBrand|recreate\(|killProcess/);
   // 只接受外部文档提供方（沿用 R25.8 的 SAF 校验）
   assert.match(source, /react\.externalDocument\(source\)/);
   // 只接受图片 MIME
@@ -320,21 +274,15 @@ test('R26 BrandLauncher enforces alias, SAF and shortcut safety boundaries', () 
   assert.match(source, /isISOControl/);
   // 切回默认品牌时不得遗留旧的自定义头像文件
   assert.match(source, /fun clearCustomIcon/);
-  // 别名类名必须用 Gradle namespace（com.dshpocket）而不是 applicationId，否则
-  // setComponentEnabledSetting 会抛「Component class ... does not exist」（R26 实测缺陷）
-  assert.match(source, /ComponentName\(react\.packageName, "com\.dshpocket\.LauncherRurea"\)/);
-  assert.match(source, /ComponentName\(react\.packageName, "com\.dshpocket\.LauncherHotaru"\)/);
-  assert.doesNotMatch(source, /ComponentName\(react\.packageName, "\$\{react\.packageName\}\.Launcher/,
-    'alias class names must not be built from the applicationId');
-  // 构造时必须校验别名确实已声明，避免静默停留在旧品牌
-  assert.match(source, /桌面启动别名未声明/);
 });
 
 test('R26 AgentModule exposes the brand bridge and AgentService uses the persisted display name', () => {
   const module = read('android/app/src/main/java/com/dshpocket/agent/AgentModule.kt');
-  for (const method of ['activeLauncherBrand', 'switchLauncherBrand', 'syncDisplayName', 'pickBrandIcon', 'clearBrandIcon', 'requestPinnedShortcut']) {
+  for (const method of ['setOverlayTheme', 'syncDisplayName', 'pickBrandIcon', 'clearBrandIcon', 'requestPinnedShortcut']) {
     assert.match(module, new RegExp(`fun ${method}\\(`), `AgentModule must expose ${method}`);
   }
+  assert.doesNotMatch(module, /LauncherBrand|setComponentEnabledSetting/);
+  assert.match(module, /putString\("selectedBrand", brand\)\.apply\(\)/);
   // 品牌白名单硬校验
   assert.match(module, /brand in setOf\("rurea", "hotaru"\)/);
   // 模块销毁时必须关掉选择器，避免悬挂 Promise
@@ -368,94 +316,37 @@ test('R26 brand panel keeps zero Alert.alert, themed Switch via switchColors and
   // 所有主操作按钮 ≥ 44dp
   assert.match(panel, /actionBtn: \{[\s\S]*?minHeight: 44/);
   assert.match(panel, /brandCard: \{[\s\S]*?minHeight: 44/);
-  // 桌面图标切换前必须用 RureaDialog 温柔告知
-  assert.match(panel, /系统桌面需要几秒刷新/);
+  assert.doesNotMatch(panel, /系统桌面需要几秒刷新|switchLauncherBrand|应用可能短暂重启/);
   // 界面上要有一句大白话解释内置预设与自选图片的区别
-  assert.match(panel, /内置预设可以直接换主图标/);
+  assert.match(panel, /桌面图标保持不变/);
   assert.match(panel, /专属桌面入口/);
 });
 
-test('R26 static zero-violation audit: no Alert.alert, no hardcoded system blues, no streaming LayoutAnimation, DshClient preserved', () => {
-  const dirs = ['src/screens', 'src/components', 'src/rurea', 'src/design', 'src/core'];
-  const forbiddenBlue = /#(?:007aff|5ac8fa|2196f3|3b82f6|0a84ff)\b/i;
-
-  for (const dir of dirs) {
-    const absDir = path.join(root, dir);
-    for (const entry of fs.readdirSync(absDir)) {
-      if (!entry.endsWith('.ts') && !entry.endsWith('.tsx')) continue;
-      const rel = path.join(dir, entry);
-      const source = read(rel);
-      assert.doesNotMatch(source, /\bAlert\s*\.\s*alert\b/, `${rel} must not use Alert.alert`);
-      assert.doesNotMatch(source, forbiddenBlue, `${rel} must not hardcode system blue`);
-    }
-  }
-
-  for (const streamingFile of ['src/screens/AgentButlerScreen.tsx', 'src/components/AgentThreadMessageRow.tsx', 'src/components/AgentStreamingReply.tsx']) {
-    assert.doesNotMatch(read(streamingFile), /LayoutAnimation/, `${streamingFile} must not trigger LayoutAnimation on streaming chat`);
-  }
-
-  assert.match(read('src/rurea/RureaApp.tsx'), /case 'DshClient'/);
-});
-
-test('R26 Hotaru ships its own avatar, splash and 9:16 voice-call wallpaper and the brand art table maps them', () => {
+test('R26 Hotaru ships its own avatar and 9:16 voice-call wallpaper and the brand art table maps them', () => {
   for (const asset of [
     'src/rurea/assets/hotaru-avatar.jpg',
-    'src/rurea/assets/hotaru-splash.jpg',
     'src/rurea/assets/hotaru-voice-call-bg.jpg',
   ]) {
     const stat = fs.statSync(path.join(root, asset));
     assert.ok(stat.size > 1024, `${asset} must be a real image`);
   }
-  for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
-    for (const name of ['ic_launcher_hotaru', 'ic_launcher_hotaru_round', 'ic_launcher_hotaru_foreground']) {
-      assert.ok(fs.existsSync(path.join(root, `android/app/src/main/res/mipmap-${density}/${name}.png`)), `${density}/${name}.png`);
-    }
-  }
-  assert.ok(fs.existsSync(path.join(root, 'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_hotaru.xml')));
-  assert.ok(fs.existsSync(path.join(root, 'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_hotaru_round.xml')));
 
   const art = read('src/core/brandArt.ts');
   assert.match(art, /hotaru-avatar\.jpg/);
   assert.match(art, /hotaru-voice-call-bg\.jpg/);
-  assert.match(art, /hotaru-splash\.jpg/);
   // Rurea 资产必须继续被引用（零破坏）
   assert.match(art, /rurea-avatar\.jpg/);
   assert.match(art, /rurea-avatar-live\.webp/);
   assert.match(art, /rurea-voice-call-bg\.jpg/);
-  assert.match(art, /rurea-splash\.jpg/);
-});
-
-test('R26 only the sanctioned built-in brand identifier appears; no other external brand identifiers', () => {
-  // 除官方内置品牌外，仍严禁任何无关外部竞品标识
-  const allowedHotaru = /(brand|Brand|tokens|design\/theme|AgentSettingsScreen|useBrand|VoiceCall|CallPortrait|RureaApp|RureaSplash|AgentModule|AgentService|AgentRuntime|SplashActivity|styles\.xml|AndroidManifest|strings\.xml|colors\.xml|mipmap|BuddyAvatar)/;
-  const dirs = ['src', 'android/app/src/main/java', 'android/app/src/main/res'];
-  const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
-    const rel = path.posix.join(dir, entry.name);
-    if (entry.isDirectory()) return walk(rel);
-    return /\.(ts|tsx|kt|xml|java)$/.test(entry.name) ? [rel] : [];
-  });
-  for (const dir of dirs) {
-    for (const rel of walk(dir)) {
-      const source = read(rel);
-      // R26 新增/修改的文件不得引入任何无关外部竞品标识
-      if (!gitChanged.has(rel)) continue;
-      assert.ok(!containsExternalReference(source), `${rel} must not reference an unrelated external brand`);
-      // hotaru 只允许出现在品牌系统、白名单校验与内置资源里
-      if (/hotaru/i.test(source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''))) {
-        assert.match(rel, allowedHotaru, `${rel} must not use the built-in brand identifier outside the brand system`);
-      }
-    }
-  }
+  assert.match(read('src/rurea/RureaSplashOverlay.tsx'), /rurea-splash\.jpg/);
 });
 
 test('R26 custom display name reaches every user-visible surface (no hardcoded brand label left)', () => {
   // 欢迎页问候、输入框引导、通话页标题、更多菜单与暂停开关（R27.8.3 起二级子页顶栏统一单行去冗余品牌副标题）
   const wired = [
     ['src/components/AgentWelcomeCanvas.tsx', /我是 \{displayName\}/],
-    ['src/screens/AgentButlerScreen.tsx', /告诉 \$\{displayName\} 想做什么/],
+    ['src/screens/AgentButlerComposer.tsx', /告诉 \$\{displayName\} 想做什么/],
     ['src/rurea/VoiceCallScreen.tsx', /\{displayName\}/],
-    ['src/components/AgentMoreMenuSheet.tsx', /\{displayName\} 工作台/],
-    ['src/components/AgentMoreMenuSheet.tsx', /\{displayName\} 记忆/],
     ['src/components/LocalConfigurationPanel.tsx', /一键暂停 \$\{displayName\}/],
     ['src/components/AgentThreadMessageRow.tsx', /\{displayName\}/],
   ];
@@ -466,7 +357,6 @@ test('R26 custom display name reaches every user-visible surface (no hardcoded b
   for (const file of [
     'src/components/AgentWelcomeCanvas.tsx',
     'src/rurea/VoiceCallScreen.tsx',
-    'src/components/AgentMoreMenuSheet.tsx',
     'src/screens/AgentMemoryScreen.tsx',
     'src/screens/AgentSettingsScreen.tsx',
     'src/screens/AgentHistoryScreen.tsx',

@@ -1,9 +1,11 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, Switch, Text, View} from 'react-native';
 import {agentClient, type PackMode, type ToolPack} from '../core/agent';
 import {HIG_GROUP_RADIUS, HIG_INSET_MARGIN} from '../design/higLayout';
+import {switchColors} from '../design/switchColors';
 import {useTheme} from '../design/theme';
 import {capsuleContainerStyle, capsuleTextStyle} from '../rurea/capsuleOptics';
+import {MotionPressable as Pressable} from './MotionPressable';
 import {SlideSegmented} from './SlideSegmented';
 
 const options: Array<{value: PackMode; label: string}> = [
@@ -22,6 +24,7 @@ export function ToolPackPanel() {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const [packs, setPacks] = useState<ToolPack[]>([]);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [error, setError] = useState('');
   const version = useRef(0);
 
@@ -56,15 +59,28 @@ export function ToolPackPanel() {
       <View style={styles.noticeBox}>
         <View style={styles.noticeDot} />
         <Text style={styles.noticeText}>
-          常驻随对话加载，清单按需装卸，关闭后立即停用。
+          {advancedOpen
+            ? '常驻随对话加载，清单按需装卸，关闭后立即停用。'
+            : '开启后按需加载工具能力，关闭后立即停用。'}
         </Text>
       </View>
+      <Pressable
+        feedback="row"
+        accessibilityRole="button"
+        accessibilityLabel={advancedOpen ? '收起工具包高级三态' : '展开工具包高级三态'}
+        onPress={() => setAdvancedOpen(v => !v)}
+        style={styles.advancedToggle}>
+        <Text style={styles.advancedToggleText}>
+          {advancedOpen ? '高级 ▾  细粒度三态（常驻 / 清单 / 关闭）' : '高级 ▸  细粒度三态（常驻 / 清单 / 关闭）'}
+        </Text>
+      </Pressable>
       {error ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {error}
         </Text>
       ) : null}
       {packs.map(pack => {
+        const enabled = pack.mode !== 'off';
         const badgeBg =
           pack.mode === 'always'
             ? tv.colors.brandWash
@@ -86,14 +102,24 @@ export function ToolPackPanel() {
                   {MODE_BADGE[pack.mode]}
                 </Text>
               </View>
+              {!advancedOpen ? (
+                <Switch
+                  value={enabled}
+                  onValueChange={next => void change(pack.id, next ? 'catalog' : 'off')}
+                  accessibilityLabel={`${enabled ? '停用' : '启用'} ${pack.label}`}
+                  {...switchColors(tv.colors, enabled)}
+                />
+              ) : null}
             </View>
-            <SlideSegmented
-              compact
-              options={options}
-              value={pack.mode}
-              accessibilityLabel={pack.label}
-              onChange={mode => void change(pack.id, mode)}
-            />
+            {advancedOpen ? (
+              <SlideSegmented
+                compact
+                options={options}
+                value={pack.mode}
+                accessibilityLabel={pack.label}
+                onChange={mode => void change(pack.id, mode)}
+              />
+            ) : null}
           </View>
         );
       })}
@@ -125,6 +151,16 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       color: C.textSecondary,
       fontSize: tv.type.xs + 0.5,
       lineHeight: 20,
+    },
+    advancedToggle: {
+      minHeight: 36,
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    advancedToggleText: {
+      color: C.textSecondary,
+      fontSize: tv.type.xs,
+      fontWeight: '500',
     },
     error: {
       color: C.danger,

@@ -65,6 +65,11 @@ test('agentR4 formats durations, token usage, daily clocks, and 5-item health ch
     '450 tok',
   );
 
+  const usage = { inputTokens: 600, outputTokens: 12, totalTokens: 612, attempts: 4, cacheReadReports: 2, measuredInputTokens: 400 };
+  assert.match(formatTokenUsage({ ...usage, cachedInputTokens: 150 }), /缓存 37.5%（回报 2\/4）/);
+  assert.match(formatTokenUsage({ ...usage, cachedInputTokens: 0 }), /缓存 0.0%/);
+  assert.match(formatTokenUsage({ ...usage, cacheReadReports: 0, measuredInputTokens: 0 }), /缓存 未计（回报 0\/4）/);
+
   assert.deepEqual({ ...parseDailyTimeInput('08:30') }, { hour: 8, minute: 30 });
   assert.deepEqual({ ...parseDailyTimeInput('9：05') }, { hour: 9, minute: 5 });
   assert.equal(parseDailyTimeInput('25:00'), null);
@@ -426,9 +431,9 @@ test('Phase R4 cross-layer wiring and isolation invariants hold across Kotlin an
   assert.match(agentRuntime, /Accessibility screen-control service IS CONNECTED right now/);
 
   for (const rel of [
-    '../src/screens/AgentWorkspaceScreen.tsx',
+    '../src/screens/AgentWorkspaceToolsTab.tsx',
     '../src/screens/AgentSettingsScreen.tsx',
-    '../src/screens/AgentButlerScreen.tsx',
+    '../src/screens/useAgentButlerIntake.ts',
     '../src/screens/AgentDemoScreen.tsx',
   ]) {
     const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');

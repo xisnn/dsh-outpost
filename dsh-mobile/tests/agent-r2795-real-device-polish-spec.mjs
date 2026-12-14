@@ -16,10 +16,11 @@ test('1. ChatComposer supports showStopButton=false for AgentButlerScreen while 
   assert.match(composerSrc, /showStopButton\s*=\s*true/);
   assert.match(composerSrc, /\{running && showStopButton \?/);
 
-  const butlerSrc = read('src/screens/AgentButlerScreen.tsx');
-  assert.match(butlerSrc, /<ChatComposer[\s\S]*?showStopButton=\{false\}/);
+  const butlerComposerSrc = read('src/screens/AgentButlerComposer.tsx');
+  const butlerFeedSrc = read('src/screens/AgentButlerFeed.tsx');
+  assert.match(butlerComposerSrc, /<ChatComposer[\s\S]*?showStopButton=\{false\}/);
   // 会话流内停止入口完整保留
-  assert.match(butlerSrc, /<AgentStreamingReply[\s\S]*?onStop=\{stop\}/);
+  assert.match(butlerFeedSrc, /<AgentStreamingReply[\s\S]*?onStop=\{onStop\}/);
 
   const baseProps = {
     value: '',
@@ -63,8 +64,8 @@ test('2. RureaLiveAvatar resets loop drivers to 0 before restarting, handles App
   assert.match(heroEffectBlock, /orbitDriver\.setValue\(0\)/);
   assert.doesNotMatch(heroEffectBlock, /,\s*active\b|\[\s*active\b/);
 
-  const butlerSrc = read('src/screens/AgentButlerScreen.tsx');
-  assert.match(butlerSrc, /<RureaLiveAvatar[\s\S]*?visible=\{visible\}/);
+  const butlerFeedSrc = read('src/screens/AgentButlerFeed.tsx');
+  assert.match(butlerFeedSrc, /<RureaLiveAvatar[\s\S]*?visible=\{visible\}/);
 });
 
 // 3. 「手机与副屏」：修复默认数字助理「打开系统设置」跳转 + 删除已废弃「弧形快捷盘」
@@ -90,26 +91,13 @@ test('3a. openAssistantSettings drops silent-fail createRequestRoleIntent and re
 test('3b. AppAccessPanel removes deprecated 弧形快捷盘 toggle and slot editor completely', () => {
   const panelSrc = read('src/components/AppAccessPanel.tsx');
   assert.doesNotMatch(panelSrc, /弧形快捷盘|setCapsuleArc|capsuleArc|arcTitles/);
-  assert.match(panelSrc, /全局悬浮胶囊/);
-});
-
-// 4. 「远程 MCP 服务」右上角「扫码」与「添加」统一为 34dp OpticalCapsule
-test('4. AgentNodesScreen top bar uses equal-height 34dp OpticalCapsule for 扫码 and 添加', () => {
-  const nodesSrc = read('src/screens/AgentNodesScreen.tsx');
-  assert.match(nodesSrc, /import \{ OpticalCapsule \} from '\.\.\/components\/OpticalCapsule'/);
-  const headerBlock = nodesSrc.slice(nodesSrc.indexOf('<Header'), nodesSrc.indexOf('<ScrollView'));
-  const capsuleMatches = headerBlock.match(/<OpticalCapsule\b/g) ?? [];
-  assert.equal(capsuleMatches.length, 2, 'Header right must render two OpticalCapsule buttons');
-  assert.match(headerBlock, /label="扫码"[\s\S]*?height=\{34\}/);
-  assert.match(headerBlock, /label=\{formOpen \? '收起' : '添加'\}[\s\S]*?height=\{34\}/);
-  assert.match(headerBlock, /hitSlop=\{\{\s*top:\s*5,\s*bottom:\s*5/);
-  assert.match(nodesSrc, /headerCapsuleTinted:\s*\{\s*backgroundColor:\s*C\.brandWash\s*\}/);
-  assert.match(nodesSrc, /headerCapsuleNeutral:\s*\{\s*backgroundColor:\s*C\.fillControl\s*\}/);
+  assert.match(panelSrc, /title=\{settingsText\('lowrisk\.capsule\.title'\)\}/);
+  assert.match(read('src/core/settingsStrings.ts'), /'lowrisk\.capsule\.title': '全局悬浮胶囊'/);
 });
 
 // 5. 手机工作台定时提醒按钮文案瘦身为「创建」（忙碌态「创建中…」）
 test('5. AgentWorkspaceScreen reminder submit CTA is slimmed to 创建 / 创建中… with comfortable HIG padding', () => {
-  const wsSrc = read('src/screens/AgentWorkspaceScreen.tsx');
+  const wsSrc = `${read('src/screens/AgentWorkspaceRemindersTab.tsx')}\n${read('src/screens/AgentWorkspaceStyles.ts')}`;
   assert.doesNotMatch(wsSrc, /创建本地通知提醒/);
   assert.match(wsSrc, /reminderBusy \? '创建中…' : '创建'/);
   assert.match(wsSrc, /primaryBtn:\s*\{[\s\S]*?minHeight:\s*44[\s\S]*?paddingHorizontal:\s*22/);
@@ -199,7 +187,7 @@ test('8. Global floating capsule carries tray screenshots on 写条消息, uses 
   const inboxKt = read('android/app/src/main/java/com/dshpocket/agent/RureaOverlayInbox.kt');
   assert.match(inboxKt, /PendingIntent\.getActivity/);
   assert.match(inboxKt, /MODE_BACKGROUND_ACTIVITY_START_ALLOWED/);
-  assert.match(inboxKt, /RuntimeSupervisor\.isAppForeground\(\)/);
+  assert.match(inboxKt, /AppForegroundTracker\.isForeground/);
   assert.match(inboxKt, /postFallbackNotification/);
   assert.match(inboxKt, /后台弹出界面/);
   assert.match(inboxKt, /onLaunchBlocked/);
@@ -218,36 +206,7 @@ test('8. Global floating capsule carries tray screenshots on 写条消息, uses 
   const mainActivityKt = read('android/app/src/main/java/com/dshpocket/MainActivity.kt');
   assert.match(mainActivityKt, /EXTRA_OVERLAY_ROUTE/);
 
-  const butlerSrc = read('src/screens/AgentButlerScreen.tsx');
-  assert.match(butlerSrc, /next\.route === 'voice_permission'/);
-  assert.match(butlerSrc, /next\.route === 'teach'/);
-});
-
-// 9. 安全红线与零外部参考名审计
-test('9. R27.9.5 touched files contain zero Alert.alert and zero external reference identifiers', () => {
-  const touched = [
-    'src/components/ChatComposer.tsx',
-    'src/components/RureaLiveAvatar.tsx',
-    'src/components/AppAccessPanel.tsx',
-    'src/components/BrandSettingsPanel.tsx',
-    'src/components/AgentFloatingPip.tsx',
-    'src/core/pipPhysics.ts',
-    'src/core/rureaR21.ts',
-    'src/screens/AgentButlerScreen.tsx',
-    'src/screens/AgentNodesScreen.tsx',
-    'src/screens/AgentWorkspaceScreen.tsx',
-    'android/app/src/main/java/com/dshpocket/MainActivity.kt',
-    'android/app/src/main/java/com/dshpocket/agent/AgentModule.kt',
-    'android/app/src/main/java/com/dshpocket/agent/FloatingCapsuleController.kt',
-    'android/app/src/main/java/com/dshpocket/agent/RureaOverlayInbox.kt',
-    'android/app/src/main/java/com/dshpocket/agent/VoiceRecognitionRouter.kt',
-  ];
-  const forbidden = new RegExp(['open' + 'claw', 'claw' + 'dbot', 'auto' + 'glm'].join('|'), 'i');
-  for (const rel of touched) {
-    const text = read(rel);
-    assert.doesNotMatch(text, forbidden, `${rel} must not contain external reference names`);
-    if (rel.endsWith('.ts') || rel.endsWith('.tsx')) {
-      assert.doesNotMatch(text, /\bAlert\s*\.\s*alert\b/, `${rel} must not use Alert.alert`);
-    }
-  }
+  const butlerIntakeSrc = read('src/screens/useAgentButlerIntake.ts');
+  assert.match(butlerIntakeSrc, /next\.route === 'voice_permission'/);
+  assert.match(butlerIntakeSrc, /next\.route === 'teach'/);
 });

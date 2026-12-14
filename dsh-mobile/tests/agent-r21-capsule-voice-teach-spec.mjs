@@ -35,14 +35,14 @@ test('capsule uses accessibility overlay visibility, tap discrimination and fail
   assert.match(capsule, /after\.packageName == pkg && after\.windowId == screen\.windowId/);
   assert.doesNotMatch(capsule, /fingerprintOf\(after\) == OutpostAccessibilityService\.fingerprintOf\(screen\)/);
   assert.match(capsule, /summary\.ifBlank/);
-  assert.match(capsule, /tray\.add\(pkg, label, capture\.first, capture\.second\)/);
+  assert.match(capsule, /tray\.add\(pkg, label, capture\.summary, capture\.jpeg, capture\.origin\)/);
 });
 
 test('capsule attachment stays private while staged and is rechecked before model use', () => {
   assert.match(native('AgentAttachmentStore'), /screenSourcePackage = screen\?\.source/);
   assert.match(native('AgentAttachmentStore'), /if \(publishToWorkspace && screenSourcePackage == null\) workspaceCopies\.upload/);
   assert.match(native('AgentAttachmentStore'), /require\(att\.screenSourcePackage !in AgentSettingsStore\(app\)\.blockedPackages\(\)\)/);
-  assert.match(source('src/screens/AgentButlerScreen.tsx'), /mergeCapsuleAttachments\(previous, next\.attachments\)/);
+  assert.match(source('src/screens/useAgentButlerIntake.ts'), /mergeCapsuleAttachments\(liveComposerRef\.current\.files, next\.attachments\)/);
 });
 
 test('voice uses partial Android recognition and the foreground queue', () => {
@@ -52,7 +52,7 @@ test('voice uses partial Android recognition and the foreground queue', () => {
   assert.match(ui, /PermissionsAndroid\.request/);
   assert.match(ui, /if \(!feedbackVisible \|\| reduceMotion\)/);
   assert.match(ui, /releaseVoiceHold\(current\.zone\)/);
-  assert.match(source('src/screens/AgentButlerScreen.tsx'), /if \(sendNow\) submitGoal\(merged, true, stagedAttachments\)/);
+  assert.match(source('src/screens/useAgentButlerActions.ts'), /if \(sendNow\) submitGoal\(merged, true, stagedAttachments\)/);
 });
 
 test('demonstration attaches a visible bar first, records filtered semantics and fences task execution', () => {

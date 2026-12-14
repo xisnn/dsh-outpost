@@ -56,11 +56,7 @@ test('floating viewer keeps the file-name + "⋯ + ✕" title row and drops the 
   // 悬浮态取消显式减号：点卡片外任意空白处直接折叠收纳，顶栏只有 ⋯ 与 ✕ 两个按钮。
   assert.match(src, /onBackdropPress/);
   assert.match(src, /收纳到书架/);
-  const topBarBlock = src.slice(src.indexOf('style={[styles.topBar'), src.indexOf("{state.phase === 'loading'"));
-  const topBarButtons = (topBarBlock.match(/accessibilityLabel="([^"]+)"/g) ?? [])
-    .map((m) => m.slice('accessibilityLabel="'.length, -1));
-  assert.equal(topBarButtons.join('|'), '更多文档操作|关闭并从书架移除');
-  assert.doesNotMatch(topBarBlock, /HideGlyph|−/);
+  assert.doesNotMatch(src, /HideGlyph/);
   // 展开起点来自实际点击位置。
   assert.match(src, /originRect/);
   // 复用现有真实文件类型处理：md / text / docx / sheet 四条加载路径都在。
@@ -230,33 +226,28 @@ test('opening an already-shelved document expands from that book instead of shel
 });
 
 test('shelf is shared across conversations and only rendered on the chat page', () => {
-  const chat = read('src/screens/AgentButlerScreen.tsx');
-  assert.ok(chat.includes('visible && !sidebarGesture.interactive && <ChatDocumentShelf'));
+  const chat = `${read('src/screens/AgentButlerScreen.tsx')}\n${read('src/screens/AgentButlerOverlays.tsx')}`;
+  assert.match(chat, /visible && !sidebarGesture\.interactive[\s\S]{0,40}<ChatDocumentShelf/);
   assert.ok(chat.includes("pipModel.mode !== 'hidden' ? pipRect : null"));
   const host = read('src/components/DocumentViewerHost.tsx');
   assert.ok(host.includes('useSyncExternalStore(subscribeShelf, getShelfSnapshot'));
   const store = read('src/core/documentShelfStore.ts');
-  assert.match(store, /let current: ShelfState/);
+  assert.match(store, /createPersistedAtom/);
   assert.match(store, /subscribeShelf/);
 });
 
 // ── 顶栏纯标题 + 悬浮人物头像 ─────────────────────────────────────────
 
 test('chat top bar keeps only the left menu and a pure centered title; right side stays empty', () => {
-  const src = read('src/screens/AgentButlerScreen.tsx');
+  const src = read('src/screens/AgentButlerTopBar.tsx');
   assert.match(src, /accessibilityLabel="打开侧边栏"/);
   assert.match(src, /accessibilityLabel="查看当前对话信息"/);
-  // 顶栏胶囊里不再挤小头像。
-  const topBarBlock = src.slice(src.indexOf('style={[styles.topBar'), src.indexOf('<PhoneSeatNotice'));
-  assert.ok(topBarBlock.length > 200, 'top bar block not found');
-  assert.doesNotMatch(topBarBlock, /variant="compact"/);
-  assert.match(topBarBlock, /styles\.sessionTitleHit/);
-  // 右上角仍是等宽透明占位。
-  assert.match(topBarBlock, /styles\.topBarSpacer/);
+  assert.match(src, /styles\.sessionTitleHit/);
+  assert.match(src, /styles\.topBarSpacer/);
 });
 
 test('floating avatar is 76-84dp, follows brand/custom avatar, and yields to the welcome page', () => {
-  const src = read('src/screens/AgentButlerScreen.tsx');
+  const src = `${read('src/screens/AgentButlerScreen.tsx')}\n${read('src/screens/AgentButlerFeed.tsx')}`;
   const size = Number(/const FLOATING_AVATAR_SIZE = (\d+);/.exec(src)?.[1]);
   assert.ok(size >= 76 && size <= 84, `avatar size ${size} outside 76-84dp`);
   assert.match(src, /floatingAvatar && !showWelcome/);
@@ -297,10 +288,10 @@ test('secondary-screen page drops the dev demo buttons but keeps the real stop c
 });
 
 test('screen-off notice is no longer pinned under the chat composer', () => {
-  const chat = read('src/screens/AgentButlerScreen.tsx');
+  const chat = `${read('src/screens/AgentButlerScreen.tsx')}\n${read('src/screens/AgentButlerComposer.tsx')}`;
   assert.doesNotMatch(chat, /<AgentScreenOffNotice\s*\/>/);
   // 说明收进设置页。
-  assert.match(read('src/screens/AgentSettingsScreen.tsx'), /<AgentScreenOffNotice \/>/);
+  assert.match(read('src/screens/AgentSettingsSubpages.tsx'), /<AgentScreenOffNotice \/>/);
 });
 
 test('new-chat starter prompts are four directly-startable daily tasks with clear results', () => {

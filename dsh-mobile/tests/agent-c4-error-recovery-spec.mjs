@@ -415,7 +415,12 @@ test('C4 wiring spans AgentRuntime, AgentService, agent.ts, and all three Agent 
   assert.match(agentTs, /err\.code = code/);
   assert.match(agentTs, /goal\?: string \| null/);
 
-  const butler = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const butler = [
+    '../src/screens/AgentButlerScreen.tsx',
+    '../src/screens/AgentButlerFeed.tsx',
+    '../src/screens/useAgentButlerIntake.ts',
+    '../src/screens/useAgentButlerActions.ts',
+  ].map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8')).join('\n');
   assert.match(butler, /<AgentRecoveryCard\b/);
   assert.match(butler, /AppState\.addEventListener\('change'/);
   assert.match(butler, /formatCrashRecoveryReason\(/);

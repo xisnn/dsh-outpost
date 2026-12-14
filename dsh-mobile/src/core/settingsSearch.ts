@@ -9,7 +9,7 @@
  * - 结果行不画图标，靠「标题 + 组 › 上级页 路径」区分，命中字高亮。
  */
 
-import type { FocusKey } from './settingsFocus';
+import { FOCUS_KEYS, type FocusKey } from './settingsFocus';
 import { ALL_HOME_ROWS, type HomeTarget } from './settingsHome';
 import {
   ALL_SETTINGS_REQUIREMENTS,
@@ -44,9 +44,10 @@ const DATA = 'group.data';
 const ADVANCED = 'group.advanced';
 
 const PAGE_APPEARANCE = 'page.appearance';
+const PAGE_PERSONA = 'page.persona';
 const PAGE_SAFETY = 'page.safety';
+const PAGE_ACCESS = 'page.access';
 const PAGE_PHONE = 'page.phone';
-const PAGE_PHONE_DATA = 'page.phoneData';
 const PAGE_DATA = 'page.data';
 const PAGE_ADVANCED = 'page.advanced';
 const PAGE_ABOUT = 'page.about';
@@ -102,18 +103,15 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // ── 能力
   pageEntry('phone', 'phone', 'row.phone', [CAPABILITY]),
   pageItem('phone_accessibility', 'phone', 'accessibility', 'item.accessibility', [CAPABILITY, PAGE_PHONE]),
-  {
-    id: 'phone_background',
-    destination: { kind: 'page', page: 'phone' },
-    titleKey: 'item.background',
-    pathKeys: [CAPABILITY, PAGE_PHONE],
-  },
+  screen('phone_background', 'item.background', [CAPABILITY, PAGE_PHONE], 'BackgroundDisplay'),
   pageItem('phone_battery', 'phone', 'battery', 'item.battery', [CAPABILITY, PAGE_PHONE]),
   pageItem('phone_assistant', 'phone', 'system_assistant', 'item.assistant', [CAPABILITY, PAGE_PHONE]),
-  pageEntry('packs', 'packs', 'row.packs', [CAPABILITY]),
-  pageEntry('access', 'access', 'row.access', [CAPABILITY]),
-  screen('nodes', 'row.nodes', [CAPABILITY], 'AgentNodes'),
-  screen('sandbox', 'row.sandbox', [CAPABILITY], 'AgentSandbox'),
+  pageItem('phone_floating_capsule', 'phone', FOCUS_KEYS.FLOATING_CAPSULE, 'lowrisk.capsule.title',
+    [CAPABILITY, PAGE_PHONE], 'floatingCapsule', ['search.alias.floatingCapsule']),
+  pageEntry('packs', 'packs', 'row.packs', [ADVANCED, PAGE_ADVANCED]),
+  pageEntry('access', 'access', 'row.access', [PREFERENCE, PAGE_SAFETY]),
+  screen('nodes', 'row.nodes', [ADVANCED, PAGE_ADVANCED], 'AgentNodes'),
+  screen('sandbox', 'row.sandbox', [ADVANCED, PAGE_ADVANCED], 'AgentSandbox'),
   screen('skills', 'row.skills', [CAPABILITY], 'AgentWorkspace', {
     initialTab: 'skills',
     manageAllSkills: true,
@@ -135,20 +133,20 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     [PREFERENCE, PAGE_APPEARANCE],
   ),
   pageEntry('persona', 'persona', 'row.persona', [PREFERENCE]),
+  screen('memory', 'row.memory', [PREFERENCE, PAGE_PERSONA], 'AgentMemory'),
+  screen('people', 'row.people', [PREFERENCE, PAGE_PERSONA], 'PeopleContext'),
   pageEntry('safety', 'safety', 'row.safety', [PREFERENCE]),
   pageItem('safety_approval', 'safety', 'approval_mode', 'item.approvalMode', [PREFERENCE, PAGE_SAFETY]),
   pageItem('safety_wechat', 'safety', 'wechat_file_transfer', 'item.wechatTransfer', [PREFERENCE, PAGE_SAFETY]),
-  screen('quickpass', 'row.quickpass', [PREFERENCE], 'QuickPass'),
-  screen('memory', 'row.memory', [PREFERENCE], 'AgentMemory'),
-  screen('people', 'row.people', [PREFERENCE], 'PeopleContext'),
+  screen('quickpass', 'row.quickpass', [PREFERENCE, PAGE_SAFETY, PAGE_ACCESS], 'QuickPass'),
+  screen('playbooks', 'row.playbooks', [PREFERENCE, PAGE_SAFETY, PAGE_ACCESS], 'AgentPlaybooks'),
+  screen('history', 'row.history', [PREFERENCE, PAGE_SAFETY], 'AgentHistory'),
 
   // ── 数据
-  screen('history', 'row.history', [DATA], 'AgentHistory'),
-  screen('playbooks', 'row.playbooks', [DATA], 'AgentPlaybooks'),
   pageEntry('data', 'data', 'page.data', [DATA]),
   pageItem('data_outputs', 'data', 'outputs', 'item.outputs', [DATA, PAGE_DATA]),
   pageItem('data_backup', 'data', 'backup', 'item.backup', [DATA, PAGE_DATA]),
-  screen('mcplog', 'row.mcplog', [DATA], 'McpCallLog'),
+  screen('mcplog', 'row.mcplog', [ADVANCED, PAGE_ADVANCED], 'McpCallLog'),
   {
     id: 'phone_data',
     destination: { kind: 'page', page: 'phoneData' },
@@ -160,7 +158,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // ── 高级
   pageEntry('advanced', 'advanced', 'row.advanced', [ADVANCED]),
   pageItem('advanced_diagnostics', 'advanced', 'diagnostics', 'item.diagnostics', [ADVANCED, PAGE_ADVANCED]),
-  pageItem('advanced_legacy_client', 'advanced', 'legacy_client', 'item.legacyClient', [ADVANCED, PAGE_ADVANCED], 'dshClient'),
 
   // ── 独立卡
   { id: 'pause', destination: { kind: 'page', page: 'home' }, titleKey: 'row.pause', pathKeys: [] },

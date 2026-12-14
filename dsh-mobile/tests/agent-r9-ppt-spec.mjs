@@ -258,30 +258,38 @@ test('Workspace routes a case-insensitive PPTX file to the same preview on filen
     listWorkspaceFiles: async () => [listed, { ...listed, path: 'folder.pptx', name: 'folder.pptx', isDirectory: true }],
     readWorkspaceFile: () => assert.fail('PPTX must use the outline preview'),
   };
-  const h = hookHarness((react) => loadSource('screens/AgentWorkspaceScreen.tsx', {
+  const noopStyles = new Proxy({}, { get: () => ({}) });
+  const h = hookHarness((react) => loadSource('screens/AgentWorkspaceFilesTab.tsx', {
     react: Object.assign(react, { useCallback: (fn, deps) => react.useMemo(() => fn, deps) }),
     'react-native': native({ AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } }),
     '../core/agent': { agentClient: client },
-    '../core/agentCapabilities': {},
     '../components/AgentDeliverableCard': { AgentDeliverableCard: 'DeliverableCard' },
-    '../components/AgentHealthChecklistCard': { AgentHealthChecklistCard: 'Checklist' },
     '../components/BuddyFileLibrary': { BuddyFileLibrary: 'FileLibrary' },
-    '../components/AgentScheduledTasksPanel': { AgentScheduledTasksPanel: 'ScheduledTasks' },
-    '../components/Header': { Header: 'Header' },
     '../components/MarkdownView': { MarkdownView: 'MarkdownView' },
     '../components/MotionModal': { MotionModal: 'Modal' },
     '../components/MotionPressable': { MotionPressable: 'Pressable' },
-    '../components/OpticalCapsule': { OpticalCapsule: 'OpticalCapsule' },
-    '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
+    '../components/RureaDialog': { useDialog: () => () => {} },
+    '../components/ThemedTextInput': { ThemedTextInput: 'TextInput' },
     '../components/clipboard': {},
     '../design/theme': { useTheme: () => ({ ...palettes, colors: palettes.lightPalette }) },
-    '../nav/NavHost': { useNav: () => ({}) },
-  }).AgentWorkspaceScreen, {});
+  }).AgentWorkspaceFilesTab, {
+    active: true,
+    visible: true,
+    styles: noopStyles,
+    actionsRef: { current: null },
+    onOwnerReadyChange: () => {},
+    onError: () => {},
+    onToast: () => {},
+  });
+  const library = () => nodes(h.render()).find(node => node.type === 'FileLibrary').props;
+  library().onOwner('public');
+  h.render();
   await afterAction();
-  const tree = h.render();
+  const {files, renderFile} = library();
+  const tree = {props: {}, children: files.map(renderFile)};
   const row = nodes(tree).find((node) => node.type === 'DeliverableCard');
   assert.equal(row?.props.deliverable.kind, 'pptx');
-  assert.equal(row.props.deliverable.relativePath, listed.path);
+  assert.equal(row.props.deliverable.relativePath, '@library/public/' + listed.path);
   assert.equal(row.props.deliverable.name, listed.name);
   assert.ok(button(tree, '打开目录 folder.pptx'));
 
@@ -295,6 +303,19 @@ test('Workspace routes a case-insensitive PPTX file to the same preview on filen
   workspaceCard.button(`查看文件 ${listed.name}`).props.onPress();
   workspaceCard.render();
   const preview = workspaceCard.find((node) => node.type === 'PptPreview');
-  assert.equal(preview?.props.relativePath, listed.path);
+  assert.equal(preview?.props.relativePath, '@library/public/' + listed.path);
+  let finishOld;
+  client.listWorkspaceFiles = path => path === '@library/old/'
+    ? new Promise(resolve => { finishOld = resolve; })
+    : Promise.resolve([{...listed, path: 'current.pptx'}]);
+  library().onOwner('old');
+  h.render();
+  await afterAction();
+  library().onOwner('current');
+  h.render();
+  await afterAction();
+  finishOld([{...listed, path: 'expired.pptx'}]);
+  await afterAction();
+  assert.equal(library().files[0].path, 'current.pptx');
   h.unmount();
 });

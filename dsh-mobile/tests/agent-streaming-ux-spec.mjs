@@ -147,16 +147,22 @@ test('reminder clock only wakes at the next displayed countdown change', () => {
 });
 
 test('chat refresh follows native thread commits and live state is scoped outside memoized history', () => {
-  const screen = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const screen = [
+    '../src/screens/AgentButlerScreen.tsx',
+    '../src/screens/useAgentButlerIntake.ts',
+    '../src/screens/useAgentButlerScroll.ts',
+    '../src/core/agentStore.ts',
+  ].map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8')).join('\n');
   const streaming = fs.readFileSync(new URL('../src/components/AgentStreamingReply.tsx', import.meta.url), 'utf8');
   const approval = fs.readFileSync(new URL('../src/components/AgentApprovalPrompt.tsx', import.meta.url), 'utf8');
   const history = fs.readFileSync(new URL('../src/components/AgentThreadMessageRow.tsx', import.meta.url), 'utf8');
   assert.match(screen, /if \(!visible\) return;[\s\S]*subscribeStream/);
   assert.match(screen, /if \(event\.threadChanged\) \{\s*void refreshThread\(\)/);
-  assert.match(screen, /if \(visible\) return startAgentScreenPoll\(refreshBackground,/);
+  assert.match(screen, /useButlerPolling\(/);
+  assert.match(screen, /startAgentScreenPoll\(/);
   assert.doesNotMatch(screen, /setInterval|setRevealedLen|setApprovalNow/);
   assert.doesNotMatch(screen, /onSaveToMemory=/);
-  assert.match(screen, /onContentSizeChange=[\s\S]{0,145}nearBottomRef\.current[\s\S]{0,40}scrollToEnd/);
+  assert.match(screen, /onContentSizeChange[\s\S]{0,160}nearBottomRef\.current[\s\S]{0,60}scrollToEnd/);
   for (const component of ['AgentThreadHistory', 'AgentUserBubble', 'AgentAssistantBubble']) {
     assert.match(history, new RegExp(`export const ${component} = React\\.memo\\(function ${component}\\(`));
   }
@@ -173,9 +179,12 @@ test('chat refresh follows native thread commits and live state is scoped outsid
   }
   const module = fs.readFileSync(new URL('../android/app/src/main/java/com/dshpocket/agent/AgentModule.kt', import.meta.url), 'utf8');
   assert.match(module, /if \(update\.threadChanged\) put\("threadChanged", true\)/);
-  const workspace = fs.readFileSync(new URL('../src/screens/AgentWorkspaceScreen.tsx', import.meta.url), 'utf8');
+  const workspace = [
+    '../src/screens/AgentWorkspaceScreen.tsx',
+    '../src/screens/AgentWorkspaceRemindersTab.tsx',
+  ].map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8')).join('\n');
   assert.match(workspace, /remindersVisible = active && foreground && tab === 'reminders'/);
-  assert.match(workspace, /<AgentScheduledTasksPanel visible=\{remindersVisible\}/);
+  assert.match(workspace, /<AgentScheduledTasksPanel visible=\{visible\}/);
   const schedules = fs.readFileSync(new URL('../src/components/AgentScheduledTasksPanel.tsx', import.meta.url), 'utf8');
   assert.match(schedules, /if \(!visible\) return;[\s\S]*clearTimeout\(timer\)/);
 });
@@ -434,13 +443,17 @@ test('end-to-end streaming wiring spans CloudModel (4/4 protocols), AgentRuntime
   for (const [method, next, stream] of [
     ['openAiCompatible', 'openAiResponses', 'streamCompatible("/chat/completions"'],
     ['openAiResponses', 'anthropic', 'streamCompatible("/responses"'],
-    ['anthropic', 'gemini', 'transport.stream('],
-    ['gemini', 'streamCompatible', 'transport.stream('],
-    ['streamCompatible', 'bearerHeaders', 'transport.stream('],
+    ['anthropic', 'gemini', 'val response = stream('],
+    ['gemini', 'streamCompatible', 'val response = stream('],
+    ['streamCompatible', 'bearerHeaders', 'val response = stream(request)'],
   ]) {
-    const adapter = cloudModel.slice(cloudModel.indexOf('private fun ' + method + '('), cloudModel.indexOf('private fun ' + next + '('));
+    const start = cloudModel.indexOf('private fun WireCall.' + method + '(');
+    const end = cloudModel.indexOf('private fun ' + (next === 'bearerHeaders' ? '' : 'WireCall.') + next + '(');
+    assert.ok(start >= 0 && end > start);
+    const adapter = cloudModel.slice(start, end);
     assert.ok(adapter.includes(stream), method + ' streams through ' + stream);
   }
+  assert.match(cloudModel, /fun stream\(request: HttpRequest[\s\S]*?return transport\.stream\(request, onEvent\)/);
   assert.match(cloudModel, /responsesTextDelta\(event\)/);
 
   const runtime = fs.readFileSync(
@@ -458,7 +471,11 @@ test('end-to-end streaming wiring spans CloudModel (4/4 protocols), AgentRuntime
   assert.match(moduleSrc, /STREAM_EVENT_NAME = "agentStream"/);
   assert.match(moduleSrc, /detachStreamListener\(\)/);
 
-  const screenSrc = fs.readFileSync(new URL('../src/screens/AgentButlerScreen.tsx', import.meta.url), 'utf8');
+  const screenSrc = [
+    '../src/screens/AgentButlerScreen.tsx',
+    '../src/screens/useAgentButlerIntake.ts',
+    '../src/screens/useAgentButlerScroll.ts',
+  ].map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8')).join('\n');
   const streamingSrc = fs.readFileSync(new URL('../src/components/AgentStreamingReply.tsx', import.meta.url), 'utf8');
   assert.match(screenSrc, /agentClient\.subscribeStream\(/);
   assert.match(streamingSrc, /<AgentStreamingBubble\b/);
@@ -477,7 +494,7 @@ test('background streams cannot replace an idle, waiting, or completed conversat
 
 test('phone seat notice opens the holder thread and cancels only through the waiting conversation', () => {
   const actions = [];
-  const h = componentHarness('components/AgentSessionsSheet.tsx', 'PhoneSeatNotice', {
+  const h = componentHarness('components/PhoneSeatNotice.tsx', 'PhoneSeatNotice', {
     styles: {}, snapshot: {phase: 'waiting_phone_seat', threadId: 'C', holderThreadId: 'A', holderThreadTitle: '对话 A'},
     onView: id => actions.push(id), onCancel: () => actions.push('cancel C'),
   }, {'./MotionModal': {}});
@@ -486,19 +503,6 @@ test('phone seat notice opens the holder thread and cancels only through the wai
   assert.deepEqual(actions, ['A', 'cancel C']);
   h.render({snapshot: {phase: 'running', threadId: 'C'}});
   assert.equal(h.text(), '');
-});
-
-test('drawer allows selecting a running holder and creating a thread while protecting active rows', () => {
-  const actions = [];
-  const h = componentHarness('components/AgentSessionsSheet.tsx', 'AgentSessionsSheet', {
-    styles: {}, activeSessionId: 'C', sessions: [
-      {id: 'A', title: 'A', runPhase: 'waiting_user'}, {id: 'B', title: 'B', runPhase: 'completed'},
-      {id: 'C', title: 'C', runPhase: 'waiting_phone_seat'},
-    ], onSelect: id => actions.push(id), onCreate: () => actions.push('new'), sessionControlsLocked: false,
-  }, {'./MotionModal': {MotionModal: 'Modal', SheetPanel: 'Panel', SheetScrim: 'Scrim'}});
-  for (const status of ['等待确认', '已完成', '等待手机座位']) assert.ok(h.text().includes(status));
-  h.button('切换到会话 A').props.onPress(); h.button('在抽屉中新建对话').props.onPress();
-  assert.deepEqual(actions, ['A', 'new']); assert.ok(h.button('删除会话 A').props.disabled);
 });
 
 test('R23.15 queued bubble expands, dispatches the selected action and collapses', () => {
@@ -518,4 +522,21 @@ test('R23.15 queued bubble expands, dispatches the selected action and collapses
   assert.deepEqual(actions, ['edit', 'steer']);
   h.render({task: {...task, scheduled: true}});
   assert.equal(h.button('排队消息操作'), undefined);
+});
+
+test('retained rows survive trim, duplicate timestamps and same-sized archive windows', () => {
+  const history = Array.from({length: 40}, (_, index) => ({role: 'assistant', at: 1, text: '相同', anchor: String(index)}));
+  const next = history.slice(9).map(message => ({...message}));
+  next.push({...history[0], anchor: '40'});
+  const trimmed = reconcileAgentThread(history, next);
+  assert.equal(trimmed[0], history[9]);
+  assert.equal(trimmed[31], next[31]);
+  const window = reconcileAgentThread(trimmed, [...trimmed].reverse());
+  assert.equal(window[0], trimmed[31]);
+  const growing = window.map(row => ({...row}));
+  growing[0].text += '续写';
+  const streamed = reconcileAgentThread(window, growing);
+  assert.equal(streamed[0], growing[0]);
+  assert.equal(streamed[1], window[1]);
+  assert.equal(reconcileAgentThread(streamed, [{...streamed[0], anchor: 'other'}])[0].anchor, 'other');
 });

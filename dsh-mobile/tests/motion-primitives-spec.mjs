@@ -65,17 +65,23 @@ test('registered sheet content owns fast and slow upward scrolls without acciden
 });
 
 test('all scrolling SheetPanel callers register their offset with the shared handoff', () => {
-  for (const file of ['src/components/BuddyPanel.tsx', 'src/components/LocalExportPanel.tsx']) {
+  for (const file of [
+    'src/components/BuddyPanel.tsx', 'src/components/FileActionSheet.tsx',
+    'src/components/TeachRureaSheet.tsx', 'src/components/AgentModelEffortSheet.tsx',
+    'src/components/AgentScheduledTasksPanel.tsx', 'src/screens/AgentWorkspaceSkillsTab.tsx',
+  ]) {
     const source = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8');
-    assert.match(source, /SheetContentScrollView/, file);
-    assert.doesNotMatch(source, /<ScrollView\b[^>]*(?:keyboardShouldPersistTaps|style=\{styles\.preview\})/, file);
+    // Workspace also scrolls outside sheets. Only the sheet bodies share the drag responder.
+    const panels = source.match(/<SheetPanel\b[\s\S]*?<\/SheetPanel>/g) ?? [];
+    assert.ok(panels.some(panel => /<SheetContentScrollView\b/.test(panel)), file);
+    for (const panel of panels) assert.doesNotMatch(panel, /<ScrollView\b/, file);
   }
 });
 
 function fixture() {
   const slots = [], pending = [], animations = [];
   let cursor = 0, unmounted = false;
-  const env = { reduced: false, listener: null, removed: false, initial: null };
+  const env = { reduced: false, listener: null, removed: false, initial: null, acceptsNavigationInput: true };
   const equal = (a,b) => a && b && a.length===b.length && a.every((v,i)=>Object.is(v,b[i]));
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
@@ -118,6 +124,7 @@ function fixture() {
       if(name==='react')return {...react,default:react};
       if(name==='react-native')return native;
       if(name==='../design/haptics')return {haptic() {}};
+      if(name==='../nav/NavigationPane')return {useNavigationInput:()=>()=>env.acceptsNavigationInput};
       if(name==='../design/theme')return {useThemeOptional:()=>({colors:{brand:'#756497'}})};
       if(name==='../core/gesturePhysics')return load('core/gesturePhysics.ts');
       if(name==='../design/motion')return {MOTION:{press:100,enter:160,exit:120,sheetEnter:300,sheetExit:220,reducedFade:120},useMotionPreference:()=>env.reduced};
@@ -127,6 +134,53 @@ function fixture() {
   }
   return {env,native,animations,load,render(Component,props){cursor=0;const tree=Component(props);while(pending.length)pending.shift()();return tree;},unmount(){unmounted=true;for(const slot of slots)slot?.cleanup?.();}};
 }
+
+test('handle zone claims the sheet at any content offset while content still yields', () => {
+  const f = fixture();
+  f.native.PanResponder = { create: handlers => ({ panHandlers: handlers }) };
+  const mod = f.load('components/MotionModal.tsx', 'exports.dragContext = SheetDragContext;');
+  mod.dragContext.value = { dragY: new f.native.Animated.Value(0), scrimFactor: new f.native.Animated.Value(1), requestClose() {} };
+  const panel = f.render(mod.SheetPanel, {});
+  panel.props.onLayout({ nativeEvent: { layout: { height: 600, y: 64, width: 400 } } });
+  const offset = panel.children[0].props.value;
+  offset.current = 80;
+  const event = { nativeEvent: { pageY: 290, locationY: 150 } };
+  const handleEvent = { nativeEvent: { pageY: 100, locationY: 36 } };
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(handleEvent, { dx: 1, dy: 26 }), true, 'handle is sheet chrome: pull works at any offset');
+  assert.equal(panel.props.onStartShouldSetPanResponder({ nativeEvent: { locationY: 10, pageX: 200 } }), true, 'handle must claim START before a long ScrollView can swallow MOVE');
+  assert.equal(panel.props.onStartShouldSetPanResponder({ nativeEvent: { locationY: 40, pageX: 375 } }), false, 'START cannot steal the header close button');
+  assert.equal(panel.props.onStartShouldSetPanResponder({ nativeEvent: { locationY: 150, pageX: 200 } }), false, 'content remains owned by its scroll view');
+  panel.props.onPanResponderGrant();
+  panel.props.onPanResponderRelease(handleEvent, { dx: 0, dy: 0, vy: 0 });
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(handleEvent, { dx: 1, dy: 3 }), false, 'sub-threshold tap jitter in handle zone does not steal header buttons');
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(handleEvent, { dx: 24, dy: 10 }), false, 'horizontal swipe in handle zone does not claim vertical sheet drag');
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, { dx: 1, dy: 26 }), false, 'content at offset still belongs to the list');
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(handleEvent, { dx: 2, dy: -24 }), true, 'handle overdrag stays with the sheet');
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, { dx: 2, dy: -24 }), false, 'upward content intent is never claimed');
+  offset.current = 0;
+  assert.equal(panel.props.onMoveShouldSetPanResponderCapture(event, { dx: 1, dy: 26 }), true, 'back at top the handoff returns');
+});
+
+test('a queued press or long press cannot activate an outgoing pane', () => {
+  const harness = fixture();
+  const { MotionPressable } = harness.load('components/MotionPressable.tsx');
+  const calls = [];
+  const view = harness.render(MotionPressable, {
+    onPressIn: () => calls.push('in'),
+    onPress: () => calls.push('press'),
+    onLongPress: () => calls.push('long'),
+  });
+  harness.env.acceptsNavigationInput = false;
+  view.props.onPressIn({});
+  view.props.onPress({});
+  view.props.onLongPress({});
+  assert.deepEqual(calls, []);
+  harness.env.acceptsNavigationInput = true;
+  view.props.onPressIn({});
+  view.props.onPress({});
+  view.props.onLongPress({});
+  assert.deepEqual(calls, ['in', 'press', 'long']);
+});
 
 test('press feedback preserves the root target, styles, children and callbacks',()=>{
   const h=fixture(), calls=[];
@@ -138,10 +192,12 @@ test('press feedback preserves the root target, styles, children and callbacks',
   assert.equal(tree.props.style[0].flex,1);assert.equal(tree.props.style[1].transform[0].translateX,4);
   tree.props.onPressIn('down');tree=h.render(MotionPressable,props);
   assert.equal(tree.props.style[0].opacity,0.7);
-  assert.equal(h.animations.at(-1).kind,'spring');
+  assert.equal(h.animations.at(-1).config.duration,65);
+  assert.equal(h.animations.at(-1).config.useNativeDriver,true);
   assert.equal(h.animations.at(-1).config.toValue,1);
   assert.deepEqual([...tree.props.style[1].transform[1].scale.outputRange],[1,0.985]);
   tree.props.onPressOut('up');assert.deepEqual(calls,['down','up']);
+  assert.equal(h.animations.at(-1).kind,'spring');
   assert.equal(h.animations.at(-1).config.toValue,0);
 });
 

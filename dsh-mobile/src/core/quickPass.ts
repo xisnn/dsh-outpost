@@ -1,4 +1,5 @@
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { NativeEventEmitter, Platform } from 'react-native';
+import { getOutpostAgentNative } from './outpostBridge';
 
 export type QuickPassScope = 'TASK_ONLY' | 'ALWAYS';
 
@@ -54,7 +55,7 @@ interface QuickPassNative {
 }
 
 function native(): QuickPassNative {
-  const bridge = NativeModules.OutpostAgent as QuickPassNative | undefined;
+  const bridge = getOutpostAgentNative<QuickPassNative>();
   if (Platform.OS !== 'android' || !bridge?.getQuickPass) throw new Error('当前设备不支持快捷通过');
   return bridge;
 }

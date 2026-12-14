@@ -1,4 +1,4 @@
-import { NativeModules, Platform } from 'react-native';
+import { getOutpostAgentNative } from './outpostBridge';
 
 export const RELATIONSHIP_PRESETS = ['家人', '朋友', '同事', '领导', '伴侣', '客户'] as const;
 
@@ -46,8 +46,7 @@ interface OutpostPeopleBridge {
 }
 
 function getBridge(): OutpostPeopleBridge | null {
-  if (Platform.OS !== 'android') return null;
-  return (NativeModules.OutpostAgent as OutpostPeopleBridge | undefined) ?? null;
+  return getOutpostAgentNative<OutpostPeopleBridge>() ?? null;
 }
 
 export function normalizePeopleState(raw: unknown): PeopleContextState {

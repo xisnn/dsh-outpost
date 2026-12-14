@@ -156,7 +156,7 @@ test('A4 wizard and startup share one phone readiness function', () => {
   assert.equal(phoneOperationReady({ accessibilityConnected: true }, {}), false);
   assert.equal(phoneOperationReady({ accessibilityConnected: false }, { builtinPaired: true }), false);
   assert.equal(phoneOperationReady(null, null), false);
-  const butler = source('screens/AgentButlerScreen.tsx');
+  const butler = `${source('screens/AgentButlerScreen.tsx')}\n${source('screens/useAgentButlerIntake.ts')}`;
   assert.match(butler, /phoneReady=\{phoneOperationReady\(phone, background\)\}/, 'wizard uses the shared function');
   assert.match(butler, /phoneReady: phoneOperationReady\(caps, bg\)/, 'startup uses the shared function');
   assert.doesNotMatch(butler, /phoneReady=\{Boolean\(phone\?\.accessibilityConnected\)\}/, 'old accessibility-only criterion removed');
@@ -261,11 +261,12 @@ test('A2 guided save stays on the model step until the connection probe passes',
 });
 
 test('source locks: connection-gated advance, persisted record, unified startup restore', () => {
-  const settings = source('screens/AgentSettingsScreen.tsx');
+  const settings = `${source('screens/AgentSettingsScreen.tsx')}\n${source('screens/AgentSettingsModelPage.tsx')}`;
+  const store = source('core/agentStore.ts');
   assert.match(settings, /if \(probe\.ok\) onModelVerified\(\)/, 'advance only after a passing probe');
-  assert.match(settings, /MODEL_CONNECTION_KEY/, 'connection result is persisted');
+  assert.match(store, /MODEL_CONNECTION_KEY/, 'connection result is persisted via single-source agentStore');
   assert.doesNotMatch(settings, /if \(savedHasKey\) onModelSaved\?\.\(\)/, 'old save-then-advance removed');
-  const butler = source('screens/AgentButlerScreen.tsx');
+  const butler = `${source('screens/AgentButlerScreen.tsx')}\n${source('screens/AgentButlerFeed.tsx')}\n${source('screens/useAgentButlerIntake.ts')}`;
   assert.match(butler, /modelConnectionReady\(record, cfg\)/, 'startup restore uses the persisted connection result');
   assert.match(butler, /migrateOnboarding\(saved/, 'legacy archive is migrated');
   assert.match(butler, /OnboardingResumeCard/, 'resume card is wired into chat home');

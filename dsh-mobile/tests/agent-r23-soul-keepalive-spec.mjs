@@ -9,7 +9,7 @@ test('personality and battery settings are reachable from the settings home', ()
   assert.equal(settingsPage('persona'), 'persona');
   assert.equal(settingsHealth(true, true, true, false).ready, false);
   assert.equal(settingsHealth(true, true, true, true).ready, true);
-  assert.match(read('src/screens/AgentSettingsScreen.tsx'), /<SoulPersonaEditor/);
+  assert.match(read('src/screens/AgentSettingsSubpages.tsx'), /<SoulPersonaEditor/);
 });
 test('editor has the same Unicode budget as the native store and an explicit save', () => {
   const editor = read('src/components/SoulPersonaEditor.tsx');

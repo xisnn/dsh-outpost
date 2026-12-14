@@ -116,7 +116,7 @@ test('capsule optics engine is uniformly applied across RN screens/components an
     'src/components/AgentWelcomeCanvas.tsx',
     'src/rurea/CallBanner.tsx',
     'src/rurea/SpeechSettingsScreen.tsx',
-    'src/screens/AgentSettingsScreen.tsx',
+    'src/screens/AgentSettingsStyles.tsx',
     'src/screens/AgentWorkspaceScreen.tsx',
   ];
   for (const rel of rnTargets) {

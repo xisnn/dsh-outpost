@@ -1,5 +1,5 @@
 /**
- * R26.3「小书架」跨对话共用状态：极简外部订阅 + 持久化。
+ * R26.3「小书架」跨对话共用状态：基于共享 `createPersistedAtom` 的外部订阅 + 持久化。
  *
  * 与 core/brand 同一套模式（useSyncExternalStore），不引入 Context，
  * 任何入口（聊天内链接 / 附件 / 产出卡 / 文件卡与文件库）收纳的文档都进同一个架子。
@@ -17,6 +17,7 @@ import {
   type ShelfEntry,
   type ShelfSide,
 } from './documentShelf';
+import { createPersistedAtom } from './persistedAtom';
 
 const SHELF_KEY = '{{SECRET_wq8m4k1d}}';
 const SHELF_SIDE_KEY = '{{SECRET_t7c2pz9x}}';
@@ -30,31 +31,6 @@ export interface ShelfState {
 }
 
 const defaultState: ShelfState = { entries: [], side: 'end', offsetY: 0 };
-
-let current: ShelfState = defaultState;
-let hydrated = false;
-let hydration: Promise<ShelfState> | null = null;
-const listeners = new Set<() => void>();
-
-function publish(next: ShelfState) {
-  current = next;
-  listeners.forEach((listener) => listener());
-}
-
-export function subscribeShelf(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function getShelfSnapshot(): ShelfState {
-  return current;
-}
-
-export function isShelfHydrated(): boolean {
-  return hydrated;
-}
 
 function readState(): Promise<ShelfState> {
   return AsyncStorage.multiGet([SHELF_KEY, SHELF_SIDE_KEY, SHELF_OFFSET_KEY])
@@ -91,51 +67,70 @@ function readState(): Promise<ShelfState> {
     .catch(() => defaultState);
 }
 
-export function hydrateShelf(): Promise<ShelfState> {
-  hydration ??= readState().then((state) => {
-    hydrated = true;
-    publish(state);
-    return state;
-  });
-  return hydration;
+let writes = Promise.resolve();
+function writeState(next: ShelfState): Promise<void> {
+  writes = writes
+    .then(() =>
+      AsyncStorage.multiSet([
+        [SHELF_KEY, JSON.stringify(next.entries.map(({ key, name, uri }) => ({ key, name, uri })))],
+        [SHELF_SIDE_KEY, next.side],
+        [SHELF_OFFSET_KEY, String(Math.round(next.offsetY))],
+      ]),
+    )
+    .catch(() => {
+      // 持久化失败不影响当前会话内的书架；下次启动从旧值恢复。
+    });
+  return writes;
 }
 
-let writes = Promise.resolve();
+const atom = createPersistedAtom<ShelfState>({
+  initial: defaultState,
+  load: readState,
+  save: writeState,
+});
+
+export function subscribeShelf(listener: () => void) {
+  return atom.subscribe(listener);
+}
+
+export function getShelfSnapshot(): ShelfState {
+  return atom.getSnapshot();
+}
+
+export function isShelfHydrated(): boolean {
+  return atom.isHydrated();
+}
+
+export function hydrateShelf(): Promise<ShelfState> {
+  return atom.hydrate();
+}
+
 async function persist(update: (state: ShelfState) => ShelfState): Promise<ShelfState> {
-  if (!hydrated) await hydrateShelf();
-  const next = update(current);
-  publish(next);
-  writes = writes.then(() => AsyncStorage.multiSet([
-      [SHELF_KEY, JSON.stringify(next.entries.map(({ key, name, uri }) => ({ key, name, uri })))],
-      [SHELF_SIDE_KEY, next.side],
-      [SHELF_OFFSET_KEY, String(Math.round(next.offsetY))],
-    ])).catch(() => {
-    // 持久化失败不影响当前会话内的书架；下次启动从旧值恢复。
-  });
-  await writes;
-  return next;
+  if (!atom.isHydrated()) await atom.hydrate();
+  return atom.set(update);
 }
 
 /** 收纳一份文档：同一文档只入架一次，保留原位置。 */
 export function shelve(entry: { key: string; name: string; uri: string }): Promise<ShelfState> {
-  return persist(state => ({ ...state, entries: shelveEntry(state.entries, entry) }));
+  return persist((state) => ({ ...state, entries: shelveEntry(state.entries, entry) }));
 }
 
 /** 只有 ✕ 会走这里：彻底移除该引用（源文件不动）。 */
 export function unshelve(key: string): Promise<ShelfState> {
-  return persist(state => ({ ...state, entries: unshelveEntry(state.entries, key) }));
+  return persist((state) => ({ ...state, entries: unshelveEntry(state.entries, key) }));
 }
 
 /** 记住停靠边与纵向位置。 */
 export function rememberShelfPlacement(side: ShelfSide, offsetY: number): Promise<ShelfState> {
   const safeOffset = Number.isFinite(offsetY) && offsetY >= 0 ? offsetY : 0;
-  if (side === current.side && Math.round(safeOffset) === Math.round(current.offsetY)) return Promise.resolve(current);
-  return persist(state => ({ ...state, side, offsetY: safeOffset }));
+  const current = atom.getSnapshot();
+  if (side === current.side && Math.round(safeOffset) === Math.round(current.offsetY)) {
+    return Promise.resolve(current);
+  }
+  return persist((state) => ({ ...state, side, offsetY: safeOffset }));
 }
 
 /** 测试用：重置内存状态（不触碰存储）。 */
 export function __resetShelfForTests(): void {
-  hydration = null;
-  hydrated = false;
-  publish(defaultState);
+  atom.reset(defaultState);
 }

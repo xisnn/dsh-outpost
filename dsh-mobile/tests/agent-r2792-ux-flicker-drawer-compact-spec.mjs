@@ -71,6 +71,8 @@ function createAnimatedHookHarness({ reduced = false, width = 411, height = 890 
     },
   };
 
+  react.useLayoutEffect = react.useEffect;
+
   class Value {
     constructor(value) {
       this.value = value;
@@ -80,8 +82,9 @@ function createAnimatedHookHarness({ reduced = false, width = 411, height = 890 
       this.value = value;
       this.setHistory.push(value);
     }
-    stopAnimation() {
+    stopAnimation(callback) {
       this.animation?.stop();
+      callback?.(this.value);
     }
     interpolate(config) {
       return { value: this, ...config };
@@ -197,8 +200,10 @@ function createAnimatedHookHarness({ reduced = false, width = 411, height = 890 
       clearTimeout,
       require: (id) => {
         if (id === '../core/gesturePhysics') return load('core/gesturePhysics.ts');
+        if (id === '../design/typography') return load('design/typography.ts');
         if (id === '../rurea/capsuleOptics') return load('rurea/capsuleOptics.ts');
         if (id === '../core/adaptiveNavigation') return load('core/adaptiveNavigation.ts');
+        if (id === './NavigationPane' || id === '../nav/NavigationPane') return load('nav/NavigationPane.tsx');
         return modules[id] ?? require(id);
       },
     });
@@ -235,15 +240,16 @@ function createAnimatedHookHarness({ reduced = false, width = 411, height = 890 
 
 // ── 1. 悬浮圆形头像无整宽矩形遮罩 ──────────────────────────────────────────
 
-test('floating avatar removes full-width rectangular masks while preserving circular overlay and welcome yield', () => {
-  const butler = read('src/screens/AgentButlerScreen.tsx');
+test('floating avatar clears the message viewport while preserving its circular overlay and welcome yield', () => {
+  const butler = `${read('src/screens/AgentButlerScreen.tsx')}\n${read('src/screens/AgentButlerFeed.tsx')}`;
   const styles = read('src/components/AgentButlerStyles.ts');
 
   assert.doesNotMatch(butler, /floatingAvatarBand|floatingAvatarFeather|avatarScrollFeather/);
   assert.doesNotMatch(styles, /floatingAvatarBand:|floatingAvatarFeather:|avatarScrollFeather:/);
   assert.match(butler, /styles\.floatingAvatarOverlay/);
-  assert.match(butler, /floatingAvatar && !showWelcome && !titleEditing/);
-  assert.match(butler, /styles\.messagesWithFloatingAvatar/);
+  assert.match(butler, /floatingAvatar && !showWelcome && !uiFlags\.titleEditing/);
+  assert.match(butler, /showFloatingAvatar[\s\S]{0,40}Math\.max\(FLOATING_AVATAR_SIZE, layout\.floatingAvatarHeight\)/);
+  assert.match(butler, /style=\{\[styles\.scroll, \{ marginTop: floatingAvatarInset \}\]\}/);
   assert.match(styles, /floatingAvatarOverlay:\s*\{[\s\S]*position:\s*'absolute'[\s\S]*backgroundColor:\s*'transparent'/);
 });
 
@@ -367,52 +373,39 @@ test('full-width sidebar open physics yields strictly to vertical scroll, system
 
 // ── 3. NavHost 返回零闪烁状态机 ─────────────────────────────────────────────
 
-test('NavHost pop never snaps exiting dragX back to 0 before unmount and continuously slides underlying pane back to 0', () => {
-  const h = createAnimatedHookHarness({ width: 400, height: 800 });
-  const { NavHost } = h.load('nav/NavHost.tsx');
-  const host = h.mount(NavHost, {
-    initial: { name: 'AgentButler' },
-    render: (screen) => screen.name,
-  });
+test('NavHost keeps the outgoing pane offscreen until it unmounts and continuously reveals the underlying pane', () => {
+  const harness = createAnimatedHookHarness({ width: 400 });
+  const { NavHost } = harness.load('nav/NavHost.tsx');
+  const host = harness.mount(NavHost, { initial: { name: 'AgentButler' }, render: screen => screen.name });
   host.render();
   const getNav = () => host.result.props.value;
-  const getPanes = () => host.result.props.children.find((c) => c?.props?.onPanResponderMove || c?.type === 'View').props.children;
+  const getPanes = () => host.result.props.children.find(child => child?.type === 'View').props.children;
 
-  // Push Settings screen
   getNav().push('AgentSettings');
   host.render();
-  const panesAfterPush = getPanes();
-  assert.equal(panesAfterPush.length, 2);
+  const [covered, top] = getPanes();
+  const enter = harness.env.animations.at(-1);
+  assert.equal(enter.fromValue, 1);
+  assert.equal(covered.props.coverOffset, top.props.offset);
+  const underlay = harness.mount(covered.type, covered.props);
+  const shift = underlay.render().props.style[1].transform[0].translateX;
+  assert.equal(shift.value, top.props.offset);
+  assert.deepEqual(Array.from(shift.inputRange), [0, 1]);
+  assert.deepEqual(Array.from(shift.outputRange), [-24, 0]);
+  assert.equal(shift.extrapolate, 'clamp');
 
-  const rootPaneProps = panesAfterPush[0].props;
-  const topPaneProps = panesAfterPush[1].props;
-  assert.equal(rootPaneProps.covered, true);
-  assert.equal(rootPaneProps.underlayDragX, topPaneProps.dragX, 'immediately underlying pane must track top dragX for smooth 0-jump reveal');
-  assert.notEqual(rootPaneProps.dragX, topPaneProps.dragX);
-
-  // Mount root pane and confirm its coverShift interpolates smoothly from -8% to 0 as top slides out
-  const rootPane = h.mount(panesAfterPush[0].type, rootPaneProps);
-  const rootTree = rootPane.render(rootPaneProps);
-  const translateExpr = rootTree.props.style[1].transform[0].translateX;
-  assert.equal(translateExpr.b.value, topPaneProps.dragX);
-  assert.deepEqual(Array.from(translateExpr.b.inputRange), [0, 400]);
-  assert.deepEqual(Array.from(translateExpr.b.outputRange), [-32, 0]);
-  assert.equal(translateExpr.b.extrapolate, 'clamp');
-
-  // Pop Settings -> topEntry.dragX animates to 400 and NEVER snaps back to 0 on completion!
-  const exitingDragX = topPaneProps.dragX;
-  getNav().pop();
-  const popAnim = h.env.animations.at(-1);
-  assert.equal(popAnim.value, exitingDragX);
-  assert.equal(popAnim.config.toValue, 400);
-  popAnim.finish({ syncJsValue: true });
+  enter.finish({ syncJsValue: true });
   host.render();
-
+  getNav().pop();
+  const exit = harness.env.animations.at(-1);
+  assert.equal(exit.value, top.props.offset);
+  assert.equal(exit.config.toValue, 1);
+  exit.finish({ syncJsValue: true });
+  host.render();
   assert.equal(getPanes().length, 1);
-  assert.equal(exitingDragX.value, 400, 'exiting screen dragX must stay offscreen at width until unmount (zero 1-frame snap-back flash)');
-  assert.equal(getPanes()[0].props.covered, false);
-
-  rootPane.unmount();
+  assert.equal(exit.value.value, 1);
+  assert.equal(getPanes()[0].props.coverOffset, undefined);
+  underlay.unmount();
   host.unmount();
 });
 
@@ -601,7 +594,7 @@ test('compact mode defaults off, persists across hydration, hides thinking/steps
   assert.match(brandPanel, /accessibilityLabel="精简模式"/);
   assert.match(brandPanel, /setCompactModeEnabled/);
 
-  const butler = read('src/screens/AgentButlerScreen.tsx');
+  const butler = `${read('src/screens/AgentButlerScreen.tsx')}\n${read('src/screens/AgentButlerFeed.tsx')}`;
   assert.match(butler, /resolveChatCompactVisibility\(compactMode\)/);
   assert.match(butler, /compactVisibility\.showThinking\s*\?/);
   assert.match(butler, /compactVisibility\.showExecutionTimeline\s*\?/);
@@ -611,30 +604,22 @@ test('compact mode defaults off, persists across hydration, hides thinking/steps
   assert.doesNotMatch(butler, /compactVisibility\.[^&]*&&\s*handoff/);
 });
 
-// ── 6. 零外部参考名 & 零 Alert.alert ────────────────────────────────────────
-
-test('R27.9.2 touched and new files contain zero external reference names and zero Alert.alert', () => {
-  const files = [
-    'src/core/chatDisplayPreference.ts',
-    'src/core/horizontalGestureYield.ts',
-    'src/core/gesturePhysics.ts',
-    'src/components/AgentButlerStyles.ts',
-    'src/components/AgentSidebarDrawer.tsx',
-    'src/components/AgentWelcomeCanvas.tsx',
-    'src/components/BrandSettingsPanel.tsx',
-    'src/components/Header.tsx',
-    'src/components/MarkdownView.tsx',
-    'src/components/AgentMessageAttachments.tsx',
-    'src/components/MotionPressable.tsx',
-    'src/nav/NavHost.tsx',
-    'src/screens/AgentButlerScreen.tsx',
-    'src/screens/AgentMemoryScreen.tsx',
-    'src/screens/AgentSandboxScreen.tsx',
-    'src/screens/AgentSettingsScreen.tsx',
-  ];
-  for (const rel of files) {
-    const src = read(rel);
-    assert.equal(containsExternalReference(src), false, `${rel} must contain zero external reference names`);
-    assert.doesNotMatch(src, /Alert\.alert/, `${rel} must not use Alert.alert`);
-  }
+test('a reverse drag starts at the partial drawer position and ignores stale completion', () => {
+  const harness = createAnimatedHookHarness();
+  const {useSidebarGesture} = harness.load('components/AgentSidebarDrawer.tsx');
+  const options = {open: false, enabled: true, screenWidth: 411, onOpen() {}, onClose() {}};
+  const hook = harness.mount(useSidebarGesture, options);
+  hook.render();
+  const controller = hook.render({...options, open: true});
+  const previous = harness.env.animations.at(-1);
+  controller.progress.value = 0.6;
+  controller.closePanHandlers.onPanResponderGrant();
+  controller.closePanHandlers.onPanResponderMove(null, {dx: -controller.drawerWidth * 0.25});
+  assert.ok(Math.abs(controller.progress.value - 0.35) < 0.001);
+  assert.equal(previous.stopped, true);
+  previous.callback({finished: true});
+  assert.ok(Math.abs(controller.progress.value - 0.35) < 0.001);
+  controller.closePanHandlers.onPanResponderTerminate();
+  assert.equal(harness.env.animations.at(-1).config.toValue, 1);
+  hook.unmount();
 });

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { NativeEventEmitter, Platform } from 'react-native';
+import { getOutpostAgentNative } from './outpostBridge';
 import { mergeTouchFeedbackEvents, normalizeTouchFeedbackEvent, type AgentTouchFeedbackEvent } from './touchFeedback';
 
 export function subscribeAgentTouchFeedback(listener: (event: AgentTouchFeedbackEvent) => void): () => void {
-  const bridge = NativeModules.OutpostAgent;
+  const bridge = getOutpostAgentNative();
   if (Platform.OS !== 'android' || !bridge || typeof NativeEventEmitter !== 'function') return () => undefined;
-  const subscription = new NativeEventEmitter(bridge).addListener('agentTouchFeedback', (raw: unknown) => {
+  const subscription = new NativeEventEmitter(bridge as never).addListener('agentTouchFeedback', (raw: unknown) => {
     try { const event = normalizeTouchFeedbackEvent(typeof raw === 'string' ? JSON.parse(raw) : raw); if (event) listener(event); }
     catch { /* Malformed telemetry never affects tool execution. */ }
   });

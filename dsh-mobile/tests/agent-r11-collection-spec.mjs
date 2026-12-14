@@ -32,6 +32,7 @@ test('WeChat opt-in defaults off and renders native preference and saved toggle 
     '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
     '../components/ui': { SectionLabel: 'SectionLabel' },
     '../nav/NavHost': { useNav: () => ({ push() {} }) },
+    '../nav/SettingsPageNavigator': { SettingsPageNavigator: ({ page, children }) => children[0](page) },
     '../core/agentCapabilities': { subscribeLivePhoneCapabilities: () => () => {} },
   };
   function openSettings() {
@@ -125,7 +126,7 @@ test('Android 12 virtual display share falls back to explicit URI grant through 
 });
 
 test('AgentButlerScreen renders approval and handoff cards after timeline so scrollToEnd keeps them visible', () => {
-  const screen = read('src/screens/AgentButlerScreen.tsx');
+  const screen = read('src/screens/AgentButlerFeed.tsx');
   const timelineIdx = screen.indexOf('<AgentExecutionTimeline');
   const approvalIdx = screen.indexOf('<AgentApprovalPrompt');
   assert.ok(timelineIdx > 0 && approvalIdx > timelineIdx, 'AgentApprovalPrompt should render below AgentExecutionTimeline');

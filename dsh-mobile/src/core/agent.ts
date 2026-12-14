@@ -1,4 +1,5 @@
-import { NativeEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import { NativeEventEmitter, PermissionsAndroid, Platform } from 'react-native';
+import { getOutpostAgentNative } from './outpostBridge';
 
 export const AGENT_STREAM_EVENT = 'agentStream';
 export const AGENT_CAPABILITIES_EVENT = 'agentCapabilitiesChanged';
@@ -65,6 +66,12 @@ export interface AgentWebSearchTestResult {
 }
 
 export interface AgentTokenUsage {
+  attempts?: number;
+  usageReports?: number;
+  missingReports?: number;
+  cacheReadReports?: number;
+  cacheMissingReports?: number;
+  invalidReports?: number;
   cachedInputTokens?: number;
   cacheCreationInputTokens?: number;
   measuredInputTokens?: number;
@@ -641,7 +648,18 @@ export interface AgentAppPlaybookLearning {
 }
 
 export interface AgentSessionSummary {
-  cacheUsage?: {measuredInputTokens: number; cachedInputTokens?: number; cacheCreationInputTokens?: number};
+  cacheUsage?: {
+    measuredInputTokens: number;
+    cachedInputTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadReports?: number;
+    cacheMissingReports?: number;
+    attempts?: number;
+    usageReports?: number;
+    missingReports?: number;
+    invalidReports?: number;
+    legacy?: boolean;
+  };
   buddyId?: string;
   parentId?: string;
   avatar?: string;
@@ -727,6 +745,11 @@ export interface BackgroundDisplayStatus {
   pairingGuideActive?: boolean;
   wirelessDebugging?: boolean;
   notificationsEnabled?: boolean;
+}
+
+export interface WirelessPairingSettingsResult {
+  opened: boolean;
+  guideShown?: boolean;
 }
 
 export interface BackgroundShizukuOpenResult {
@@ -961,9 +984,11 @@ interface NativeAgent {
   cancelReminder(id: string): Promise<boolean>;
   runLocalToolDirect(toolName: string, argsJson: string | null): Promise<string>;
   getPhoneCapabilities(): Promise<string>;
+  isDefaultAssistant(): Promise<boolean>;
+  openAssistantSettings(): Promise<void>;
   openAccessibilitySettings(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;
-  setOverlayTheme?(mode: string): Promise<boolean>;
+  setOverlayTheme?(mode: string, brand: string): Promise<boolean>;
   openNotificationSettings(): Promise<boolean>;
   getRunKeepScreenOn(): Promise<boolean>;
   setRunKeepScreenOn(value: boolean): Promise<boolean>;
@@ -1085,7 +1110,7 @@ interface NativeAgent {
 }
 
 function native(): NativeAgent {
-  const bridge = NativeModules.OutpostAgent as NativeAgent | undefined;
+  const bridge = getOutpostAgentNative<NativeAgent>();
   if (Platform.OS !== 'android' || !bridge) throw new Error('AGENT_UNSUPPORTED');
   return bridge;
 }
@@ -1117,6 +1142,10 @@ async function controlRun(action: ThreadControl, owner?: AgentSnapshot | null) {
 }
 
 /** P6 client: native owns the run; this object only reads snapshots and answers approvals. */
+export function supportsFloatingCapsule(): boolean {
+  return typeof getOutpostAgentNative<{ setFloatingCapsule?: unknown }>()?.setFloatingCapsule === 'function';
+}
+
 export const agentClient = {
   startInThread: async (threadId: string, goal: string, files: readonly AgentAttachment[], steerId?: string) =>
     parse(await native().startInThread(threadId, goal, files.length ? JSON.stringify(files) : null, steerId ?? null)),
@@ -1332,14 +1361,16 @@ export const agentClient = {
     JSON.parse(
       await native().runLocalToolDirect(toolName, args ? JSON.stringify(args) : null),
     ) as AgentLocalToolResult,
+  isDefaultAssistant: async () => native().isDefaultAssistant(),
+  openAssistantSettings: async () => native().openAssistantSettings(),
   getPhoneCapabilities: async () =>
     JSON.parse(await native().getPhoneCapabilities()) as PhoneCapabilities,
   openAccessibilitySettings: async () => native().openAccessibilitySettings(),
   openOverlaySettings: async () => native().openOverlaySettings(),
-  setOverlayTheme: async (mode: string) => {
-    const mod = NativeModules.OutpostAgent as Partial<NativeAgent> | undefined;
+  setOverlayTheme: async (mode: string, brand: string) => {
+    const mod = getOutpostAgentNative<Partial<NativeAgent>>();
     if (mod && typeof mod.setOverlayTheme === 'function') {
-      return mod.setOverlayTheme(mode);
+      return mod.setOverlayTheme(mode, brand);
     }
     return false;
   },
@@ -1567,7 +1598,7 @@ export const agentClient = {
   backgroundConnectBuiltin: async (port = -1) =>
     JSON.parse(await native().backgroundConnectBuiltin(port)) as BackgroundDisplayStatus,
   openWirelessDebuggingSettings: async () =>
-    JSON.parse(await native().openWirelessDebuggingSettings()) as { opened: boolean },
+    JSON.parse(await native().openWirelessDebuggingSettings()) as WirelessPairingSettingsResult,
   openWifiSettings: async () =>
     JSON.parse(await native().openWifiSettings()) as { opened: boolean },
   backgroundFrame: async () => native().backgroundFrame(),
@@ -1625,7 +1656,7 @@ export const agentClient = {
   setBackgroundAutoStart: async (enabled: boolean) =>
     JSON.parse(await native().setBackgroundAutoStart(enabled)) as BackgroundAutoStart,
   subscribeStream: (listener: (event: AgentStreamEvent) => void): (() => void) => {
-    const bridge = NativeModules.OutpostAgent as NativeAgent | undefined;
+    const bridge = getOutpostAgentNative<NativeAgent>();
     if (Platform.OS !== 'android' || !bridge || typeof NativeEventEmitter !== 'function') {
       return () => undefined;
     }

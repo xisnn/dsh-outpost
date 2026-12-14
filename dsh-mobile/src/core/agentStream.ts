@@ -27,7 +27,7 @@ const PHASE_LABELS: Record<AgentPhase, string> = {
   preparing: '准备中',
   running: '执行中',
   waiting_user: '等待你',
-  waiting_phone_seat: '等待手机座位',
+  waiting_phone_seat: '等待手机空闲',
   stopping: '正在中断…',
   completed: '已完成',
   failed: '失败',

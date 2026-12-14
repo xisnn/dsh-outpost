@@ -133,10 +133,9 @@ test('R27.9.4 Delivery 2: AgentSandboxScreen slims main surface, collapses advan
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(calls.at(-1), ['resetBuiltIn']);
 
-  // Settings screen displays clean sandbox status and updated description
-  const settingsSrc = readMobile('src/screens/AgentSettingsScreen.tsx');
-  // 首页沙箱行的行尾值由屏幕按行 key 现算（注册表驱动），仍然是 sandboxSummary。
-  assert.match(settingsSrc, /sandbox:\s*\{\s*value:\s*sandboxSummary/);
+  // Settings screen displays clean sandbox status and updated description under Advanced subpage
+  const settingsSrc = `${readMobile('src/screens/AgentSettingsScreen.tsx')}\n${readMobile('src/screens/AgentSettingsSubpages.tsx')}`;
+  assert.match(settingsSrc, /sandboxSummary=\{sandboxSummary\}/);
   assert.match(settingsSrc, /内置离线 Alpine \+ Python 3 沙箱/);
 });
 

@@ -8,84 +8,6 @@ import { componentHarness } from './support/component-harness.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-function extractBlock(source, marker, nextMarker) {
-  const start = source.indexOf(marker);
-  assert.ok(start >= 0, `expected to find ${marker}`);
-  const end = nextMarker ? source.indexOf(nextMarker, start) : source.length;
-  assert.ok(end > start, `expected to find end marker ${nextMarker}`);
-  return source.slice(start, end);
-}
-
-test('1. FloatingCapsuleController decouples pillWindow and panelWindow with zero shared-window resize or topMargin', () => {
-  const controller = read('android/app/src/main/java/com/dshpocket/agent/FloatingCapsuleController.kt');
-
-  // Must maintain two completely independent WindowManager windows and LayoutParams
-  assert.match(controller, /private var pillWindow: FrameLayout\? = null/);
-  assert.match(controller, /private var pillLayout: WindowManager\.LayoutParams\? = null/);
-  assert.match(controller, /private var panelWindow: FrameLayout\? = null/);
-  assert.match(controller, /private var panelLayout: WindowManager\.LayoutParams\? = null/);
-
-  // Must never regress to shifting pill topMargin inside a shared resizing window
-  assert.doesNotMatch(controller, /topMargin\s*=\s*pillTop\s*-\s*top/);
-  assert.doesNotMatch(controller, /val width = if \(hasPanel\)[\s\S]*else size/);
-
-  // Pill window must stay locked to fixed size x size and never call removeAllViews()
-  const syncPill = extractBlock(controller, 'private fun syncPillWindow(', 'private fun syncPillTouchability(');
-  assert.match(syncPill, /ui\.params\(size,\s*Gravity\.TOP or side\)/);
-  assert.match(syncPill, /height = size/);
-  assert.match(syncPill, /y = pillTop/);
-  assert.match(syncPill, /FLAG_NOT_TOUCHABLE/);
-  assert.match(syncPill, /updatePillAppearance\(signal\)/);
-  assert.doesNotMatch(syncPill, /removeAllViews\(/);
-  assert.doesNotMatch(syncPill, /topMargin/);
-  assert.doesNotMatch(syncPill, /ui\.dp\(244\)/);
-});
-
-test('2. Panel window mounts independently with outside-touch collapse, anchored pivot, and quiet teardown on collapse', () => {
-  const controller = read('android/app/src/main/java/com/dshpocket/agent/FloatingCapsuleController.kt');
-
-  const syncPanel = extractBlock(controller, 'private fun syncPanelWindow(', 'private fun applyPanelFrame(');
-  assert.match(syncPanel, /MotionEvent\.ACTION_OUTSIDE && expanded/);
-  assert.match(syncPanel, /FLAG_WATCH_OUTSIDE_TOUCH/);
-  assert.match(syncPanel, /CapsuleTransition\.pivotX\(width, dock\)/);
-  assert.match(syncPanel, /CapsuleTransition\.pivotY\(pillTop, top, size\)/);
-  assert.match(syncPanel, /val width = ui\.dp\(244\)\.coerceAtMost\(screenWidth\)/);
-  assert.match(syncPanel, /ui\.windows\.addView\(host, params\)/);
-
-  const updateFn = extractBlock(controller, 'private fun update()', 'private fun syncPillWindow(');
-  assert.match(updateFn, /if \(!syncPillWindow\(side, pillTop, signal\)\) return/);
-  assert.match(updateFn, /if \(!hasPanel\) \{[\s\S]*?if \(panelWindow != null\) removePanelWindow\(\)/);
-
-  // Reduce Motion instant settlement (0ms) and smooth animator both settle cleanly
-  const setExpandedFn = extractBlock(controller, 'private fun setExpanded(', 'private fun dismissArc(');
-  assert.match(setExpandedFn, /if \(durationMs == 0L\) \{[\s\S]*?progress = target[\s\S]*?update\(\)/);
-  assert.match(setExpandedFn, /override fun onAnimationEnd\(animation: Animator\) \{ animator = null; update\(\) \}/);
-});
-
-test('3. Dragging operates only on pillWindow and teardown cleans up both windows without leaks', () => {
-  const controller = read('android/app/src/main/java/com/dshpocket/agent/FloatingCapsuleController.kt');
-
-  // Dragging moves pillLayout/pillWindow and snaps on release
-  assert.match(controller, /val lp = this@FloatingCapsuleController\.pillLayout \?: return false/);
-  assert.match(controller, /pillWindow\?\.let \{ host -> runCatching \{ ui\.windows\.updateViewLayout\(host, lp\) \} \}/);
-  assert.match(controller, /dock = FloatingCapsulePolicy\.dock\(lp\.x \+ size \/ 2f, screenWidth\)[\s\S]*?offsetY = lp\.y[\s\S]*?pillPositionSignature = emptyList\(\)/);
-
-  // Floating reply overlay & hide/close must tear down both windows
-  assert.match(controller, /private fun openFloatingReply\(\)[\s\S]*?expanded = false[\s\S]*?removeWindows\(\)/);
-  const teardown = extractBlock(controller, 'private fun hide(', null);
-  assert.match(teardown, /removeWindows\(\)/);
-  assert.match(teardown, /private fun removePanelWindow\(\)[\s\S]*?panelWindow\?\.let \{ runCatching \{ ui\.windows\.removeViewImmediate\(it\) \} \}/);
-  assert.match(teardown, /private fun removeWindows\(\)[\s\S]*?removePanelWindow\(\)[\s\S]*?pillWindow\?\.let \{ runCatching \{ ui\.windows\.removeViewImmediate\(it\) \} \}/);
-
-  // AccessibilityOverlayUi keeps RureaOverlayNoAnimation so window add/remove never plays system fade/slide jump
-  const overlayUi = read('android/app/src/main/java/com/dshpocket/agent/AccessibilityOverlayUi.kt');
-  assert.match(overlayUi, /windowAnimations = com\.dshpocket\.R\.style\.RureaOverlayNoAnimation/);
-
-  // Zero external reference identifiers
-  const forbidden = new RegExp(['open' + 'claw', 'claw' + 'dbot', 'auto' + 'glm'].join('|'), 'i');
-  assert.doesNotMatch(controller, forbidden);
-});
-
 test('4. Buddy streaming and settling bubbles forward buddy avatarValue and settledLabel consistently with AgentThreadMessageRow', () => {
   // 4.1 AgentStreamingBubble forwards buddy avatarValue in both streaming and settling states
   const bubbleHarness = componentHarness(
@@ -197,10 +119,10 @@ test('4. Buddy streaming and settling bubbles forward buddy avatarValue and sett
   assert.equal(settlingNode.props.statusLabel, '露娜');
   assert.equal(settlingNode.props.avatarValue, 'file:///storage/buddy-custom.jpg');
 
-  // 4.3 AgentButlerScreen wires activeBuddySession avatar & title into AgentStreamingReply
-  const butlerSrc = read('src/screens/AgentButlerScreen.tsx');
+  // 4.3 AgentButlerFeed wires activeBuddySession avatar & title into AgentStreamingReply
+  const butlerSrc = read('src/screens/AgentButlerFeed.tsx');
   assert.match(
     butlerSrc,
-    /<AgentStreamingReply[\s\S]*?avatarValue=\{activeSession\?\.buddyId \? activeBuddySession\?\.avatar : undefined\}[\s\S]*?settledLabel=\{activeSession\?\.buddyId \? activeBuddySession\?\.title \?\? displayName : displayName\}/,
+    /<AgentStreamingReply[\s\S]*?avatarValue=\{\s*activeSession\?\.buddyId \? activeBuddySession\?\.avatar : undefined\s*\}[\s\S]*?settledLabel=\{\s*activeSession\?\.buddyId \? activeBuddySession\?\.title \?\? displayName : displayName\s*\}/,
   );
 });

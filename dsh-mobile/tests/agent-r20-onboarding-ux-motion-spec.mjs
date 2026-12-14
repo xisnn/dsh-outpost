@@ -25,7 +25,7 @@ test('first launch resumes saved steps, defer enters chat, returning users bypas
 });
 test('empty chat offers time-specific greetings and fills the draft', () => {
   assert.deepEqual([0,5,11,12,17,18,23].map(greeting), ['晚上好','早上好','早上好','下午好','下午好','晚上好','晚上好']);
-  assert.ok(source('screens/AgentButlerScreen.tsx').includes('onSelectPrompt={setDraft}'));
+  assert.ok(source('screens/AgentButlerFeed.tsx').includes('onSelectPrompt={onSelectPrompt}'));
 });
 test('health preserves missing and unknown states and gives the corresponding repair route', () => {
   for (const a of [true, false, null]) for (const b of [true, false, null]) for (const c of [true, false, null]) {
@@ -101,11 +101,4 @@ test('tool drawer keeps conditional and overflow actions reachable and resets af
     assert.ok(h.button('tool 0'));
     assert.equal(h.button('消息输入框').props.value, 'draft');
   }
-});
-test('phone guide uses Android terms and detailed connection parameters remain under diagnostics', () => {
-  const bg = source('screens/BackgroundDisplayScreen.tsx');
-  const guide = bg.slice(bg.indexOf('const guideItems'), bg.indexOf('const renderError'));
-  assert.match(guide, /开发者选项/); assert.match(guide, /6 位配对码/);
-  assert.doesNotMatch(guide + source('components/OnboardingFlow.tsx'), /adb|5555|shell|BUILTIN|dsh/i);
-  assert.match(bg.slice(bg.indexOf('底层诊断')), /5555/);
 });

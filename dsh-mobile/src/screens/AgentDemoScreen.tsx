@@ -45,7 +45,7 @@ const PHASE_TEXT: Record<AgentSnapshot['phase'], string> = {
   preparing: '准备中',
   running: '运行中',
   waiting_user: '等待审批',
-  waiting_phone_seat: '等待手机座位',
+  waiting_phone_seat: '等待手机空闲',
   stopping: '停止中',
   completed: '已完成',
   failed: '失败',
@@ -58,7 +58,11 @@ interface DemoActionError {
   source: 'read' | 'action';
 }
 
-export function AgentDemoScreen({ active = true }: { active?: boolean }) {
+export function AgentDemoScreen(props: { active?: boolean }) {
+  return __DEV__ ? <DemoContent {...props} /> : null;
+}
+
+function DemoContent({ active = true }: { active?: boolean }) {
   const showDialog = useDialog();
   const tv = useTheme();
   const nav = useNav();

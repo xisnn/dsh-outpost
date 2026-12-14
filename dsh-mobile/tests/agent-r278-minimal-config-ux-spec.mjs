@@ -137,6 +137,10 @@ test('welcomeCardGesture implements 1:1 swipe-up expand and swipe-down collapse 
   assert.equal(isWelcomeSwipeGesture({ dx: 24, dy: -12, expanded: false, innerScrollY: 0 }), false);
   assert.equal(isWelcomeSwipeGesture({ dx: 2, dy: 24, expanded: true, innerScrollY: 0 }), true);
   assert.equal(isWelcomeSwipeGesture({ dx: 2, dy: 24, expanded: true, innerScrollY: 40 }), false);
+  // 8–11dp 的点按抖动不得被认领成展开/收起，否则轻点和滚动都会被吞掉
+  assert.equal(isWelcomeSwipeGesture({ dx: 1, dy: -9, expanded: false, innerScrollY: 0 }), false);
+  assert.equal(isWelcomeSwipeGesture({ dx: 1, dy: 9, expanded: true, innerScrollY: 0 }), false);
+  assert.equal(isWelcomeSwipeGesture({ dx: 1, dy: -12, expanded: false, innerScrollY: 0 }), true);
 
   assert.equal(timeSlotForHour(9), 'morning');
   assert.equal(timeSlotForHour(15), 'afternoon');
@@ -154,7 +158,13 @@ test('R27.8 UI contracts: 3-card zero-jargon speech, direct title rename, keyboa
   assert.ok(speech.includes('清澈女声'));
   assert.doesNotMatch(speech, /Alert\.alert|AsyncStorage|console\./);
 
-  const butler = read('src/screens/AgentButlerScreen.tsx');
+  const butler = [
+    'src/screens/AgentButlerScreen.tsx',
+    'src/screens/AgentButlerTopBar.tsx',
+    'src/screens/useAgentButlerScroll.ts',
+    'src/screens/useAgentButlerActions.ts',
+    'src/core/agentStore.ts',
+  ].map(read).join('\n');
   assert.ok(butler.includes('beginTopBarRename'));
   assert.ok(butler.includes('commitTopBarRename'));
   assert.ok(butler.includes('keyboardDidShow'));
@@ -162,7 +172,7 @@ test('R27.8 UI contracts: 3-card zero-jargon speech, direct title rename, keyboa
   assert.ok(butler.includes('behavior="padding"'));
   assert.ok(butler.includes('selectProfileModel'));
 
-  const settings = read('src/screens/AgentSettingsScreen.tsx');
+  const settings = `${read('src/screens/AgentSettingsScreen.tsx')}\n${read('src/screens/AgentSettingsModelPage.tsx')}`;
   assert.ok(settings.includes('connectAndFetchModels'));
   assert.ok(settings.includes('一键连接并拉取模型'));
   assert.ok(settings.includes('高级 ▸'));
@@ -173,19 +183,26 @@ test('R27.8 UI contracts: 3-card zero-jargon speech, direct title rename, keyboa
   assert.ok(welcome.includes('welcomeSwipeProgress'));
   assert.ok(welcome.includes('展开推荐主题'));
   assert.ok(welcome.includes('收起推荐主题'));
+});
 
-  // Zero Alert.alert across R27.8 modified UI screens
-  for (const rel of [
-    'src/screens/AgentSettingsScreen.tsx',
-    'src/screens/AgentButlerScreen.tsx',
-    'src/rurea/SpeechSettingsScreen.tsx',
-    'src/components/AgentModelEffortSheet.tsx',
-    'src/components/AgentWelcomeCanvas.tsx',
-    'src/components/BuddyPanel.tsx',
-    'src/components/DataBriefCard.tsx',
-    'src/components/ToolPackPanel.tsx',
-    'src/components/ChatSearch.tsx',
-  ]) {
-    assert.doesNotMatch(read(rel), /Alert\.alert/, `${rel} must not use native Alert.alert`);
+test('welcome deck claims gestures only on the recommendation stage and always yields to the outer scroll', () => {
+  const src = read('src/components/AgentWelcomeCanvas.tsx');
+  assert.equal((src.match(/deckPan\.panHandlers/g) || []).length, 1, 'deck pan must have exactly one mount point');
+  assert.ok(src.includes('styles.deckStage} {...deckPan.panHandlers}'), 'deck pan must live on the recommendation stage, not the whole welcome canvas');
+  assert.equal((src.match(/onPanResponderTerminationRequest: \(\) => true/g) || []).length, 2, 'deck and card pans must both allow termination');
+  assert.ok(!src.includes('onPanResponderTerminationRequest: () => false'), 'a stuck non-terminating responder freezes the whole page');
+  assert.ok(src.includes('setSettlingClosed(!targetExpanded)'), 'collapse must keep the expanded region mounted until the spring finishes');
+});
+
+test('layout clamps never opt readers back into following or move the first paragraph', () => {
+  const reader = {nearBottomThreshold: 80, prevNearBottom: false, userInteracting: false};
+  for (const distance of [Infinity, NaN, 0, 10, 120]) {
+    assert.equal(resolveNextNearBottom({...reader, distance}), false);
+  }
+  assert.equal(resolveNextNearBottom({...reader, distance: 2, userInteracting: true}), true);
+  for (const [prevViewportHeight, nextViewportHeight] of [[640, 360], [360, 330], [330, 640]]) {
+    const action = computeViewportShrinkScrollAction({prevViewportHeight, nextViewportHeight,
+      contentHeight: 24000, offsetY: 500, nearBottom: false, userDragging: false, preserveFirstVisible: true});
+    assert.deepEqual(action, {kind: 'none', targetY: 500});
   }
 });

@@ -1,20 +1,19 @@
 /**
- * R27.14 设置首页骨架：5 组 + 3 张独立卡。
+ * Wave 3 设置首页骨架：5 组（10 行）+ 2 张独立卡 = 12 行高频日常项。
  *
- *   搜索框（搜索设置）
+ *   搜索框（搜索设置 — 全量索引所有二级页与深层功能）
  *   总状态卡（只显示第一个问题，带修复按钮）
- *   ├─ 模型（独一组，1 行）
- *   ├─ 能力（8-9 行）
- *   ├─ 偏好（7 行）
- *   ├─ 数据（6-7 行）
- *   └─ 高级（1 行）
+ *   ├─ 模型（1 行：模型与搜索）
+ *   ├─ 能力（3 行：手机与副屏、手机工作台、语音与通话）
+ *   ├─ 偏好（3 行：外观与品牌、人格与记忆、安全与审批）
+ *   ├─ 数据（2 行：文件与备份、手机数据权限）
+ *   └─ 高级（1 行：高级与诊断）
  *   [独立卡] 少用的总闸（暂停 Rurea）
  *   [独立卡] 关于（版本号 / 可更新）
  *
  * 两条硬规矩：
  *   - 首页各行**不传静态副标题**（那句不会随状态变化的话不写）；会变的才留在行尾。
- *     行组件仍然支持副标题，只是首页调用点省略，避免影响其他页面的行。
- *   - 行尾只有四种形态（见 settingsLayout.rowTrailingForm），胶囊全首页限一处。
+ *   - 行尾只有四种形态（见 settingsLayout.rowTrailingForm），胶囊全首页限一处；首页与子页零重复入口。
  */
 
 import type { FocusKey } from './settingsFocus';
@@ -90,55 +89,33 @@ function pageRow(
 }
 
 /**
- * 首页各行。行尾值全部由屏幕按 key 现算（模型名、沙箱状态、主题、审批档位……），
- * 这里不写任何静态说明文字。
+ * 首页高频日常行（10 行 + 2 张独立卡 = 12 行，与二级子页零重复）。
+ * 行尾值全部由屏幕按 key 现算（模型名、审批档位……），不写静态说明文字。
  */
 export const HOME_ROWS: readonly HomeRowDef[] = [
   // ── 模型（独一组，1 行）
   pageRow('model', 'model', '✧', 'row.model', { kind: 'page', page: 'model' }, { valueHiddenOnHome: true }),
 
-  // ── 能力（8 行 + 门控 1 行 = 9）
+  // ── 能力（3 行：手机与副屏、手机工作台、语音与通话）
   pageRow('phone', 'capability', '▣', 'row.phone', { kind: 'page', page: 'phone' }),
-  pageRow('packs', 'capability', '▦', 'row.packs', { kind: 'page', page: 'packs' }),
-  pageRow('access', 'capability', '☷', 'row.access', { kind: 'page', page: 'access' }),
-  pageRow('nodes', 'capability', '⌘', 'row.nodes', { kind: 'screen', screen: 'AgentNodes' }),
-  pageRow('sandbox', 'capability', '▢', 'row.sandbox', { kind: 'screen', screen: 'AgentSandbox' }, { valueHiddenOnHome: true }),
-  pageRow('skills', 'capability', '✦', 'row.skills', {
-    kind: 'screen',
-    screen: 'AgentWorkspace',
-    params: { initialTab: 'skills', manageAllSkills: true },
-  }),
   pageRow('workspace', 'capability', '▦', 'row.workspace', {
     kind: 'screen',
     screen: 'AgentWorkspace',
     params: { manageAllSkills: true },
   }),
-  pageRow('reminders', 'capability', '◷', 'row.reminders', {
-    kind: 'screen',
-    screen: 'AgentWorkspace',
-    params: { initialTab: 'reminders' },
-  }),
   pageRow('speech', 'capability', '♪', 'row.speech', { kind: 'screen', screen: 'SpeechSettings' }, {}, 'speech'),
 
-  // ── 偏好（7 行）
+  // ── 偏好（3 行：外观与品牌、人格与记忆、安全与审批）
   pageRow('appearance', 'preference', '✿', 'row.appearance', { kind: 'page', page: 'appearance' }),
-  pageRow('haptics', 'preference', '≈', 'row.haptics', { kind: 'page', page: 'appearance', focus: 'haptics' }, { valueHiddenOnHome: true }),
   pageRow('persona', 'preference', '✎', 'row.persona', { kind: 'page', page: 'persona' }),
   // 全首页唯一一处胶囊：审批策略是 3 个离散档，且需要颜色区分。
   pageRow('safety', 'preference', '◇', 'row.safety', { kind: 'page', page: 'safety' }, { discreteLevels: 3, needsColor: true }),
-  pageRow('quickpass', 'preference', '✓', 'row.quickpass', { kind: 'screen', screen: 'QuickPass' }),
-  pageRow('memory', 'preference', '❖', 'row.memory', { kind: 'screen', screen: 'AgentMemory' }),
-  pageRow('people', 'preference', '◎', 'row.people', { kind: 'screen', screen: 'PeopleContext' }),
 
-  // ── 数据（6 行）
-  pageRow('history', 'data', '◴', 'row.history', { kind: 'screen', screen: 'AgentHistory' }),
-  pageRow('playbooks', 'data', '▤', 'row.playbooks', { kind: 'screen', screen: 'AgentPlaybooks' }),
-  pageRow('outputs', 'data', '❐', 'row.outputs', { kind: 'page', page: 'data', focus: 'outputs' }),
-  pageRow('backup', 'data', '⇪', 'row.backup', { kind: 'page', page: 'data', focus: 'backup' }),
-  pageRow('mcplog', 'data', '≡', 'row.mcplog', { kind: 'screen', screen: 'McpCallLog' }),
+  // ── 数据（2 行：文件与备份、手机数据权限）
+  pageRow('data', 'data', '❐', 'row.data', { kind: 'page', page: 'data' }),
   pageRow('phoneData', 'data', '☷', 'row.phoneData', { kind: 'page', page: 'phoneData' }, {}, 'phoneData'),
 
-  // ── 高级（1 行）
+  // ── 高级（1 行：工具包 / 远程 MCP / Linux 沙箱 / 调用日志 / 诊断）
   pageRow('advanced', 'advanced', '⚙', 'row.advanced', { kind: 'page', page: 'advanced' }),
 ];
 

@@ -2,33 +2,63 @@ import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { switchColors } from '../design/switchColors';
 import React, { useEffect, useMemo, useState } from 'react';
-import { NativeModules, StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { HIG_GROUP_RADIUS, HIG_INSET_MARGIN } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import { settingsText } from '../core/settingsStrings';
+import { supportsFloatingCapsule } from '../core/agent';
+import { getOutpostAgentNative } from '../core/outpostBridge';
+import { FOCUS_KEYS } from '../core/settingsFocus';
 import { DangerSwitchCard, SettingsCard, SettingsRow } from './SettingsRows';
 
 type AppRow = { packageName: string; name: string; blocked: boolean; recommended: boolean };
+
+interface AppAccessNative {
+  getAppAccess(): Promise<string>;
+  setAppAccess(packageName: string, blocked: boolean): Promise<boolean>;
+  setAccessibilityRepair(value: boolean): Promise<boolean>;
+  setBackgroundAutoMute(value: boolean): Promise<boolean>;
+  setFloatingCapsule(value: boolean): Promise<boolean>;
+}
+
 export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps' }) {
   const tv = useTheme();
   const [apps, setApps] = useState<AppRow[]>([]);
   const [query, setQuery] = useState('');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [repair, setRepair] = useState(false);
   const [mute, setMute] = useState(true);
   const [capsule, setCapsule] = useState(false);
   const [capsuleSaving, setCapsuleSaving] = useState(false);
   const [error, setError] = useState('');
-  const native = NativeModules.OutpostAgent;
-  useEffect(() => { void native?.getAppAccess().then((raw: string) => {
-    const value = JSON.parse(raw); setApps(value.apps); setRepair(value.repairEnabled); setMute(value.autoMute); setCapsule(Boolean(value.floatingCapsule));
-  }).catch((reason: Error) => setError(reason.message)); }, [native]);
-  const filtered = useMemo(() => apps.filter(app => `${app.name} ${app.packageName}`.toLowerCase().includes(query.trim().toLowerCase())), [apps, query]);
+  const native = getOutpostAgentNative<AppAccessNative>();
+  const capsuleAvailable = supportsFloatingCapsule();
+  useEffect(() => {
+    void native?.getAppAccess?.().then((raw: string) => {
+      const value = JSON.parse(raw);
+      setApps(value.apps);
+      setRepair(value.repairEnabled);
+      setMute(value.autoMute);
+      setCapsule(Boolean(value.floatingCapsule));
+    }).catch((reason: Error) => setError(reason.message));
+  }, [native]);
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return apps;
+    return apps.filter(app => {
+      const haystack = advancedOpen ? `${app.name} ${app.packageName}` : app.name;
+      return haystack.toLowerCase().includes(needle);
+    });
+  }, [apps, query, advancedOpen]);
+
   const toggle = async (packageName: string, blocked: boolean) => {
-    if (!(await native.setAppAccess(packageName, blocked))) throw new Error("应用访问设置保存失败");
+    if (!native || !(await native.setAppAccess(packageName, blocked))) throw new Error('应用访问设置保存失败');
     setApps(current => current.map(app => app.packageName === packageName ? { ...app, blocked } : app));
   };
   const saveSwitch = async (setting: 'repair' | 'mute', value: boolean) => {
     try {
+      if (!native) throw new Error('设置保存失败');
       const saved = setting === 'repair' ? await native.setAccessibilityRepair(value) : await native.setBackgroundAutoMute(value);
       if (!saved) throw new Error('设置保存失败');
       (setting === 'repair' ? setRepair : setMute)(value);
@@ -41,7 +71,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   const saveCapsule = async (value: boolean) => {
     setCapsuleSaving(true);
     try {
-      if (!(await native.setFloatingCapsule(value))) throw new Error('悬浮胶囊设置保存失败');
+      if (!native || !(await native.setFloatingCapsule(value))) throw new Error('悬浮胶囊设置保存失败');
       setCapsule(value);
       setError('');
     } catch (reason) { setError(String(reason)); }
@@ -51,7 +81,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
     {section === 'phone' ? <>
     {/* 常用低风险开关合并成组；高风险恢复开关仍独立成卡。 */}
     <SettingsCard>
-      {native?.setFloatingCapsule ? <SettingsRow
+      {capsuleAvailable ? <SettingsRow
         first
         icon="◎"
         title={settingsText('lowrisk.capsule.title')}
@@ -59,17 +89,18 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
         trailing="switch"
         checked={capsule}
         busy={capsuleSaving}
-        accessibilityLabel="全局悬浮胶囊"
+        focusKey={FOCUS_KEYS.FLOATING_CAPSULE}
+        accessibilityLabel={settingsText('lowrisk.capsule.title')}
         onValueChange={value => void saveCapsule(value)}
       /> : null}
       <SettingsRow
-        first={!native?.setFloatingCapsule}
+        first={!capsuleAvailable}
         icon="♪"
         title={settingsText('lowrisk.mute.title')}
-        subtitle="只静音副屏打开的应用"
+        subtitle="只静音后台画面里打开的应用"
         trailing="switch"
         checked={mute}
-        accessibilityLabel="副屏运行时自动静音目标应用"
+        accessibilityLabel="后台运行时自动静音目标应用"
         onValueChange={value => void saveSwitch('mute', value)}
       />
     </SettingsCard>
@@ -92,12 +123,31 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
     {apps.some(app => app.recommended && !app.blocked) && <Pressable feedback="button" style={[styles.action, { backgroundColor: tv.colors.brandWash }]} accessibilityRole="button" onPress={() => void blockRecommended().catch(reason => setError(String(reason)))}>
       <Text style={{ color: tv.colors.brand, fontWeight: '600', fontSize: 13.5 }}>禁用所有建议禁用的应用</Text>
     </Pressable>}
-    <TextInput accessibilityLabel="搜索应用名称或包名" placeholder="搜索应用名称或包名" placeholderTextColor={tv.colors.textFaint} value={query} onChangeText={setQuery}
-      style={[styles.search, { color: tv.colors.text, backgroundColor: tv.colors.bg, borderColor: tv.colors.borderStrong }]} />
+    <TextInput
+      accessibilityLabel={advancedOpen ? '搜索应用名称或包名' : '搜索应用名称'}
+      placeholder={advancedOpen ? '搜索应用名称或包名' : '搜索应用名称'}
+      placeholderTextColor={tv.colors.textFaint}
+      value={query}
+      onChangeText={setQuery}
+      style={[styles.search, { color: tv.colors.text, backgroundColor: tv.colors.bg, borderColor: tv.colors.borderStrong }]}
+    />
+    <Pressable
+      feedback="row"
+      accessibilityRole="button"
+      accessibilityLabel={advancedOpen ? '收起高级包名筛选' : '展开高级包名筛选'}
+      onPress={() => setAdvancedOpen(v => !v)}
+      style={styles.advancedToggle}
+    >
+      <Text style={[styles.advancedToggleText, { color: tv.colors.textSecondary }]}>
+        {advancedOpen ? '高级 ▾  已显示 Android 包名筛选' : '高级 ▸  显示包名与按包名筛选'}
+      </Text>
+    </Pressable>
     {filtered.map((app, index) => <View key={app.packageName} style={[styles.row, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tv.colors.border }]}>
       <View style={styles.info}>
         <Text style={{ color: tv.colors.text, fontSize: 14.5, fontWeight: '600' }}>{app.name}{app.recommended ? ' · 建议禁用' : ''}</Text>
-        <Text style={[styles.package, { color: tv.colors.textSecondary }]} numberOfLines={1}>{app.packageName}</Text>
+        {advancedOpen ? (
+          <Text style={[styles.package, { color: tv.colors.textSecondary }]} numberOfLines={1}>{app.packageName}</Text>
+        ) : null}
       </View>
       <Switch accessibilityLabel={`${app.blocked ? '允许' : '禁用'} ${app.name}`} value={!app.blocked} {...switchColors(tv.colors, !app.blocked)} onValueChange={allowed => void toggle(app.packageName, !allowed).catch(reason => setError(String(reason)))} />
     </View>)}
@@ -114,6 +164,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 15, fontWeight: '600' },
   body: { fontSize: 13, lineHeight: 19, marginTop: 3 },
   search: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, minHeight: 46, fontSize: 14 },
+  advancedToggle: { minHeight: 36, justifyContent: 'center' },
+  advancedToggleText: { fontSize: 12.5, fontWeight: '500' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingVertical: 6 },
   info: { flex: 1, minWidth: 0 },
   package: { fontSize: 11.5, marginTop: 2, fontFamily: 'monospace' },

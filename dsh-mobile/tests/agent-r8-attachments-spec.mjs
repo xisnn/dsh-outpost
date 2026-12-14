@@ -359,7 +359,12 @@ test('R8 Kotlin, Native Bridge, RN integration and Rurea isolation invariants ho
   const bgDisplay = readSrc('android/app/src/main/java/com/dshpocket/agent/background/BackgroundDisplayController.kt');
   const a11yXml = readSrc('android/app/src/main/res/xml/outpost_accessibility_service.xml');
   const overlayKt = readSrc('android/app/src/main/java/com/dshpocket/agent/AgentOverlayController.kt');
-  const butlerScreen = readSrc('src/screens/AgentButlerScreen.tsx');
+  const butlerScreen = [
+    'src/screens/AgentButlerScreen.tsx',
+    'src/screens/AgentButlerComposer.tsx',
+    'src/screens/AgentButlerOverlays.tsx',
+    'src/screens/useAgentButlerIntake.ts',
+  ].map(readSrc).join('\n');
   const sheetSrc = readSrc('src/components/AgentAttachmentSheet.tsx');
   const pdfSrc = readSrc('src/components/AgentPdfViewerModal.tsx');
   const msgAttSrc = readSrc('src/components/AgentMessageAttachments.tsx');

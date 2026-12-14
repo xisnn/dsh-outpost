@@ -46,6 +46,7 @@ import { useDisplayName } from '../core/useBrand';
 import { haptic } from '../design/haptics';
 import { MOTION, useMotionPreference } from '../design/motion';
 import { useTheme } from '../design/theme';
+import { typography } from '../design/typography';
 
 export interface SidebarGestureController {
   progress: Animated.Value;
@@ -243,6 +244,35 @@ export function useSidebarGesture({
     [clearSettleGuard],
   );
 
+  const dragOrigin = useRef<number | null>(null);
+  const pendingDx = useRef(0);
+  const moveDrag = useCallback((dx: number) => {
+    if (!dragActiveRef.current) return;
+    pendingDx.current = dx;
+    if (dragOrigin.current === null) return;
+    const next = sidebarDragProgress(dragOrigin.current, dx, drawerWidthRef.current);
+    lastProgressRef.current = next;
+    progress.setValue(next);
+  }, [progress]);
+  const beginDrag = useCallback(() => {
+    const token = ++settleTokenRef.current;
+    clearSettleGuard();
+    dragActiveRef.current = true;
+    pendingDx.current = 0;
+    dragOrigin.current = null;
+    if (runningRef.current) {
+      runningRef.current = null;
+      progress.stopAnimation(value => {
+        if (settleTokenRef.current !== token || !dragActiveRef.current) return;
+        dragOrigin.current = value;
+        moveDrag(pendingDx.current);
+      });
+    } else {
+      dragOrigin.current = lastProgressRef.current;
+    }
+    setDragging(true);
+  }, [clearSettleGuard, moveDrag, progress]);
+
   const openPan = useMemo(
     () =>
       PanResponder.create({
@@ -267,21 +297,11 @@ export function useSidebarGesture({
         },
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
-          settleTokenRef.current += 1;
-          runningRef.current?.stop();
-          dragActiveRef.current = true;
-          lastProgressRef.current = 0;
-          progress.setValue(0);
+          beginDrag();
           dismissKeyboardSafely();
-          setDragging(true);
           onDragBeginRef.current?.();
         },
-        onPanResponderMove: (_evt, g) => {
-          if (!dragActiveRef.current) return;
-          const next = sidebarDragProgress(0, g.dx, drawerWidthRef.current);
-          lastProgressRef.current = next;
-          progress.setValue(next);
-        },
+        onPanResponderMove: (_evt, gesture) => moveDrag(gesture.dx),
         onPanResponderRelease: (_evt, g) => {
           if (!dragActiveRef.current) return;
           dragActiveRef.current = false;
@@ -299,7 +319,7 @@ export function useSidebarGesture({
           runSettle(false, 0, true, true);
         },
       }),
-    [dismissKeyboardSafely, progress, runSettle],
+    [beginDrag, dismissKeyboardSafely, moveDrag, runSettle],
   );
 
   const closePan = useMemo(
@@ -318,18 +338,9 @@ export function useSidebarGesture({
           openRef.current && isSidebarCloseGesture(g.dx, g.dy, openRef.current),
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
-          settleTokenRef.current += 1;
-          runningRef.current?.stop();
-          dragActiveRef.current = true;
-          lastProgressRef.current = 1;
-          setDragging(true);
+          beginDrag();
         },
-        onPanResponderMove: (_evt, g) => {
-          if (!dragActiveRef.current) return;
-          const next = sidebarDragProgress(1, g.dx, drawerWidthRef.current);
-          lastProgressRef.current = next;
-          progress.setValue(next);
-        },
+        onPanResponderMove: (_evt, gesture) => moveDrag(gesture.dx),
         onPanResponderRelease: (_evt, g) => {
           if (!dragActiveRef.current) return;
           dragActiveRef.current = false;
@@ -347,7 +358,7 @@ export function useSidebarGesture({
           runSettle(openRef.current, 0, false, true);
         },
       }),
-    [progress, runSettle],
+    [beginDrag, moveDrag, runSettle],
   );
 
   return {
@@ -371,11 +382,9 @@ export interface AgentSidebarDrawerProps {
   renameTitle: string;
   running: boolean;
   configured: boolean;
-  modelLabel: string;
   backgroundConnected?: boolean;
   onClose: () => void;
   onBuddy: (session?: AgentSessionSummary) => void;
-  onOrdinaryMemory?: () => void;
   onChatHit: (hit: import('../core/agent').ChatHit) => void;
   onCreate: () => void;
   onSelect: (sessionId: string) => void;
@@ -405,7 +414,6 @@ export function AgentSidebarDrawer({
   renameTitle,
   running,
   configured,
-  modelLabel: _modelLabel,
   backgroundConnected = false,
   onClose,
   onCreate,
@@ -514,7 +522,7 @@ export function AgentSidebarDrawer({
       phase === 'waiting_user'
         ? '等待确认'
         : phase === 'waiting_phone_seat'
-          ? '等待手机座位'
+          ? '等待手机空闲'
           : phase === 'running' || phase === 'stopping'
             ? '进行中'
             : phase === 'completed'
@@ -690,7 +698,7 @@ export function AgentSidebarDrawer({
           </Pressable>
         </View>
 
-        {open && <ChatSearch onHit={onChatHit} />}
+        <ChatSearch onHit={onChatHit} />
         {/* 2. 高频常用功能等宽圆角小卡区（图标在上、文字在下） */}
         <View style={styles.shortcutsRow}>
           {quickTools.map((tool) => (
@@ -1006,8 +1014,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     panel: {
       height: '100%',
       backgroundColor: C.bg,
-      borderTopRightRadius: 24,
-      borderBottomRightRadius: 24,
+      borderTopRightRadius: tv.radius.sheet,
+      borderBottomRightRadius: tv.radius.sheet,
       borderRightWidth: StyleSheet.hairlineWidth,
       borderRightColor: C.border,
       elevation: 18,
@@ -1033,10 +1041,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     drawerBrandName: {
       color: C.text,
-      fontSize: tv.type.lg,
-      fontWeight: '700',
-      letterSpacing: 0.2,
-      includeFontPadding: false,
+      ...typography.heading,
       textAlignVertical: 'center',
     },
     newChatHit: {
@@ -1078,10 +1083,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.fillControl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
-      paddingHorizontal: 9,
-      paddingVertical: 11,
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
+      paddingHorizontal: 3,
+      paddingVertical: 10,
+      justifyContent: 'center',
+      gap: 7,
+      alignItems: 'center',
     },
     shortcutIcon: {
       color: C.text,

@@ -1,5 +1,5 @@
-import { NativeModules } from 'react-native';
 import type { AgentAttachment, AgentSkill } from './agent';
+import { getOutpostAgentNative } from './outpostBridge';
 
 export type TeachConditions = { startCondition: string; postCheck: string; stopCondition: string };
 export type TeachState =
@@ -12,15 +12,18 @@ export type OverlayAction =
   | { route: 'voice_draft' | 'voice_send'; text: string }
   | { route: 'tray_draft'; sessionId: string; text?: string; attachments: AgentAttachment[] };
 
-const bridge = NativeModules.OutpostAgent as {
+type RureaR21Bridge = {
   teachRurea?(action: string, value: string | null, edits: string | null): Promise<string>;
   confirmOverlayDataNotice?(): void;
   takeRureaOverlayAction?(room: number, textRoom: number): Promise<string | null>;
-} | undefined;
+};
 
-export const supportsTeachRurea = Boolean(bridge?.teachRurea);
+const getBridge = () => getOutpostAgentNative<RureaR21Bridge>();
+
+export const supportsTeachRurea = Boolean(getBridge()?.teachRurea);
 
 async function teach<T>(action: string, value: string | null = null, edits: string | null = null): Promise<T> {
+  const bridge = getBridge();
   if (!bridge?.teachRurea) throw new Error('此版本暂不支持示范学习');
   return JSON.parse(await bridge.teachRurea(action, value, edits)) as T;
 }
@@ -31,9 +34,9 @@ export const rureaR21 = {
   finishTeach: () => teach<TeachState>('finish'),
   discardTeach: () => teach<TeachState>('discard'),
   saveTeach: (id: string, edits: (string | (TeachConditions & { text: string }) | null)[]) => teach<AgentSkill>('save', id, JSON.stringify(edits)),
-  confirmOverlayDataNotice: () => bridge?.confirmOverlayDataNotice?.(),
+  confirmOverlayDataNotice: () => getBridge()?.confirmOverlayDataNotice?.(),
   takeOverlayAction: async (room: number, textRoom: number): Promise<OverlayAction | null> => {
-    const raw = await bridge?.takeRureaOverlayAction?.(room, textRoom);
+    const raw = await getBridge()?.takeRureaOverlayAction?.(room, textRoom);
     return raw ? JSON.parse(raw) as OverlayAction : null;
   },
 };
