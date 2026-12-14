@@ -1,0 +1,2856 @@
+{
+  "schemaVersion": 1,
+  "id": "rurea-call-v5-occlusion",
+  "name": "Rurea V2 (v5 Full-360 Occlusion)",
+  "canvas": {
+    "width": 1024,
+    "height": 1536
+  },
+  "framing": {
+    "phoneZoom": 1.32,
+    "phoneFocusX": 0.52,
+    "phoneFocusY": 0.43
+  },
+  "parameters": [
+    {
+      "id": "ParamAngleX",
+      "label": "Head Yaw X",
+      "min": -30,
+      "max": 30,
+      "default": 0,
+      "group": "head"
+    },
+    {
+      "id": "ParamAngleY",
+      "label": "Head Pitch Y",
+      "min": -30,
+      "max": 30,
+      "default": 0,
+      "group": "head"
+    },
+    {
+      "id": "ParamAngleZ",
+      "label": "Head Roll Z",
+      "min": -30,
+      "max": 30,
+      "default": 0,
+      "group": "head"
+    },
+    {
+      "id": "ParamBodyAngleX",
+      "label": "Body Sway X",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "group": "body"
+    },
+    {
+      "id": "ParamBodyAngleZ",
+      "label": "Body Tilt Z",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "group": "body"
+    },
+    {
+      "id": "ParamBreath",
+      "label": "Chest Breath",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "group": "body"
+    },
+    {
+      "id": "ParamEyeLOpen",
+      "label": "Left Eye Open",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "group": "eyes"
+    },
+    {
+      "id": "ParamEyeROpen",
+      "label": "Right Eye Open",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "group": "eyes"
+    },
+    {
+      "id": "ParamEyeBallX",
+      "label": "Gaze X",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "eyes"
+    },
+    {
+      "id": "ParamEyeBallY",
+      "label": "Gaze Y",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "eyes"
+    },
+    {
+      "id": "ParamBrowLY",
+      "label": "Left Brow Y",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "eyes"
+    },
+    {
+      "id": "ParamBrowRY",
+      "label": "Right Brow Y",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "eyes"
+    },
+    {
+      "id": "ParamMouthOpenY",
+      "label": "Mouth Open",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "group": "mouth"
+    },
+    {
+      "id": "ParamMouthForm",
+      "label": "Mouth Form (OU / A / I)",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "mouth"
+    },
+    {
+      "id": "ParamHairFront",
+      "label": "Front Hair Physics",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "physics"
+    },
+    {
+      "id": "ParamHairSide",
+      "label": "Side Hair Physics",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "physics"
+    },
+    {
+      "id": "ParamHairBack",
+      "label": "Back Hair Physics",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "physics"
+    },
+    {
+      "id": "ParamTasselSwing",
+      "label": "Tassel A Swing",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "physics"
+    },
+    {
+      "id": "ParamTasselBSwing",
+      "label": "Tassel B Swing",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "physics"
+    },
+    {
+      "id": "ParamRibbonSwing",
+      "label": "Ribbon Swing",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "group": "physics"
+    }
+  ],
+  "kinematics": {
+    "bodyPivot": [
+      584.0,
+      1340.0
+    ],
+    "neckPivot": [
+      562.0,
+      742.0
+    ],
+    "neckTopY": 640.0,
+    "neckBottomY": 865.0,
+    "headPivot": [
+      572.0,
+      650.0
+    ],
+    "faceCenter": [
+      582.0,
+      533.0
+    ],
+    "faceRadiusX": 166.0,
+    "faceRadiusY": 210.0,
+    "yawParallaxX": 45.0,
+    "pitchParallaxY": 32.0,
+    "yawForeshorten": 0.072,
+    "pitchForeshorten": 0.1,
+    "rollMaxDeg": 12.5,
+    "bodyRollMaxDeg": 3.5,
+    "bodyShiftMaxX": 14.0,
+    "eyeR": {
+      "center": [
+        509.2,
+        524.9
+      ],
+      "closedY": 537.9,
+      "gazeMaxX": 10.5,
+      "gazeMaxY": 5.4,
+      "gazeMaxUpY": 2.25,
+      "gazeMaxDownY": 5.4,
+      "upwardPitchAtten": 0.48,
+      "upperLidUpLiftPx": 1.65,
+      "lowerLidUpCradlePx": 1.45,
+      "browUpCoordPx": 2.0
+    },
+    "eyeL": {
+      "center": [
+        653.9,
+        514.7
+      ],
+      "closedY": 527.7,
+      "gazeMaxX": 9.8,
+      "gazeMaxY": 5.2,
+      "gazeMaxUpY": 2.15,
+      "gazeMaxDownY": 5.2,
+      "upwardPitchAtten": 0.48,
+      "upperLidUpLiftPx": 1.6,
+      "lowerLidUpCradlePx": 1.4,
+      "browUpCoordPx": 1.95
+    },
+    "mouth": {
+      "center": [
+        602.0,
+        647.0
+      ],
+      "topHingeY": 643.5,
+      "maxJawDropPx": 13.5,
+      "maxUpperLiftPx": 1.8,
+      "maxFormWidthDelta": 0.14,
+      "maxCornerLiftPx": 4.2
+    }
+  },
+  "breath": {
+    "chestCenter": [
+      600.0,
+      990.0
+    ],
+    "chestRadiusY": 160.0,
+    "chestRadiusX": 245.0,
+    "anchorY": 1245.0,
+    "sleeveAnchorX": 240.0,
+    "expandX": 6.8,
+    "liftY": 5.4,
+    "collarFollow": 0.26,
+    "headFollowY": 0.65
+  },
+  "physics": [
+    {
+      "id": "hairpinTasselA",
+      "label": "Hairpin Silk Tassel A (Short / Brisk)",
+      "inputHeadX": 2.1,
+      "inputHeadY": 0.65,
+      "inputHeadZ": 2.55,
+      "inputBodyX": 0.6,
+      "inputBodyZ": 0.75,
+      "breezeAmp": 1.05,
+      "breezeFreqHz": 0.56,
+      "breezePhase": 0.25,
+      "outputParam": "ParamTasselSwing",
+      "segments": [
+        {
+          "length": 0.46,
+          "mass": 0.68,
+          "stiffness": 18.5,
+          "damping": 2.15,
+          "maxAngleRad": 0.72
+        },
+        {
+          "length": 0.42,
+          "mass": 0.48,
+          "stiffness": 13.5,
+          "damping": 1.6,
+          "maxAngleRad": 0.9
+        }
+      ]
+    },
+    {
+      "id": "hairpinTasselB",
+      "label": "Hairpin Silk Tassel B (Long / Trailing Phase)",
+      "inputHeadX": 2.55,
+      "inputHeadY": 0.75,
+      "inputHeadZ": 3.05,
+      "inputBodyX": 0.78,
+      "inputBodyZ": 0.92,
+      "breezeAmp": 1.48,
+      "breezeFreqHz": 0.37,
+      "breezePhase": 1.85,
+      "outputParam": "ParamTasselBSwing",
+      "segments": [
+        {
+          "length": 0.72,
+          "mass": 0.74,
+          "stiffness": 10.5,
+          "damping": 1.55,
+          "maxAngleRad": 0.8
+        },
+        {
+          "length": 0.68,
+          "mass": 0.5,
+          "stiffness": 7.6,
+          "damping": 1.18,
+          "maxAngleRad": 0.98
+        }
+      ]
+    },
+    {
+      "id": "streamers",
+      "label": "Hairpin Ribbons",
+      "inputHeadX": 1.8,
+      "inputHeadY": 0.55,
+      "inputHeadZ": 2.15,
+      "inputBodyX": 0.55,
+      "inputBodyZ": 0.65,
+      "breezeAmp": 1.8,
+      "breezeFreqHz": 0.35,
+      "breezePhase": 1.4,
+      "outputParam": "ParamRibbonSwing",
+      "segments": [
+        {
+          "length": 0.8,
+          "mass": 0.65,
+          "stiffness": 9.2,
+          "damping": 1.75,
+          "maxAngleRad": 0.68
+        },
+        {
+          "length": 0.88,
+          "mass": 0.52,
+          "stiffness": 6.8,
+          "damping": 1.38,
+          "maxAngleRad": 0.82
+        }
+      ]
+    },
+    {
+      "id": "frontHair",
+      "flexible": true,
+      "label": "Front Bangs and Crown",
+      "inputHeadX": 1.5,
+      "inputHeadY": 0.45,
+      "inputHeadZ": 1.85,
+      "inputBodyX": 0.4,
+      "inputBodyZ": 0.48,
+      "breezeAmp": 1.3,
+      "breezeFreqHz": 0.41,
+      "breezePhase": 2.5,
+      "outputParam": "ParamHairFront",
+      "segments": [
+        {
+          "length": 0.66,
+          "mass": 0.8,
+          "stiffness": 37.0,
+          "damping": 6.4,
+          "maxAngleRad": 0.45
+        },
+        {
+          "length": 0.92,
+          "mass": 0.66,
+          "stiffness": 29.0,
+          "damping": 4.7,
+          "maxAngleRad": 0.52
+        },
+        {
+          "length": 0.96,
+          "mass": 0.54,
+          "stiffness": 21.0,
+          "damping": 3.6,
+          "maxAngleRad": 0.6
+        }
+      ]
+    },
+    {
+      "id": "sideHair",
+      "label": "Cheeks and shoulder locks",
+      "flexible": true,
+      "inputHeadX": 1.85,
+      "inputHeadY": 0.23,
+      "inputHeadZ": 1.55,
+      "inputBodyX": 0.6,
+      "inputBodyZ": 0.55,
+      "breezeAmp": 1.15,
+      "breezeFreqHz": 0.36,
+      "breezePhase": 4.2,
+      "outputParam": "ParamHairSide",
+      "segments": [
+        {
+          "length": 0.82,
+          "mass": 0.76,
+          "stiffness": 26,
+          "damping": 5.5,
+          "maxAngleRad": 0.45
+        },
+        {
+          "length": 0.98,
+          "mass": 0.7,
+          "stiffness": 23,
+          "damping": 4.2,
+          "maxAngleRad": 0.52
+        },
+        {
+          "length": 1.09,
+          "mass": 0.61,
+          "stiffness": 18,
+          "damping": 3.4,
+          "maxAngleRad": 0.6
+        }
+      ]
+    },
+    {
+      "id": "backHair",
+      "flexible": true,
+      "label": "Rear Hair Cascade",
+      "inputHeadX": 1.4,
+      "inputHeadY": 0.4,
+      "inputHeadZ": 1.75,
+      "inputBodyX": 0.62,
+      "inputBodyZ": 0.7,
+      "breezeAmp": 1.1,
+      "breezeFreqHz": 0.3,
+      "breezePhase": 0.9,
+      "outputParam": "ParamHairBack",
+      "segments": [
+        {
+          "length": 0.96,
+          "mass": 0.95,
+          "stiffness": 21.0,
+          "damping": 5.8,
+          "maxAngleRad": 0.44
+        },
+        {
+          "length": 1.18,
+          "mass": 0.8,
+          "stiffness": 18.2,
+          "damping": 4.3,
+          "maxAngleRad": 0.52
+        },
+        {
+          "length": 1.25,
+          "mass": 0.74,
+          "stiffness": 14.5,
+          "damping": 3.6,
+          "maxAngleRad": 0.58
+        }
+      ]
+    },
+    {
+      "id": "obiTassel",
+      "label": "Obi Silk Tassels",
+      "inputHeadX": 0.0,
+      "inputHeadY": 0.0,
+      "inputHeadZ": 0.0,
+      "inputBodyX": 1.35,
+      "inputBodyZ": 1.55,
+      "breezeAmp": 0.2,
+      "breezeFreqHz": 0.38,
+      "breezePhase": 3.8,
+      "segments": [
+        {
+          "length": 0.56,
+          "mass": 0.68,
+          "stiffness": 13.5,
+          "damping": 2.4,
+          "maxAngleRad": 0.38
+        }
+      ]
+    }
+  ],
+  "animeEffects": {
+    "bangShadowOpacity": 0.18,
+    "bangShadowColor": [
+      0.28,
+      0.2,
+      0.38
+    ],
+    "bangShadowOffset": [
+      -3.0,
+      8.5
+    ],
+    "bangShadowYawShift": -10.0,
+    "bangShadowPitchShift": 5.0,
+    "jawShadow": {
+      "opacity": 0.22,
+      "offset": [
+        -5,
+        22
+      ],
+      "yawShift": -12.0,
+      "pitchShift": -9.0
+    }
+  },
+  "layers": [
+    {
+      "id": "Nape",
+      "name": "Nape",
+      "group": "Back",
+      "file": "insets/Nape.webp",
+      "order": 0,
+      "bounds": [
+        153,
+        282,
+        802,
+        1032
+      ],
+      "pivot": [
+        446.0,
+        579.0
+      ],
+      "grid": [
+        24,
+        28
+      ],
+      "rigSpace": "back",
+      "depthZ": -0.49,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "backHair",
+        "pivot": [
+          446.0,
+          579.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 308,
+          "travel": 25,
+          "phase": 0.2
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "RearHairR",
+      "name": "RearHairR",
+      "group": "Back",
+      "file": "insets/RearHairR.webp",
+      "order": 1,
+      "bounds": [
+        56,
+        563,
+        422,
+        1374
+      ],
+      "pivot": [
+        373.0,
+        658.0
+      ],
+      "grid": [
+        18,
+        36
+      ],
+      "rigSpace": "back",
+      "depthZ": -0.68,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "backHair",
+        "pivot": [
+          373.0,
+          658.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 710,
+          "travel": 146,
+          "phase": 1.5
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "RearHairL",
+      "name": "RearHairL",
+      "group": "Back",
+      "file": "insets/RearHairL.webp",
+      "order": 2,
+      "bounds": [
+        519,
+        413,
+        830,
+        920
+      ],
+      "pivot": [
+        688.0,
+        534.0
+      ],
+      "grid": [
+        14,
+        26
+      ],
+      "rigSpace": "back",
+      "depthZ": -0.54,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "backHair",
+        "pivot": [
+          688.0,
+          534.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 374,
+          "travel": 90,
+          "phase": 2.6
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "BackOrnament",
+      "name": "BackOrnament",
+      "group": "Back",
+      "file": "layers/63-BackOrnament.webp",
+      "order": 3,
+      "bounds": [
+        145,
+        631,
+        349,
+        966
+      ],
+      "pivot": [
+        292.0,
+        895.0
+      ],
+      "grid": [
+        8,
+        16
+      ],
+      "rigSpace": "back",
+      "depthZ": -0.46,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "bodyMounted": true
+    },
+    {
+      "id": "BackCollar",
+      "name": "BackCollar",
+      "group": "Costume",
+      "file": "layers/82-BackCollar.webp",
+      "order": 4,
+      "bounds": [
+        394,
+        748,
+        777,
+        972
+      ],
+      "pivot": [
+        575.0,
+        790.0
+      ],
+      "grid": [
+        16,
+        22
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "collar",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "Neck",
+      "name": "Neck",
+      "group": "Body",
+      "file": "layers/62-Neck.webp",
+      "order": 5,
+      "bounds": [
+        429,
+        513,
+        712,
+        947
+      ],
+      "pivot": [
+        562.0,
+        742.0
+      ],
+      "grid": [
+        16,
+        22
+      ],
+      "rigSpace": "neck",
+      "depthZ": 0.12,
+      "breathMode": "collar",
+      "stencilRole": "write",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "stencilChannel": "neck"
+    },
+    {
+      "id": "Robe",
+      "name": "Robe",
+      "group": "Costume",
+      "file": "layers/61-Robe.webp",
+      "order": 6,
+      "bounds": [
+        45,
+        751,
+        1024,
+        1536
+      ],
+      "pivot": [
+        584.0,
+        1001.0
+      ],
+      "grid": [
+        16,
+        22
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "chest",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "Lapel",
+      "name": "Lapel",
+      "group": "Costume",
+      "file": "layers/60-Lapel.webp",
+      "order": 7,
+      "bounds": [
+        419,
+        748,
+        758,
+        1032
+      ],
+      "pivot": [
+        588.5,
+        890.0
+      ],
+      "grid": [
+        16,
+        22
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "collar",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "Obi",
+      "name": "Obi",
+      "group": "Costume",
+      "file": "layers/59-Obi.webp",
+      "order": 8,
+      "bounds": [
+        608,
+        1281,
+        859,
+        1470
+      ],
+      "pivot": [
+        733.5,
+        1375.5
+      ],
+      "grid": [
+        6,
+        8
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "Sleeve",
+      "name": "Sleeve",
+      "group": "Costume",
+      "file": "layers/58-Sleeve.webp",
+      "order": 9,
+      "bounds": [
+        37,
+        883,
+        726,
+        1536
+      ],
+      "pivot": [
+        381.5,
+        1209.5
+      ],
+      "grid": [
+        16,
+        22
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "sleeve",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "ObiCord",
+      "name": "ObiCord",
+      "group": "Costume",
+      "file": "layers/57-ObiCord.webp",
+      "order": 10,
+      "bounds": [
+        631,
+        1333,
+        862,
+        1375
+      ],
+      "pivot": [
+        746.5,
+        1354.0
+      ],
+      "grid": [
+        6,
+        8
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "ObiKnot",
+      "name": "ObiKnot",
+      "group": "Costume",
+      "file": "layers/56-ObiKnot.webp",
+      "order": 11,
+      "bounds": [
+        714,
+        1318,
+        838,
+        1437
+      ],
+      "pivot": [
+        782.0,
+        1353.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "ObiBeads",
+      "name": "ObiBeads",
+      "group": "Costume",
+      "file": "layers/55-ObiBeads.webp",
+      "order": 12,
+      "bounds": [
+        763,
+        1426,
+        812,
+        1448
+      ],
+      "pivot": [
+        787.5,
+        1437.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "ObiTasselL",
+      "name": "ObiTasselL",
+      "group": "Costume",
+      "file": "layers/54-ObiTasselL.webp",
+      "order": 13,
+      "bounds": [
+        787,
+        1437,
+        823,
+        1523
+      ],
+      "pivot": [
+        801.0,
+        1442.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "obiTassel",
+        "segmentIndex": 0,
+        "pivot": [
+          801.0,
+          1442.0
+        ],
+        "angleScale": 16.0,
+        "bendPower": 1.25,
+        "refLength": 85.0,
+        "lateralPx": 6.5
+      }
+    },
+    {
+      "id": "ObiTasselR",
+      "name": "ObiTasselR",
+      "group": "Costume",
+      "file": "layers/53-ObiTasselR.webp",
+      "order": 14,
+      "bounds": [
+        754,
+        1439,
+        794,
+        1530
+      ],
+      "pivot": [
+        773.0,
+        1443.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "body",
+      "depthZ": 0.0,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "obiTassel",
+        "segmentIndex": 0,
+        "pivot": [
+          773.0,
+          1443.0
+        ],
+        "angleScale": 16.0,
+        "bendPower": 1.25,
+        "refLength": 85.0,
+        "lateralPx": 6.5
+      }
+    },
+    {
+      "id": "EarL",
+      "name": "EarL",
+      "group": "Head",
+      "file": "layers/52-EarL.webp",
+      "order": 15,
+      "bounds": [
+        676,
+        514,
+        723,
+        606
+      ],
+      "pivot": [
+        707.5,
+        560.5
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.18,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "earSide": 1
+    },
+    {
+      "id": "EarR",
+      "name": "EarR",
+      "group": "Head",
+      "file": "layers/51-EarR.webp",
+      "order": 16,
+      "bounds": [
+        395,
+        518,
+        489,
+        631
+      ],
+      "pivot": [
+        438.5,
+        575.5
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.18,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "earSide": -1
+    },
+    {
+      "id": "Face",
+      "name": "Face",
+      "group": "Head",
+      "file": "layers/50-Face.webp",
+      "order": 17,
+      "bounds": [
+        414,
+        322,
+        729,
+        720
+      ],
+      "pivot": [
+        582.0,
+        533.0
+      ],
+      "grid": [
+        28,
+        32
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "write",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "stencilChannel": "face"
+    },
+    {
+      "id": "Nose",
+      "name": "Nose",
+      "group": "Head",
+      "file": "layers/49-Nose.webp",
+      "order": 18,
+      "bounds": [
+        586,
+        560,
+        632,
+        624
+      ],
+      "pivot": [
+        609.0,
+        592.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "head",
+      "depthZ": 1.25,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "LipLower",
+      "name": "LipLower",
+      "group": "Mouth",
+      "file": "layers/48-LipLower.webp",
+      "order": 19,
+      "bounds": [
+        559,
+        638,
+        643,
+        675
+      ],
+      "pivot": [
+        601.0,
+        656.5
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lipLower",
+      "initialVisible": true
+    },
+    {
+      "id": "LipShine",
+      "name": "LipShine",
+      "group": "Mouth",
+      "file": "layers/47-LipShine.webp",
+      "order": 20,
+      "bounds": [
+        588,
+        648,
+        620,
+        658
+      ],
+      "pivot": [
+        604.0,
+        653.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lipShine",
+      "initialVisible": true
+    },
+    {
+      "id": "LipUpper",
+      "name": "LipUpper",
+      "group": "Mouth",
+      "file": "layers/43-LipUpper.webp",
+      "order": 21,
+      "bounds": [
+        562,
+        625,
+        638,
+        653
+      ],
+      "pivot": [
+        600.0,
+        639.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lipUpper",
+      "initialVisible": true
+    },
+    {
+      "id": "LipSeam",
+      "name": "LipSeam",
+      "group": "Mouth",
+      "file": "layers/42-LipSeam.webp",
+      "order": 22,
+      "bounds": [
+        563,
+        639,
+        639,
+        655
+      ],
+      "pivot": [
+        601.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lipSeam",
+      "initialVisible": true
+    },
+    {
+      "id": "MouthCavityA",
+      "name": "MouthCavityA",
+      "group": "Mouth",
+      "file": "layers/71-MouthCavityA.webp",
+      "order": 23,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "write",
+      "featureRole": "mouthCavityA",
+      "initialVisible": false,
+      "stencilChannel": "mouth"
+    },
+    {
+      "id": "MouthInteriorA",
+      "name": "MouthInteriorA",
+      "group": "Mouth",
+      "file": "layers/72-MouthInteriorA.webp",
+      "order": 24,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "mouthInteriorA",
+      "initialVisible": false,
+      "stencilChannel": "mouth"
+    },
+    {
+      "id": "MouthLipsA",
+      "name": "MouthLipsA",
+      "group": "Mouth",
+      "file": "layers/73-MouthLipsA.webp",
+      "order": 25,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "mouthLipsA",
+      "initialVisible": false
+    },
+    {
+      "id": "MouthCavityI",
+      "name": "MouthCavityI",
+      "group": "Mouth",
+      "file": "layers/74-MouthCavityI.webp",
+      "order": 26,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "write",
+      "featureRole": "mouthCavityI",
+      "initialVisible": false,
+      "stencilChannel": "mouth"
+    },
+    {
+      "id": "MouthInteriorI",
+      "name": "MouthInteriorI",
+      "group": "Mouth",
+      "file": "layers/75-MouthInteriorI.webp",
+      "order": 27,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "mouthInteriorI",
+      "initialVisible": false,
+      "stencilChannel": "mouth"
+    },
+    {
+      "id": "MouthLipsI",
+      "name": "MouthLipsI",
+      "group": "Mouth",
+      "file": "layers/76-MouthLipsI.webp",
+      "order": 28,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "mouthLipsI",
+      "initialVisible": false
+    },
+    {
+      "id": "MouthCavityOU",
+      "name": "MouthCavityOU",
+      "group": "Mouth",
+      "file": "layers/77-MouthCavityOU.webp",
+      "order": 29,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "write",
+      "featureRole": "mouthCavityOU",
+      "initialVisible": false,
+      "stencilChannel": "mouth"
+    },
+    {
+      "id": "MouthInteriorOU",
+      "name": "MouthInteriorOU",
+      "group": "Mouth",
+      "file": "layers/78-MouthInteriorOU.webp",
+      "order": 30,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "mouthInteriorOU",
+      "initialVisible": false,
+      "stencilChannel": "mouth"
+    },
+    {
+      "id": "MouthLipsOU",
+      "name": "MouthLipsOU",
+      "group": "Mouth",
+      "file": "layers/79-MouthLipsOU.webp",
+      "order": 31,
+      "bounds": [
+        546,
+        618,
+        658,
+        690
+      ],
+      "pivot": [
+        602.0,
+        647.0
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "mouthLipsOU",
+      "initialVisible": false
+    },
+    {
+      "id": "ScleraL",
+      "name": "ScleraL",
+      "group": "EyeL",
+      "file": "layers/41-ScleraL.webp",
+      "order": 32,
+      "bounds": [
+        621,
+        499,
+        698,
+        534
+      ],
+      "pivot": [
+        653.9,
+        514.7
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "write",
+      "featureRole": "scleraL",
+      "initialVisible": true,
+      "stencilChannel": "eyeL"
+    },
+    {
+      "id": "IrisL",
+      "name": "IrisL",
+      "group": "EyeL",
+      "file": "layers/40-IrisL.webp",
+      "order": 33,
+      "bounds": [
+        634,
+        496,
+        675,
+        537
+      ],
+      "pivot": [
+        653.9,
+        514.7
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "irisL",
+      "initialVisible": true,
+      "stencilChannel": "eyeL"
+    },
+    {
+      "id": "GleamL",
+      "name": "GleamL",
+      "group": "EyeL",
+      "file": "layers/39-GleamL.webp",
+      "order": 34,
+      "bounds": [
+        637,
+        500,
+        672,
+        532
+      ],
+      "pivot": [
+        653.9,
+        514.7
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "gleamL",
+      "initialVisible": true,
+      "stencilChannel": "eyeL"
+    },
+    {
+      "id": "GleamSoftL",
+      "name": "GleamSoftL",
+      "group": "EyeL",
+      "file": "layers/70-GleamSoftL.webp",
+      "order": 35,
+      "bounds": [
+        637,
+        500,
+        672,
+        532
+      ],
+      "pivot": [
+        653.9,
+        514.7
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "gleamSoftL",
+      "initialVisible": true,
+      "stencilChannel": "eyeL"
+    },
+    {
+      "id": "UpperLashL",
+      "name": "UpperLashL",
+      "group": "EyeL",
+      "file": "layers/38-UpperLashL.webp",
+      "order": 36,
+      "bounds": [
+        621,
+        491,
+        706,
+        533
+      ],
+      "pivot": [
+        663.5,
+        512.0
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "upperLashL",
+      "initialVisible": true,
+      "throughHairOpacity": 0.21
+    },
+    {
+      "id": "LowerLashL",
+      "name": "LowerLashL",
+      "group": "EyeL",
+      "file": "layers/37-LowerLashL.webp",
+      "order": 37,
+      "bounds": [
+        621,
+        514,
+        699,
+        542
+      ],
+      "pivot": [
+        660.0,
+        528.0
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lowerLashL",
+      "initialVisible": true
+    },
+    {
+      "id": "LidFoldL",
+      "name": "LidFoldL",
+      "group": "EyeL",
+      "file": "layers/36-LidFoldL.webp",
+      "order": 38,
+      "bounds": [
+        621,
+        491,
+        704,
+        521
+      ],
+      "pivot": [
+        662.5,
+        506.0
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lidFoldL",
+      "initialVisible": true
+    },
+    {
+      "id": "HalfClosedL",
+      "name": "HalfClosedL",
+      "group": "EyeL",
+      "file": "layers/68-HalfClosedL.webp",
+      "order": 39,
+      "bounds": [
+        610,
+        480,
+        718,
+        556
+      ],
+      "pivot": [
+        653.9,
+        527.7
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "halfClosedEyeL",
+      "initialVisible": false
+    },
+    {
+      "id": "ClosedL",
+      "name": "ClosedL",
+      "group": "EyeL",
+      "file": "layers/35-ClosedL.webp",
+      "order": 40,
+      "bounds": [
+        610,
+        480,
+        718,
+        556
+      ],
+      "pivot": [
+        653.9,
+        527.7
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "closedEyeL",
+      "initialVisible": false
+    },
+    {
+      "id": "BrowL",
+      "name": "BrowL",
+      "group": "EyeL",
+      "file": "layers/34-BrowL.webp",
+      "order": 41,
+      "bounds": [
+        616,
+        465,
+        706,
+        496
+      ],
+      "pivot": [
+        661.0,
+        480.5
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "browL",
+      "initialVisible": true,
+      "throughHairOpacity": 0.38
+    },
+    {
+      "id": "BeautyMark",
+      "name": "BeautyMark",
+      "group": "EyeR",
+      "file": "layers/33-BeautyMark.webp",
+      "order": 42,
+      "bounds": [
+        488,
+        558,
+        499,
+        570
+      ],
+      "pivot": [
+        493.5,
+        564.0
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "ScleraR",
+      "name": "ScleraR",
+      "group": "EyeR",
+      "file": "layers/32-ScleraR.webp",
+      "order": 43,
+      "bounds": [
+        471,
+        513,
+        557,
+        545
+      ],
+      "pivot": [
+        509.2,
+        524.9
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "write",
+      "featureRole": "scleraR",
+      "initialVisible": true,
+      "stencilChannel": "eyeR"
+    },
+    {
+      "id": "IrisR",
+      "name": "IrisR",
+      "group": "EyeR",
+      "file": "layers/31-IrisR.webp",
+      "order": 44,
+      "bounds": [
+        488,
+        506,
+        531,
+        549
+      ],
+      "pivot": [
+        509.2,
+        524.9
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "irisR",
+      "initialVisible": true,
+      "stencilChannel": "eyeR"
+    },
+    {
+      "id": "GleamR",
+      "name": "GleamR",
+      "group": "EyeR",
+      "file": "layers/30-GleamR.webp",
+      "order": 45,
+      "bounds": [
+        492,
+        510,
+        527,
+        542
+      ],
+      "pivot": [
+        509.2,
+        524.9
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "gleamR",
+      "initialVisible": true,
+      "stencilChannel": "eyeR"
+    },
+    {
+      "id": "GleamSoftR",
+      "name": "GleamSoftR",
+      "group": "EyeR",
+      "file": "layers/69-GleamSoftR.webp",
+      "order": 46,
+      "bounds": [
+        492,
+        510,
+        527,
+        542
+      ],
+      "pivot": [
+        509.2,
+        524.9
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "clip",
+      "featureRole": "gleamSoftR",
+      "initialVisible": true,
+      "stencilChannel": "eyeR"
+    },
+    {
+      "id": "UpperLashR",
+      "name": "UpperLashR",
+      "group": "EyeR",
+      "file": "layers/29-UpperLashR.webp",
+      "order": 47,
+      "bounds": [
+        460,
+        503,
+        557,
+        550
+      ],
+      "pivot": [
+        508.5,
+        526.5
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "upperLashR",
+      "initialVisible": true,
+      "throughHairOpacity": 0.21
+    },
+    {
+      "id": "LowerLashR",
+      "name": "LowerLashR",
+      "group": "EyeR",
+      "file": "layers/28-LowerLashR.webp",
+      "order": 48,
+      "bounds": [
+        466,
+        529,
+        557,
+        555
+      ],
+      "pivot": [
+        511.5,
+        542.0
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lowerLashR",
+      "initialVisible": true
+    },
+    {
+      "id": "LidFoldR",
+      "name": "LidFoldR",
+      "group": "EyeR",
+      "file": "layers/27-LidFoldR.webp",
+      "order": 49,
+      "bounds": [
+        477,
+        503,
+        557,
+        524
+      ],
+      "pivot": [
+        517.0,
+        513.5
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "lidFoldR",
+      "initialVisible": true
+    },
+    {
+      "id": "HalfClosedR",
+      "name": "HalfClosedR",
+      "group": "EyeR",
+      "file": "layers/67-HalfClosedR.webp",
+      "order": 50,
+      "bounds": [
+        452,
+        489,
+        565,
+        566
+      ],
+      "pivot": [
+        509.2,
+        537.9
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "halfClosedEyeR",
+      "initialVisible": false
+    },
+    {
+      "id": "ClosedR",
+      "name": "ClosedR",
+      "group": "EyeR",
+      "file": "layers/26-ClosedR.webp",
+      "order": 51,
+      "bounds": [
+        452,
+        489,
+        565,
+        566
+      ],
+      "pivot": [
+        509.2,
+        537.9
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "closedEyeR",
+      "initialVisible": false
+    },
+    {
+      "id": "BrowR",
+      "name": "BrowR",
+      "group": "EyeR",
+      "file": "layers/25-BrowR.webp",
+      "order": 52,
+      "bounds": [
+        458,
+        479,
+        570,
+        504
+      ],
+      "pivot": [
+        514.0,
+        491.5
+      ],
+      "grid": [
+        10,
+        6
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.2,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "browR",
+      "initialVisible": true,
+      "throughHairOpacity": 0.38
+    },
+    {
+      "id": "Crown",
+      "name": "Crown",
+      "group": "FrontHair",
+      "file": "layers/24-Crown.webp",
+      "order": 53,
+      "bounds": [
+        226,
+        174,
+        802,
+        522
+      ],
+      "pivot": [
+        575.0,
+        338.0
+      ],
+      "grid": [
+        24,
+        18
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.28,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "frontHair",
+        "pivot": [
+          575.0,
+          338.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": -155,
+          "travel": 9,
+          "phase": 1.2
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "Coil",
+      "name": "Coil",
+      "group": "FrontHair",
+      "file": "layers/23-Coil.webp",
+      "order": 54,
+      "bounds": [
+        180,
+        99,
+        559,
+        367
+      ],
+      "pivot": [
+        431.0,
+        236.0
+      ],
+      "grid": [
+        18,
+        18
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.64,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "backHair",
+        "pivot": [
+          431.0,
+          236.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": -132,
+          "travel": 16,
+          "phase": 2.4
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "BangsL",
+      "name": "BangsL",
+      "group": "FrontHair",
+      "file": "layers/22-BangsL.webp",
+      "order": 55,
+      "bounds": [
+        631,
+        325,
+        807,
+        579
+      ],
+      "pivot": [
+        653.0,
+        339.0
+      ],
+      "grid": [
+        14,
+        20
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "frontHair",
+        "pivot": [
+          653.0,
+          339.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 232,
+          "travel": 37,
+          "phase": 2.1
+        }
+      },
+      "castBangShadow": true,
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "BangsR",
+      "name": "BangsR",
+      "group": "FrontHair",
+      "file": "layers/21-BangsR.webp",
+      "order": 56,
+      "bounds": [
+        287,
+        307,
+        637,
+        654
+      ],
+      "pivot": [
+        580.0,
+        352.0
+      ],
+      "grid": [
+        20,
+        24
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "frontHair",
+        "pivot": [
+          580.0,
+          352.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 284,
+          "travel": 32,
+          "phase": 0.5
+        }
+      },
+      "castBangShadow": true,
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "FringeFineR",
+      "name": "FringeFineR",
+      "group": "FrontHair",
+      "file": "layers/20-FringeFineR.webp",
+      "order": 57,
+      "bounds": [
+        468,
+        419,
+        556,
+        544
+      ],
+      "pivot": [
+        524.0,
+        446.0
+      ],
+      "grid": [
+        8,
+        14
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "frontHair",
+        "pivot": [
+          524.0,
+          446.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 92,
+          "travel": 26,
+          "phase": 0.2
+        }
+      },
+      "castBangShadow": true,
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "CheekHairL",
+      "name": "CheekHairL",
+      "group": "FrontHair",
+      "file": "layers/19-CheekHairL.webp",
+      "order": 58,
+      "bounds": [
+        657,
+        503,
+        726,
+        619
+      ],
+      "pivot": [
+        716.0,
+        523.0
+      ],
+      "grid": [
+        8,
+        14
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "sideHair",
+        "pivot": [
+          716.0,
+          523.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 92,
+          "travel": 26,
+          "phase": 2.7
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "CheekHairR",
+      "name": "CheekHairR",
+      "group": "FrontHair",
+      "file": "layers/18-CheekHairR.webp",
+      "order": 59,
+      "bounds": [
+        445,
+        515,
+        517,
+        641
+      ],
+      "pivot": [
+        458.0,
+        532.0
+      ],
+      "grid": [
+        8,
+        14
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "sideHair",
+        "pivot": [
+          458.0,
+          532.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 103,
+          "travel": 30,
+          "phase": 1.2
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "BangsCenter",
+      "name": "BangsCenter",
+      "group": "FrontHair",
+      "file": "layers/17-BangsCenter.webp",
+      "order": 60,
+      "bounds": [
+        516,
+        350,
+        594,
+        589
+      ],
+      "pivot": [
+        569.0,
+        377.0
+      ],
+      "grid": [
+        8,
+        22
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "frontHair",
+        "pivot": [
+          569.0,
+          377.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 202,
+          "travel": 46,
+          "phase": 1.05
+        }
+      },
+      "castBangShadow": true,
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "TempleWispL",
+      "name": "TempleWispL",
+      "group": "FrontHair",
+      "file": "layers/16-TempleWispL.webp",
+      "order": 61,
+      "bounds": [
+        665,
+        384,
+        715,
+        559
+      ],
+      "pivot": [
+        673.0,
+        409.0
+      ],
+      "grid": [
+        8,
+        18
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "sideHair",
+        "pivot": [
+          673.0,
+          409.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 145,
+          "travel": 37,
+          "phase": 3.2
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "RibbonLow",
+      "name": "RibbonLow",
+      "group": "FrontHair",
+      "file": "layers/15-RibbonLow.webp",
+      "order": 62,
+      "bounds": [
+        298,
+        603,
+        440,
+        828
+      ],
+      "pivot": [
+        434.0,
+        615.0
+      ],
+      "grid": [
+        10,
+        20
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "streamers",
+        "pivot": [
+          434.0,
+          615.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 206,
+          "travel": 57,
+          "phase": 0.8
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "SideLockR",
+      "name": "SideLockR",
+      "group": "FrontHair",
+      "file": "insets/SideLockR.webp",
+      "order": 63,
+      "bounds": [
+        411,
+        615,
+        604,
+        1173
+      ],
+      "pivot": [
+        441.0,
+        631.0
+      ],
+      "grid": [
+        12,
+        36
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "sideHair",
+        "pivot": [
+          441.0,
+          631.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 535,
+          "travel": 132,
+          "phase": 0.3
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "ShoulderHookR",
+      "name": "ShoulderHookR",
+      "group": "FrontHair",
+      "file": "layers/13-ShoulderHookR.webp",
+      "order": 64,
+      "bounds": [
+        316,
+        720,
+        487,
+        902
+      ],
+      "pivot": [
+        468.0,
+        735.0
+      ],
+      "grid": [
+        10,
+        18
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "sideHair",
+        "pivot": [
+          468.0,
+          735.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 162,
+          "travel": 60,
+          "phase": 0.6
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "ShoulderCurlR",
+      "name": "ShoulderCurlR",
+      "group": "FrontHair",
+      "file": "layers/12-ShoulderCurlR.webp",
+      "order": 65,
+      "bounds": [
+        374,
+        701,
+        538,
+        896
+      ],
+      "pivot": [
+        477.0,
+        722.0
+      ],
+      "grid": [
+        10,
+        18
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "sideHair",
+        "pivot": [
+          477.0,
+          722.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 170,
+          "travel": 52,
+          "phase": 1.8
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "TempleWispR",
+      "name": "TempleWispR",
+      "group": "FrontHair",
+      "file": "layers/11-TempleWispR.webp",
+      "order": 66,
+      "bounds": [
+        452,
+        565,
+        503,
+        765
+      ],
+      "pivot": [
+        461.0,
+        578.0
+      ],
+      "grid": [
+        8,
+        20
+      ],
+      "rigSpace": "head",
+      "depthZ": 0.52,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "sideHair",
+        "pivot": [
+          461.0,
+          578.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 182,
+          "travel": 49,
+          "phase": 2.2
+        }
+      },
+      "darkDefringeWeight": 1.0
+    },
+    {
+      "id": "RibbonIce",
+      "name": "RibbonIce",
+      "group": "Streamers",
+      "file": "layers/10-RibbonIce.webp",
+      "order": 67,
+      "bounds": [
+        137,
+        352,
+        346,
+        744
+      ],
+      "pivot": [
+        336.0,
+        354.0
+      ],
+      "grid": [
+        14,
+        26
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.57,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "streamers",
+        "pivot": [
+          336.0,
+          354.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 375,
+          "travel": 102,
+          "phase": 2.2
+        }
+      },
+      "darkDefringeWeight": 0.55
+    },
+    {
+      "id": "RibbonLilac",
+      "name": "RibbonLilac",
+      "group": "Streamers",
+      "file": "layers/09-RibbonLilac.webp",
+      "order": 68,
+      "bounds": [
+        178,
+        336,
+        325,
+        518
+      ],
+      "pivot": [
+        316.0,
+        338.0
+      ],
+      "grid": [
+        10,
+        18
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.57,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "streamers",
+        "pivot": [
+          316.0,
+          338.0
+        ],
+        "segmentIndex": 0,
+        "strand": {
+          "span": 169,
+          "travel": 57,
+          "phase": 0.1
+        }
+      },
+      "darkDefringeWeight": 0.55
+    },
+    {
+      "id": "Stem",
+      "name": "Stem",
+      "group": "Pin",
+      "file": "layers/08-Stem.webp",
+      "order": 69,
+      "bounds": [
+        262,
+        316,
+        355,
+        337
+      ],
+      "pivot": [
+        332.0,
+        326.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.57,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "PetalBack",
+      "name": "PetalBack",
+      "group": "Pin",
+      "file": "layers/07-PetalBack.webp",
+      "order": 70,
+      "bounds": [
+        298,
+        317,
+        367,
+        380
+      ],
+      "pivot": [
+        350.0,
+        326.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.57,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    },
+    {
+      "id": "TasselB",
+      "name": "TasselB",
+      "group": "Pin",
+      "file": "layers/81-TasselB.webp",
+      "order": 71,
+      "bounds": [
+        319,
+        352,
+        349,
+        536
+      ],
+      "pivot": [
+        334.0,
+        354.0
+      ],
+      "grid": [
+        8,
+        16
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.57,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "hairpinTasselB",
+        "segmentIndex": 1,
+        "pivot": [
+          334.0,
+          354.0
+        ],
+        "angleScale": 40.0,
+        "bendPower": 1.38,
+        "refLength": 180.0,
+        "lateralPx": 22.0,
+        "arcLiftPx": 6.0
+      }
+    },
+    {
+      "id": "TasselA",
+      "name": "TasselA",
+      "group": "Pin",
+      "file": "layers/80-TasselA.webp",
+      "order": 72,
+      "bounds": [
+        340,
+        348,
+        373,
+        488
+      ],
+      "pivot": [
+        356.0,
+        350.0
+      ],
+      "grid": [
+        8,
+        16
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.57,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true,
+      "pendulum": {
+        "chainId": "hairpinTasselA",
+        "segmentIndex": 1,
+        "pivot": [
+          356.0,
+          350.0
+        ],
+        "angleScale": 32.0,
+        "bendPower": 1.24,
+        "refLength": 136.0,
+        "lateralPx": 13.0,
+        "arcLiftPx": 4.0
+      }
+    },
+    {
+      "id": "Flower",
+      "name": "Flower",
+      "group": "Pin",
+      "file": "layers/06-Flower.webp",
+      "order": 73,
+      "bounds": [
+        311,
+        262,
+        401,
+        367
+      ],
+      "pivot": [
+        354.0,
+        322.0
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "rigSpace": "head",
+      "depthZ": -0.57,
+      "breathMode": "none",
+      "stencilRole": "none",
+      "featureRole": "normal",
+      "initialVisible": true
+    }
+  ],
+  "backgrounds": {
+    "courtyard": "backgrounds/courtyard-twilight.webp",
+    "daylight": "backgrounds/soft-daylight-window.webp"
+  },
+  "mobileBundle": {
+    "format": "webp",
+    "totalBytes": 953957,
+    "layerCount": 74
+  }
+}

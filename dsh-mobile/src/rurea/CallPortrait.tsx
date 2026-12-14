@@ -1,9 +1,35 @@
 import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, Easing, Image, Platform, requireNativeComponent, StyleSheet, View} from 'react-native';
+import {
+  Animated,
+  Easing,
+  findNodeHandle,
+  Image,
+  Platform,
+  requireNativeComponent,
+  StyleSheet,
+  UIManager,
+  View,
+} from 'react-native';
 import {RUREA_AVATAR_TIMING} from '../core/rureaAvatarMotion';
 import {brandArt} from '../core/brandArt';
+import type {CallState} from '../core/voiceCall';
 import type {BrandId} from '../design/tokens';
-import type {CallBackgroundSelection} from './callBackgroundStore';
+import {
+  getRureaSceneMode,
+  type CallBackgroundSelection,
+  type ResolvedRureaScene,
+  type RureaSceneMode,
+} from './callBackgroundStore';
+import {
+  LIVE2D_AUDIO_THROTTLE_MS,
+  LIVE2D_READY_TIMEOUT_MS,
+  mapVoiceCallStateToLive2D,
+  parseLive2DBridgeEvent,
+  shouldUseLive2DPortrait,
+  type Live2DCallMode,
+  type Live2DErrorEvent,
+  type Live2DReadyEvent,
+} from './callLive2DBridge';
 
 // Lossless crop of rurea-voice-call-bg-blink.jpg at (445,434), sized in source pixels.
 const closedEye = require('./assets/call-eyelid.png');
@@ -12,6 +38,21 @@ const petals = [0.02, 0.17, 0.31, 0.52, 0.68];
 const NativeCallBackgroundView =
   Platform?.OS === 'android' && typeof requireNativeComponent === 'function'
     ? requireNativeComponent<{uri: string; playing: boolean; style?: object}>('RureaCallBackgroundView')
+    : null;
+
+type NativeCallLive2DProps = {
+  callState: Live2DCallMode;
+  backgroundMode: RureaSceneMode;
+  paused: boolean;
+  reducedMotion: boolean;
+  interruptSeq: number;
+  onBridgeMessage?: (event: {nativeEvent?: {data?: string}}) => void;
+  style?: object;
+};
+
+const NativeCallLive2DView =
+  Platform?.OS === 'android' && typeof requireNativeComponent === 'function'
+    ? requireNativeComponent<NativeCallLive2DProps>('RureaCallLive2DView')
     : null;
 
 function useBlink(enabled: boolean) {
@@ -58,25 +99,153 @@ const Petal = memo(function Petal({index, width, height, tint}: {index: number; 
       {rotate: phase.interpolate({inputRange: [0, 1], outputRange: ['-38deg', '206deg']})}]}]} />;
 });
 
-// This layer owns the portrait frames and custom static/animated backgrounds.
-export const CallPortrait = memo(function CallPortrait({width, height, animate, dark, energy, brand, background}: {
-  width: number; height: number; animate: boolean; dark: boolean; energy: Animated.Value; brand: BrandId;
+export interface CallPortraitProps {
+  width: number;
+  height: number;
+  animate: boolean;
+  dark: boolean;
+  energy: Animated.Value;
+  brand: BrandId;
   background?: CallBackgroundSelection;
-}) {
+  callState?: CallState;
+  live2dMode?: Live2DCallMode;
+  paused?: boolean;
+  reducedMotion?: boolean;
+  interruptSeq?: number;
+  audioLevelSource?: (listener: (level: number) => void) => () => void;
+  onActiveSceneChange?: (scene: ResolvedRureaScene | null) => void;
+  onWebGLReady?: (info: Live2DReadyEvent) => void;
+  onWebGLError?: (err: Live2DErrorEvent) => void;
+}
+
+// This layer owns the portrait frames, Rurea offline WebGL2 2.5D portrait, and custom backgrounds.
+export const CallPortrait = memo(function CallPortrait({
+  width,
+  height,
+  animate,
+  dark,
+  energy,
+  brand,
+  background,
+  callState,
+  live2dMode,
+  paused,
+  reducedMotion,
+  interruptSeq = 0,
+  audioLevelSource,
+  onActiveSceneChange,
+  onWebGLReady,
+  onWebGLError,
+}: CallPortraitProps) {
   const [loaded, setLoaded] = useState(false);
+  const [glReady, setGlReady] = useState(false);
+  const [glFailed, setGlFailed] = useState(false);
+  const live2dRef = useRef<unknown>(null);
+  const live2dOpacity = useRef(new Animated.Value(0.01)).current;
+  const lastAudioSentAtRef = useRef(0);
+
   const portraitBrand = background?.kind === 'builtin' ? background.brand : brand;
   const art = brandArt[portraitBrand];
   const customBackground = background?.kind === 'custom' ? {uri: background.uri} : null;
+  const sceneMode = getRureaSceneMode(background);
+  const useLive2D = shouldUseLive2DPortrait({
+    platform: Platform?.OS,
+    hasNativeView: !!NativeCallLive2DView,
+    brand,
+    background,
+    failed: glFailed,
+  });
+  const effectivePaused = paused ?? !animate;
+  const effectiveReduced = reducedMotion ?? !animate;
+  const effectiveLive2DMode = live2dMode ?? mapVoiceCallStateToLive2D(callState ?? 'Idle');
+  const fallbackActive = !(useLive2D && glReady);
+  const fallbackAnimate = animate && fallbackActive;
+
   const hasBlink = !customBackground && art.hasBlink;
-  const eyelidOpacity = useBlink(animate && loaded && hasBlink);
+  const eyelidOpacity = useBlink(fallbackAnimate && loaded && hasBlink);
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     pulse.setValue(0);
-    if (!animate) return;
+    if (!fallbackAnimate) return;
     const cycle = Animated.loop(Animated.sequence([1, 0].map(toValue => Animated.timing(pulse,
       {toValue, duration: 2200, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false}))));
     cycle.start(); return () => cycle.stop();
-  }, [animate, pulse]);
+  }, [fallbackAnimate, pulse]);
+
+  useEffect(() => {
+    if (!useLive2D) {
+      setGlReady(false);
+      live2dOpacity.setValue(0.01);
+      onActiveSceneChange?.(null);
+    }
+  }, [useLive2D, live2dOpacity, onActiveSceneChange]);
+
+  useEffect(() => {
+    if (!useLive2D || glReady) return;
+    const timer = setTimeout(() => {
+      setGlFailed(true);
+      onActiveSceneChange?.(null);
+      onWebGLError?.({
+        type: 'error',
+        code: 'READY_TIMEOUT',
+        message: 'WebGL2 portrait ready timeout',
+        recoverable: false,
+      });
+    }, LIVE2D_READY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [useLive2D, glReady, onActiveSceneChange, onWebGLError]);
+
+  useEffect(() => {
+    if (!useLive2D || !glReady || effectivePaused || !audioLevelSource) return;
+    return audioLevelSource((level) => {
+      const now = Date.now();
+      if (now - lastAudioSentAtRef.current < LIVE2D_AUDIO_THROTTLE_MS) return;
+      lastAudioSentAtRef.current = now;
+      if (typeof findNodeHandle !== 'function' || typeof UIManager?.dispatchViewManagerCommand !== 'function') return;
+      const handle = findNodeHandle(live2dRef.current as Parameters<typeof findNodeHandle>[0]);
+      if (handle == null) return;
+      const clamped = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
+      UIManager.dispatchViewManagerCommand(handle, 'pushAudioLevel', [clamped]);
+    });
+  }, [useLive2D, glReady, effectivePaused, audioLevelSource]);
+
+  const handleBridgeMessage = (event: {nativeEvent?: {data?: string}}) => {
+    const raw = event?.nativeEvent?.data;
+    if (typeof raw !== 'string') return;
+    const parsed = parseLive2DBridgeEvent(raw);
+    if (!parsed) return;
+    if (parsed.type === 'ready') {
+      setGlReady(true);
+      onActiveSceneChange?.(parsed.activeBackground);
+      onWebGLReady?.(parsed);
+      if (effectiveReduced || typeof Animated.timing !== 'function') {
+        live2dOpacity.setValue(1);
+      } else {
+        Animated.timing(live2dOpacity, {
+          toValue: 1,
+          duration: 260,
+          delay: 80,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+          isInteraction: false,
+        }).start();
+      }
+      return;
+    }
+    if (parsed.type === 'stateChanged') {
+      onActiveSceneChange?.(parsed.activeBackground);
+      return;
+    }
+    if (parsed.type === 'error') {
+      if (!parsed.recoverable) {
+        setGlReady(false);
+        setGlFailed(true);
+        live2dOpacity.setValue(0.01);
+        onActiveSceneChange?.(null);
+      }
+      onWebGLError?.(parsed);
+    }
+  };
   const scale = Math.max(width / 768, height / 1376);
   const frame = {width: 768 * scale, height: 1376 * scale};
   const left = (width - frame.width) / 2, top = (height - frame.height) / 2;
@@ -94,14 +263,28 @@ export const CallPortrait = memo(function CallPortrait({width, height, animate, 
     ) : (
       <Image accessible={false} source={art.callBackground} resizeMode="stretch" fadeDuration={0} style={[styles.absolute, frame, {left, top}]} />
     )}
-    {hasBlink ? <Animated.Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
+    {hasBlink && fallbackActive ? <Animated.Image accessible={false} source={closedEye} resizeMode="stretch" fadeDuration={0} onLoad={() => setLoaded(true)}
       style={[styles.absolute, {left: left + 445 * scale, top: top + 434 * scale, width: 98 * scale, height: 67 * scale, opacity: eyelidOpacity}]} /> : null}
-    {dark && <View style={[StyleSheet.absoluteFill, {backgroundColor: portraitBrand === 'hotaru' ? 'rgba(38,20,34,0.58)' : 'rgba(32,21,49,0.56)'}]} />}
-    {portraitBrand === 'rurea' && !customBackground ? <Animated.Image source={require('./assets/call-moon.png')} style={[styles.absolute,
+    {dark && fallbackActive && <View style={[StyleSheet.absoluteFill, {backgroundColor: portraitBrand === 'hotaru' ? 'rgba(38,20,34,0.58)' : 'rgba(32,21,49,0.56)'}]} />}
+    {portraitBrand === 'rurea' && !customBackground && fallbackActive ? <Animated.Image source={require('./assets/call-moon.png')} style={[styles.absolute,
       {width: moon, height: moon, left: left + 377 * scale - moon / 2, top: top + 498 * scale - moon / 2,
-        opacity: animate ? pulse.interpolate({inputRange: [0, 1], outputRange: [0.12, 0.29]}) : 0.17,
-        transform: [{scale: animate ? Animated.add(1, Animated.add(Animated.multiply(pulse, 0.016), Animated.multiply(energy, 0.024))) : 1}] }]} /> : null}
-    {!customBackground && animate && petals.map((_, index) => <Petal key={index} index={index} width={width} height={height} tint={petalTint} />)}
+        opacity: fallbackAnimate ? pulse.interpolate({inputRange: [0, 1], outputRange: [0.12, 0.29]}) : 0.17,
+        transform: [{scale: fallbackAnimate ? Animated.add(1, Animated.add(Animated.multiply(pulse, 0.016), Animated.multiply(energy, 0.024))) : 1}] }]} /> : null}
+    {!customBackground && fallbackAnimate && petals.map((_, index) => <Petal key={index} index={index} width={width} height={height} tint={petalTint} />)}
+    {useLive2D && NativeCallLive2DView ? (
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {opacity: live2dOpacity}]}>
+        <NativeCallLive2DView
+          ref={live2dRef as never}
+          callState={effectiveLive2DMode}
+          backgroundMode={sceneMode}
+          paused={effectivePaused}
+          reducedMotion={effectiveReduced}
+          interruptSeq={interruptSeq}
+          onBridgeMessage={handleBridgeMessage}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+    ) : null}
   </View>;
 });
 

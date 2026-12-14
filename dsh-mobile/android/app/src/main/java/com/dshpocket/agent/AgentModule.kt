@@ -24,6 +24,7 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.background.BackgroundModeStore
+import com.dshpocket.agent.background.BackgroundPairingSettings
 import com.dshpocket.agent.background.MainScreenSpillMonitor
 import com.dshpocket.agent.core.ModelCapabilityProbe
 import com.dshpocket.agent.core.ModelCatalogFetcher
@@ -168,7 +169,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     override fun getName() = "OutpostAgent"
 
     override fun getConstants(): MutableMap<String, Any> = hashMapOf(
-        "initialBrand" to (brandLauncher.activeBrand() ?: "rurea"),
+        "initialBrand" to BrandLauncher.selectedBrandId(react),
     )
 
     @ReactMethod fun listOutputs(promise: Promise) = packageExecutor.execute {
@@ -190,6 +191,14 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
                     val buffer = CharArray(32768); val count = reader.read(buffer); String(buffer, 0, count.coerceAtLeast(0))
                 })
             promise.resolve(result.toString())
+        } catch (e: Exception) { fail(promise, e) }
+    }
+
+    @ReactMethod fun openHtmlOutput(path: String, threadId: String?, promise: Promise) = packageExecutor.execute {
+        try {
+            val (owner, relative) = source(path)
+            AgentRuntime.get(react, threadId).openBrowserArtifact(owner, relative, fromThread = threadId != null)
+            promise.resolve(true)
         } catch (e: Exception) { fail(promise, e) }
     }
 
@@ -1517,20 +1526,6 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
         }
     }
 
-    /** Defense in depth: system-setting openers release an idle display first. */
-    private fun releaseIdleDisplayForSystemAuth() {
-        val running = AgentRuntime.get(react).anyActive()
-        val controller = BackgroundDisplayController.get(react)
-        when (DisplayDialogGuard.beforeSystemAuthorization(running, controller.activeDisplayId() > 0)) {
-            DisplayDialogGuard.AuthDecision.STOP_TASK_FIRST -> error(DisplayDialogGuard.AUTH_BLOCK_HINT)
-            DisplayDialogGuard.AuthDecision.RELEASE_IDLE_DISPLAY -> {
-                controller.stop()
-                check(controller.activeDisplayId() <= 0) { DisplayDialogGuard.AUTH_BLOCK_HINT }
-            }
-            DisplayDialogGuard.AuthDecision.PROCEED -> Unit
-        }
-    }
-
     @ReactMethod
     fun backgroundStatus(promise: Promise) {
         try {
@@ -1702,26 +1697,21 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod
     fun openWirelessDebuggingSettings(promise: Promise) {
-        try {
-            releaseIdleDisplayForSystemAuth()
-            val devIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = react.currentActivity
+        if (activity == null) {
+            promise.resolve(JSONObject().put("opened", false).put("guideShown", false).toString())
+            return
+        }
+        activity.runOnUiThread {
+            try {
+                val entry = BackgroundPairingSettings.open(activity)
+                promise.resolve(JSONObject()
+                    .put("opened", entry == BackgroundPairingSettings.Entry.SETTINGS_OPENED)
+                    .put("guideShown", entry == BackgroundPairingSettings.Entry.GUIDE_SHOWN)
+                    .toString())
+            } catch (error: Exception) {
+                fail(promise, error)
             }
-            val launched = runCatching {
-                react.startActivity(devIntent)
-                true
-            }.getOrElse {
-                val settingsIntent = Intent(android.provider.Settings.ACTION_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching {
-                    react.startActivity(settingsIntent)
-                    true
-                }.getOrDefault(false)
-            }
-            promise.resolve(JSONObject().put("opened", launched).toString())
-        } catch (error: Exception) {
-            fail(promise, error)
         }
     }
 
@@ -1908,7 +1898,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun openAccessibilitySettings(promise: Promise) {
         try {
-            releaseIdleDisplayForSystemAuth()
+            releaseIdleDisplayForSystemAuth(react)
             val component = ComponentName(
                 react.packageName,
                 OutpostAccessibilityService::class.java.name,
@@ -1939,7 +1929,7 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     @ReactMethod
     fun openOverlaySettings(promise: Promise) {
         try {
-            releaseIdleDisplayForSystemAuth()
+            releaseIdleDisplayForSystemAuth(react)
             react.startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${react.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -1951,31 +1941,13 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun setOverlayTheme(mode: String, promise: Promise) {
+    fun setOverlayTheme(mode: String, brand: String, promise: Promise) {
         try {
+            require(brand in setOf("rurea", "hotaru"))
+            react.getSharedPreferences("outpost-brand", android.content.Context.MODE_PRIVATE)
+                .edit().putString("selectedBrand", brand).apply()
             AgentOverlayController.saveThemeMode(react, mode)
             promise.resolve(true)
-        } catch (error: Exception) {
-            fail(promise, error)
-        }
-    }
-
-    // ── 双品牌桌面身份 ──────────────────────────────────────────────────
-
-    @ReactMethod
-    fun activeLauncherBrand(promise: Promise) {
-        try {
-            promise.resolve(brandLauncher.activeBrand())
-        } catch (error: Exception) {
-            fail(promise, error)
-        }
-    }
-
-    @ReactMethod
-    fun switchLauncherBrand(brand: String, promise: Promise) {
-        try {
-            require(brand in setOf("rurea", "hotaru")) { "未知的桌面品牌：$brand" }
-            promise.resolve(brandLauncher.switchBrand(brand))
         } catch (error: Exception) {
             fail(promise, error)
         }
@@ -2468,9 +2440,11 @@ class AgentModule(private val react: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod
     fun setAccessibilityRepair(enabled: Boolean, promise: Promise) {
-        val saved = AgentSettingsStore(react).setAccessibilityRepairEnabled(enabled)
-        if (saved) BackgroundDisplayController.get(react).requestAccessibilityRepair()
-        promise.resolve(saved)
+        packageExecutor.execute {
+            val saved = com.dshpocket.agent.background.BackgroundDisplayBinderProvider.setAccessibilityRepairEnabled(react, enabled)
+            if (saved && enabled) BackgroundDisplayController.get(react).requestAccessibilityRepair()
+            promise.resolve(saved)
+        }
     }
 
     @ReactMethod
@@ -2908,5 +2882,5 @@ class AgentPackage : ReactPackage {
         listOf(AgentModule(reactContext), HapticFeedbackModule(reactContext), MotionPreferenceModule(reactContext), VoiceInputModule(reactContext), VoiceCallModule(reactContext), SpeechSettingsModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
-        listOf(MiniAppViewManager(), RureaCallBackgroundViewManager())
+        listOf(MiniAppViewManager(), RureaCallBackgroundViewManager(), RureaCallLive2DViewManager(), ChatImeInsetsViewManager())
 }

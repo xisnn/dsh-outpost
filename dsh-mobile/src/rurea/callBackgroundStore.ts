@@ -2,9 +2,49 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isBrandId, type BrandId } from '../design/tokens';
 import { pickAttachments, pickSingleImage, type PickedFile } from '../core/picker';
 
+export type RureaSceneMode = 'courtyard' | 'daylight' | 'auto';
+export type ResolvedRureaScene = 'courtyard' | 'daylight';
+
+export const DEFAULT_RUREA_SCENE_MODE: RureaSceneMode = 'courtyard';
+
+export const RUREA_SCENE_OPTIONS: readonly {
+  mode: RureaSceneMode;
+  label: string;
+  hint: string;
+}[] = [
+  { mode: 'courtyard', label: '庭院廊下', hint: '默认 · 静谧夜廊' },
+  { mode: 'daylight', label: '柔光窗边', hint: '柔和日间光影' },
+  { mode: 'auto', label: '随昼夜自动', hint: '06:30–17:30 日间' },
+];
+
 export type CallBackgroundSelection =
-  | { kind: 'builtin'; brand: BrandId }
+  | { kind: 'builtin'; brand: BrandId; scene?: RureaSceneMode }
   | { kind: 'custom'; uri: string; name: string };
+
+export function isRureaSceneMode(value: unknown): value is RureaSceneMode {
+  return value === 'courtyard' || value === 'daylight' || value === 'auto';
+}
+
+export function getRureaSceneMode(selection?: CallBackgroundSelection): RureaSceneMode {
+  if (selection?.kind === 'builtin' && selection.brand === 'rurea' && isRureaSceneMode(selection.scene)) {
+    return selection.scene;
+  }
+  return DEFAULT_RUREA_SCENE_MODE;
+}
+
+/** Resolve active scenic backdrop: 06:30-17:30 uses daylight window, night uses courtyard. */
+export function resolveRureaScene(mode: RureaSceneMode, now?: Date | number): ResolvedRureaScene {
+  if (mode === 'daylight') return 'daylight';
+  if (mode === 'courtyard') return 'courtyard';
+  let hour: number;
+  if (typeof now === 'number' && Number.isFinite(now)) {
+    hour = ((now % 24) + 24) % 24;
+  } else {
+    const date = now instanceof Date ? now : new Date();
+    hour = date.getHours() + date.getMinutes() / 60;
+  }
+  return hour >= 6.5 && hour < 17.5 ? 'daylight' : 'courtyard';
+}
 
 export const VOICE_CALL_BACKGROUND_KEY = '@dsh/voiceCallBackground';
 export const MAX_CALL_BACKGROUND_BYTES = 20 * 1024 * 1024;
@@ -45,7 +85,9 @@ export function extensionForCallBackground(name: string, mime: string | undefine
 function isSelection(value: unknown): value is CallBackgroundSelection {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
-  if (item.kind === 'builtin') return isBrandId(item.brand);
+  if (item.kind === 'builtin') {
+    return isBrandId(item.brand) && (item.scene === undefined || isRureaSceneMode(item.scene));
+  }
   return (
     item.kind === 'custom' &&
     typeof item.uri === 'string' &&

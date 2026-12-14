@@ -7,14 +7,26 @@ import {isVoiceCallPullGesture, shouldCollapseVoiceCall, voiceCallPullTransform}
 import {callActive, callLabels, callTime, type CallState} from '../core/voiceCall';
 import {haptic} from '../design/haptics';
 import {useTheme} from '../design/theme';
+import {typography} from '../design/typography';
 import {continuity, MOTION, useMotionPreference} from '../design/motion';
 import {useNav} from '../nav/NavHost';
 import {useCall, callCommand, observeCallLevel, startCall} from './voiceCallStore';
 import {CallPortrait} from './CallPortrait';
 import {useBrandIdentity, useDisplayName} from '../core/useBrand';
-import {brandIds, brandNames, type BrandId} from '../design/tokens';
+import {brandIds, brandNames, radius, type BrandId} from '../design/tokens';
 import {brandArt} from '../core/brandArt';
-import {importCallBackground, loadCallBackground, resetCallBackground, saveCallBackground, type CallBackgroundSelection} from './callBackgroundStore';
+import {
+  getRureaSceneMode,
+  importCallBackground,
+  loadCallBackground,
+  resetCallBackground,
+  resolveRureaScene,
+  RUREA_SCENE_OPTIONS,
+  saveCallBackground,
+  type CallBackgroundSelection,
+  type ResolvedRureaScene,
+} from './callBackgroundStore';
+import {mapVoiceCallStateToLive2D, resolveVoiceCallDarkChrome} from './callLive2DBridge';
 
 const icons = {mute: require('./assets/call-mic.png'), end: require('./assets/call-hangup.png'), speaker: require('./assets/call-speaker.png')};
 
@@ -45,6 +57,9 @@ function BackgroundSheet({visible, selection, onClose, onSelect, onImport, onRes
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const {MotionModal: Modal, SheetPanel, SheetScrim} = require('../components/MotionModal') as typeof import('../components/MotionModal');
   const selected = (brand: BrandId) => selection.kind === 'builtin' && selection.brand === brand;
+  const rureaSelected = selected('rurea');
+  const activeScene = typeof getRureaSceneMode === 'function' ? getRureaSceneMode(selection) : 'courtyard';
+  const sceneOptions = Array.isArray(RUREA_SCENE_OPTIONS) ? RUREA_SCENE_OPTIONS : [];
   return <Modal transparent visible={visible} animationType="fade" sheet onRequestClose={onClose}>
     <View style={styles.sheetRoot}>
       <Pressable accessibilityRole="button" accessibilityLabel="关闭通话背景选择" feedback="none" onPress={onClose} style={StyleSheet.absoluteFill}>
@@ -60,10 +75,29 @@ function BackgroundSheet({visible, selection, onClose, onSelect, onImport, onRes
         </View>
         <Text style={[styles.sheetHint, {color: colors.textSecondary}]}>选择动态立绘或上传静图 / 动图，切换不打断通话</Text>
         <View style={styles.backgroundChoices}>
-          {brandIds.map(brand => <Pressable key={brand} accessibilityRole="button" accessibilityLabel={`${brandNames[brand]} 动态立绘`} accessibilityState={{selected: selected(brand)}} feedback="button" onPress={() => onSelect({kind: 'builtin', brand})} style={[styles.backgroundChoice, {borderColor: selected(brand) ? colors.brand : colors.border, backgroundColor: colors.bgRaised}]}>
+          {brandIds.map(brand => <Pressable key={brand} accessibilityRole="button" accessibilityLabel={`${brandNames[brand]} 动态立绘`} accessibilityState={{selected: selected(brand)}} feedback="button" onPress={() => onSelect(brand === 'rurea' ? {kind: 'builtin', brand, scene: activeScene} : {kind: 'builtin', brand})} style={[styles.backgroundChoice, {borderColor: selected(brand) ? colors.brand : colors.border, backgroundColor: colors.bgRaised}]}>
             <Image source={brandArt[brand].callBackground} resizeMode="cover" style={styles.backgroundPreview} />
             <View style={styles.backgroundChoiceLabel}><Text style={[styles.backgroundName, {color: colors.text}]}>{brandNames[brand]}</Text>{selected(brand) && <Text style={[styles.selectedMark, {color: colors.brand}]}>✓</Text>}</View>
           </Pressable>)}
+        </View>
+        <View style={styles.sceneSection}>
+          <Text style={[styles.sceneSectionTitle, {color: colors.textSecondary}]}>Rurea 自然场景</Text>
+          <View style={styles.sceneChoices}>
+            {sceneOptions.map(option => {
+              const isSelected = rureaSelected && activeScene === option.mode;
+              return <Pressable
+                key={option.mode}
+                accessibilityRole="radio"
+                accessibilityLabel={option.label}
+                accessibilityState={{selected: isSelected, checked: isSelected}}
+                feedback="button"
+                onPress={() => onSelect({kind: 'builtin', brand: 'rurea', scene: option.mode})}
+                style={[styles.sceneChoice, {borderColor: isSelected ? colors.brand : colors.border, backgroundColor: isSelected ? colors.brandWash : colors.bgRaised}]}>
+                <Text numberOfLines={1} style={[styles.sceneChoiceTitle, {color: isSelected ? colors.brand : colors.text}]}>{option.label}</Text>
+                <Text numberOfLines={1} style={[styles.sceneChoiceHint, {color: colors.textSecondary}]}>{option.hint}</Text>
+              </Pressable>;
+            })}
+          </View>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="导入自定义通话背景" feedback="button" disabled={importing} onPress={onImport} style={[styles.importBackground, {borderColor: colors.borderStrong, backgroundColor: colors.fillControl, opacity: importing ? 0.55 : 1}]}>
           <Text style={[styles.importBackgroundText, {color: colors.text}]}>{importing ? '正在导入…' : '导入自定义图片'}</Text>
@@ -120,6 +154,21 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
   const [backgroundSheetOpen, setBackgroundSheetOpen] = useState(false);
   const [backgroundImporting, setBackgroundImporting] = useState(false);
   const [backgroundError, setBackgroundError] = useState<string | null>(null);
+  const [activeLive2DScene, setActiveLive2DScene] = useState<ResolvedRureaScene | null>(null);
+  const [interruptSeq, setInterruptSeq] = useState(0);
+  const prevCallStateRef = useRef<CallState>(call.state);
+  const audioListenersRef = useRef<Set<(level: number) => void>>(new Set());
+  const subscribeAudioLevelRef = useRef((listener: (level: number) => void) => {
+    audioListenersRef.current.add(listener);
+    return () => { audioListenersRef.current.delete(listener); };
+  });
+  const activeSceneChangeRef = useRef((scene: ResolvedRureaScene | null) => {
+    setActiveLive2DScene(prev => prev === scene ? prev : scene);
+  });
+  const live2dMode = mapVoiceCallStateToLive2D(call.state, prevCallStateRef.current);
+  useEffect(() => {
+    prevCallStateRef.current = call.state;
+  }, [call.state]);
   useEffect(() => {
     let live = true;
     void loadCallBackground(identity.brand).then(next => { if (live) setBackground(next); }).catch(() => undefined);
@@ -158,14 +207,21 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
   }, []);
   const active = callActive(call.state);
   const animate = !reduced && active && foreground && focused && windowFocused;
+  const live2dPaused = !(foreground && focused && windowFocused && call.state !== 'Ended' && call.state !== 'Error');
   const energy = useRef(new Animated.Value(0)).current;
+  const observeAudio = active && foreground && focused && windowFocused && !call.muted;
   useEffect(() => {
-    if (!animate || call.muted) { energy.setValue(0); return; }
-    const stop = observeCallLevel(call.id, level => Animated.timing(energy, {
-      toValue: level, duration: 80, useNativeDriver: true, isInteraction: false,
-    }).start());
+    if (!observeAudio) { energy.setValue(0); return; }
+    const stop = observeCallLevel(call.id, level => {
+      if (animate) {
+        Animated.timing(energy, {
+          toValue: level, duration: 80, useNativeDriver: true, isInteraction: false,
+        }).start();
+      }
+      audioListenersRef.current.forEach(fn => fn(level));
+    });
     return () => { stop(); energy.stopAnimation(); };
-  }, [energy, call.id, call.muted, animate]);
+  }, [energy, call.id, observeAudio, animate]);
 
   // 立绘区 1:1 向下轻拉微缩并收起回顶部通话横条（严格区分单点打断与顶/底按钮点击）
   const pullY = useRef(new Animated.Value(0)).current;
@@ -275,13 +331,22 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
     });
   }
 
-  const hotaru = brand === 'hotaru';
-  // Ink, accent ink and glass plate are brand-tuned so the caption, labels and dock
-  // keep >=4.5:1 over each wallpaper's own light/dark treatment.
-  const ink = isDark ? (hotaru ? '#FFF2F7' : '#FFF5FF') : (hotaru ? '#4A2B3B' : '#43354F');
-  const violet = isDark ? (hotaru ? '#F7C9D8' : '#E8D8F6') : (hotaru ? '#8A3F63' : '#5F4975');
-  const paper = isDark ? (hotaru ? 'rgba(42,24,36,0.88)' : 'rgba(35,27,48,0.88)') : (hotaru ? 'rgba(255,248,250,0.88)' : 'rgba(255,250,248,0.86)');
-  const paperBorder = isDark ? (hotaru ? 'rgba(247,201,216,0.24)' : 'rgba(232,216,246,0.22)') : (hotaru ? 'rgba(160,84,120,0.20)' : 'rgba(110,91,146,0.18)');
+  const hotaru = (background.kind === 'builtin' ? background.brand : brand) === 'hotaru';
+  const sceneMode = typeof getRureaSceneMode === 'function' ? getRureaSceneMode(background) : 'courtyard';
+  const resolvedScene = activeLive2DScene ?? (typeof resolveRureaScene === 'function' ? resolveRureaScene(sceneMode) : 'courtyard');
+  const darkChrome = resolveVoiceCallDarkChrome({
+    isDark,
+    brand: identity.brand,
+    background,
+    live2dReady: activeLive2DScene !== null,
+    activeScene: resolvedScene,
+  });
+  // Ink, accent ink and glass plate are brand- and scene-tuned so the caption, labels and dock
+  // keep >=4.5:1 over each wallpaper / WebGL2 backdrop's light or dark treatment.
+  const ink = darkChrome ? (hotaru ? '#FFF2F7' : '#FFF5FF') : (hotaru ? '#4A2B3B' : '#43354F');
+  const violet = darkChrome ? (hotaru ? '#F7C9D8' : '#E8D8F6') : (hotaru ? '#8A3F63' : '#5F4975');
+  const paper = darkChrome ? (hotaru ? 'rgba(42,24,36,0.88)' : 'rgba(35,27,48,0.88)') : (hotaru ? 'rgba(255,248,250,0.88)' : 'rgba(255,250,248,0.86)');
+  const paperBorder = darkChrome ? (hotaru ? 'rgba(247,201,216,0.24)' : 'rgba(232,216,246,0.22)') : (hotaru ? 'rgba(160,84,120,0.20)' : 'rgba(110,91,146,0.18)');
   const line = call.partial || call.spokenLine || (call.state === 'Thinking' ? call.captions.at(-1) : '');
   const label = call.muted && call.state === 'Listening' ? '已静音' : callLabels[call.state];
   function control(title: string, action: keyof typeof icons, selected = false) {
@@ -300,7 +365,7 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
       <Text style={[styles.buttonLabel, {color: ink}]}>{title}</Text>
     </Pressable>;
   }
-  const fog = isDark ? (hotaru ? 'linear-gradient(to bottom, transparent, rgba(26,14,24,0.93))' : 'linear-gradient(to bottom, transparent, rgba(22,16,32,0.92))')
+  const fog = darkChrome ? (hotaru ? 'linear-gradient(to bottom, transparent, rgba(26,14,24,0.93))' : 'linear-gradient(to bottom, transparent, rgba(22,16,32,0.92))')
     : (hotaru ? 'linear-gradient(to bottom, transparent, rgba(253,244,246,0.97))' : 'linear-gradient(to bottom, transparent, rgba(250,243,242,0.96))');
   const maybeAnimatedView = Animated.View as typeof Animated.View | undefined;
   const AnimatedView = maybeAnimatedView ?? View;
@@ -314,7 +379,21 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
     {...(pullPanRef.current ? pullPanRef.current.panHandlers : undefined)}
     onLayout={({nativeEvent: {layout}}) => setSize(prev => prev.width === layout.width && prev.height === layout.height ? prev : {width: layout.width, height: layout.height})}
     style={[styles.page, {backgroundColor: colors.bg}, pullMotionStyle]}>
-    <CallPortrait {...size} dark={isDark} animate={animate} energy={energy} brand={identity.brand} background={background} />
+    <CallPortrait
+      {...size}
+      dark={isDark}
+      animate={animate}
+      energy={energy}
+      brand={identity.brand}
+      background={background}
+      callState={call.state}
+      live2dMode={live2dMode}
+      paused={live2dPaused}
+      reducedMotion={reduced}
+      interruptSeq={interruptSeq}
+      audioLevelSource={subscribeAudioLevelRef.current}
+      onActiveSceneChange={activeSceneChangeRef.current}
+    />
     <View style={[styles.header, {paddingTop: insets.top + 4}]}>
       <View style={styles.headerSide}>
         <Pressable accessibilityRole="button" accessibilityLabel="更多通话选项" feedback="icon" style={styles.topButton} onPress={() => dialog('通话字幕',
@@ -342,7 +421,7 @@ export function VoiceCallScreen({focused}: {focused: boolean}) {
       <BackgroundSheet visible={backgroundSheetOpen} selection={background} onClose={() => setBackgroundSheetOpen(false)} onSelect={chooseBackground} onImport={() => void importBackground()} onReset={resetBackgroundToDefault} importing={backgroundImporting} error={backgroundError} />
     </View>
     <Pressable accessibilityRole="button" accessible={call.state === 'Speaking' || call.state === 'Thinking'} accessibilityLabel="打断播报" disabled={call.state !== 'Speaking' && call.state !== 'Thinking'}
-      onPress={() => void callCommand('interrupt')} feedback="none" style={styles.portraitTarget} />
+      onPress={() => { setInterruptSeq(seq => seq + 1); void callCommand('interrupt'); }} feedback="none" style={styles.portraitTarget} />
     <View style={[styles.footer, {paddingBottom: Math.max(20, insets.bottom + 10), experimental_backgroundImage: fog}]} pointerEvents="box-none">
       {call.state === 'Error' ? <View style={[styles.caption, {backgroundColor: paper, borderColor: paperBorder}]}>
         <Text style={[styles.subtitle, {color: ink}]}>{call.status}</Text>
@@ -381,7 +460,7 @@ const styles = StyleSheet.create({
   pencilTip: {width: 0, height: 0, borderTopWidth: 2.25, borderBottomWidth: 2.25, borderLeftWidth: 4, borderTopColor: 'transparent', borderBottomColor: 'transparent'},
   chevron: {width: 11, height: 11, borderRightWidth: 1.8, borderBottomWidth: 1.8, transform: [{rotate: '45deg'}], marginTop: -3},
   titleBlock: {alignItems: 'center', flexShrink: 1, paddingTop: 9}, wordmark: {alignItems: 'center', justifyContent: 'center'},
-  title: {fontSize: 42, fontFamily: 'serif', fontStyle: 'italic', includeFontPadding: false}, star: {position: 'absolute', right: -19, top: 0, fontSize: 21},
+  title: {...typography.display, fontSize: 40, lineHeight: 48}, star: {position: 'absolute', right: -19, top: 0, fontSize: 21},
   dots: {flexDirection: 'row', gap: 3}, dot: {width: 3.5, height: 3.5, borderRadius: 2}, wave: {width: 92, height: 23, overflow: 'hidden', justifyContent: 'center'},
   stateRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap'}, state: {fontSize: 14, fontWeight: '600'}, time: {fontSize: 14, fontVariant: ['tabular-nums']},
   portraitTarget: {flex: 1}, footer: {paddingTop: 24, paddingHorizontal: 18, alignItems: 'center'}, buttons: {width: '100%', maxWidth: 360, flexDirection: 'row', alignItems: 'flex-end'},
@@ -391,12 +470,12 @@ const styles = StyleSheet.create({
   caption: {maxWidth: 440, width: '100%', paddingHorizontal: 16, paddingVertical: 12, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, marginBottom: 16, gap: 6},
   statusPill: {alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999},
   statusPillText: {fontSize: 12, fontWeight: '600'},
-  subtitle: {fontSize: 15, lineHeight: 23},
+  subtitle: typography.body,
   recovery: {flexDirection: 'row', gap: 10, marginTop: 6},
   packLink: {minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center'},
   recoveryBtn: {flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12},
   sheetRoot: {flex: 1, justifyContent: 'flex-end'},
-  sheetPanel: {borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 20, paddingTop: 10, minHeight: 300},
+  sheetPanel: {borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 20, paddingTop: 10, minHeight: 300},
   sheetHandle: {width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(128,128,128,0.45)', alignSelf: 'center', marginBottom: 12},
   sheetTitleRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   sheetTitle: {fontSize: 20, fontWeight: '700'}, sheetClose: {minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center'},
@@ -405,6 +484,12 @@ const styles = StyleSheet.create({
   backgroundChoice: {flex: 1, borderRadius: 16, borderWidth: 2, overflow: 'hidden'}, backgroundPreview: {width: '100%', height: 150},
   backgroundChoiceLabel: {minHeight: 42, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   backgroundName: {fontSize: 14, fontWeight: '600'}, selectedMark: {fontSize: 18, fontWeight: '700'},
+  sceneSection: {marginTop: 14, gap: 8},
+  sceneSectionTitle: {fontSize: 12, fontWeight: '600'},
+  sceneChoices: {flexDirection: 'row', gap: 8},
+  sceneChoice: {flex: 1, minHeight: 54, borderRadius: 12, borderWidth: 1.5, paddingHorizontal: 8, paddingVertical: 8, alignItems: 'center', justifyContent: 'center', gap: 2},
+  sceneChoiceTitle: {fontSize: 13, fontWeight: '700'},
+  sceneChoiceHint: {fontSize: 10.5},
   importBackground: {marginTop: 16, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 14, paddingVertical: 12, minHeight: 52},
   importBackgroundText: {fontSize: 15, fontWeight: '600'}, importBackgroundHint: {fontSize: 12, marginTop: 3},
   customRow: {marginTop: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 10},
