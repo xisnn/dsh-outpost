@@ -1,5 +1,7 @@
 # Rurea
 
+[GitHub 仓库](https://github.com/xisnn/Rurea) · [下载最新版本](https://github.com/xisnn/Rurea/releases/latest)
+
 Android 应用从 [dsh-mobile/index.js](dsh-mobile/index.js) 启动。可选的电脑节点位于 [rurea-mcp-node](rurea-mcp-node/)。
 
 在 dsh-mobile 目录执行以下命令，运行应用的本地检查。

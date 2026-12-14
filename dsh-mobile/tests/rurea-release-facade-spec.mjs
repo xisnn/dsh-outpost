@@ -41,6 +41,13 @@ test('Android release façade uses Rurea assets and keeps upgrade and signing ga
   assert.match(workflow, /Verified|apksigner/);
 });
 
+test('App and manual update checks target the Rurea release feed', () => {
+  assert.match(updater, /const OWNER = 'xisnn';/);
+  assert.match(updater, /const REPO = 'Rurea';/);
+  assert.ok(updater.includes('https://api.github.com/repos/${OWNER}/${REPO}/releases/latest'));
+  assert.ok(read('dsh-mobile/tests/manual/check-update.mjs').includes('https://api.github.com/repos/xisnn/Rurea/releases/latest'));
+});
+
 test('In-app updater stores Rurea APKs and cleans legacy cache names', () => {
   assert.match(updater, /`\$\{dir\}\/rurea-\$\{release\.version\}\.apk`/);
   assert.match(updater, /\^\(\?:rurea\|dsh-outpost\)-/);

@@ -29,7 +29,7 @@ import {
 } from './update-integrity';
 
 const OWNER = 'xisnn';
-const REPO = 'dsh-outpost';
+const REPO = 'Rurea';
 const API = `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`;
 
 export interface ReleaseInfo {
