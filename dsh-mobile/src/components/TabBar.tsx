@@ -117,16 +117,17 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderTopColor: C.border,
     },
     item: {
+      minHeight: 44,
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: 2,
     },
     icon: { fontSize: 19, lineHeight: 22 },
-    iconActive: { color: C.accent },
+    iconActive: { color: C.brand },
     iconIdle: { color: C.textTertiary },
     label: { fontSize: tv.type.micro, marginTop: 1 },
-    labelActive: { color: C.accent, fontWeight: tv.weight.semibold },
+    labelActive: { color: C.brand, fontWeight: tv.weight.semibold },
     labelIdle: { color: C.textTertiary, fontWeight: tv.weight.regular },
   });
 }

@@ -1,0 +1,223 @@
+[
+  {
+    "id": "n0",
+    "parent": null,
+    "role": "FrameLayout",
+    "resource": "",
+    "labels": [],
+    "center": [
+      206,
+      431
+    ],
+    "bounds": [
+      0,
+      -26,
+      411,
+      888
+    ]
+  },
+  {
+    "id": "n1",
+    "parent": "n0",
+    "role": "LinearLayout",
+    "resource": "",
+    "labels": [],
+    "center": [
+      206,
+      431
+    ],
+    "bounds": [
+      0,
+      -26,
+      411,
+      888
+    ]
+  },
+  {
+    "id": "n2",
+    "parent": "n1",
+    "role": "FrameLayout",
+    "resource": "android:id/content",
+    "labels": [],
+    "center": [
+      206,
+      431
+    ],
+    "bounds": [
+      0,
+      -26,
+      411,
+      888
+    ]
+  },
+  {
+    "id": "n3",
+    "parent": "n2",
+    "role": "ScrollView",
+    "resource": "",
+    "labels": [],
+    "center": [
+      206,
+      431
+    ],
+    "bounds": [
+      0,
+      -26,
+      411,
+      888
+    ]
+  },
+  {
+    "id": "n4",
+    "parent": "n3",
+    "role": "LinearLayout",
+    "resource": "",
+    "labels": [],
+    "center": [
+      206,
+      116
+    ],
+    "bounds": [
+      0,
+      -26,
+      411,
+      257
+    ]
+  },
+  {
+    "id": "n5",
+    "parent": "n4",
+    "role": "TextView",
+    "resource": "",
+    "labels": [
+      "山径手册"
+    ],
+    "center": [
+      206,
+      14
+    ],
+    "bounds": [
+      11,
+      1,
+      401,
+      27
+    ]
+  },
+  {
+    "id": "n6",
+    "parent": "n4",
+    "role": "TextView",
+    "resource": "",
+    "labels": [
+      "可采集 A1"
+    ],
+    "center": [
+      206,
+      40
+    ],
+    "bounds": [
+      11,
+      27,
+      401,
+      53
+    ]
+  },
+  {
+    "id": "n7",
+    "parent": "n4",
+    "role": "button",
+    "resource": "com.rurea.guides.trail:id/entry",
+    "labels": [
+      "查看",
+      "A1"
+    ],
+    "center": [
+      206,
+      77
+    ],
+    "bounds": [
+      11,
+      53,
+      401,
+      101
+    ]
+  },
+  {
+    "id": "n8",
+    "parent": "n4",
+    "role": "TextView",
+    "resource": "",
+    "labels": [
+      "可采集 A2"
+    ],
+    "center": [
+      206,
+      115
+    ],
+    "bounds": [
+      11,
+      101,
+      401,
+      128
+    ]
+  },
+  {
+    "id": "n9",
+    "parent": "n4",
+    "role": "button",
+    "resource": "com.rurea.guides.trail:id/entry",
+    "labels": [
+      "查看",
+      "A2"
+    ],
+    "center": [
+      206,
+      152
+    ],
+    "bounds": [
+      11,
+      128,
+      401,
+      176
+    ]
+  },
+  {
+    "id": "n10",
+    "parent": "n4",
+    "role": "TextView",
+    "resource": "",
+    "labels": [
+      "可采集 A3"
+    ],
+    "center": [
+      206,
+      189
+    ],
+    "bounds": [
+      11,
+      176,
+      401,
+      202
+    ]
+  },
+  {
+    "id": "n11",
+    "parent": "n4",
+    "role": "button",
+    "resource": "com.rurea.guides.trail:id/entry",
+    "labels": [
+      "查看",
+      "A3"
+    ],
+    "center": [
+      206,
+      226
+    ],
+    "bounds": [
+      11,
+      202,
+      401,
+      250
+    ]
+  }
+]

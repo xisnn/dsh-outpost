@@ -2358,20 +2358,6 @@ var qrcode = function() {
     //
     // 服务没起来时面板会提示「隧道服务未运行」，而不是静默失败。
 
-    /** 从 /api/file 读一个本地 JSON */
-    async function readLocalJson(path) {
-      try {
-        const res = await fetch('/api/file?' + new URLSearchParams({ path }), {
-          credentials: 'same-origin',
-        });
-        if (!res.ok) return null;
-        const txt = await res.text();
-        return JSON.parse(txt);
-      } catch {
-        return null;
-      }
-    }
-
     /**
      * 拼出带 token 的配对链接。
      *

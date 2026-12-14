@@ -33,14 +33,15 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { MOTION, useMotionPreference } from '../design/motion';
+import { NavigationPane, navigationTiming } from './NavigationPane';
 import { useTheme } from '../design/theme';
 import { navigationColumns } from '../core/adaptiveNavigation';
-import type { StyleProp, ViewStyle } from 'react-native';
 import {
   Animated,
   BackHandler,
@@ -64,20 +65,26 @@ interface NavContextValue {
   popToRoot: () => void;
   reset: (name: string, params?: Record<string, unknown>) => void;
   canGoBack: boolean;
+  isCurrent?: () => boolean;
   column?: 'master' | 'detail';
   selectedSessionId?: string;
 }
 
 const NavContext = createContext<NavContextValue | null>(null);
 
+export function useOptionalNav(): NavContextValue | null {
+  return useContext(NavContext);
+}
+
 export function useNav(): NavContextValue {
-  const ctx = useContext(NavContext);
+  const ctx = useOptionalNav();
   if (!ctx) throw new Error('useNav must be used inside NavHost');
   return ctx;
 }
 
 interface NavHostProps {
   initial: Screen;
+  header?: React.ReactNode;
   render: (screen: Screen, active: boolean) => React.ReactNode;
   /** Normal Home contains the workspace list; the butler root contains a chat. */
   rootIsList?: boolean;
@@ -131,105 +138,22 @@ export function isBackGesture(
   return true;
 }
 
-/** 单个页面容器：负责自己的入场动画 */
-function ScreenPane({
-  active,
-  /** 是否被新页面压在下面（需要轻微让位） */
-  covered,
-  /** 当前窗口宽度（旋转 / 分屏时动态变化） */
-  width,
-  /** 手势拖动位移（只对顶层页面生效） */
-  dragX,
-  animateEnter,
-  motionEpoch,
-  reduceMotion,
-  layoutStyle,
-  testID,
-  children,
-}: {
-  active: boolean;
-  covered: boolean;
-  width: number;
-  dragX?: Animated.Value;
-  animateEnter: boolean;
-  motionEpoch: number;
-  reduceMotion: boolean;
-  layoutStyle?: StyleProp<ViewStyle>;
-  testID?: string;
-  children: React.ReactNode;
-}) {
-  // 根页面原地显示；新 push 的页面在第一次挂载时就处于入场起点。
-  const enter = useRef(new Animated.Value(animateEnter && !reduceMotion ? 0 : 1)).current;
-  const pendingEnter = useRef(animateEnter);
-
-  useEffect(() => {
-    enter.stopAnimation();
-    if (!pendingEnter.current || reduceMotion || !active) {
-      pendingEnter.current = false;
-      enter.setValue(1);
-      return;
-    }
-    pendingEnter.current = false;
-    const animation = Animated.timing(enter, {
-      toValue: 1,
-      duration: MOTION.navigation,
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [active, enter, motionEpoch, reduceMotion]);
-
-  const translateX = enter.interpolate({
-    inputRange: [0, 1],
-    outputRange: [Math.min(width * 0.06, 24), 0],
-  });
-  const opacity = enter.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.94, 1],
-  });
-
-  // 被覆盖时露出一点边缘，暗示下面还有页面
-  const coverShift = covered && !reduceMotion ? -width * 0.08 : 0;
-
-  // 拖动位移叠加入场位移。dragX 只有顶层才有，底层页面是纯让位。
-  const finalX = dragX
-    ? Animated.add(Animated.add(translateX, coverShift), dragX)
-    : Animated.add(translateX, coverShift);
-
-  return (
-    <Animated.View
-      style={[
-        styles.screen,
-        {
-          opacity,
-          transform: [{ translateX: finalX }],
-        },
-        layoutStyle,
-      ]}
-      testID={testID}
-      pointerEvents={active ? 'auto' : 'none'}
-      accessibilityElementsHidden={!active}
-      importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
-    >
-      {children}
-    </Animated.View>
-  );
-}
-
 interface NavEntry {
   screen: Screen;
   key: number;
-  animateEnter: boolean;
+  offset: Animated.Value;
 }
 
-export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
+export function NavHost({ initial, render, rootIsList = false, header }: NavHostProps) {
   const tv = useTheme();
-  const [entries, setEntries] = useState<NavEntry[]>([
-    { screen: initial, key: 0, animateEnter: false },
+  const [entries, setEntries] = useState<NavEntry[]>(() => [
+    { screen: initial, key: 0, offset: new Animated.Value(0) },
   ]);
   const entriesRef = useRef(entries);
   const nextKey = useRef(1);
-  const [motionEpoch, setMotionEpoch] = useState(0);
+  const [moving, setMoving] = useState(false);
+  const movingRef = useRef(false);
+  const pendingEnter = useRef<number | null>(null);
   const reduceMotion = useMotionPreference();
   const reduceMotionRef = useRef(reduceMotion);
   reduceMotionRef.current = reduceMotion;
@@ -260,7 +184,6 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
   const paneWidth = columns?.detailWidth ?? width;
   const widthRef = useRef(paneWidth);
   widthRef.current = paneWidth;
-  const dragX = useRef(new Animated.Value(0)).current;
   const committed = useRef(false);
   const pendingPop = useRef<number | null>(null);
   const motionToken = useRef(0);
@@ -270,23 +193,46 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
     setEntries(next);
   }, []);
 
-  // 新导航先兑现已经请求的 pop，再取消旧动画。旧回调不能操作新栈顶。
+  const updateMoving = useCallback((next: boolean) => {
+    movingRef.current = next;
+    setMoving(next);
+  }, []);
+
   const interrupt = useCallback(() => {
     motionToken.current += 1;
     const target = pendingPop.current;
     pendingPop.current = null;
-    dragX.stopAnimation();
+    pendingEnter.current = null;
     committed.current = false;
-    dragX.setValue(0);
     const current = entriesRef.current;
-    if (target !== null && current.length > 1 && current[current.length - 1].key === target) {
+    const top = current[current.length - 1];
+    top.offset.stopAnimation();
+    if (top.key === target) {
       updateEntries(current.slice(0, -1));
+    } else {
+      top.offset.setValue(0);
     }
-  }, [dragX, updateEntries]);
+    updateMoving(false);
+  }, [updateEntries, updateMoving]);
+
+  const play = useCallback((entry: NavEntry, destination: 0 | 1, done: () => void, duration?: number) => {
+    const token = ++motionToken.current;
+    entry.offset.stopAnimation();
+    updateMoving(true);
+    navigationTiming(entry.offset, destination, duration).start(({ finished }) => {
+      if (finished && token === motionToken.current) done();
+    });
+  }, [updateMoving]);
+
+  useLayoutEffect(() => {
+    const top = entries[entries.length - 1];
+    if (pendingEnter.current !== top.key) return;
+    pendingEnter.current = null;
+    play(top, 0, () => updateMoving(false));
+  }, [entries, play, updateMoving]);
 
   const push = useCallback((name: string, params?: Record<string, unknown>) => {
     interrupt();
-    setMotionEpoch((epoch) => epoch + 1);
     const current = entriesRef.current;
     if (name === 'Chat' && columnsRef.current && typeof params?.sessionId === 'string') {
       const identity = (value?: Record<string, unknown>) => JSON.stringify([
@@ -302,44 +248,35 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
         }
       }
     }
-    updateEntries([...current, {
-      screen: { name, params }, key: nextKey.current++, animateEnter: true,
-    }]);
-  }, [interrupt, updateEntries]);
+    const animated = !reduceMotionRef.current;
+    const entry = { screen: { name, params }, key: nextKey.current++, offset: new Animated.Value(animated ? 1 : 0) };
+    pendingEnter.current = animated ? entry.key : null;
+    updateMoving(animated);
+    updateEntries([...current, entry]);
+  }, [interrupt, updateEntries, updateMoving]);
 
   const pop = useCallback(() => {
-    interrupt();
+    if (pendingPop.current !== null) interrupt();
     const current = entriesRef.current;
     if (current.length <= 1) return;
-    setMotionEpoch((epoch) => epoch + 1);
-    if (reduceMotionRef.current) {
-      updateEntries(current.slice(0, -1));
-      return;
-    }
-    pendingPop.current = current[current.length - 1].key;
-    const token = motionToken.current;
-    Animated.timing(dragX, {
-      toValue: widthRef.current,
-      duration: MOTION.navigation,
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished && token === motionToken.current) interrupt();
-    });
-  }, [dragX, interrupt, updateEntries]);
+    const top = current[current.length - 1];
+    const skip = reduceMotionRef.current || pendingEnter.current === top.key;
+    pendingPop.current = top.key;
+    if (skip) interrupt();
+    else play(top, 1, interrupt);
+  }, [interrupt, play]);
 
   const popToRoot = useCallback(() => {
     interrupt();
     const current = entriesRef.current;
     if (current.length <= 1) return;
-    setMotionEpoch((epoch) => epoch + 1);
     // Preserve the mounted root, its draft, and its reading position.
     updateEntries(current.slice(0, 1));
   }, [interrupt, updateEntries]);
 
   const reset = useCallback((name: string, params?: Record<string, unknown>) => {
     interrupt();
-    setMotionEpoch((epoch) => epoch + 1);
-    updateEntries([{ screen: { name, params }, key: nextKey.current++, animateEnter: false }]);
+    updateEntries([{ screen: { name, params }, key: nextKey.current++, offset: new Animated.Value(0) }]);
   }, [interrupt, updateEntries]);
 
   // Android 返回键同步读取当前栈；不依赖 React updater 何时执行。
@@ -352,52 +289,42 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
     return () => sub.remove();
   }, [pop]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     interrupt();
-  }, [width, paneWidth, columns?.masterIndex, reduceMotion, interrupt]);
+  }, [width, reduceMotion, interrupt]);
 
   useEffect(() => () => {
     motionToken.current += 1;
     pendingPop.current = null;
     committed.current = false;
-    dragX.stopAnimation();
-  }, [dragX]);
+    for (const entry of entriesRef.current) {
+      entry.offset.stopAnimation();
+    }
+  }, []);
 
   const settleDrag = useCallback(() => {
-    dragX.stopAnimation();
+    const current = entriesRef.current;
+    const top = current[current.length - 1];
     if (reduceMotionRef.current) {
-      dragX.setValue(0);
+      top.offset.setValue(0);
+      updateMoving(false);
       return;
     }
-    Animated.spring(dragX, {
-      toValue: 0,
-      useNativeDriver: true,
-      bounciness: 0,
-      speed: 20,
-    }).start();
-  }, [dragX]);
+    const token = ++motionToken.current;
+    updateMoving(true);
+    Animated.spring(top.offset, { toValue: 0, useNativeDriver: true, bounciness: 0, speed: 20 }).start(({ finished }) => {
+      if (finished && token === motionToken.current) updateMoving(false);
+    });
+  }, [updateMoving]);
 
   const dismissDrag = useCallback(() => {
     const current = entriesRef.current;
-    if (current.length <= 1) {
-      settleDrag();
-      return;
-    }
-    setMotionEpoch((epoch) => epoch + 1);
-    pendingPop.current = current[current.length - 1].key;
-    if (reduceMotionRef.current) {
-      interrupt();
-      return;
-    }
-    const token = motionToken.current;
-    Animated.timing(dragX, {
-      toValue: widthRef.current,
-      duration: MOTION.exit,
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished && token === motionToken.current) interrupt();
-    });
-  }, [dragX, interrupt, settleDrag]);
+    if (current.length <= 1) return;
+    const top = current[current.length - 1];
+    pendingPop.current = top.key;
+    if (reduceMotionRef.current) interrupt();
+    else play(top, 1, interrupt, MOTION.exit);
+  }, [interrupt, play]);
 
   const pan = useMemo(
     () =>
@@ -417,28 +344,30 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
         onStartShouldSetPanResponderCapture: () => false,
         onMoveShouldSetPanResponderCapture: (evt, g) => {
           const startX = evt.nativeEvent.pageX - g.dx;
-          return !columnsRef.current && isBackGesture(startX, g.dx, g.dy, entriesRef.current.length > 1);
+          return !movingRef.current && !columnsRef.current && isBackGesture(startX, g.dx, g.dy, entriesRef.current.length > 1);
         },
 
         // 非 Capture 的也留着：万一 Capture 没被调用（某些 RN 版本/嵌套
         // 场景），还能退回到冒泡阶段兜底。
         onMoveShouldSetPanResponder: (evt, g) => {
           const startX = evt.nativeEvent.pageX - g.dx;
-          return !columnsRef.current && isBackGesture(startX, g.dx, g.dy, entriesRef.current.length > 1);
+          return !movingRef.current && !columnsRef.current && isBackGesture(startX, g.dx, g.dy, entriesRef.current.length > 1);
         },
 
         // 一旦我们接管了，就别再让子级抢回去（否则滑到一半会断）
         onPanResponderTerminationRequest: () => false,
 
         onPanResponderGrant: () => {
+          if (movingRef.current) return;
           interrupt();
-          setMotionEpoch((epoch) => epoch + 1);
           committed.current = !columnsRef.current && entriesRef.current.length > 1;
+          if (committed.current) updateMoving(true);
         },
         onPanResponderMove: (_evt, g) => {
           if (!committed.current) return;
+          const topEntry = entriesRef.current[entriesRef.current.length - 1];
           // 只往右拖，往左不动（避免页面往左飞出屏幕）
-          dragX.setValue(Math.max(0, g.dx));
+          topEntry.offset.setValue(Math.max(0, g.dx) / Math.max(1, widthRef.current));
         },
         onPanResponderRelease: (_evt, g) => {
           if (!committed.current) return;
@@ -455,7 +384,7 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
           settleDrag();
         },
       }),
-    [dragX, interrupt, dismissDrag, settleDrag],
+    [interrupt, dismissDrag, settleDrag, updateMoving],
   );
 
   const stack = useMemo(() => entries.map((entry) => entry.screen), [entries]);
@@ -476,47 +405,57 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
     [stack, push, pop, popToRoot, reset, canGoBack, selectedSessionId],
   );
 
-  const popList = (key: number) => {
+  const popList = useCallback((key: number) => {
     const index = columnsRef.current?.masterIndex;
     if (index === undefined || index < 1 || entriesRef.current[index]?.key !== key) return;
     interrupt();
-    setMotionEpoch(epoch => epoch + 1);
     updateEntries(entriesRef.current.slice(0, index));
-  };
+  }, [interrupt, updateEntries]);
+  const masterIndex = columns?.masterIndex;
+  const panes = useMemo(() => entries.map((entry, index) => {
+    const isMaster = index === masterIndex;
+    const isCurrent = () => entriesRef.current.at(-1)?.key === entry.key;
+    const acceptsInput = () => {
+      const master = columnsRef.current?.masterIndex;
+      return (master !== undefined && entriesRef.current[master]?.key === entry.key) || (!movingRef.current && isCurrent());
+    };
+    const column: NavContextValue['column'] = isMaster ? 'master' : masterIndex !== undefined && index === entries.length - 1 ? 'detail' : undefined;
+    const context = {...value, isCurrent, column, ...(isMaster ? {canGoBack: index > 0, pop: () => popList(entry.key)} : {})};
+    return {acceptsInput, context, content: render(entry.screen, isMaster || index === entries.length - 1)};
+  }), [entries, masterIndex, popList, render, value]);
   const topIndex = stack.length - 1;
+  const topEntry = entries[topIndex];
 
   return (
     <NavContext.Provider value={value}>
-      <View style={styles.root} {...pan.panHandlers}>
+      {header}
+      <View style={[styles.root, tv.colors.bg ? { backgroundColor: tv.colors.bg } : null]} {...pan.panHandlers}>
         {entries.map((entry, i) => {
           const isTop = i === topIndex;
           const isMaster = columns?.masterIndex === i;
           const visible = isTop || isMaster;
+          const {acceptsInput, context, content} = panes[i];
+          const isImmediateUnderlay = !columns && i === topIndex - 1;
           // Retain the same parent and entry keys at every size. Hidden chats
           // stay mounted, but only the current Chat receives active=true.
-          const layoutStyle: StyleProp<ViewStyle> = columns
+          const layoutStyle = columns
             ? isMaster
               ? {left: 0, right: columns.detailWidth, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: tv.colors.border}
-              : isTop ? {left: columns.masterWidth, right: 0} : {display: 'none'}
-            : undefined;
+              : isTop ? {left: columns.masterWidth, right: 0} : styles.hidden
+            : visible || isImmediateUnderlay ? undefined : styles.hidden;
           return (
-            <ScreenPane
+            <NavigationPane
               key={entry.key}
-              active={visible}
-              covered={!isTop && !columns}
+              active={visible && (!moving || isMaster)}
+              acceptsInput={acceptsInput}
               width={isMaster && columns ? columns.masterWidth : paneWidth}
               layoutStyle={layoutStyle}
               testID={columns && visible ? (isMaster ? 'navigation-master' : 'navigation-detail') : undefined}
-              dragX={isTop && canGoBack ? dragX : undefined}
-              animateEnter={entry.animateEnter}
-              motionEpoch={motionEpoch}
-              reduceMotion={reduceMotion}
+              offset={isTop ? entry.offset : undefined}
+              coverOffset={isImmediateUnderlay && !reduceMotion ? topEntry.offset : undefined}
             >
-              <NavContext.Provider value={{...value, column: isMaster ? 'master' : columns && isTop ? 'detail' : undefined,
-                ...(isMaster ? {canGoBack: i > 0, pop: () => popList(entry.key)} : {})}}>
-                {render(entry.screen, visible)}
-              </NavContext.Provider>
-            </ScreenPane>
+              <NavContext.Provider value={context}>{content}</NavContext.Provider>
+            </NavigationPane>
           );
         })}
       </View>
@@ -525,10 +464,6 @@ export function NavHost({ initial, render, rootIsList = false }: NavHostProps) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  fill: { ...StyleSheet.absoluteFillObject },
-  screen: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'transparent',
-  },
+  root: { flex: 1, overflow: 'hidden' },
+  hidden: { display: 'none' },
 });

@@ -14,7 +14,7 @@ export interface PickedFile {
   mime?: string;
 }
 
-export type PickMode = 'images' | 'files';
+export type PickMode = 'images' | 'videos' | 'files';
 
 /**
  * Pick one runtime package for the local runtime importer.
@@ -42,12 +42,37 @@ export async function pickRuntimePackage(): Promise<PickedFile | null> {
   }
 }
 
-export async function pickAttachments(mode: PickMode): Promise<PickedFile[]> {
+export async function pickSingleImage(): Promise<PickedFile | null> {
+  try {
+    const [picked] = await pick({
+      type: [types.images],
+      allowMultiSelection: false,
+      mode: 'import',
+    });
+    if (!picked) return null;
+    return {
+      uri: picked.uri,
+      name: picked.name ?? `image-${Date.now()}`,
+      size: picked.size ?? undefined,
+      mime: picked.type ?? undefined,
+    };
+  } catch (e) {
+    if (isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) return null;
+    throw e;
+  }
+}
+
+export async function pickAttachments(mode: PickMode, access: 'open' | 'import' = 'import'): Promise<PickedFile[]> {
   try {
     const res = await pick({
-      type: mode === 'images' ? [types.images] : [types.allFiles],
+      type:
+        mode === 'images'
+          ? [types.images]
+          : mode === 'videos'
+            ? [types.video]
+            : [types.allFiles],
       allowMultiSelection: true,
-      mode: 'import',
+      ...(access === 'open' ? {mode: 'open' as const} : {mode: 'import' as const}),
     });
     return res.map((r) => ({
       uri: r.uri,

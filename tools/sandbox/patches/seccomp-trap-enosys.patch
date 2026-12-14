@@ -1,0 +1,56 @@
+--- a/src/tracee/event.c
++++ b/src/tracee/event.c
+@@ -38,6 +38,7 @@
+ #include <linux/version.h> /* KERNEL_VERSION, */
+ 
+ #include "tracee/event.h"
++#include "tracee/reg.h"
+ #include "cli/note.h"
+ #include "path/path.h"
+ #include "path/binding.h"
+@@ -392,6 +393,23 @@
+  * This function returns the "computed" signal that should be used to
+  * restart the given @tracee.
+  */
++/* A trapped syscall has already been denied by the kernel. Return the
++ * standard unsupported result without replaying it. Other SIGSYS signals
++ * retain their original disposition. */
++static int seccomp_denied(Tracee *tracee)
++{
++	siginfo_t info;
++	if (ptrace(PTRACE_GETSIGINFO, tracee->pid, NULL, &info) < 0 ||
++	    info.si_code != SYS_SECCOMP || fetch_regs(tracee) < 0)
++		return SIGSYS;
++	VERBOSE(tracee, 1, "kernel rejected syscall %d; returning ENOSYS", info.si_syscall);
++	/* A signal-delivery stop can follow an untraced syscall. In that case
++	 * the previous syscall's stack and argument registers are stale. */
++	save_current_regs(tracee, ORIGINAL);
++	poke_reg(tracee, SYSARG_RESULT, (word_t)-ENOSYS);
++	return push_regs(tracee) == 0 ? 0 : SIGSYS;
++}
++
+ static int handle_tracee_event_kernel_4_8(Tracee *tracee, int tracee_status)
+ {
+ 	static bool seccomp_detected = false;
+@@ -440,6 +458,10 @@
+ 
+ 		switch (signal) {
+ 			static bool deliver_sigtrap = false;
++
++		case SIGSYS:
++			signal = seccomp_denied(tracee);
++			break;
+ 
+ 		case SIGTRAP: {
+ 			const unsigned long default_ptrace_options = (
+@@ -671,6 +693,10 @@
+ 		switch (signal) {
+ 			static bool deliver_sigtrap = false;
+ 
++		case SIGSYS:
++			signal = seccomp_denied(tracee);
++			break;
++
+ 		case SIGTRAP: {
+ 			const unsigned long default_ptrace_options = (
+ 				PTRACE_O_EXITKILL	|

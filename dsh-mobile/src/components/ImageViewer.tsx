@@ -1,6 +1,7 @@
 /** Shared full-screen viewer for chat attachments and delivered images. */
+import { useDialog } from './RureaDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, FlatList, Image, PanResponder, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, FlatList, Image, PanResponder, StyleSheet, Text, View } from 'react-native';
 import { MotionModal as Modal } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +29,7 @@ export function ImageViewer({ visible, images, initialIndex = 0, onClose, onLong
   visible: boolean; images: ViewerImage[]; initialIndex?: number; onClose: () => void;
   onLongPress?: (image: ViewerImage) => void;
 }) {
+  const showDialog = useDialog();
   const insets = useSafeAreaInsets();
   const reduced = useMotionPreference();
   const [index, setIndex] = useState(() => safeIndex(initialIndex, images.length));
@@ -171,10 +173,10 @@ export function ImageViewer({ visible, images, initialIndex = 0, onClose, onLong
       try {
         const outcome = await saveImageToGallery(img.save!.fsPath, img.save!.name);
         if (!mounted.current || !latest.current.visible) return;
-        Alert.alert(outcome.ok ? '已保存' : '保存失败', outcome.ok ? `图片已存到${outcome.where}，去相册里看看。` : outcome.reason, [{ text: '好' }]);
-      } catch { if (mounted.current && latest.current.visible) Alert.alert('保存失败', '暂时无法保存图片，请稍后重试。'); }
+        showDialog(outcome.ok ? '已保存' : '保存失败', outcome.ok ? `图片已存到${outcome.where}，去相册里看看。` : outcome.reason, [{ text: '好' }]);
+      } catch { if (mounted.current && latest.current.visible) showDialog('保存失败', '暂时无法保存图片，请稍后重试。'); }
     })();
-  }, []);
+  }, [showDialog]);
   const toggleZoom = useCallback(() => {
     if (!latest.current.visible) return;
     const next = transform.current.scale > 1.02 ? neutral() : { scale: Math.min(MAX_SCALE, DOUBLE_TAP_SCALE), x: 0, y: 0 };

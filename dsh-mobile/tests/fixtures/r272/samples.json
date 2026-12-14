@@ -1,0 +1,273 @@
+{
+  "scenes": {
+    "list": {
+      "image": "list.png",
+      "sha256": "3b2190a61012b2c9e0ae1efcb62ecef9e05841fe9445aed34b3f6802ddaab9f9",
+      "nodes": [
+        {
+          "id": "1",
+          "resource": "entry",
+          "labels": [
+            "Trail A",
+            "View"
+          ],
+          "center": [
+            170,
+            68
+          ]
+        },
+        {
+          "id": "2",
+          "resource": "entry",
+          "labels": [
+            "Trail B",
+            "View"
+          ],
+          "center": [
+            170,
+            143
+          ]
+        },
+        {
+          "id": "3",
+          "resource": "entry",
+          "labels": [
+            "Trail C",
+            "View"
+          ],
+          "center": [
+            170,
+            218
+          ]
+        }
+      ],
+      "obscured": false
+    },
+    "renamed": {
+      "image": "renamed.png",
+      "sha256": "fa151aeaf72d4112a139dba0236435c2d09719bdbc4901ed432f5d15db837d53",
+      "nodes": [
+        {
+          "id": "1",
+          "resource": "entry",
+          "labels": [
+            "Trail C",
+            "Read"
+          ],
+          "center": [
+            170,
+            68
+          ]
+        },
+        {
+          "id": "2",
+          "resource": "entry",
+          "labels": [
+            "Trail A",
+            "Read"
+          ],
+          "center": [
+            170,
+            143
+          ]
+        },
+        {
+          "id": "3",
+          "resource": "entry",
+          "labels": [
+            "Trail B",
+            "Read"
+          ],
+          "center": [
+            170,
+            218
+          ]
+        }
+      ],
+      "obscured": false
+    },
+    "notice": {
+      "image": "notice.png",
+      "sha256": "112998b9a9d50bed79450a8470a8460fa4e991867589ab30493156c06455aedb",
+      "nodes": [
+        {
+          "id": "1",
+          "resource": "entry",
+          "labels": [
+            "Trail A",
+            "View"
+          ],
+          "center": [
+            170,
+            68
+          ]
+        },
+        {
+          "id": "2",
+          "resource": "entry",
+          "labels": [
+            "Trail B",
+            "View"
+          ],
+          "center": [
+            170,
+            143
+          ]
+        },
+        {
+          "id": "3",
+          "resource": "entry",
+          "labels": [
+            "Trail C",
+            "View"
+          ],
+          "center": [
+            170,
+            218
+          ]
+        }
+      ],
+      "obscured": true
+    },
+    "managed-guide": {
+      "image": "managed-guide.png",
+      "sha256": "4e762111b7caa49307cb19f69e42f10054eab203062478a9b31777981ea6bfa0",
+      "title": "山径手册",
+      "tree": "managed-guide-tree.json",
+      "capturedAt": "2026-12-05T11:34:15.501Z",
+      "source": "accessibility",
+      "crop": {
+        "x": 0,
+        "y": 26,
+        "width": 410,
+        "height": 260
+      },
+      "obscured": false
+    }
+  },
+  "cases": [
+    {
+      "name": "same-name-A",
+      "scene": "list",
+      "target": "View",
+      "resource": "entry",
+      "context": "Trail A",
+      "expected": [
+        159,
+        57,
+        277,
+        105
+      ]
+    },
+    {
+      "name": "same-name-C",
+      "scene": "list",
+      "target": "View",
+      "resource": "entry",
+      "context": "Trail C",
+      "expected": [
+        159,
+        207,
+        277,
+        255
+      ]
+    },
+    {
+      "name": "renamed-B",
+      "scene": "renamed",
+      "target": "View",
+      "resource": "entry",
+      "context": "Trail B",
+      "expected": [
+        159,
+        207,
+        277,
+        255
+      ]
+    },
+    {
+      "name": "reordered-C",
+      "scene": "renamed",
+      "target": "Read",
+      "resource": "entry",
+      "context": "Trail C",
+      "expected": [
+        159,
+        57,
+        277,
+        105
+      ]
+    },
+    {
+      "name": "no-resource",
+      "scene": "list",
+      "target": "View",
+      "resource": "",
+      "context": "Trail B",
+      "expected": [
+        159,
+        132,
+        277,
+        180
+      ]
+    },
+    {
+      "name": "ambiguous",
+      "scene": "list",
+      "target": "View",
+      "resource": "entry",
+      "context": "",
+      "expected": "AMBIGUOUS_TARGET"
+    },
+    {
+      "name": "missing",
+      "scene": "list",
+      "target": "View",
+      "resource": "other",
+      "context": "Trail A",
+      "expected": "TARGET_NOT_FOUND"
+    },
+    {
+      "name": "covered",
+      "scene": "notice",
+      "target": "View",
+      "resource": "entry",
+      "context": "Trail A",
+      "expected": "WINDOW_OBSCURED"
+    },
+    {
+      "name": "managed-A2",
+      "scene": "managed-guide",
+      "target": "查看",
+      "resource": "com.rurea.guides.trail:id/entry",
+      "context": "A2",
+      "expected": [
+        15,
+        135,
+        396,
+        168
+      ]
+    },
+    {
+      "name": "managed-A3",
+      "scene": "managed-guide",
+      "target": "查看",
+      "resource": "com.rurea.guides.trail:id/entry",
+      "context": "A3",
+      "expected": [
+        15,
+        209,
+        396,
+        244
+      ]
+    },
+    {
+      "name": "managed-ambiguous",
+      "scene": "managed-guide",
+      "target": "查看",
+      "resource": "com.rurea.guides.trail:id/entry",
+      "context": "",
+      "expected": "AMBIGUOUS_TARGET"
+    }
+  ]
+}

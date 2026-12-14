@@ -77,6 +77,8 @@ function taskHarness(store, nativeExtras = {}, globals = {}) {
     '../design/theme': { useTheme: () => theme }, '../nav/NavHost': { useNav: () => nav },
     '../core/butlerTaskList': taskListLogic,
     '../core/butlerClient': butlerClientLogic,
+    '../components/RureaDialog': { useDialog: () => (title, body, actions) => nativeExtras.Alert?.alert(title, body, actions) },
+    '../components/ThemedTextInput': { ThemedTextInput: 'TextInput' },
   }, globals);
   return { ...h, nav, render() { h.begin(); return ButlerTasksScreen({}); } };
 }
@@ -309,67 +311,40 @@ for (const mismatch of ['size', 'sha256']) {
   assert.equal(downloads, 1); assert.equal(deletes, 1);
   console.log('PASS forced file download replaces a nonempty HTTP cache entry');
 }
-// Control the sheet's native handle; assertions exercise its actual close/reopen logic.
+// The detail sheet now rides the shared MotionModal(sheet); its open/close/gesture
+// lifecycle is exercised against the real shared modal in task-detail-sheet-spec.mjs.
 {
   const h = hooks();
-  let presented = 0, dismissed = 0, closed = 0, afterClose = 0, back;
+  let closed = 0, afterClose = 0;
   const { TaskDetailSheet } = load('components/TaskDetailSheet.tsx', {
     react: h.react,
-    'react-native': native({ BackHandler: { addEventListener(_name, callback) { back = callback; return { remove() {} }; } } }),
+    'react-native': native({ StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } } }),
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 16 }) },
-    '@gorhom/bottom-sheet': { BottomSheetModal: 'Sheet', BottomSheetBackdrop: 'Backdrop', BottomSheetScrollView: 'Scroll', useBottomSheetSpringConfigs: value => value },
-    'react-native-reanimated': { ReduceMotion: { System: 'system' } },
+    './MotionModal': { MotionModal: 'MotionModal', SheetPanel: 'SheetPanel', SheetScrim: 'SheetScrim', SheetContentScrollView: 'SheetContentScrollView' },
     '../design/theme': { useTheme: () => theme }, './TaskMotion': { TaskPressable: 'Pressable' },
   });
   const render = (visible, children) => {
     h.begin(); h.effects.length = 0;
-    const tree = TaskDetailSheet({ visible, children, onClose: () => { closed++; }, onAfterClose: () => { afterClose++; } });
-    tree.props.ref.current = { present() { presented++; }, dismiss() { dismissed++; } };
-    h.effects.forEach(effect => effect());
-    return tree;
+    return TaskDetailSheet({ visible, children, onClose: () => { closed++; }, onAfterClose: () => { afterClose++; } });
   };
-  let tree = render(true, 'first task');
-  assert.equal(presented, 1);
-  tree.props.onChange(0);
-  assert.equal(back(), true);
-  assert.equal(closed, 1, 'Android Back requests closure');
-  tree = render(false, null);
-  assert.equal(dismissed, 1);
-  assert.equal(afterClose, 0, 'completion waits for native dismissal');
-  assert.ok(nodes(tree).find(node => node.type === 'Scroll').children.includes('first task'), 'closing retains its content');
-  tree.props.onDismiss();
-  assert.equal(afterClose, 1);
-  console.log('PASS sheet retains closing content and completes after native dismissal');
-
-  render(true, 'second task').props.onChange(0);
-  const closing = render(false, null);
-  tree = render(true, 'third task');
-  const before = { presented, closed, afterClose };
-  closing.props.onDismiss();
-  assert.equal(presented, before.presented, 'reopen waits for the fresh native ref to commit');
-  const oldKey = tree.props.key;
-  tree = render(true, 'third task');
-  assert.notEqual(tree.props.key, oldKey, 'each dismissed presentation gets a fresh native instance');
-  assert.equal(presented, before.presented + 1, 'fresh native instance presents after commit');
-  closing.props.onDismiss();
-  assert.equal(closed, before.closed, 'old dismissal cannot clear the new selection');
-  assert.equal(afterClose, before.afterClose, 'reopen cannot trigger pending navigation');
-  assert.ok(nodes(tree).find(node => node.type === 'Scroll').children.includes('third task'));
-  tree.props.onDismiss();
-  assert.equal(afterClose, before.afterClose + 1, 'gesture dismissal completes normally');
-  console.log('PASS sheet reopens latest task without completing the superseded close');
-
-  render(true, 'quickly closed task');
-  const dismissCount = dismissed;
-  tree = render(false, null);
-  assert.equal(dismissed, dismissCount, 'a not-yet-mounted native sheet cannot be dismissed');
-  tree.props.onChange(0);
-  assert.equal(dismissed, dismissCount + 1, 'queued close runs after native opening');
-  tree.props.onDismiss();
-  const presentCount = presented;
-  render(true, 'reopened after quick Back');
-  assert.equal(presented, presentCount + 1, 'quick Back cannot leave presentation locked');
-  console.log('PASS close before native mount is deferred and does not lock reopening');
+  const tree = render(true, 'first task');
+  assert.equal(tree.type, 'MotionModal');
+  assert.equal(tree.props.visible, true);
+  assert.equal(tree.props.sheet, true);
+  assert.equal(tree.props.transparent, true);
+  tree.props.onRequestClose({});
+  assert.equal(closed, 1, 'Android Back requests closure through the shared modal');
+  tree.props.onAfterClose();
+  assert.equal(afterClose, 1, 'close completion forwards to the caller');
+  assert.ok(nodes(tree).find(node => node.type === 'SheetContentScrollView').children.includes('first task'), 'detail content rides the shared scroll handoff');
+  const panel = nodes(tree).find(node => node.type === 'SheetPanel');
+  assert.equal(panel.props.style.height, '92%', 'detail keeps its 92% height');
+  nodes(tree).find(node => node.props.accessibilityLabel === '关闭任务详情').props.onPress();
+  assert.equal(closed, 2, 'explicit close button requests closure');
+  nodes(tree).find(node => node.type === 'Pressable' && node.props.accessible === false).props.onPress();
+  assert.equal(closed, 3, 'background tap requests closure');
+  assert.equal(render(false, null).props.visible, false);
+  console.log('PASS task detail rides the shared MotionModal sheet with unchanged close wiring');
 }
 {
   const h = taskHarness({ workspaces: [] });

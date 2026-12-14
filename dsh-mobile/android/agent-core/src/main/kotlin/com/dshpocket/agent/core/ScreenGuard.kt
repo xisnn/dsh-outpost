@@ -29,10 +29,14 @@ object ScreenGuard {
         val className: String,
         val bounds: String,
         val flags: String,
+        val hintText: String = "",
+        val resourceId: String = "",
     )
 
-    @Volatile
-    private var published: String? = null
+    private data class Publication(val fingerprint: String, val markedIds: Set<String>?)
+
+    @Volatile private var published: Publication? = null
+    @Volatile private var modelVisible: Publication? = null
 
     fun fingerprint(
         packageName: String?,
@@ -48,27 +52,38 @@ object ScreenGuard {
             .append(sensitive)
         for (e in elements) {
             sb.append('\n')
-                .append(e.id).append('|')
-                .append(e.text).append('|')
-                .append(e.description).append('|')
-                .append(e.className).append('|')
-                .append(e.bounds).append('|')
-                .append(e.flags)
+            for (field in listOf(e.id, e.text, e.description, e.className, e.bounds, e.flags, e.hintText, e.resourceId)) {
+                sb.append(field.length).append(':').append(field)
+            }
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
     /** Record the fingerprint of a snapshot that was returned to the model. */
-    fun publish(fingerprint: String) {
-        published = fingerprint
+    fun publish(fingerprint: String, markedIds: Set<String>? = null) {
+        published = Publication(fingerprint, markedIds?.toSet())
+    }
+
+    /** A tool batch can act on SoM IDs only after a model request includes that observation. */
+    fun beginModelTurn() {
+        modelVisible = published
     }
 
     /** True when no snapshot was published, or the live screen no longer matches it. */
-    fun isStale(currentFingerprint: String): Boolean {
-        val p = published ?: return true
-        return p != currentFingerprint
+    fun isStale(currentFingerprint: String): Boolean = published?.fingerprint != currentFingerprint
+
+    fun isStaleForElement(currentFingerprint: String, elementId: String): Boolean {
+        val current = published ?: return true
+        if (current.fingerprint != currentFingerprint) return true
+        val shown = modelVisible
+        if (current.markedIds == null && shown?.markedIds == null) return false
+        return shown?.fingerprint != currentFingerprint ||
+            current.markedIds?.contains(elementId) == false || shown.markedIds?.contains(elementId) == false
     }
+
+    fun isStaleForGesture(fingerprint: String, ids: Set<String>): Boolean =
+        modelVisible?.fingerprint != fingerprint || isStale(fingerprint) || ids.any { isStaleForElement(fingerprint, it) }
 
     /**
      * Screen-staleness decision used by the accessibility service before an action.
@@ -84,10 +99,11 @@ object ScreenGuard {
         return isStale(liveFingerprint ?: return true)
     }
 
-    fun publishedFingerprint(): String? = published
+    fun publishedFingerprint(): String? = published?.fingerprint
 
-    /** Test/service lifecycle hook: forget the published snapshot. */
+    /** Forget screen observations when a phone run ends. */
     fun reset() {
         published = null
+        modelVisible = null
     }
 }

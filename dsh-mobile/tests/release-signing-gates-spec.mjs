@@ -185,7 +185,8 @@ if (!existsSync(gradlew)) {
       '-PDSH_ALLOW_DEBUG_RELEASE_SIGNING=true',
     ]);
     check(isSuccess(r), '显式 DSH_ALLOW_DEBUG_RELEASE_SIGNING=true 时允许构建', `exit=${r.code}`);
-    check(/debug 签名/.test(r.out), '冒烟开关会打印 debug 签名警告');
+    // 警告文案自 R27.9.4 起改成英文（"release variant is using debug signing"），两种都算通过。
+    check(/debug 签名|debug signing/.test(r.out), '冒烟开关会打印 debug 签名警告');
   }
 }
 

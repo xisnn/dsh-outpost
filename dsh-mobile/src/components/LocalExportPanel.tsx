@@ -1,7 +1,8 @@
+import { switchColors } from '../design/switchColors';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {AppState, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {AppState, StyleSheet, Switch, Text, View} from 'react-native';
 import {MotionPressable as Pressable} from './MotionPressable';
-import {MotionModal} from './MotionModal';
+import {MotionModal, SheetContentScrollView} from './MotionModal';
 import {useTheme} from '../design/theme';
 import {prepareTextExport} from '../core/exportText';
 import {saveLocalText} from '../core/localExport';
@@ -21,7 +22,7 @@ const PREVIEW_CHARS = 16000;
 export function LocalExportPanel({title, text, fileName, description, allowOriginal = true, previewContent, onClose}: Props) {
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
-  const owner = useMemo(() => ({}), [text, fileName, allowOriginal]);
+  const owner = useMemo(() => ({text, fileName, allowOriginal}), [text, fileName, allowOriginal]);
   const latest = useRef(owner); latest.current = owner;
   const mounted = useRef(false);
   const working = useRef(false);
@@ -58,16 +59,16 @@ export function LocalExportPanel({title, text, fileName, description, allowOrigi
     <Text style={styles.description}>{description ?? '只导出选定正文。默认隐藏可识别的凭据，请检查预览后保存。'}</Text>
     {allowOriginal && snapshot.value?.hasCredentials ? <View style={styles.toggle}>
       <Text style={styles.toggleLabel}>包含原文凭据</Text>
-      <Switch accessibilityLabel="包含原文凭据" value={includeOriginal} disabled={busy}
+      <Switch accessibilityLabel="包含原文凭据" value={includeOriginal} {...switchColors(tv.colors, includeOriginal)} disabled={busy}
         onValueChange={value => {
           if (mounted.current && latest.current === owner && epoch.current === renderEpoch && !working.current && AppState.currentState === 'active') {
             setOriginal({owner, value}); setFeedback(null);
           }
         }} />
     </View> : null}
-    <ScrollView style={styles.preview} contentContainerStyle={styles.previewContent}>
+    <SheetContentScrollView style={styles.preview} contentContainerStyle={styles.previewContent}>
       {previewContent ?? <Text selectable style={styles.body}>{snapshot.value?.text.slice(0, PREVIEW_CHARS) ?? snapshot.error}</Text>}
-    </ScrollView>
+    </SheetContentScrollView>
     {snapshot.value && snapshot.value.text.length > PREVIEW_CHARS ? <Text style={styles.hint}>仅预览前 16000 字；文件包含全部选定正文。</Text> : null}
     {feedback?.owner === owner ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>{feedback.message}</Text> : null}
     <Pressable accessibilityRole="button" accessibilityLabel="保存到手机" disabled={busy || !snapshot.value}
@@ -101,8 +102,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     body: {color: tv.colors.text, fontSize: tv.type.sm, lineHeight: 21},
     hint: {color: tv.colors.textTertiary, fontSize: tv.type.xs, lineHeight: 18},
     feedback: {color: tv.colors.textSecondary, fontSize: tv.type.sm, lineHeight: 20, marginVertical: tv.space.sm},
-    save: {minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: tv.colors.accent, borderRadius: tv.radius.md, marginTop: tv.space.sm},
-    saveText: {color: tv.colors.onAccent, fontSize: tv.type.base, fontWeight: tv.weight.medium},
+    save: {minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: tv.colors.brand, borderRadius: tv.radius.md, marginTop: tv.space.sm},
+    saveText: {color: tv.colors.onBrand, fontSize: tv.type.base, fontWeight: tv.weight.medium},
     close: {minHeight: 44, justifyContent: 'center', alignItems: 'center'},
     closeText: {color: tv.colors.textSecondary, fontSize: tv.type.base},
   });

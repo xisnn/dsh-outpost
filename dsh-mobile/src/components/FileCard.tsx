@@ -10,7 +10,8 @@
  *   - 其他文件：文件名 + 点击用系统应用打开
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useDialog } from './RureaDialog';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 import ReactNativeBlobUtil from 'react-native-blob-util';
@@ -20,7 +21,9 @@ import { useApp } from '../App';
 import { fetchRemoteFile, openLocalFile, type RemoteFile } from '../core/fileUrl';
 import { downloadWorkspaceFile } from '../core/gatewayFiles';
 import { ImageViewer } from './ImageViewer';
-import { DocumentViewer, canPreviewInside } from './DocumentViewer';
+import { canPreviewInside } from './DocumentViewer';
+import { noteTapPoint } from '../core/tapPoint';
+import { openDocument } from '../core/useDocumentViewer';
 import { FileTypeBadge } from './FileTypeBadge';
 import { formatBytes } from '../core/picker';
 import { FILE_PREVIEW_MAX_BYTES, fileExcerpt, isTextPreviewable } from '../core/filePreview';
@@ -46,6 +49,7 @@ export function FileCard({
   expectedSha256?: string;
   expectedSize?: number;
 }) {
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = useMemo(() => makeStyles(tv), [tv]);
   const { store, butlerWorkspace } = useApp();
@@ -75,13 +79,6 @@ export function FileCard({
   const [busy, setBusy] = useState(false);
   /** 图片全屏查看器 */
   const [viewerOpen, setViewerOpen] = useState(false);
-  /** 文档内置查看器 */
-  const [docOpen, setDocOpen] = useState(false);
-  /** 点击时当场拿到的文件信息（避免依赖 setLocal 的异步生效） */
-  const [docFileOverride, setDocFileOverride] = useState<{
-    uri: string;
-    name: string;
-  } | null>(null);
   const [reload, setReload] = useState(0);
   const opening = useRef(false);
 
@@ -108,31 +105,8 @@ export function FileCard({
     setExcerpt(null);
     setPreviewHint('正在加载预览…');
     setViewerOpen(false);
-    setDocOpen(false);
-    setDocFileOverride(null);
     return () => { activeIdentity.current = null; };
   }, [identity]);
-
-  /**
-   * 传给 DocumentViewer 的 file 对象。
-   *
-   * ⚠️ 必须 useMemo，不能用内联对象字面量。
-   *
-   * DocumentViewer 的 useEffect 依赖 `file` 这个对象本身。
-   * 如果每次渲染都新建 `{ uri, name }`，引用每次都变 →
-   * effect 每次都重跑 → 重新读文件、重新解析 docx →
-   * 界面在 loading 和内容之间反复切换，**看起来就是一直闪屏**。
-   *
-   * 用户报的「打开 word 后每过几秒重新加载一次、阅读时一直闪」
-   * 就是这个原因。
-   *
-   * 优先用 docFileOverride（点击时当场拿到的），
-   * 因为 local 是 setState 异步更新的，可能还没生效。
-   */
-  const docFile = useMemo(
-    () => docFileOverride ?? (local ? { uri: local.uri, name: local.name } : null),
-    [docFileOverride, local],
-  );
 
   // 图片显示宽度：屏幕宽减去左右内边距（见 fileBlockWrap 的 screenPadding*2）。
   // 用固定像素而不用 '100%' —— 见下面 <Image> 上的踩坑注释。
@@ -225,10 +199,10 @@ export function FileCard({
       const { shareFile } = await import('../core/fileSave');
       const r = await shareFile(f.fsPath, f.name);
       if (!r.ok) {
-        Alert.alert('转发失败', r.reason, [{ text: '好' }]);
+        showDialog('转发失败', r.reason, [{ text: '好' }]);
       }
     } catch (e) {
-      Alert.alert('转发失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
+      showDialog('转发失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
     }
   };
 
@@ -242,13 +216,13 @@ export function FileCard({
     try {
       const { saveToDownloads } = await import('../core/fileSave');
       const r = await saveToDownloads(f.fsPath, f.name);
-      Alert.alert(
+      showDialog(
         r.ok ? '已保存' : '保存失败',
         r.ok ? `已存到${r.where}，文件名：${f.name}` : r.reason,
         [{ text: '好' }],
       );
     } catch (e) {
-      Alert.alert('保存失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
+      showDialog('保存失败', e instanceof Error ? e.message : String(e), [{ text: '好' }]);
     }
   };
 
@@ -267,7 +241,7 @@ export function FileCard({
     opening.current = true;
     setBusy(true);
     setFailed(null);
-    if (forceDownload) { setDocOpen(false); setExcerpt(null); }
+    if (forceDownload) { setExcerpt(null); }
     try {
       let f = retry || previewOnly ? null : local;
       const limit = previewOnly ? { maxBytes: FILE_PREVIEW_MAX_BYTES } : undefined;
@@ -313,8 +287,9 @@ export function FileCard({
       }
       if (image) { setViewerOpen(true); return; }
       if (canPreviewInside(f.name)) {
-        setDocFileOverride({ uri: f.uri, name: f.name });
-        setDocOpen(true);
+        // 悬浮光晕查看器由 App 根部宿主统一渲染：这里只发起打开，
+        // 展开起点是这次点击的实际位置。
+        openDocument({ name: f.name, uri: f.uri });
         return;
       }
       await openLocalFile(f);
@@ -343,7 +318,7 @@ export function FileCard({
     return (
       <>
         <Pressable
-          onPress={() => void onPress()}
+          onPress={(event) => { noteTapPoint(event); void onPress(); }}
           style={({ pressed }: { pressed: boolean }) => [
             styles.imageWrap,
             pressed ? { opacity: 0.85 } : null,
@@ -408,7 +383,7 @@ export function FileCard({
   return (
     <>
       <Pressable
-        onPress={() => void onPress()}
+        onPress={(event) => { noteTapPoint(event); void onPress(); }}
         disabled={busy}
         style={({ pressed }: { pressed: boolean }) => [
           styles.card,
@@ -442,23 +417,6 @@ export function FileCard({
         </View>
       </Pressable>
 
-      {/* 文档内置查看：md / docx / xlsx / csv */}
-      {local ? (
-        <DocumentViewer
-          visible={docOpen}
-          file={docFile}
-          onClose={() => setDocOpen(false)}
-          onRetry={() => void onPress(true)}
-          onShare={() => {
-            if (!local) return;
-            void doShare(local);
-          }}
-          onSave={() => {
-            if (!local) return;
-            void doSave(local);
-          }}
-        />
-      ) : null}
     </>
   );
 }

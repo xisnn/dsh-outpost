@@ -5,9 +5,11 @@ import { MOTION, useMotionPreference } from '../design/motion';
 /** Animate explicit toggles only; history mounts and streaming layout stay immediate. */
 export function MotionCollapse({
   open = true,
+  duration = MOTION.layout,
   children,
 }: {
   open?: boolean;
+  duration?: number;
   children: React.ReactNode;
 }) {
   const reduceMotion = useMotionPreference();
@@ -51,7 +53,7 @@ export function MotionCollapse({
     const running = Animated.parallel([
       Animated.timing(height, {
         toValue: targetHeight,
-        duration: MOTION.layout,
+        duration,
         useNativeDriver: false,
       }),
       Animated.timing(opacity, {
@@ -66,7 +68,7 @@ export function MotionCollapse({
       animation.current = null;
       finish();
     });
-  }, [height, opacity, stop]);
+  }, [duration, height, opacity, stop]);
 
   useLayoutEffect(() => {
     wantedOpen.current = open;

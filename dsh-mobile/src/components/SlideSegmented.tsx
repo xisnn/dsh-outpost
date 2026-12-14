@@ -20,8 +20,11 @@ import {
   View,
 } from 'react-native';
 
-import { MOTION, useMotionPreference } from '../design/motion';
+import { clamp, segmentedDragPosition } from '../core/gesturePhysics';
+import { continuity, MOTION, useMotionPreference } from '../design/motion';
+import { haptic } from '../design/haptics';
 import { useTheme } from '../design/theme';
+import { capsuleTextStyle, computeConcentricInnerRadius } from '../rurea/capsuleOptics';
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -56,40 +59,69 @@ export function SlideSegmented<T extends string>({
 
   const [boxWidth, setBoxWidth] = useState(0);
   const slide = useRef(new Animated.Value(index)).current;
+  const stretch = useRef(new Animated.Value(1)).current;
+  const targetIndex = useRef(index);
   const dragging = useRef(false);
   const startPageX = useRef(0);
   const boxPageX = useRef(0);
   const moved = useRef(false);
+  const lastCrossedIndex = useRef(index);
+  const lastMoveRef = useRef<{ x: number; t: number; vx: number }>({ x: 0, t: 0, vx: 0 });
 
   const tabW = itemWidth ?? (boxWidth > 0 && count > 0 ? (boxWidth - PADDING * 2) / count : 0);
 
-  const settle = useCallback((target: number) => {
+  const settle = useCallback((target: number, vx = 0) => {
     slide.stopAnimation();
+    stretch.stopAnimation();
+    targetIndex.current = target;
     if (reduceMotion) {
+      stretch.setValue(1);
       slide.setValue(target);
+      return;
+    }
+    Animated.timing(stretch, { toValue: 1.08, duration: 80, easing: continuity, useNativeDriver: true }).start(({ finished }) => {
+      if (finished) Animated.timing(stretch, { toValue: 1, duration: MOTION.segment - 80, easing: continuity, useNativeDriver: true }).start();
+    });
+    const velocity = tabW > 0 ? clamp((vx * 1000) / tabW, -12, 12) : 0;
+    if (typeof Animated.spring === 'function') {
+      Animated.spring(slide, {
+        toValue: target,
+        velocity,
+        stiffness: 360,
+        damping: 32,
+        mass: 0.85,
+        overshootClamping: true,
+        useNativeDriver: true,
+      }).start();
       return;
     }
     Animated.timing(slide, {
       toValue: target,
-      duration: MOTION.layout,
+      duration: MOTION.segment,
+      easing: continuity,
       useNativeDriver: true,
     }).start();
-  }, [reduceMotion, slide]);
+  }, [reduceMotion, slide, stretch, tabW]);
 
   // 只在选中项或系统动态偏好改变时过渡，流式内容重渲染不会重启动画。
   const previousIndex = useRef(index);
   useEffect(() => {
     dragging.current = false;
     moved.current = false;
-    if (previousIndex.current === index) {
+    if (reduceMotion || previousIndex.current === index) {
       slide.stopAnimation();
+      stretch.stopAnimation();
+      stretch.setValue(1);
       slide.setValue(index);
-    } else {
+      targetIndex.current = index;
+    } else if (targetIndex.current !== index) {
       settle(index);
     }
     previousIndex.current = index;
-    return () => slide.stopAnimation();
+
   }, [index, settle, slide]);
+
+  useEffect(() => () => { slide.stopAnimation(); stretch.stopAnimation(); }, [slide, stretch]);
 
   const indexAt = useCallback(
     (innerX: number) => {
@@ -106,18 +138,32 @@ export function SlideSegmented<T extends string>({
 
   const handlePressIn = (e: GestureResponderEvent) => {
     slide.stopAnimation();
+    stretch.stopAnimation();
     startPageX.current = e.nativeEvent.pageX;
     boxPageX.current = e.nativeEvent.pageX - e.nativeEvent.locationX;
     moved.current = false;
     dragging.current = true;
+    lastCrossedIndex.current = index;
+    lastMoveRef.current = { x: e.nativeEvent.pageX, t: Date.now(), vx: 0 };
   };
 
   const handleMove = (e: GestureResponderEvent) => {
     if (!dragging.current || !tabW) return;
+    const now = Date.now();
+    const dt = Math.max(1, now - lastMoveRef.current.t);
+    const vx = (e.nativeEvent.pageX - lastMoveRef.current.x) / dt;
+    lastMoveRef.current = { x: e.nativeEvent.pageX, t: now, vx };
     if (Math.abs(e.nativeEvent.pageX - startPageX.current) > DRAG_THRESHOLD) moved.current = true;
-    if (!moved.current) return;
+    if (!moved.current || reduceMotion) return;
     const innerX = e.nativeEvent.pageX - boxPageX.current;
-    const pos = Math.max(0, Math.min(count - 1, (innerX - tabW / 2) / tabW));
+    const rawPos = (innerX - tabW / 2) / tabW;
+    const pos = segmentedDragPosition(rawPos, count - 1);
+    const crossed = Math.max(0, Math.min(count - 1, Math.round(rawPos)));
+    if (crossed !== lastCrossedIndex.current) {
+      lastCrossedIndex.current = crossed;
+      haptic('tick');
+    }
+    stretch.setValue(1.05);
     slide.setValue(pos);
   };
 
@@ -125,22 +171,27 @@ export function SlideSegmented<T extends string>({
     if (!dragging.current) return;
     dragging.current = false;
     moved.current = false;
-    settle(index);
+    settle(index, 0);
   };
 
   const handleRelease = (e: GestureResponderEvent) => {
+    const wasMoved = moved.current;
+    const releaseVx = wasMoved ? lastMoveRef.current.vx : 0;
     dragging.current = false;
     moved.current = false;
     if (!tabW) {
-      settle(index);
+      settle(index, 0);
       return;
     }
     const innerX = e.nativeEvent.pageX - boxPageX.current;
     const target = indexAt(innerX);
-    settle(target);
+    settle(target, releaseVx);
 
     const next = options[target];
-    if (next && next.value !== value) onChange(next.value);
+    if (next && next.value !== value) {
+      if (!wasMoved || lastCrossedIndex.current !== target) haptic('tick');
+      onChange(next.value);
+    }
   };
 
   const translateX = slide.interpolate({
@@ -174,12 +225,12 @@ export function SlideSegmented<T extends string>({
         if (!delta) return;
         const next = Math.max(0, Math.min(count - 1, index + delta));
         const opt = options[next];
-        if (opt && opt.value !== value) onChange(opt.value);
+        if (opt && opt.value !== value) { haptic('tick'); onChange(opt.value); }
       }}
     >
       {tabW > 0 ? (
         <Animated.View
-          style={[styles.thumb, { width: tabW, transform: [{ translateX }] }]}
+          style={[styles.thumb, { width: tabW, transform: [{ translateX }, { scaleX: stretch }] }]}
           pointerEvents="none"
         />
       ) : null}
@@ -212,30 +263,47 @@ export function SlideSegmented<T extends string>({
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
+  const pillRadius = tv.radius?.pill ?? 999;
+  const isDarkSurface = tv.isDark ?? C.bg === '#131118';
+  const trackBg = (isDarkSurface ? C.bgRaised : C.fillControl) ?? C.fillControl;
+  const thumbBg = (isDarkSurface ? C.bgHover : C.surfaceElevated) ?? C.bgRaised;
+  const thumbInnerRadius = computeConcentricInnerRadius(44, PADDING);
   return StyleSheet.create({
     track: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       padding: PADDING,
-      borderRadius: 14,
-      backgroundColor: C.bgCard,
+      borderRadius: pillRadius,
+      backgroundColor: trackBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
-    trackCompact: { borderRadius: 12, padding: 2 },
+    trackCompact: { minHeight: 38, borderRadius: pillRadius, padding: 2 },
     thumb: {
       position: 'absolute',
       top: PADDING,
       bottom: PADDING,
       left: PADDING,
-      borderRadius: 11,
-      backgroundColor: C.accent,
+      borderRadius: thumbInnerRadius,
+      backgroundColor: thumbBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
     },
     tab: {
-      paddingVertical: 7,
+      paddingVertical: 6,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    label: { color: C.textSecondary, fontSize: tv.type.sm },
-    labelCompact: { fontSize: tv.type.xs, paddingVertical: 1 },
-    labelActive: { color: C.onAccent, fontWeight: tv.weight.semibold },
+    label: {
+      ...capsuleTextStyle(tv.type.sm),
+      color: C.textSecondary,
+      fontWeight: tv.weight.medium,
+    },
+    labelCompact: {
+      ...capsuleTextStyle(tv.type.xs),
+      paddingVertical: 1,
+    },
+    labelActive: { color: C.text, fontWeight: tv.weight.semibold },
   });
 }

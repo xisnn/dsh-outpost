@@ -7,7 +7,8 @@
  * 改名 / 换头像：长按某一行打开底部弹层（纯客户端覆盖，不改真实目录）。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 

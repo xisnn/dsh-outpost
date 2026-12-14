@@ -2,19 +2,41 @@ package com.dshpocket.agent.background
 
 import android.app.Application
 import android.app.Instrumentation
+import android.app.KeyguardManager
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.AttributionSource
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager.NameNotFoundException
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Build
+import android.os.Handler
+import android.os.PowerManager
+import android.os.SystemClock
 import android.os.Process
 import android.os.RemoteException
+import android.provider.Settings
+import android.os.Binder
 import android.util.Log
+import android.view.Display
 import android.view.Surface
+import android.view.accessibility.AccessibilityManager
+import com.dshpocket.BuildConfig
+import com.dshpocket.agent.core.AccessibilityRepairMonitor
+import com.dshpocket.agent.core.AccessibilityRepairMonitor.Observation
+import com.dshpocket.agent.PhoneBridge
+import com.dshpocket.agent.core.AppCatalog
+import com.dshpocket.agent.core.AppShortcutPolicy
+import com.dshpocket.agent.core.AppAccessPolicy
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs inside Shizuku's UserService process with shell identity.
@@ -26,6 +48,7 @@ import java.lang.reflect.Field
 class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
     private var context: Context? = null
     private val displays = HashMap<Int, VirtualDisplay>()
+    @Volatile private var repair: ShellAccessibilityRepair? = null
 
     constructor() : super()
 
@@ -96,10 +119,34 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         }
     }
 
+    override fun openShortcut(displayId: Int, packageName: String, validatedUri: String) {
+        if (AppCatalog.isPaymentRestricted(packageName) || PhoneBridge.isSensitivePackage(packageName) ||
+            !AppShortcutPolicy.isShellSafe(packageName, validatedUri)
+        ) throw RemoteException("SHORTCUT_REJECTED")
+        synchronized(displays) {
+            if (!displays.containsKey(displayId)) throw RemoteException("BACKGROUND_DISPLAY_LOST")
+        }
+        // One literal argument per value. No shell interprets the URI or the package.
+        val process = ProcessBuilder(
+            "/system/bin/am", "start", "--display", displayId.toString(),
+            "-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE",
+            "-d", validatedUri, "-p", packageName,
+        ).redirectErrorStream(true).start()
+        try {
+            if (!process.waitFor(8, TimeUnit.SECONDS)) throw RemoteException("SHORTCUT_UNRESOLVED")
+            val failed = process.inputStream.bufferedReader().useLines { lines ->
+                lines.any { it.startsWith("Error", ignoreCase = true) || it.startsWith("Exception") }
+            }
+            if (process.exitValue() != 0 || failed) throw RemoteException("SHORTCUT_UNRESOLVED")
+        } finally {
+            process.destroy()
+        }
+    }
+
     /**
      * Some systems create a new virtual display in freeform mode; the app then
      * shrinks into a small window and accessibility coordinates are scaled.
-     * Set fullscreen before launching anything, like Mika does.
+     * Set fullscreen before launching the activity.
      */
     private fun setFullscreenWindowingMode(displayId: Int) {
         runCatching {
@@ -169,6 +216,151 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         }
     }
 
+    /**
+     * R16.3 third tap layer: a light tap at already-verified coordinates on
+     * this virtual display, for custom containers that ignore ACTION_CLICK
+     * and accessibility gestures. Display-targeted; never the main screen.
+     */
+    override fun injectTap(displayId: Int, x: Int, y: Int) {
+        val display = synchronized(displays) { displays[displayId]?.display }
+        if (displayId <= 0 || display == null || !display.isValid) throw RemoteException("unknown virtual display")
+        val size = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(size)
+        if (x !in 0 until size.x || y !in 0 until size.y) throw RemoteException("invalid tap coordinates")
+        val process = ProcessBuilder(
+            "/system/bin/input", "touchscreen", "-d", displayId.toString(), "tap", x.toString(), y.toString(),
+        ).redirectErrorStream(true).start()
+        if (!process.waitFor(2_500L, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            throw RemoteException("tap timed out")
+        }
+        if (process.exitValue() != 0) throw RemoteException("display-targeted tap failed")
+    }
+
+    override fun injectGesture(displayId: Int, x: Int, y: Int, toX: Int, toY: Int, durationMs: Int, longPress: Boolean) {
+        val display = synchronized(displays) { displays[displayId]?.display }
+        if (displayId <= 0 || display == null || !display.isValid) throw RemoteException("unknown virtual display")
+        val size = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(size)
+        if (x !in 0 until size.x || toX !in 0 until size.x || y !in 0 until size.y || toY !in 0 until size.y ||
+            (if (longPress) durationMs !in 400..2000 || x != toX || y != toY
+            else durationMs !in 250..1500 || x == toX && y == toY)
+        ) throw RemoteException("invalid gesture")
+        val process = ProcessBuilder("/system/bin/input", "touchscreen", "-d", displayId.toString(), "swipe",
+            x.toString(), y.toString(), toX.toString(), toY.toString(), durationMs.toString())
+            .redirectErrorStream(true).start()
+        if (!process.waitFor(durationMs + 1_500L, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            throw RemoteException("gesture timed out")
+        }
+        if (process.exitValue() != 0) throw RemoteException("display-targeted input failed")
+    }
+
+    override fun launchShare(displayId: Int, packageName: String, action: String, uri: String, mime: String) {
+        if (displayId <= 0 || synchronized(displays) { !displays.containsKey(displayId) }) {
+            throw RemoteException("BACKGROUND_DISPLAY_LOST")
+        }
+        if (!PACKAGE_NAME_REGEX.matches(packageName) ||
+            AppCatalog.isPaymentRestricted(packageName) ||
+            PhoneBridge.isSensitivePackage(packageName) ||
+            (action != Intent.ACTION_SEND && action != Intent.ACTION_VIEW) ||
+            !uri.startsWith("content://") || uri.length > 2048 ||
+            uri.any { it.isWhitespace() || it.isISOControl() } ||
+            !MIME_TYPE_REGEX.matches(mime)
+        ) {
+            throw RemoteException("SHARE_REJECTED")
+        }
+        // One literal argument per value; no shell interprets the URI or MIME type.
+        val command = buildList {
+            add("/system/bin/am")
+            add("start")
+            add("--display")
+            add(displayId.toString())
+            add("-a")
+            add(action)
+            if (action == Intent.ACTION_SEND) {
+                add("-t")
+                add(mime)
+                add("--eu")
+                add(Intent.EXTRA_STREAM)
+                add(uri)
+            } else {
+                add("-d")
+                add(uri)
+                add("-t")
+                add(mime)
+            }
+            add("-p")
+            add(packageName)
+            add("--activity-multiple-task")
+        }
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+        try {
+            if (!process.waitFor(8, TimeUnit.SECONDS)) throw RemoteException("SHARE_TIMEOUT")
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            val failed = output.lineSequence().any {
+                it.startsWith("Error", ignoreCase = true) || it.startsWith("Exception")
+            }
+            Log.i(TAG, "launchShare display=$displayId pkg=$packageName action=$action code=${process.exitValue()} output=$output")
+            if (process.exitValue() != 0 || failed) throw RemoteException("SHARE_FAILED: $output")
+        } finally {
+            process.destroy()
+        }
+    }
+
+    /**
+     * R27.9.8：把一段纯文本以 ACTION_SEND(text/plain) 投到后台副屏的指定组件。
+     *
+     * 小米超级小爱的 ShareReceiverActivity 收到文本后会自动补「搜索一下：」前缀并
+     * 联网检索，在副屏全屏拉起 voice_assist_root，完全不干扰主屏。
+     *
+     * 硬化与 launchShare 一致：组件名必须合法且不含空白/控制字符，文本长度有界，
+     * 不接受任何 shell 元字符解释（ProcessBuilder 逐字传参，不拼 shell 字符串）。
+     */
+    override fun launchTextShare(displayId: Int, component: String, text: String): String {
+        if (displayId <= 0 || synchronized(displays) { !displays.containsKey(displayId) }) {
+            return "BACKGROUND_DISPLAY_LOST"
+        }
+        val separator = component.indexOf('/')
+        if (separator <= 0 || separator == component.lastIndex) return "COMPONENT_REJECTED"
+        val packageName = component.substring(0, separator)
+        val className = component.substring(separator + 1)
+        if (!PACKAGE_NAME_REGEX.matches(packageName) || !CLASS_NAME_REGEX.matches(className) ||
+            AppCatalog.isPaymentRestricted(packageName) || PhoneBridge.isSensitivePackage(packageName)
+        ) {
+            return "COMPONENT_REJECTED"
+        }
+        if (text.isBlank() || text.length > MAX_TEXT_SHARE_CHARS || text.any { it.isISOControl() }) {
+            return "TEXT_REJECTED"
+        }
+        // One literal argument per value; no shell interprets the component or the text.
+        val command = listOf(
+            "/system/bin/am", "start",
+            "--display", displayId.toString(),
+            "-a", Intent.ACTION_SEND,
+            "-t", "text/plain",
+            "--es", Intent.EXTRA_TEXT, text,
+            "-n", component,
+        )
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+        return try {
+            if (!process.waitFor(8, TimeUnit.SECONDS)) {
+                "TEXT_SHARE_TIMEOUT"
+            } else {
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val failed = output.lineSequence().any {
+                    it.startsWith("Error", ignoreCase = true) || it.startsWith("Exception")
+                }
+                Log.i(TAG, "launchTextShare display=$displayId component=$component code=${process.exitValue()} output=$output")
+                if (process.exitValue() != 0 || failed) "TEXT_SHARE_FAILED" else "OK"
+            }
+        } finally {
+            process.destroy()
+        }
+    }
+
     override fun releaseDisplay(displayId: Int) {
         val display = synchronized(displays) { displays.remove(displayId) }
         if (display != null) {
@@ -177,18 +369,341 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         }
     }
 
+    // ---- R17.1 cross-display task queries & moves (shell identity) ----
+
+    private val taskManager: Any? by lazy {
+        runCatching {
+            Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+        }.getOrNull()
+    }
+
+    private fun taskInfoField(name: String): Field? =
+        runCatching { Class.forName("android.app.TaskInfo").getField(name) }.getOrNull()
+
+    /** IActivityTaskManager.getTasks; API 33+ has a displayId overload. */
+    private fun allTasks(): List<Any> {
+        val manager = taskManager ?: return emptyList()
+        val methods = manager.javaClass.methods.filter { it.name == "getTasks" }
+        val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
+        val tasks = runCatching {
+            if (withDisplay != null) {
+                withDisplay.invoke(manager, MAX_TASKS, false, false, DISPLAY_INVALID)
+            } else {
+                methods.firstOrNull { it.parameterTypes.size == 3 }?.invoke(manager, MAX_TASKS, false, false)
+            } as? List<*>
+        }.getOrNull() ?: return emptyList()
+        return tasks.filterNotNull()
+    }
+
+    private fun tasksOn(displayId: Int): List<Any> {
+        val displayField = taskInfoField("displayId") ?: return emptyList()
+        return allTasks().filter { runCatching { displayField.getInt(it) == displayId }.getOrDefault(false) }
+    }
+
+    private fun taskById(taskId: Int): Any? {
+        val idField = taskInfoField("taskId") ?: return null
+        return allTasks().firstOrNull { runCatching { idField.getInt(it) == taskId }.getOrDefault(false) }
+    }
+
+    override fun topTaskId(displayId: Int): Int = try {
+        val idField = taskInfoField("taskId")
+        if (idField == null) -1 else tasksOn(displayId).firstOrNull()?.let { idField.getInt(it) } ?: -1
+    } catch (error: Throwable) {
+        Log.w(TAG, "topTaskId failed", error)
+        -1
+    }
+
+    override fun packageOfTask(taskId: Int): String? = try {
+        taskById(taskId)?.let { task ->
+            listOf("topActivity", "baseActivity").firstNotNullOfOrNull { name ->
+                runCatching { (taskInfoField(name)?.get(task) as? ComponentName)?.packageName }.getOrNull()
+            }
+        }
+    } catch (error: Throwable) {
+        Log.w(TAG, "packageOfTask failed", error)
+        null
+    }
+
+    override fun displayOfTask(taskId: Int): Int = try {
+        taskById(taskId)?.let { taskInfoField("displayId")?.getInt(it) } ?: -1
+    } catch (error: Throwable) {
+        Log.w(TAG, "displayOfTask failed", error)
+        -1
+    }
+
+    /**
+     * Move a root task between the main display and OUR virtual displays only.
+     * Prefers IActivityTaskManager.moveRootTaskToDisplay (the call behind
+     * 'am display move-stack'); falls back to the same am command with one
+     * literal argument per value. Unsupported ROMs return "UNSUPPORTED"
+     * instead of crashing so the takeover UI can degrade explicitly.
+     */
+    override fun moveTaskToDisplay(taskId: Int, targetDisplayId: Int): String {
+        Log.i(TAG, "moveTaskToDisplay($taskId, $targetDisplayId) enter")
+        if (taskId <= 0) return "REJECTED: invalid task"
+        if (targetDisplayId != 0) {
+            synchronized(displays) {
+                if (!displays.containsKey(targetDisplayId)) return "REJECTED: unknown target display"
+            }
+        }
+        return try {
+            if (taskById(taskId) == null) return "TASK_GONE"
+            val manager = taskManager
+            val reflectionError: Throwable? = if (manager == null) {
+                IllegalStateException("ActivityTaskManager unavailable")
+            } else {
+                runCatching {
+                    manager.javaClass.getMethod("moveRootTaskToDisplay", Int::class.java, Int::class.java)
+                        .invoke(manager, taskId, targetDisplayId)
+                }.exceptionOrNull()
+            }
+            if (reflectionError != null) {
+                Log.w(TAG, "moveRootTaskToDisplay unavailable, falling back to am", reflectionError)
+                val process = ProcessBuilder(
+                    "/system/bin/am", "display", "move-stack", taskId.toString(), targetDisplayId.toString(),
+                ).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val exit = process.waitFor()
+                if (exit != 0 || output.contains("Error", ignoreCase = true) || output.contains("Exception")) {
+                    val unsupported = reflectionError is NoSuchMethodException ||
+                        output.contains("Unknown command", ignoreCase = true) ||
+                        output.contains("unknown", ignoreCase = true)
+                    return if (unsupported) "UNSUPPORTED" else "FAILED: " + output.trim().take(200)
+                }
+            }
+            if (displayOfTask(taskId) == targetDisplayId) "OK" else "FAILED: task did not land on target display"
+        } catch (error: Throwable) {
+            Log.e(TAG, "moveTaskToDisplay failed", error)
+            "FAILED: " + (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
     override fun info(): String {
         val ids = synchronized(displays) { displays.keys.toList() }
         return "pid=${Process.myPid()}, uid=${Process.myUid()}, displays=$ids"
     }
 
-    override fun destroy() {
+    private val expected = ComponentName(BuildConfig.APPLICATION_ID, "com.dshpocket.agent.OutpostAccessibilityService")
+
+    override fun ensureAccessibilityEnabled(componentName: String): String {
+        if (ComponentName.unflattenFromString(componentName) != expected) return "REJECTED: component must belong to Rurea"
+        if (context == null) return "UNAVAILABLE"
+        return try {
+            val global = command(listOf("settings", "get", "secure", Settings.Secure.ACCESSIBILITY_ENABLED))
+            if (global != "1") return "USER_CONFIRMATION_REQUIRED"
+            val services = command(listOf("settings", "get", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+            if (services.split(':').any { ComponentName.unflattenFromString(it) == expected }) "AUTHORIZED"
+            else "USER_CONFIRMATION_REQUIRED"
+        } catch (_: Exception) {
+            "UNAVAILABLE"
+        }
+    }
+
+    override fun restartAccessibility(componentName: String, gapMs: Long): String {
+        val current = repair ?: return "UNAVAILABLE"
+        val grant = ensureAccessibilityEnabled(componentName)
+        if (grant != "AUTHORIZED") return grant
+        if (!current.enabled) return "DISABLED"
+        current.reportClientBindingLost(gapMs.coerceIn(0, 2_000))
+        return "REQUESTED"
+    }
+
+    override fun accessibilityRepairState(): String {
+        val status = repair?.monitor?.status ?: return "SHELL_NOT_STARTED:0"
+        return "${status.state}:${status.attempts}"
+    }
+
+    override fun setAccessibilityRepairEnabled(enabled: Boolean) {
+        repair?.requestConsent(enabled)
+    }
+
+    internal fun startAccessibilityMonitor(handler: Handler, recoverHost: () -> Boolean, checkHost: (Boolean) -> Unit) {
+        repair = ShellAccessibilityRepair(requireNotNull(context), handler, recoverHost, checkHost)
+    }
+
+    internal fun retainForAccessibility(): Boolean = repair?.let { it.enabled && it.wirelessDebugging() != false && it.appStopped() != true } == true
+
+    internal fun accessibilityHostExited() {
+        repair?.reportClientBindingLost(0)
+    }
+
+    private inner class ShellAccessibilityRepair(
+        private val shell: Context,
+        val handler: Handler,
+        private val recoverHost: () -> Boolean,
+        private val checkHost: (Boolean) -> Unit,
+    ) {
+        private val resolver = shell.contentResolver
+        private val servicesUri = Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        private val enabledUri = Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED)
+        private val wirelessUri = Settings.Global.getUriFor("adb_wifi_enabled")
+        @Volatile var enabled = false
+            private set
+        private val accessibility by lazy { shell.getSystemService(AccessibilityManager::class.java) }
+        private var observing = false
+        private var servicesListener: AccessibilityManager.AccessibilityServicesStateChangeListener? = null
+        private var monitoring = false
+        private var clientBindingLost = false
+        private var lastObservation: Observation? = null
+        val monitor = AccessibilityRepairMonitor(
+            now = SystemClock::elapsedRealtime,
+            schedule = { task, delay -> handler.postDelayed(task, delay) },
+            cancel = handler::removeCallbacks,
+            observe = {
+                observation().also { state ->
+                    if (state != lastObservation) Log.d(TAG, "Accessibility repair observation: $state")
+                    lastObservation = state
+                }
+            },
+            recover = ::restoreRureaBinding,
+        )
+        private val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) { monitor.recheck() }
+        }
+
+        fun requestConsent(value: Boolean) {
+            enabled = value
+            handler.post { setEnabled(enabled) }
+        }
+
+        fun reportClientBindingLost(delay: Long) {
+            handler.postDelayed({
+                if (enabled) {
+                    clientBindingLost = true
+                    monitor.recheck()
+                }
+            }, delay)
+        }
+
+        private fun setEnabled(value: Boolean) {
+            if (monitoring == value) return
+            monitoring = value
+            if (value) {
+                observing = runCatching {
+                    for (uri in listOf(servicesUri, enabledUri, wirelessUri)) {
+                        resolver.registerContentObserver(uri, false, observer)
+                    }
+                }.onFailure { Log.i(TAG, "Settings observation unavailable; using accessibility state and periodic checks") }.isSuccess
+                if (!observing) {
+                    runCatching { resolver.unregisterContentObserver(observer) }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        runCatching {
+                            val listener = AccessibilityManager.AccessibilityServicesStateChangeListener { monitor.recheck() }
+                            accessibility.addAccessibilityServicesStateChangeListener({ work -> handler.post(work) }, listener)
+                            servicesListener = listener
+                        }.onFailure { Log.i(TAG, "Accessibility state listener unavailable; using periodic checks") }
+                    }
+                }
+            } else {
+                if (observing) runCatching { resolver.unregisterContentObserver(observer) }
+                observing = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    servicesListener?.let { runCatching { accessibility.removeAccessibilityServicesStateChangeListener(it) } }
+                    servicesListener = null
+                }
+                clientBindingLost = false
+                lastObservation = null
+            }
+            monitor.setEnabled(value)
+            if (!value) checkHost(false)
+        }
+
+        fun wirelessDebugging(): Boolean? = when (runCatching {
+            command(listOf("settings", "get", "global", "adb_wifi_enabled"))
+        }.getOrNull()) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
+
+        fun appStopped(): Boolean? = try {
+            val info = shell.packageManager.getApplicationInfo(expected.packageName, 0)
+            info.flags and ApplicationInfo.FLAG_STOPPED != 0 || !info.enabled
+        } catch (_: NameNotFoundException) {
+            true
+        } catch (_: Exception) {
+            null
+        }
+
+        private fun observation(): Observation {
+            val wireless = wirelessDebugging()
+            val stopped = appStopped()
+            checkHost(enabled && wireless != false && stopped != true)
+            if (wireless != true) return Observation.SHELL_DISCONNECTED
+            if (stopped != false || ensureAccessibilityEnabled(expected.flattenToString()) != "AUTHORIZED") {
+                return Observation.NEEDS_CONFIRMATION
+            }
+            if (!clientBindingLost) {
+                val connected = runCatching {
+                    accessibility.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                        .any { ComponentName.unflattenFromString(it.id.orEmpty()) == expected }
+                }.getOrNull() ?: return Observation.NEEDS_CONFIRMATION
+                if (connected) return Observation.CONNECTED
+            }
+            return if (unlockedAtHome()) Observation.AUTHORIZED else Observation.PROTECTED
+        }
+
+        private fun unlockedAtHome(): Boolean = runCatching {
+            val keyguard = shell.getSystemService(KeyguardManager::class.java)
+            if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked ||
+                !shell.getSystemService(PowerManager::class.java).isInteractive) return false
+            val foreground = tasksOn(Display.DEFAULT_DISPLAY).firstOrNull() ?: return false
+            val top = taskInfoField("topActivity")?.get(foreground) as? ComponentName ?: return false
+            val home = shell.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo ?: return false
+            top == ComponentName(home.packageName, home.name) &&
+                !PhoneBridge.isSensitivePackage(top.packageName) && !AppCatalog.isPaymentRestricted(top.packageName)
+        }.getOrDefault(false)
+
+        private fun restoreRureaBinding() {
+            if (!enabled || !unlockedAtHome()) return
+            if (!recoverHost()) {
+                Log.d(TAG, "Accessibility repair is waiting for the Android binding")
+                return
+            }
+            clientBindingLost = false
+            Log.i(TAG, "Accessibility repair restored the Rurea binding (shell pid=" + Process.myPid() + ")")
+        }
+    }
+
+    override fun getAudioMode(packageName: String): String {
+        if (AppAccessPolicy.normalize(packageName) != packageName || packageName == com.dshpocket.BuildConfig.APPLICATION_ID) return "REJECTED"
+        return runCatching { command(listOf("appops", "get", packageName, "PLAY_AUDIO")) }.getOrElse { "FAILED" }
+    }
+
+    override fun setAudioMode(packageName: String, mode: String): String {
+        if (AppAccessPolicy.normalize(packageName) != packageName || packageName == com.dshpocket.BuildConfig.APPLICATION_ID || mode !in setOf("allow", "ignore", "deny", "default", "foreground")) return "REJECTED"
+        val output = runCatching { command(listOf("appops", "set", packageName, "PLAY_AUDIO", mode)) }.getOrElse { return "FAILED" }
+        return if (output.contains("error", true) || output.contains("exception", true)) "FAILED: $output" else "OK"
+    }
+
+    private fun command(args: List<String>): String {
+        val process = ProcessBuilder(args).redirectErrorStream(true).start()
+        try {
+            if (!process.waitFor(5, TimeUnit.SECONDS)) error("command timed out")
+            val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+            check(process.exitValue() == 0) { output }
+            return output
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
+    internal fun hostProcessRunning(): Boolean = runCatching {
+        command(listOf("pidof", expected.packageName)).isNotBlank()
+    }.getOrDefault(false)
+
+    internal fun releaseDisplays() {
         val all = synchronized(displays) {
             val copy = displays.values.toList()
             displays.clear()
             copy
         }
         all.forEach { runCatching { it.release() } }
+    }
+
+    override fun destroy() {
+        releaseDisplays()
         Log.i(TAG, "destroy")
         System.exit(0)
     }
@@ -285,6 +800,12 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         const val TAG = "DshBackgroundDisplay"
         const val SHELL_PACKAGE = "com.android.shell"
         const val SHELL_UID = 2000
+        const val MAX_TASKS = 64
+        const val DISPLAY_INVALID = -1
+        val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+        val MIME_TYPE_REGEX = Regex("^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$")
+        val CLASS_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_$]*)+$")
+        const val MAX_TEXT_SHARE_CHARS = 400
         const val FLAG_PUBLIC = 1 shl 0
         const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
         const val FLAG_SUPPORTS_TOUCH = 1 shl 6

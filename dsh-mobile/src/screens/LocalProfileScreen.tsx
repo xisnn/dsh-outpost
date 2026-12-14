@@ -28,7 +28,7 @@ export function LocalProfileScreen({ onOpenButler }: { onOpenButler?: () => void
 
   return (
     <View style={styles.root}>
-      <Header title="我的" subtitle="仅本机使用" />
+      <Header title="我的" />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.notice}>
           还没有连接电脑。本机管家可以独立执行任务；连接电脑后可同步工作区、会话与文件。

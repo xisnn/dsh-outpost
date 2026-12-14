@@ -1,3 +1,4 @@
+import { switchColors } from '../design/switchColors';
 /**
  * 我的：账户余额、token 用量、外观主题、服务信息。
  *
@@ -7,7 +8,8 @@
  *   主题  ← useTheme()，切换后写入 AsyncStorage，下次启动生效
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useDialog } from '../components/RureaDialog';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -61,6 +63,7 @@ const GATEWAY_LABELS: Record<GatewayStatus, string> = {
 type NetState = 'checking' | 'ok' | 'fail';
 
 export function ProfileScreen({ active = true }: { active?: boolean }) {
+  const showDialog = useDialog();
   const {
     store,
     baseUrl,
@@ -372,10 +375,8 @@ export function ProfileScreen({ active = true }: { active?: boolean }) {
               <ActivityIndicator size="small" color={tv.colors.textTertiary} />
             ) : (
               <Switch
-                value={butlerMode}
+                value={butlerMode} {...switchColors(tv.colors, butlerMode)}
                 onValueChange={(v: boolean) => setButlerMode(v)}
-                trackColor={{ true: tv.colors.accent, false: tv.colors.bgOverlay }}
-                thumbColor={tv.colors.bg}
               />
             )}
           </View>
@@ -438,14 +439,12 @@ export function ProfileScreen({ active = true }: { active?: boolean }) {
               </Text>
             </View>
             <Switch
-              value={notifyOn}
+              value={notifyOn} {...switchColors(tv.colors, notifyOn)}
               onValueChange={(v: boolean) => {
                 setNotifyOn(v);
                 setNotifyEnabled(v);
                 if (v) vibrateShort('done');
               }}
-              trackColor={{ true: tv.colors.accent, false: tv.colors.bgOverlay }}
-              thumbColor={tv.colors.bg}
             />
           </View>
           {/*
@@ -549,7 +548,7 @@ export function ProfileScreen({ active = true }: { active?: boolean }) {
           {approvalRevoked ? (
             <Pressable
               onPress={() => {
-                Alert.alert(
+                showDialog(
                   '重新授权审批',
                   '这会重新向电脑申请一次配对，恢复「在手机上批准命令执行」的能力。\n\n' +
                     '只在你确实要恢复时才继续。',
@@ -563,7 +562,7 @@ export function ProfileScreen({ active = true }: { active?: boolean }) {
                           if (!ok) {
                             // 撤销标记没清掉（存储写失败）→ 不能假装成功。
                             // 否则用户以为恢复了，实际网关仍然拦住自动配对。
-                            Alert.alert(
+                            showDialog(
                               '重新授权没生效',
                               '本机保存的「已撤销」状态没能清除。\n\n' +
                                 '请重启 App 后再试一次。',
@@ -696,7 +695,7 @@ export function ProfileScreen({ active = true }: { active?: boolean }) {
             if (!persisted) {
               // 退出意图没能落盘：下次启动可能仍会自动登录。
               // 必须说清楚，否则用户以为已经断开，实际没有。
-              Alert.alert(
+              showDialog(
                 '断开状态没能保存',
                 '这次已经退出到配对页，但「不再自动登录」这个决定没能写入本机存储。\n\n' +
                   '下次打开 App 可能仍会自动登录。请重启 App 后再断开一次；\n' +

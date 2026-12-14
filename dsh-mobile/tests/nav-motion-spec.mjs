@@ -111,8 +111,9 @@ function fixture() {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     '../design/motion': {
       useMotionPreference: () => env.reduced,
-      MOTION: { press: 100, enter: 160, exit: 120, layout: 240, navigation: 240 },
+      MOTION: { press: 100, enter: 160, exit: 120, layout: 200, toggle: 200, navigation: 220 },
     },
+    '../design/haptics': { haptic() {} },
     '../design/theme': { useTheme: () => ({ colors: {}, type: {}, weight: {} }) },
   };
   function load(path) {
@@ -121,7 +122,14 @@ function fixture() {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
     });
     const exports = {};
-    vm.runInNewContext(outputText, { exports, require: (id) => modules[id] ?? require(id) });
+    vm.runInNewContext(outputText, {
+      exports,
+      require: (id) => {
+        if (id === '../core/gesturePhysics') return load('../src/core/gesturePhysics.ts');
+        if (id === '../rurea/capsuleOptics') return load('../src/rurea/capsuleOptics.ts');
+        return modules[id] ?? require(id);
+      },
+    });
     return exports;
   }
   function mount(component, initialProps) {
@@ -150,10 +158,11 @@ function fixture() {
   function host(render = (screen) => screen.name, rootIsList = false) {
     const result = mount(nav.NavHost, { initial: { name: 'Home' }, render, rootIsList });
     result.render();
+    const paneContainer = () => result.tree.props.children.find(child => child?.props?.onPanResponderMove || child?.type === 'View');
     Object.defineProperties(result, {
       nav: { get: () => result.tree.props.value },
-      panes: { get: () => result.tree.props.children.props.children },
-      gesture: { get: () => result.tree.props.children.props },
+      panes: { get: () => paneContainer().props.children },
+      gesture: { get: () => paneContainer().props },
     });
     return result;
   }
@@ -191,7 +200,7 @@ test('Home stays still; pushed panes enter on mount and stop on gesture/unmount'
   const enter = f.env.animations.at(-1);
   assert.equal(enter.value.value, 0);
   assert.equal(enter.config.toValue, 1);
-  assert.equal(enter.config.duration, 240);
+  assert.equal(enter.config.duration, 220);
   h.gesture.onPanResponderGrant(); h.render();
   pane.render(h.panes[1].props);
   assert.equal(enter.stopped, true);
@@ -386,6 +395,25 @@ test('segmented cancellation returns to selection and confirmed release/accessib
   tree.props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } });
   assert.deepEqual(changes, ['b', 'a', 'b']);
   assert.equal(f.env.animations.length, reducedCount);
+  segment.unmount();
+});
+
+test('segment stretches on release, retargets during travel and stays still during reduced dragging', () => {
+  const f = fixture();
+  const {SlideSegmented} = f.load('../src/components/SlideSegmented.tsx');
+  const props = {options:[{value:'a',label:'A'},{value:'b',label:'B'}], value:'a', itemWidth:100, onChange() {}};
+  const segment = f.mount(SlideSegmented, props);
+  let tree = segment.render();
+  tree.props.onPressIn(touch(150)); tree.props.onPress(touch(150));
+  const stretch = f.env.animations.find(a => a.config.toValue === 1.08);
+  assert.ok(stretch); stretch.finish();
+  assert.equal(f.env.animations.at(-1).config.toValue, 1);
+  tree.props.onPressIn(touch(30)); tree.props.onPress(touch(30));
+  assert.equal(f.env.animations.at(-1).config.toValue, 0);
+  f.env.reduced = true; tree = segment.render(props);
+  const position = tree.props.children[0].props.style[1].transform[0].translateX.value;
+  tree.props.onPressIn(touch(30)); tree.props.onResponderMove(touch(160));
+  assert.equal(position.value, 0);
   segment.unmount();
 });
 

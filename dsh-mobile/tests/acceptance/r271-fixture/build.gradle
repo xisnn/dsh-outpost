@@ -1,0 +1,11 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.rurea.guides'
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig { minSdk 26; targetSdk rootProject.ext.targetSdkVersion }
+    flavorDimensions 'source'
+    productFlavors {
+        trail { dimension 'source'; applicationId 'com.rurea.guides.trail' }
+        coast { dimension 'source'; applicationId 'com.rurea.guides.coast' }
+    }
+}

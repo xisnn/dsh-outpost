@@ -59,6 +59,14 @@ react {
         if (project.hasProperty('DSH_TEST_METRO_CONFIG')) {
             bundleConfig = file(project.property('DSH_TEST_METRO_CONFIG'))
         }
+        // Isolated verification APKs must be self-contained: bundle the JS
+        // even for the debug variant so acceptance never depends on Metro.
+        debuggableVariants = []
+    }
+    // Rurea agent-first production entry (A2 decoupling). Independent of the
+    // isolated-test mechanism above; the default dsh build (index.js) is unchanged.
+    if (project.hasProperty('DSH_RUREA_ENTRY')) {
+        entryFile = file(project.property('DSH_RUREA_ENTRY'))
     }
     /* Autolinking */
     autolinkLibrariesWithApp()
@@ -88,6 +96,7 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.dshpocket"
+    compileOptions { coreLibraryDesugaringEnabled true }
     buildFeatures { aidl true }
     if (project.hasProperty('DSH_TEST_BUILD_TYPE')) {
         def isolatedType = project.property('DSH_TEST_BUILD_TYPE').toString()
@@ -97,19 +106,57 @@ android {
         testBuildType isolatedType
     }
     packagingOptions { jniLibs { useLegacyPackaging = true } }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r264') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r264-instrumentation')
+        sourceSets.androidTest.manifest.srcFile('../../tests/acceptance/r264-instrumentation/AndroidManifest.xml')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r258') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r258-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r265') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r265-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r266') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r266-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r272') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r272-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r277') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r277-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r279') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r279-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r276') {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r276-instrumentation')
+    }
+    if (project.findProperty('DSH_TEST_APPLICATION_ID') in ['com.dshoutpost.p1.r271', 'com.dshoutpost.p1.r272']) {
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r271-instrumentation')
+    }
+    if (project.hasProperty('DSH_R19_FIXTURE')) {
+        if (project.findProperty('DSH_TEST_APPLICATION_ID') != 'com.dshoutpost.p1.r19') throw new GradleException('R19 requires its isolated application id')
+        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r19-instrumentation')
+    }
     sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/runtimeJniLibs'))
     if (project.hasProperty('DSH_RUNTIME_NATIVE_DIR')) {
-        sourceSets.main.jniLibs.srcDir(project.property('DSH_RUNTIME_NATIVE_DIR'))
+        def legacyNative = tasks.register('stageLegacyRuntimeNative', Sync) {
+            from project.property('DSH_RUNTIME_NATIVE_DIR')
+            rename { name -> name == 'libproot.so' ? 'libdsh-runtime-proot.so' : name }
+            into layout.buildDirectory.dir('generated/legacyRuntimeJniLibs')
+        }
+        sourceSets.main.jniLibs.srcDir(legacyNative)
     }
     if (project.hasProperty('DSH_RUNTIME_ASSETS_DIR')) {
         sourceSets.main.assets.srcDir(project.property('DSH_RUNTIME_ASSETS_DIR'))
     }
     defaultConfig {
         applicationId "com.dshpocket"
+        buildConfigField 'boolean', 'BUNDLED_TEST_ENTRY', project.hasProperty('DSH_TEST_ENTRY_FILE').toString()
         // Explicit isolated package for native/RN lifecycle verification; never a release fallback.
         if (project.hasProperty('DSH_TEST_APPLICATION_ID')) {
             def testId = project.property('DSH_TEST_APPLICATION_ID').toString()
-            if (!(testId ==~ /com\.dshoutpost\.p1\.[a-z][a-z0-9_]*/)) {
+            if (!(testId ==~ 'com\\.dshoutpost\\.[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*')) {
                 throw new GradleException('Invalid isolated P1 test application id')
             }
             applicationId testId
@@ -180,8 +227,8 @@ android {
                 signingConfig signingConfigs.release
             } else if (allowDebugSigning) {
                 logger.warn(
-                    '⚠️ release 变体正在使用 debug 签名（DSH_ALLOW_DEBUG_RELEASE_SIGNING=true）。' +
-                    ' 这个包**不能**作为正式发布包，也不应交给用户。'
+                    'release variant is using debug signing (DSH_ALLOW_DEBUG_RELEASE_SIGNING=true). ' +
+                    'This package is for smoke testing and must not be shipped to users.'
                 )
                 signingConfig signingConfigs.debug
             } else {
@@ -200,6 +247,7 @@ def buildRuntimeRunner = tasks.register('buildRuntimeRunner', Exec) {
     def runtimeOutput = layout.buildDirectory.dir('generated/runtimeJniLibs')
     def runtimeAbis = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
     inputs.file(file('src/main/cpp/runtime-runner.c'))
+    inputs.file(file('src/main/cpp/speech-decoder.c'))
     inputs.file(file('../../scripts/build-runtime-native.mjs'))
     inputs.property('abis', runtimeAbis)
     outputs.dir(runtimeOutput)
@@ -207,7 +255,29 @@ def buildRuntimeRunner = tasks.register('buildRuntimeRunner', Exec) {
         new File(android.sdkDirectory, 'ndk/' + rootProject.ext.ndkVersion).absolutePath,
         runtimeOutput.get().asFile.absolutePath, runtimeAbis
 }
-tasks.named('preBuild').configure { dependsOn(buildRuntimeRunner) }
+
+// Stage only the ABI packs requested by this APK variant.
+def stageBuiltinSandboxAssets = tasks.register('stageBuiltinSandboxAssets', Sync) {
+    def requested = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
+        .split(',')
+        .collect { it.trim() }
+        .findAll { it }
+    def supported = ['arm64-v8a', 'x86_64']
+    def selected = requested.findAll { it in supported }.unique()
+    if (selected.isEmpty()) selected = ['arm64-v8a']
+    inputs.property('abis', selected)
+    selected.each { abi ->
+        from(file("src/main/sandbox-packs/${abi}")) {
+            into("sandbox-packs/${abi}")
+        }
+    }
+    into(layout.buildDirectory.dir('generated/builtinSandboxAssets'))
+}
+android.sourceSets.main.assets.srcDir(stageBuiltinSandboxAssets)
+tasks.named('preBuild').configure {
+    dependsOn(buildRuntimeRunner)
+    dependsOn(stageBuiltinSandboxAssets)
+}
 
 // ── release 签名强制检查（执行阶段）────────────────────────────────
 //
@@ -251,10 +321,25 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = uri('https://jitpack.io') } }
+        filter { includeGroup 'cz.adaptech.tesseract4android' }
+    }
+}
+
 dependencies {
+    implementation("androidx.webkit:webkit:1.14.0")
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    // Native engine only. Bundled tessdata_fast 4.1.0 (65727574), license in assets/ocr.
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("com.facebook.fresco:animated-webp:3.6.0")
+    implementation("com.facebook.fresco:webpsupport:3.6.0")
     implementation project(':agent-core')
+    implementation project(':adb-pairing')
+    implementation "org.conscrypt:conscrypt-android:2.9.0"
     implementation "dev.rikka.shizuku:api:13.1.5"
     implementation "dev.rikka.shizuku:provider:13.1.5"
 
@@ -262,6 +347,7 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
@@ -269,4 +355,3 @@ dependencies {
         implementation jscFlavor
     }
 }
-

@@ -3,12 +3,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../design/theme';
 
 /**
- * P4-0.3 #22：息屏语义明示。与 native AgentService 的 ACTION_SCREEN_OFF → stop()
- * 行为逐字一致：息屏终止当前任务；仅切后台（FGS 继续）不影响执行。
- * 纯展示组件，不改变任何安全姿态；语义变更需另立产品决策。
+ * 息屏语义的说明文字。
+ *
+ * R26.3 起不再常驻在聊天输入框下方（那两行会挤占底栏），改收进
+ * 「设置 → 手机操作与后台副屏」里，由调用方决定放在哪。
  */
 export const SCREEN_OFF_SEMANTICS_TEXT =
-  '息屏即终止：屏幕关闭时当前任务会停止，亮屏后需重新发起；仅把应用切到后台不影响执行。';
+  '息屏后，对话和文档任务可继续。操作主屏时息屏会安全停止，亮屏后可重新发起。';
 
 export function AgentScreenOffNotice() {
   const tv = useTheme();
@@ -20,6 +21,6 @@ export function AgentScreenOffNotice() {
 }
 
 const styles = StyleSheet.create({
-  row: { paddingHorizontal: 16, paddingBottom: 6 },
-  text: { fontSize: 12, lineHeight: 17 },
+  row: { paddingHorizontal: 20, paddingBottom: 12 },
+  text: { fontSize: 12, lineHeight: 18, textAlign: 'left' },
 });

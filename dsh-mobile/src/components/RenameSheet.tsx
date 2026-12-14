@@ -6,7 +6,8 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
 import { MotionModal as Modal } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 

@@ -26,7 +26,6 @@ function home(overrides = {}) {
       useNav: () => ({ stack: [{ name: 'Home' }], push: () => undefined, popToRoot: () => undefined }),
     },
     './ChatScreen': { ChatScreen: 'Chat' },
-    './LocalButlerScreen': { LocalButlerScreen: 'LocalButler' },
     './AgentButlerScreen': { AgentButlerScreen: 'AgentButler' },
     './LocalProfileScreen': { LocalProfileScreen: 'LocalProfile' },
     './ProfileScreen': { ProfileScreen: 'Profile' },

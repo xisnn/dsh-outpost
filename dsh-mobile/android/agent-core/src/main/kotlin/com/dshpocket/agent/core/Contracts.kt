@@ -13,12 +13,43 @@ enum class RunPhase {
     INTERRUPTED,
 }
 
+data class ModelImagePart(
+    val mimeType: String,
+    val base64Data: String,
+)
+
 data class RunSpec(
     val id: String,
     val goal: String,
     val maxSteps: Int = 24,
     /** Prior user/assistant turns for multi-turn runs; tool messages are not replayed. */
     val priorMessages: List<AgentMessage> = emptyList(),
+    val goalImages: List<ModelImagePart> = emptyList(),
+    val profileId: String? = null,
+    val modelName: String? = null,
+    val synthesizeOnStepLimit: Boolean = false,
+    val sessionId: String? = null,
+    val historyGoal: String = goal,
+)
+
+data class RunCheckpoint(
+    val step: Int,
+    val modelName: String? = null,
+    val profileId: String? = null,
+    val summaryLines: List<String> = emptyList(),
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val compactionCount: Int = 0,
+    val savedAt: Long = System.currentTimeMillis(),
+)
+
+data class RunEventRecord(
+    val seq: Int,
+    val type: String,
+    val toolName: String? = null,
+    val status: String? = null,
+    val detail: String = "",
+    val at: Long = System.currentTimeMillis(),
 )
 
 data class RunSnapshot(
@@ -36,6 +67,13 @@ data class RunSnapshot(
     /** STARTED, OK, DENIED or ERROR. STARTED means the process died mid-tool. */
     val lastToolStatus: String? = null,
     val resultText: String? = null,
+    val createdAt: Long = updatedAt,
+    val events: List<RunEventRecord> = emptyList(),
+    val reconciledAt: Long? = null,
+    val checkpoint: RunCheckpoint? = null,
+    val deliverables: List<OfficeDeliverable> = emptyList(),
+    val sessionId: String? = null,
+    val interruptionReported: Boolean = false,
 )
 
 data class RunResult(
@@ -49,9 +87,18 @@ data class RunResult(
 
 sealed interface AgentMessage {
     data class System(val text: String) : AgentMessage
-    data class User(val text: String) : AgentMessage
-    data class Assistant(val text: String?, val calls: List<ToolCall> = emptyList()) : AgentMessage
-    data class Tool(val callId: String, val name: String, val content: String) : AgentMessage
+    data class User(val text: String, val images: List<ModelImagePart> = emptyList(), val reminder: Boolean = false) : AgentMessage
+    data class Assistant(
+        val text: String?,
+        val calls: List<ToolCall> = emptyList(),
+        val closesCompactedHistory: Boolean = false,
+    ) : AgentMessage
+    data class Tool(
+        val callId: String,
+        val name: String,
+        val content: String,
+        val images: List<ModelImagePart> = emptyList(),
+    ) : AgentMessage
 }
 
 data class ToolSpec(
@@ -85,6 +132,9 @@ data class ToolResult(
     val status: ToolStatus,
     val content: String,
     val digest: String,
+    val images: List<ModelImagePart> = emptyList(),
+    val deliverable: OfficeDeliverable? = null,
+    val playbookObservation: PlaybookObservation? = null,
 )
 
 /** Deterministic canonical form for approval binding; not a general JSON encoder. */

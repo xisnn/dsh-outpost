@@ -45,6 +45,46 @@ class AgentLoopTest {
     }
 
     @Test
+    fun collectionWrapUpBlocksBeforeApprovalAndStillProducesTheDocument() {
+        val (workspace, _) = workspace()
+        var physicalScrolls = 0
+        val scroll = object : AgentTool {
+            override val spec = ToolSpec("phone_scroll", "scroll")
+            override val risk = ToolRisk.PHONE
+            override fun execute(call: ToolCall): ToolOutput {
+                physicalScrolls++
+                return ToolOutput(ToolStatus.OK, "scroll $physicalScrolls")
+            }
+        }
+        val model = FakeModel(
+            ModelReply.Calls(listOf(ToolCall("first", "phone_scroll"))),
+            ModelReply.Calls(listOf(ToolCall("note", "workspace_append", mapOf("path" to "notes.md", "content" to "saved source")))),
+            ModelReply.Calls(listOf(ToolCall("read", "workspace_read", mapOf("path" to "notes.md")))),
+            ModelReply.Calls(listOf(ToolCall("blocked", "phone_scroll"))),
+            ModelReply.Calls(listOf(ToolCall("draft", "workspace_write", mapOf("path" to "report.md", "content" to "# Report\n\nsaved source")))),
+            ModelReply.Text("Document ready"),
+        )
+        val gate = RecordingGate(ApprovalDecision.ALLOW_ONCE)
+        val store = FileRunStore(temporary.newFolder("runs").toPath())
+        val executor = ActionExecutor(
+            ToolRegistry(listOf(scroll, WorkspaceAppendTool(workspace), WorkspaceReadTool(workspace), WorkspaceWriteTool(workspace))),
+            gate,
+        )
+        val result = AgentLoop(model, executor, store, collectionScreen = {
+            CollectionBudgetGuard.Screen("dev.sample.catalog", "page-$physicalScrolls")
+        }).run(RunSpec("r11", "Find the best option and write a report", maxSteps = 8))
+        assertEquals(RunPhase.COMPLETED, result.phase)
+        assertEquals(1, physicalScrolls)
+        assertEquals(listOf("first", "note", "draft"), gate.requests.map { it.call.id })
+        assertTrue(result.toolResults.single { it.callId == "blocked" }.content.contains("COLLECTION_WRAP_UP_RESERVED"))
+        assertTrue(model.requests.all { it.messages.first() == model.requests.first().messages.first() })
+        val wrapUp = model.requests[3].messages.last() as AgentMessage.User
+        assertTrue(wrapUp.reminder && wrapUp.text.contains("wrap-up budget is active"))
+        assertEquals(1, model.requests.last().messages.count { it == wrapUp })
+        assertEquals("# Report\n\nsaved source", Files.readString(workspace.resolve("report.md")))
+    }
+
+    @Test
     fun `read then approved write then final text completes`() {
         val (workspace, registry) = workspace()
         Files.writeString(workspace.root.resolve("input.txt"), "hello")
@@ -74,7 +114,7 @@ class AgentLoopTest {
         assertEquals(ToolStatus.OK, result.toolResults[1].status)
         assertEquals(1, gate.requests.size)
         assertEquals("c2", gate.requests[0].call.id)
-        assertEquals(digestArguments(gate.requests[0].call.arguments), gate.requests[0].digest)
+        assertEquals(digestArguments(mapOf("call" to gate.requests[0].call.arguments, "base" to "missing")), gate.requests[0].digest)
         assertTrue(result.messages.any { it is AgentMessage.Tool && it.content == "hello" })
         assertEquals(RunPhase.COMPLETED, store.snapshot("run-1")?.phase)
         assertEquals("workspace_write", store.snapshot("run-1")?.lastToolName)
@@ -334,6 +374,8 @@ class AgentLoopTest {
 
     @Test
     fun `older tool results age out of the model request but stay in the run transcript`() {
+        // R27.12：批量定锚后，6 步远未攒够一整批，预算也充裕 —— 已发出的工具结果必须原样保留，
+        // 这正是前缀缓存能逐字节命中的前提。
         val (model, result) = echoRun(
             { call -> "payload-${call.id}" },
             ModelReply.Calls(listOf(ToolCall("c1", "echo"))),
@@ -353,12 +395,32 @@ class AgentLoopTest {
         assertEquals((1..6).map { "c$it" }, sent.map { it.callId })
         assertEquals(List(6) { "echo" }, sent.map { it.name })
         assertEquals(
-            (3..6).map { "payload-c$it" },
-            sent.takeLast(AgentLoop.RECENT_TOOL_RESULTS).map { it.content },
+            (1..6).map { "payload-c$it" },
+            sent.map { it.content },
+        )
+
+        // 攒够一整批后一次性清理：最旧的若干条换成占位符，最近 N 条保持原文，
+        // 调用 id 与工具名仍然成对保留。
+        val aged = mutableListOf<AgentMessage>(
+            AgentMessage.System("rules"),
+            AgentMessage.User("goal"),
+        )
+        for (id in 1..12) {
+            aged += AgentMessage.Assistant(null, listOf(ToolCall("c$id", "echo")))
+            aged += AgentMessage.Tool("c$id", "echo", "payload-c$id")
+        }
+        val (projected, report) = ContextCompactor.compactForRequest(aged, ContextBudget(keepRecentToolResults = 4))
+        assertTrue(report.applied)
+        assertEquals("tool_age", report.stage)
+        val agedTools = projected.filterIsInstance<AgentMessage.Tool>()
+        assertEquals((1..12).map { "c$it" }, agedTools.map { it.callId })
+        assertEquals(List(12) { "echo" }, agedTools.map { it.name })
+        assertEquals(
+            (9..12).map { "payload-c$it" },
+            agedTools.takeLast(4).map { it.content },
         )
         assertTrue(
-            sent.dropLast(AgentLoop.RECENT_TOOL_RESULTS)
-                .all { it.content.contains("omitted to fit the context window") },
+            agedTools.dropLast(4).all { it.content.contains("omitted to fit the context window") },
         )
 
         val assistants = model.requests.last().messages.filterIsInstance<AgentMessage.Assistant>()
@@ -382,5 +444,207 @@ class AgentLoopTest {
 
         val sent = model.requests.last().messages.filterIsInstance<AgentMessage.Tool>()
         assertEquals(listOf("payload-c1", "payload-c2"), sent.map { it.content })
+    }
+
+    private class FakeStreamingModel(
+        private val steps: List<Pair<List<String>, ModelReply>>,
+    ) : StreamingModelClient {
+        private var index = 0
+
+        override fun complete(request: ModelRequest): ModelReply = complete(request) { }
+
+        override fun complete(request: ModelRequest, onText: (String) -> Unit): ModelReply {
+            val (deltas, reply) = steps.getOrNull(index++)
+                ?: return ModelReply.Failure("no-reply", "fake streaming model exhausted")
+            for (delta in deltas) onText(delta)
+            return reply
+        }
+    }
+
+    @Test
+    fun `streaming model emits step start and incremental text deltas across steps`() {
+        val (workspace, registry) = workspace()
+        Files.writeString(workspace.root.resolve("input.txt"), "hello")
+        val model = FakeStreamingModel(
+            listOf(
+                listOf("Reading ", "file...") to ModelReply.Calls(
+                    listOf(ToolCall("c1", "workspace_read", mapOf("path" to "input.txt"))),
+                    "Reading file...",
+                ),
+                listOf("File ", "says ", "hello.") to ModelReply.Text("File says hello."),
+            ),
+        )
+        val trace = mutableListOf<String>()
+        val observer = object : RunObserver {
+            override fun onStepStarted(step: Int) {
+                trace += "step:$step"
+            }
+
+            override fun onText(delta: String) {
+                trace += "delta:$delta"
+            }
+        }
+        val result = AgentLoop(
+            model,
+            ActionExecutor(registry, RecordingGate(ApprovalDecision.ALLOW_ONCE)),
+            MemoryRunStore(),
+            observer = observer,
+        ).run(RunSpec("run-stream", "read and explain", maxSteps = 4))
+
+        assertEquals(RunPhase.COMPLETED, result.phase)
+        assertEquals("File says hello.", result.finalText)
+        assertEquals(
+            listOf(
+                "step:1",
+                "delta:Reading ",
+                "delta:file...",
+                "step:2",
+                "delta:File ",
+                "delta:says ",
+                "delta:hello.",
+            ),
+            trace,
+        )
+    }
+
+    @Test
+    fun `streaming observer receives tool lifecycle alongside text deltas`() {
+        val (workspace, registry) = workspace()
+        Files.writeString(workspace.root.resolve("input.txt"), "ok")
+        val model = FakeStreamingModel(
+            listOf(
+                listOf("Checking") to ModelReply.Calls(
+                    listOf(ToolCall("c1", "workspace_read", mapOf("path" to "input.txt"))),
+                    "Checking",
+                ),
+                listOf("All done") to ModelReply.Text("All done"),
+            ),
+        )
+        val trace = mutableListOf<String>()
+        val observer = object : RunObserver {
+            override fun onStepStarted(step: Int) {
+                trace += "step:$step"
+            }
+
+            override fun onText(delta: String) {
+                trace += "text:$delta"
+            }
+
+            override fun onToolStarted(call: ToolCall) {
+                trace += "tool_start:${call.name}"
+            }
+
+            override fun onToolFinished(call: ToolCall, result: ToolResult) {
+                trace += "tool_end:${call.name}:${result.status}"
+            }
+        }
+        val result = AgentLoop(
+            model,
+            ActionExecutor(registry, RecordingGate(ApprovalDecision.ALLOW_ONCE)),
+            MemoryRunStore(),
+            observer = observer,
+        ).run(RunSpec("run-stream-tools", "check", maxSteps = 4))
+
+        assertEquals(RunPhase.COMPLETED, result.phase)
+        assertEquals(
+            listOf(
+                "step:1",
+                "text:Checking",
+                "tool_start:workspace_read",
+                "tool_end:workspace_read:OK",
+                "step:2",
+                "text:All done",
+            ),
+            trace,
+        )
+    }
+
+    @Test
+    fun `in-flight model failure when control is stopped persists interrupted with stop reason`() {
+        val (_, registry) = workspace()
+        val store = MemoryRunStore()
+        var stopped = false
+        val model = object : ModelClient {
+            override fun complete(request: ModelRequest): ModelReply {
+                stopped = true
+                return ModelReply.Failure("model-transport", "Socket closed")
+            }
+        }
+        val result = AgentLoop(
+            model,
+            ActionExecutor(registry, RecordingGate(ApprovalDecision.ALLOW_ONCE)),
+            store,
+            control = object : RunControl {
+                override fun beforeStep(): Boolean = !stopped
+                override fun isStopped(): Boolean = stopped
+                override fun stopReason(): String = "fgs-system-timeout"
+            },
+        ).run(RunSpec("run-abort", "abort in flight", maxSteps = 3))
+
+        assertEquals(RunPhase.INTERRUPTED, result.phase)
+        assertEquals("fgs-system-timeout", result.error)
+        assertEquals(RunPhase.INTERRUPTED, store.snapshot("run-abort")?.phase)
+        assertEquals("fgs-system-timeout", store.snapshot("run-abort")?.reason)
+    }
+
+    @Test
+    fun `tool boundary can report a lost display before blocking the next model step`() {
+        val tool = PhoneVetoTool()
+        val gate = RecordingGate(ApprovalDecision.ALLOW_ONCE)
+        val expectedCall = ToolCall("c1", "phone_test")
+        val model = FakeModel(ModelReply.Calls(listOf(expectedCall)))
+        var modelSteps = 0
+        val result = AgentLoop(
+            model,
+            ActionExecutor(
+                ToolRegistry(listOf(tool)),
+                gate,
+                preApproval = { _, _ -> ToolOutput(ToolStatus.ERROR, "BACKGROUND_DISPLAY_LOST") },
+            ),
+            MemoryRunStore(),
+            control = object : RunControl {
+                override fun beforeStep(): Boolean = ++modelSteps == 1
+                override fun beforeTool(call: ToolCall): Boolean = call == expectedCall
+            },
+        ).run(RunSpec("run-display-lost", "read the display", maxSteps = 3))
+
+        assertEquals(RunPhase.INTERRUPTED, result.phase)
+        assertEquals(1, model.requests.size)
+        assertEquals(ToolStatus.ERROR, result.toolResults.single().status)
+        assertEquals("BACKGROUND_DISPLAY_LOST", result.toolResults.single().content)
+        assertTrue(gate.requests.isEmpty())
+        assertFalse(tool.executed)
+    }
+
+    @Test
+    fun `safety policy hard deny in agent loop refuses without approval or execution`() {
+        val tool = PhoneVetoTool()
+        val registry = ToolRegistry(listOf(tool))
+        val gate = RecordingGate(ApprovalDecision.ALLOW_ONCE)
+        val store = MemoryRunStore()
+        val model = FakeModel(
+            ModelReply.Calls(listOf(ToolCall("c1", "phone_test"))),
+            ModelReply.Text("stopped payment"),
+        )
+        val executor = ActionExecutor(
+            registry,
+            gate,
+            safetyPolicy = { _, _ ->
+                ActionSafetyPolicy.Verdict(
+                    ActionSafetyPolicy.Tier.HARD_DENY,
+                    "PAYMENT_HARD_DENIED",
+                    "payment action is hard-denied",
+                )
+            },
+        )
+        val result = AgentLoop(model, executor, store)
+            .run(RunSpec("run-hard-deny", "pay", maxSteps = 3))
+
+        assertEquals(RunPhase.COMPLETED, result.phase)
+        assertTrue(gate.requests.isEmpty())
+        assertFalse(tool.executed)
+        assertEquals(ToolStatus.DENIED, result.toolResults.single().status)
+        assertTrue(result.messages.any { it is AgentMessage.Tool && it.content.contains("PAYMENT_HARD_DENIED") })
+        assertFalse(store.snapshot("run-hard-deny")!!.lastToolStatus == "STARTED")
     }
 }

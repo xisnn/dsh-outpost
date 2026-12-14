@@ -40,7 +40,8 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useDialog } from '../components/RureaDialog';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 
 import { useTheme } from '../design/theme';
@@ -80,6 +81,7 @@ const ERROR_TEXT: Record<DeviceListErrorKind, { title: string; hint: string }> =
 };
 
 export function DevicesScreen() {
+  const showDialog = useDialog();
   const tv = useTheme();
   const styles = React.useMemo(() => makeStyles(tv), [tv]);
   const { store, baseUrl, revokeOwnApproval } = useApp();
@@ -173,7 +175,7 @@ export function DevicesScreen() {
         // 但「服务端撤销失败 + 本地清理成功」也是 failed —— 那种情况下
         // 提示「撤销成功」是假的，用户以为踢掉了，其实电脑上还留着。
         if (outcome === 'failed') {
-          Alert.alert(
+          showDialog(
             '撤销失败',
             '网络不通或者没有权限，电脑上的授权**还在**。\n\n' +
               '请确认手机和电脑在同一个网络后重试。\n' +
@@ -203,7 +205,7 @@ export function DevicesScreen() {
         if (isSelf) {
           const local = await revokeOwnApproval();
           if (!local.localOk) {
-            Alert.alert(
+            showDialog(
               '已撤销，但本机清理不完整',
               '电脑上的授权已经撤销。但本机的设备凭据没能完全清除，' +
                 '建议到「我的 → 退出并清除所有授权」再清一次。',
@@ -220,7 +222,7 @@ export function DevicesScreen() {
   const askRevoke = useCallback(
     (device: PairedDevice) => {
       const isSelf = isSameDevice(device, selfClientId, selfId);
-      Alert.alert(
+      showDialog(
         isSelf ? '撤销这台手机？' : `撤销「${device.name}」？`,
         isSelf
           ? '撤销后这台手机就失去审批权限，需要重新扫码配对才能用。\n\n' +

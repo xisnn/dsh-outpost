@@ -30,3 +30,12 @@ export function copyTextToClipboard(text: string): boolean {
     return false;
   }
 }
+
+export async function readTextFromClipboard(): Promise<string> {
+  try {
+    const raw = await Clipboard.getString();
+    return typeof raw === 'string' ? raw : '';
+  } catch {
+    return '';
+  }
+}

@@ -11,6 +11,8 @@
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
+		74C39A7B5E134F478126D7A1 /* rurea_reading.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 74C39A7B5E134F478126D7A3 /* rurea_reading.ttf */; };
+		74C39A7B5E134F478126D7A2 /* rurea-reading.txt in Resources */ = {isa = PBXBuildFile; fileRef = 74C39A7B5E134F478126D7A4 /* rurea-reading.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +26,8 @@
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = DshPocket/AppDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = DshPocket/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		74C39A7B5E134F478126D7A3 /* rurea_reading.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = rurea_reading.ttf; path = ../android/app/src/main/res/font/rurea_reading.ttf; sourceTree = SOURCE_ROOT; };
+		74C39A7B5E134F478126D7A4 /* rurea-reading.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "rurea-reading.txt"; path = ../android/app/src/main/assets/licenses/rurea-reading.txt; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -159,6 +163,8 @@
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
+				74C39A7B5E134F478126D7A1 /* rurea_reading.ttf in Resources */,
+				74C39A7B5E134F478126D7A2 /* rurea-reading.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

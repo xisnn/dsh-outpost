@@ -34,7 +34,7 @@ const legacyRuntime = process.argv.includes('--legacy-runtime');
 const allowTestSigning = process.argv.includes('--allow-test-signing');
 const signingConfigPath = arg('--signing-config', '.github/release-signing.json');
 const required = legacyRuntime
-  ? ['libdsh-runtime-runner.so', 'libproot.so', 'libproot-loader.so', 'libtalloc.so', 'libandroid-shmem.so']
+  ? ['libdsh-runtime-runner.so', 'libdsh-runtime-proot.so', 'libproot-loader.so', 'libtalloc.so', 'libandroid-shmem.so']
   : ['libreactnative.so', 'libhermes.so'];
 const entries = execFileSync('jar', ['tf', apk], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   .split(/\r?\n/).filter(Boolean);

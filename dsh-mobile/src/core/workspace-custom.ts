@@ -19,17 +19,3 @@ export const EMOJI_CHOICES = [
   '📁', '💼', '🚀', '🧪', '🛠️', '📦', '🎨', '📊',
   '🤖', '🧠', '🌱', '🔥', '💡', '🗂️', '⚙️', '🎯',
 ];
-
-export function applyCustom<T extends { path: string; name: string }>(
-  ws: T,
-  map: Record<string, WorkspaceCustom>,
-): T & { emoji?: string; customName?: string } {
-  const c = map[ws.path];
-  if (!c) return ws;
-  return {
-    ...ws,
-    name: c.name?.trim() || ws.name,
-    emoji: c.emoji,
-    customName: c.name?.trim() || undefined,
-  };
-}

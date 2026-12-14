@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.rurea.guides.trail.PRIVATE_NOTES" android:protectionLevel="signature" />
+    <application>
+        <provider android:name=".BriefSamples" android:authorities="com.rurea.guides.trail.samples" android:exported="true" android:grantUriPermissions="true">
+            <path-permission android:path="/notes" android:readPermission="com.rurea.guides.trail.PRIVATE_NOTES" />
+        </provider>
+    </application>
+</manifest>

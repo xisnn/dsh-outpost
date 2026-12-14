@@ -555,13 +555,3 @@ export class DesktopButlerClient implements ButlerClient {
     return Promise.reject(new ButlerClientError('unsupported-on-desktop'));
   }
 }
-
-export function createButlerClient(options: {
-  location: HostLocation;
-  store: DesktopTaskStore;
-  runtime: LocalRuntimeClient;
-}): ButlerClient {
-  return options.location === 'local'
-    ? new LocalButlerClient(options.runtime)
-    : new DesktopButlerClient(options.store);
-}

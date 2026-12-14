@@ -1,7 +1,9 @@
 /**
- * 设计令牌 —— 支持明暗两套色板，可运行时切换。
+ * 设计令牌 —— 支持两套官方品牌主题（Rurea / Hotaru），每套各有浅色与暗夜色板，可运行时切换。
  *
- * 视觉元素与动效借鉴 open-claude-ui 的 CDS 规范，配色用中性灰阶 + 深蓝强调色。
+ * 配色遵循 Rurea 统一视觉体系（宣纸暖白 × 暮紫暗夜 × 紫藤雅韵）
+ * 与 Hotaru 樱花白猫柔月体系（浅樱宣纸 × 樱夜深紫 × 樱玫雅韵），
+ * 正文对比度 ≥ 7:1，辅助文字与四色语义标签 ≥ 4.5:1。
  *
  * 用法：
  *   const t = useTheme();           // 在组件里
@@ -101,8 +103,16 @@ export interface Palette {
   accentWash: string;
   onAccent: string;
 
+  brand: string;
+  brandHover: string;
+  brandWash: string;
+  onBrand: string;
+
   blue: string;
   blueWash: string;
+
+  surfaceElevated: string;
+  fillControl: string;
 
   bubbleUser: string;
   bubbleUserBorder: string;
@@ -116,6 +126,11 @@ export interface Palette {
   warningWash: string;
   danger: string;
   dangerWash: string;
+
+  gold: string;
+  goldWash: string;
+  sakura: string;
+  sakuraWash: string;
 
   toolBg: string;
   toolBorder: string;
@@ -131,152 +146,340 @@ export interface Palette {
   fadeBase: string;
 }
 
-/** 纯白主题 */
+/** 纯白主题（素白纸面 × 紫藤墨调） */
 export const lightPalette: Palette = {
-  bg: '#ffffff',
-  bgRaised: '#fafafa',
-  bgCard: '#f4f4f5',
-  bgOverlay: '#ededee',
-  bgHover: '#e6e6e8',
+  bg: '#FDFCFE',
+  bgRaised: '#F9F7FB',
+  bgCard: '#F2EEF6',
+  bgOverlay: '#EAE4F0',
+  bgHover: '#E2DAE9',
 
-  text: '#17181a',
-  textSecondary: '#5f6368',
-  textTertiary: '#8b8f96',
-  textFaint: '#b4b8be',
+  text: '#231F2D',
+  textSecondary: '#585168',
+  textTertiary: '#635B73',
+  textFaint: '#6F677F',
 
-  accent: '#2f6bb0',
-  accentBright: '#24568f',
-  accentDim: '#8fb4dc',
-  accentWash: 'rgba(47,107,176,0.09)',
-  onAccent: '#ffffff',
+  accent: '#4A689E',
+  accentBright: '#365080',
+  accentDim: 'rgba(110,91,146,0.44)',
+  accentWash: 'rgba(74,104,158,0.09)',
+  onAccent: '#FFFFFF',
 
-  blue: '#2f6bb0',
-  blueWash: 'rgba(47,107,176,0.09)',
+  brand: '#756497',
+  brandHover: '#8776A9',
+  brandWash: 'rgba(117,100,151,0.07)',
+  onBrand: '#FFFFFF',
 
-  bubbleUser: '#f1f1f2',
-  bubbleUserBorder: 'rgba(0,0,0,0.055)',
+  blue: '#4A689E',
+  blueWash: 'rgba(74,104,158,0.09)',
 
-  border: 'rgba(0,0,0,0.075)',
-  borderStrong: 'rgba(0,0,0,0.13)',
+  surfaceElevated: '#FFFFFF',
+  fillControl: 'rgba(68,58,86,0.055)',
 
-  success: '#2e7d52',
-  successWash: 'rgba(46,125,82,0.10)',
-  warning: '#966a08',
-  warningWash: 'rgba(150,106,8,0.10)',
-  danger: '#b23a2e',
-  dangerWash: 'rgba(178,58,46,0.09)',
+  bubbleUser: '#F1EDF6',
+  bubbleUserBorder: 'rgba(110,91,146,0.13)',
 
-  toolBg: 'rgba(0,0,0,0.022)',
-  toolBorder: 'rgba(0,0,0,0.065)',
+  border: 'rgba(68,58,86,0.085)',
+  borderStrong: 'rgba(68,58,86,0.15)',
 
-  scrim: 'rgba(0,0,0,0.26)',
+  success: '#3A6B59',
+  successWash: 'rgba(58,107,89,0.095)',
+  warning: '#8F5B1B',
+  warningWash: 'rgba(143,91,27,0.095)',
+  danger: '#A63E52',
+  dangerWash: 'rgba(166,62,82,0.09)',
 
-  iconFrom: 'rgba(47,107,176,0.16)',
-  iconTo: 'rgba(47,107,176,0.04)',
-  iconText: '#24568f',
-  fadeBase: '#f1f1f2',
+  gold: '#B68042',
+  goldWash: 'rgba(182,128,66,0.11)',
+  sakura: '#BC5F7C',
+  sakuraWash: 'rgba(188,95,124,0.10)',
+
+  toolBg: 'rgba(68,58,86,0.025)',
+  toolBorder: 'rgba(68,58,86,0.08)',
+
+  scrim: 'rgba(26,22,36,0.30)',
+
+  iconFrom: 'rgba(110,91,146,0.16)',
+  iconTo: 'rgba(168,196,240,0.08)',
+  iconText: '#58477A',
+  fadeBase: '#F1EDF6',
 };
 
-/** 暖白主题（纸张感，长时间阅读更柔和） */
+/** 暖白主题（Rurea 宣纸暖白 × 紫藤雅韵 × 萤火微金） */
 export const warmPalette: Palette = {
-  bg: '#fbfaf7',
-  bgRaised: '#f6f4ef',
-  bgCard: '#f0ede6',
-  bgOverlay: '#e8e4db',
-  bgHover: '#e0dbd0',
+  bg: '#FAF6F5',
+  bgRaised: '#FCF9F8',
+  bgCard: '#F2EAEF',
+  bgOverlay: '#E8DFE6',
+  bgHover: '#DFD4DD',
 
-  text: '#1c1a16',
-  textSecondary: '#635e54',
-  textTertiary: '#8e887c',
-  textFaint: '#b6afa1',
+  text: '#282334',
+  textSecondary: '#5A526A',
+  textTertiary: '#635B73',
+  textFaint: '#6E667D',
 
-  accent: '#2f6bb0',
-  accentBright: '#24568f',
-  accentDim: '#8fb4dc',
-  accentWash: 'rgba(47,107,176,0.09)',
-  onAccent: '#ffffff',
+  accent: '#4E6B9E',
+  accentBright: '#395382',
+  accentDim: 'rgba(117,100,151,0.46)',
+  accentWash: 'rgba(78,107,158,0.09)',
+  onAccent: '#FFFFFF',
 
-  blue: '#2f6bb0',
-  blueWash: 'rgba(47,107,176,0.09)',
+  brand: '#756497',
+  brandHover: '#8776A9',
+  brandWash: 'rgba(117,100,151,0.055)',
+  onBrand: '#FFFFFF',
 
-  bubbleUser: '#efebe2',
-  bubbleUserBorder: 'rgba(0,0,0,0.055)',
+  blue: '#4E6B9E',
+  blueWash: 'rgba(78,107,158,0.095)',
 
-  border: 'rgba(0,0,0,0.08)',
-  borderStrong: 'rgba(0,0,0,0.14)',
+  surfaceElevated: '#FFFFFF',
+  fillControl: 'rgba(68,58,86,0.06)',
 
-  success: '#2e7d52',
-  successWash: 'rgba(46,125,82,0.10)',
-  warning: '#8a6106',
-  warningWash: 'rgba(138,97,6,0.10)',
-  danger: '#ad3628',
-  dangerWash: 'rgba(173,54,40,0.09)',
+  bubbleUser: '#F0E8EE',
+  bubbleUserBorder: 'rgba(110,91,146,0.14)',
 
-  toolBg: 'rgba(0,0,0,0.024)',
-  toolBorder: 'rgba(0,0,0,0.07)',
+  border: 'rgba(68,58,86,0.095)',
+  borderStrong: 'rgba(68,58,86,0.165)',
 
-  scrim: 'rgba(0,0,0,0.26)',
+  success: '#3A6B59',
+  successWash: 'rgba(58,107,89,0.10)',
+  warning: '#8F5B1B',
+  warningWash: 'rgba(143,91,27,0.10)',
+  danger: '#A63E52',
+  dangerWash: 'rgba(166,62,82,0.095)',
 
-  iconFrom: 'rgba(47,107,176,0.16)',
-  iconTo: 'rgba(47,107,176,0.04)',
-  iconText: '#24568f',
-  fadeBase: '#efebe2',
+  gold: '#B68042',
+  goldWash: 'rgba(182,128,66,0.11)',
+  sakura: '#BC5F7C',
+  sakuraWash: 'rgba(188,95,124,0.10)',
+
+  toolBg: 'rgba(68,58,86,0.03)',
+  toolBorder: 'rgba(68,58,86,0.09)',
+
+  scrim: 'rgba(32,27,42,0.34)',
+
+  iconFrom: 'rgba(110,91,146,0.17)',
+  iconTo: 'rgba(168,196,240,0.09)',
+  iconText: '#58477A',
+  fadeBase: '#F0E8EE',
 };
 
-/** 深色主题 */
+/**
+ * 深色主题（暮紫暗夜 × 浅紫藤 × 暖金萤火）
+ *
+ * 三层表面灰阶梯次（页面底色 → 浮起卡片 → 悬浮控制层/雾底胶囊）按可感知的亮度台阶拉开：
+ * 浮起卡片相对页面底色 ≥1.25:1（低于该阈值时人眼读不出「浮起」，整屏发平发灰），
+ * 悬浮控制层再抬一级；全站描边与投影只做辅助，不再承担分层主任务。
+ */
 export const darkPalette: Palette = {
-  bg: '#0f1115',
-  bgRaised: '#161a21',
-  bgCard: '#1c2129',
-  bgOverlay: '#232a34',
-  bgHover: '#2a323d',
+  bg: '#131118',
+  bgRaised: '#1B1824',
+  bgCard: '#332D42',
+  bgOverlay: '#3D374D',
+  bgHover: '#484159',
 
-  text: '#e9ecf2',
-  textSecondary: '#9aa3b5',
-  textTertiary: '#6b7488',
-  textFaint: '#4a5262',
+  text: '#EFEBF5',
+  textSecondary: '#C5BFD3',
+  textTertiary: '#A8A1BA',
+  textFaint: '#9A93AC',
 
-  accent: '#6fa3e0',
-  accentBright: '#8fbdf0',
-  accentDim: '#3f6fa8',
-  accentWash: 'rgba(111,163,224,0.14)',
-  onAccent: '#0b1220',
+  accent: '#94B3E6',
+  accentBright: '#B1CAF2',
+  accentDim: 'rgba(176,160,212,0.52)',
+  accentWash: 'rgba(148,179,230,0.15)',
+  onAccent: '#111522',
 
-  blue: '#5b9cf5',
-  blueWash: 'rgba(91,156,245,0.14)',
+  brand: '#A496C4',
+  brandHover: '#B6A8D6',
+  brandWash: 'rgba(164,150,196,0.16)',
+  onBrand: '#14121B',
 
-  bubbleUser: '#232936',
-  bubbleUserBorder: 'rgba(255,255,255,0.06)',
+  blue: '#94B3E6',
+  blueWash: 'rgba(148,179,230,0.15)',
 
-  border: 'rgba(255,255,255,0.075)',
-  borderStrong: 'rgba(255,255,255,0.14)',
+  surfaceElevated: '#2A2536',
+  fillControl: 'rgba(237,230,250,0.085)',
 
-  success: '#4ec98a',
-  successWash: 'rgba(78,201,138,0.12)',
-  warning: '#e0b054',
-  warningWash: 'rgba(224,176,84,0.12)',
-  danger: '#e0695f',
-  dangerWash: 'rgba(224,105,95,0.12)',
+  bubbleUser: '#2C2739',
+  bubbleUserBorder: 'rgba(176,160,212,0.16)',
 
-  toolBg: 'rgba(255,255,255,0.028)',
-  toolBorder: 'rgba(255,255,255,0.06)',
+  border: 'rgba(237,230,250,0.055)',
+  borderStrong: 'rgba(237,230,250,0.115)',
 
-  scrim: 'rgba(0,0,0,0.55)',
+  success: '#7AB09B',
+  successWash: 'rgba(122,176,155,0.16)',
+  warning: '#E5B56E',
+  warningWash: 'rgba(229,181,110,0.16)',
+  danger: '#EC9CB0',
+  dangerWash: 'rgba(236,156,176,0.16)',
 
-  iconFrom: 'rgba(111,163,224,0.24)',
-  iconTo: 'rgba(111,163,224,0.06)',
-  iconText: '#8fbdf0',
-  fadeBase: '#232936',
+  gold: '#F7D291',
+  goldWash: 'rgba(247,210,145,0.16)',
+  sakura: '#FFA8C0',
+  sakuraWash: 'rgba(255,168,192,0.16)',
+
+  toolBg: 'rgba(237,230,250,0.035)',
+  toolBorder: 'rgba(237,230,250,0.085)',
+
+  scrim: 'rgba(10,8,15,0.66)',
+
+  iconFrom: 'rgba(176,160,212,0.26)',
+  iconTo: 'rgba(148,179,230,0.08)',
+  iconText: '#CBC0E6',
+  fadeBase: '#2C2739',
 };
 
 export type ThemeMode = 'light' | 'warm' | 'dark' | 'system';
 export type ResolvedThemeMode = 'light' | 'warm' | 'dark';
 
-export const palettes: Record<ResolvedThemeMode, Palette> = {
+/** 官方内置品牌：Rurea（宣纸暖白 × 紫藤雅韵）与 Hotaru（浅樱宣纸 × 樱玫柔月）。 */
+export type BrandId = 'rurea' | 'hotaru';
+
+/** Hotaru 浅色（浅樱宣纸 × 樱玫雅韵） */
+export const hotaruLightPalette: Palette = {
+  bg: '#FDF7F8',
+  bgRaised: '#FFFDFD',
+  bgCard: '#F7ECEE',
+  bgOverlay: '#F0E0E4',
+  bgHover: '#E9D5DB',
+
+  text: '#33222E',
+  textSecondary: '#6B5261',
+  textTertiary: '#77596A',
+  textFaint: '#7E6272',
+
+  accent: '#8A4A6E',
+  accentBright: '#743A5B',
+  accentDim: 'rgba(160,84,120,0.46)',
+  accentWash: 'rgba(138,74,110,0.09)',
+  onAccent: '#FFFFFF',
+
+  brand: '#A1446E',
+  brandHover: '#B35580',
+  brandWash: 'rgba(161,68,110,0.07)',
+  onBrand: '#FFFFFF',
+
+  blue: '#4A689E',
+  blueWash: 'rgba(74,104,158,0.09)',
+
+  surfaceElevated: '#FFFFFF',
+  fillControl: 'rgba(88,52,72,0.055)',
+
+  bubbleUser: '#F8ECEF',
+  bubbleUserBorder: 'rgba(160,84,120,0.15)',
+
+  border: 'rgba(88,52,72,0.095)',
+  borderStrong: 'rgba(88,52,72,0.165)',
+
+  success: '#3A6B59',
+  successWash: 'rgba(58,107,89,0.10)',
+  warning: '#8F5B1B',
+  warningWash: 'rgba(143,91,27,0.10)',
+  danger: '#A63E52',
+  dangerWash: 'rgba(166,62,82,0.095)',
+
+  gold: '#8E5F24',
+  goldWash: 'rgba(142,95,36,0.11)',
+  sakura: '#B04870',
+  sakuraWash: 'rgba(176,72,112,0.10)',
+
+  toolBg: 'rgba(88,52,72,0.03)',
+  toolBorder: 'rgba(88,52,72,0.09)',
+
+  scrim: 'rgba(40,22,32,0.34)',
+
+  iconFrom: 'rgba(160,84,120,0.17)',
+  iconTo: 'rgba(244,182,204,0.09)',
+  iconText: '#7A3F5C',
+  fadeBase: '#F8ECEF',
+};
+
+/**
+ * Hotaru 暗夜（樱夜深紫 × 柔粉樱花高光）
+ *
+ * 与 Rurea 暗夜同构的三层表面灰阶梯次：浮起卡片相对页面底色 ≥1.2:1、悬浮控制层再抬一级，
+ * 消除「灰蒙蒙发平」与「靠亮描边割裂」两种暗色通病。
+ */
+export const hotaruDarkPalette: Palette = {
+  bg: '#171219',
+  bgRaised: '#201A22',
+  bgCard: '#382B38',
+  bgOverlay: '#423342',
+  bgHover: '#4D3C4B',
+
+  text: '#F6EDF1',
+  textSecondary: '#D8C7D0',
+  textTertiary: '#BBA6B2',
+  textFaint: '#AC97A3',
+
+  accent: '#F0A8C4',
+  accentBright: '#F7C0D6',
+  accentDim: 'rgba(240,168,196,0.52)',
+  accentWash: 'rgba(240,168,196,0.15)',
+  onAccent: '#1F1219',
+
+  brand: '#E89AB8',
+  brandHover: '#F2B0CA',
+  brandWash: 'rgba(232,154,184,0.16)',
+  onBrand: '#1F1219',
+
+  blue: '#94B3E6',
+  blueWash: 'rgba(148,179,230,0.15)',
+
+  surfaceElevated: '#2E232E',
+  fillControl: 'rgba(250,232,240,0.085)',
+
+  bubbleUser: '#30252F',
+  bubbleUserBorder: 'rgba(240,168,196,0.16)',
+
+  border: 'rgba(250,232,240,0.055)',
+  borderStrong: 'rgba(250,232,240,0.115)',
+
+  success: '#7AB09B',
+  successWash: 'rgba(122,176,155,0.16)',
+  warning: '#E5B56E',
+  warningWash: 'rgba(229,181,110,0.16)',
+  danger: '#EC9CB0',
+  dangerWash: 'rgba(236,156,176,0.16)',
+
+  gold: '#F7D291',
+  goldWash: 'rgba(247,210,145,0.16)',
+  sakura: '#FFB4CC',
+  sakuraWash: 'rgba(255,180,204,0.16)',
+
+  toolBg: 'rgba(250,232,240,0.035)',
+  toolBorder: 'rgba(250,232,240,0.085)',
+
+  scrim: 'rgba(12,7,11,0.66)',
+
+  iconFrom: 'rgba(240,168,196,0.26)',
+  iconTo: 'rgba(240,168,196,0.08)',
+  iconText: '#F0C4D6',
+  fadeBase: '#30252F',
+};
+
+/** Rurea 品牌下的三套色板（保持既有宣纸暖白 / 素白瓷感 / 暮紫暗夜零破坏） */
+export const rureaPalettes: Record<ResolvedThemeMode, Palette> = {
   light: lightPalette,
   warm: warmPalette,
   dark: darkPalette,
 };
+
+/** Hotaru 品牌下的浅色与暗夜色板；warm 与 light 共用浅樱宣纸 */
+export const hotaruPalettes: Record<ResolvedThemeMode, Palette> = {
+  light: hotaruLightPalette,
+  warm: hotaruLightPalette,
+  dark: hotaruDarkPalette,
+};
+
+/** 按品牌取色板表 */
+export const brandPalettes: Record<BrandId, Record<ResolvedThemeMode, Palette>> = {
+  rurea: rureaPalettes,
+  hotaru: hotaruPalettes,
+};
+
+/** 兼容旧调用点：默认 Rurea 品牌的三套色板 */
+export const palettes: Record<ResolvedThemeMode, Palette> = rureaPalettes;
 
 export const themeLabels: Record<ThemeMode, string> = {
   light: '纯白',
@@ -284,6 +487,18 @@ export const themeLabels: Record<ThemeMode, string> = {
   dark: '深色',
   system: '跟随系统',
 };
+
+/** 品牌展示名（同时是各自桌面启动别名的默认软件名） */
+export const brandNames: Record<BrandId, string> = {
+  rurea: 'Rurea',
+  hotaru: 'Hotaru',
+};
+
+export const brandIds = Object.keys(brandNames) as BrandId[];
+
+export function isBrandId(value: unknown): value is BrandId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(brandNames, value);
+}
 
 /** 「跟随系统」在系统深色下用深色，否则用纯白 */
 export function resolveThemeMode(
@@ -294,12 +509,13 @@ export function resolveThemeMode(
   return mode;
 }
 
-/** 按模式取色板（非 React 环境用） */
+/** 按品牌与模式取色板（非 React 环境用） */
 export function paletteOf(
   mode: ThemeMode,
   systemScheme: 'light' | 'dark' | null | undefined = 'light',
+  brand: BrandId = 'rurea',
 ): Palette {
-  return palettes[resolveThemeMode(mode, systemScheme)] ?? lightPalette;
+  return brandPalettes[brand][resolveThemeMode(mode, systemScheme)] ?? lightPalette;
 }
 
 // ── 工具标签 ────────────────────────────────────────────────────────

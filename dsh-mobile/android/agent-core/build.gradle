@@ -13,7 +13,12 @@ kotlin {
 }
 
 dependencies {
-    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1'
+    implementation 'org.snakeyaml:snakeyaml-engine:2.10'
+    implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+    constraints {
+        implementation 'com.squareup.okio:okio:2.9.0'
+    }
+    api 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1'
     testImplementation 'junit:junit:4.13.2'
 }
 

@@ -1,0 +1,6 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.example.r2713source'
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig { minSdk 26; targetSdk rootProject.ext.targetSdkVersion; applicationId 'com.example.r2713source' }
+}

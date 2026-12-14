@@ -5,8 +5,9 @@
  * 只做「本地展示层覆盖」——DSH 的 cwd 是路径本身，不能真的改名。
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { MotionModal as Modal } from './MotionModal';
+import { StyleSheet, Text, View } from 'react-native';
+import { ThemedTextInput as TextInput } from './ThemedTextInput';
+import { MotionModal as Modal, SheetPanel, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -66,14 +67,15 @@ export function WorkspaceSheet({
   return (
     <Modal
       visible={visible}
-      transparent
+      sheet transparent
       animationType="fade"
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
         <Pressable feedback="none" style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, tv.space.lg) }]}>
+        <SheetPanel style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, tv.space.lg) }]}>
           <View style={styles.handle} />
 
           <View style={styles.titleRow}>
@@ -163,7 +165,7 @@ export function WorkspaceSheet({
               <Text style={styles.btnPrimaryText}>保存</Text>
             </Pressable>
           </View>
-        </View>
+        </SheetPanel>
       </View>
     </Modal>
   );

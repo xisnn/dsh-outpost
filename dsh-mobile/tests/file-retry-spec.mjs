@@ -103,7 +103,10 @@ function cardHarness({ fetch, fs: fileSystem = {}, gateway = null, download, pro
 }
 function documentHarness(props, readFile) {
   return harness('components/DocumentViewer.tsx', 'DocumentViewer', {
-    'react-native-blob-util': { default: { fs: { readFile } } },
+    '../core/documentPreview': load('core/documentPreview.ts', {
+      'react-native-blob-util': {default: {fs: {readFile}}}, './docx': docx,
+    }),
+    './DocumentPreviewContent': {DocxBlocksView: 'DocxBlocks', SheetView: 'Sheet'},
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     './MarkdownView': { MarkdownView: 'MarkdownView' },
     './FileActionSheet': { FileActionSheet: 'FileActionSheet' },

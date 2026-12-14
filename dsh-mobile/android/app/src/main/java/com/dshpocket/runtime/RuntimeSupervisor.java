@@ -70,6 +70,7 @@ public final class RuntimeSupervisor {
   public synchronized void attach(Observer observer) { this.observer=observer; }
   public synchronized void detach(Observer observer) { if(this.observer==observer)this.observer=null; }
   public static void setAppForeground(boolean value) { appForeground=value; }
+  public static boolean isAppForeground() { return appForeground; }
   public synchronized void onStopped(Runnable callback) { stopped=callback; }
   public synchronized void clearStoppedCallback(Runnable expected) { if(stopped==expected)stopped=null; }
   private void changed() { Observer sink=observer;if(sink!=null)try{sink.changed();}catch(Exception ignored){} }
@@ -125,7 +126,7 @@ public final class RuntimeSupervisor {
       if(stopping)throw new IOException("RUNTIME_STOPPING");
       requireNoOtherAppProcess();
       String nativeDir=context.getApplicationInfo().nativeLibraryDir;
-      File runner=new File(nativeDir,"libdsh-runtime-runner.so"),proot=new File(nativeDir,"libproot.so");
+      File runner=new File(nativeDir,"libdsh-runtime-runner.so"),proot=new File(nativeDir,"libdsh-runtime-proot.so");
       if(!runner.isFile() || !proot.isFile()) throw new IOException("RUNTIME_NATIVE_COMPONENT_MISSING");
       String guest=installation.getString("path"),entry="/"+installation.getString("entrypointRelative");
       String data=installation.getString("dataPath");

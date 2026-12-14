@@ -20,6 +20,15 @@ class CloudModelClientTest {
         }
     }
 
+    private class SequenceTransport(responses: List<HttpResponse>) : HttpTransport {
+        private val queue = java.util.ArrayDeque(responses)
+        val requests = mutableListOf<HttpRequest>()
+        override fun post(request: HttpRequest): HttpResponse {
+            requests += request
+            return queue.removeFirst()
+        }
+    }
+
     private val tools = listOf(
         ToolSpec(
             name = "workspace_read",
@@ -146,6 +155,133 @@ class CloudModelClientTest {
     }
 
     @Test
+    fun `openai responses emits text deltas while streaming`() {
+        val transport = FakeTransport(
+            HttpResponse(
+                200,
+                sse(
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}",
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\" world\"}",
+                    "data: " + """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hello world"}]}]}}""",
+                ),
+            ),
+        )
+        val deltas = mutableListOf<String>()
+        val reply = CloudModelClient(config(ModelProtocol.OPENAI_RESPONSES, "https://api.example/v1"), transport)
+            .complete(request()) { deltas += it }
+
+        assertEquals(listOf("Hello", " world"), deltas)
+        assertEquals("Hello world", (reply as ModelReply.Text).text)
+        assertTrue(bodyOf(transport)["stream"]!!.jsonPrimitive.content == "true")
+    }
+
+    @Test
+    fun `openai responses parses streamed completed response with function call`() {
+        val transport = FakeTransport(
+            HttpResponse(
+                200,
+                sse(
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"working\"}",
+                    "data: " + """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"working"}]},{"type":"function_call","call_id":"call_3","name":"workspace_read","arguments":"{\"path\":\"input.txt\"}"}]}}""",
+                ),
+            ),
+        )
+        val reply = CloudModelClient(config(ModelProtocol.OPENAI_RESPONSES, "https://api.example/v1"), transport)
+            .complete(request())
+
+        assertTrue(reply is ModelReply.Calls)
+        val calls = reply as ModelReply.Calls
+        assertEquals("working", calls.text)
+        assertEquals("call_3", calls.calls.single().id)
+        assertEquals("input.txt", calls.calls.single().arguments["path"])
+    }
+
+    @Test
+    fun `openai responses fails closed on failed incomplete or malformed sse`() {
+        val failed = CloudModelClient(
+            config(ModelProtocol.OPENAI_RESPONSES, "https://api.example/v1"),
+            FakeTransport(
+                HttpResponse(
+                    200,
+                    sse(
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}",
+                        "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"rate limited\"}}}",
+                    ),
+                ),
+            ),
+        ).complete(request())
+        assertTrue(failed is ModelReply.Failure)
+        assertEquals("provider-error", (failed as ModelReply.Failure).code)
+        assertTrue(failed.message.contains("rate limited"))
+
+        val incomplete = CloudModelClient(
+            config(ModelProtocol.OPENAI_RESPONSES, "https://api.example/v1"),
+            FakeTransport(
+                HttpResponse(
+                    200,
+                    sse(
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"cut off\"}",
+                        "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}",
+                    ),
+                ),
+            ),
+        ).complete(request())
+        assertTrue(incomplete is ModelReply.Failure)
+        assertEquals("provider-error", (incomplete as ModelReply.Failure).code)
+        assertTrue(incomplete.message.contains("max_output_tokens"))
+
+        val malformed = CloudModelClient(
+            config(ModelProtocol.OPENAI_RESPONSES, "https://api.example/v1"),
+            FakeTransport(HttpResponse(200, "data: {not-valid-json")),
+        ).complete(request())
+        assertTrue(malformed is ModelReply.Failure)
+        assertEquals("protocol-error", (malformed as ModelReply.Failure).code)
+    }
+
+    @Test
+    fun `anthropic emits text deltas while streaming`() {
+        val transport = FakeTransport(
+            HttpResponse(
+                200,
+                sse(
+                    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}",
+                    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" Claude\"}}",
+                    "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+                    "event: message_stop\ndata: {\"type\":\"message_stop\"}",
+                ),
+            ),
+        )
+        val deltas = mutableListOf<String>()
+        val reply = CloudModelClient(config(ModelProtocol.ANTHROPIC, "https://api.anthropic.com"), transport)
+            .complete(request()) { deltas += it }
+
+        assertEquals(listOf("Hello", " Claude"), deltas)
+        assertEquals("Hello Claude", (reply as ModelReply.Text).text)
+    }
+
+    @Test
+    fun `gemini emits text deltas while streaming and skips thought parts`() {
+        val transport = FakeTransport(
+            HttpResponse(
+                200,
+                sse(
+                    "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"internal reasoning\",\"thought\":true}]}}]}",
+                    "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello \"}]}}]}",
+                    "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gemini\"}]},\"finishReason\":\"STOP\"}]}",
+                ),
+            ),
+        )
+        val deltas = mutableListOf<String>()
+        val reply = CloudModelClient(
+            config(ModelProtocol.GEMINI, "https://generativelanguage.googleapis.com"),
+            transport,
+        ).complete(request()) { deltas += it }
+
+        assertEquals(listOf("Hello ", "Gemini"), deltas)
+        assertEquals("Hello Gemini", (reply as ModelReply.Text).text)
+    }
+
+    @Test
     fun `anthropic maps system and parses text deltas`() {
         val transport = FakeTransport(
             HttpResponse(
@@ -169,7 +305,10 @@ class CloudModelClientTest {
         assertEquals("test-key", transport.request.headers["x-api-key"])
         assertEquals("2023-06-01", transport.request.headers["anthropic-version"])
         val body = bodyOf(transport)
-        assertEquals("system prompt", body["system"]!!.jsonPrimitive.content)
+        val system = body["system"]!!.jsonArray.single().jsonObject
+        assertEquals("system prompt", system["text"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", system["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertTrue("cache_control" in body["tools"]!!.jsonArray.last().jsonObject)
         assertEquals("input_schema", body["tools"]!!.jsonArray[0].jsonObject.keys.first { it == "input_schema" })
     }
 
@@ -267,6 +406,109 @@ class CloudModelClientTest {
         // A repeated id would let an approval decision for one call be replayed
         // onto a later call that the user never saw.
         assertEquals(4, ids.toSet().size)
+    }
+
+    @Test
+    fun usageStatesAndWireAttemptsStayDistinct() {
+        fun completeWithUsage(usage: String, attempts: MutableList<ModelAttempt>): ModelReply {
+            val transport = FakeTransport(
+                HttpResponse(
+                    200,
+                    sse(
+                        """data: {"choices":[{"delta":{"content":"ok"}}]}""",
+                        """data: {"choices":[],"usage":$usage}""",
+                        "data: [DONE]",
+                    ),
+                ),
+            )
+            return CloudModelClient(
+                config(ModelProtocol.OPENAI_COMPAT, "https://api.example/v1"),
+                transport,
+                onAttempt = { attempts += it },
+            ).complete(request())
+        }
+
+        val zeroAttempts = mutableListOf<ModelAttempt>()
+        val zero = completeWithUsage(
+            """{"prompt_tokens":300,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":0}}""",
+            zeroAttempts,
+        )
+        assertTrue(zero is ModelReply.Text)
+        assertEquals(1, zeroAttempts.size)
+        assertEquals(CacheReadState.VALID, zeroAttempts.single().cacheReadState)
+        assertEquals(0, zeroAttempts.single().usage!!.cachedInputTokens)
+        assertEquals(300, zeroAttempts.single().usage!!.measuredInputTokens)
+
+        val missingAttempts = mutableListOf<ModelAttempt>()
+        completeWithUsage("""{"prompt_tokens":300,"completion_tokens":2}""", missingAttempts)
+        assertEquals(CacheReadState.MISSING, missingAttempts.single().cacheReadState)
+        assertEquals(null, missingAttempts.single().usage!!.cachedInputTokens)
+        assertEquals(0, missingAttempts.single().usage!!.measuredInputTokens)
+
+        val invalidAttempts = mutableListOf<ModelAttempt>()
+        completeWithUsage(
+            """{"prompt_tokens":300,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":301}}""",
+            invalidAttempts,
+        )
+        assertEquals(CacheReadState.INVALID, invalidAttempts.single().cacheReadState)
+        assertEquals(null, invalidAttempts.single().usage!!.cachedInputTokens)
+        assertEquals(0, invalidAttempts.single().usage!!.measuredInputTokens)
+
+        val retryAttempts = mutableListOf<ModelAttempt>()
+        val retryTransport = SequenceTransport(listOf(
+            HttpResponse(400, """{"error":{"code":"unsupported_parameter","param":"stream_options","message":"unsupported stream_options"}}"""),
+            HttpResponse(
+                200,
+                sse(
+                    """data: {"choices":[{"delta":{"content":"ok"}}]}""",
+                    """data: {"choices":[],"usage":{"prompt_tokens":300,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":120}}}""",
+                    "data: [DONE]",
+                ),
+            ),
+        ))
+        val retryReply = CloudModelClient(
+            config(ModelProtocol.OPENAI_COMPAT, "https://api.example/v1"),
+            retryTransport,
+            onAttempt = { retryAttempts += it },
+        ).complete(request())
+        assertTrue(retryReply is ModelReply.Text)
+        assertEquals(2, retryTransport.requests.size)
+        assertEquals(2, retryAttempts.size)
+        assertEquals(null, retryAttempts.first().usage)
+        assertEquals(CacheReadState.VALID, retryAttempts.last().cacheReadState)
+        assertEquals(120, retryAttempts.last().usage!!.cachedInputTokens)
+    }
+
+    @Test
+    fun responsesAccountForEachRequestAndOnlyMeasuredInput() {
+        fun response(input: String, cached: String) = HttpResponse(200,
+            """{"output":[],"usage":{"input_tokens":$input,"output_tokens":1,"input_tokens_details":{"cached_tokens":$cached}}}""")
+        val transport = SequenceTransport(listOf(
+            HttpResponse(400, """{"error":{"code":"unsupported_parameter","param":"prompt_cache_key"}}"""),
+            response("100", "20"), response("500", "30"), response("200", "100"),
+            response("50", "0"), HttpResponse(200, """{"output":[],"usage":{"input_tokens":900}}"""),
+            response("null", "0"), response("20", "21"), response("10", "-1"),
+            response("10", "null"), response("10", "\"1\""),
+            HttpResponse(503, """{"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":1}}}"""),
+        ))
+        val cfg = config(ModelProtocol.OPENAI_RESPONSES, "https://api.example/v1")
+        var totals = ModelUsageTotals()
+        val client = CloudModelClient(cfg, transport, "fixture", onAttempt = { totals += it })
+        repeat(3) { client.complete(request()) }
+        assertEquals(4, totals.attempts)
+        assertEquals(800, totals.tokens.measuredInputTokens)
+        assertEquals(150, totals.tokens.cachedInputTokens)
+        repeat(7) { client.complete(request()) }
+        assertEquals(850, totals.tokens.measuredInputTokens)
+        assertEquals(4, totals.cacheReadReports)
+        assertEquals(5, totals.invalidReports)
+        assertEquals(2, totals.cacheMissingReports)
+        assertEquals(1, totals.missingReports)
+        client.complete(request())
+        assertEquals(151, totals.tokens.cachedInputTokens)
+        assertEquals(860, totals.tokens.measuredInputTokens)
+        CloudModelClient(cfg.copy(apiKey = ""), transport, onAttempt = { totals += it }).complete(request())
+        assertEquals(transport.requests.size, totals.attempts)
     }
 
     @Test

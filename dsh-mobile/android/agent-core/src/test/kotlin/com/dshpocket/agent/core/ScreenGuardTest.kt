@@ -17,6 +17,22 @@ class ScreenGuardTest {
     }
 
     @Test
+    fun verifiedScrollCanContinueWithoutPublishingClickableTargets() {
+        ScreenGuard.publish("start")
+        ScreenGuard.beginModelTurn()
+        assertTrue(ScreenGuard.staleDecision(false, "middle"))
+        ScreenGuard.publish("middle", emptySet())
+        assertFalse(ScreenGuard.staleDecision(false, "middle"))
+        assertTrue(ScreenGuard.staleDecision(false, "changed-again"))
+        assertTrue(ScreenGuard.isStaleForElement("middle", "n1"))
+        ScreenGuard.beginModelTurn()
+        assertTrue(ScreenGuard.isStaleForElement("middle", "n1"))
+        ScreenGuard.publish("final")
+        ScreenGuard.beginModelTurn()
+        assertFalse(ScreenGuard.isStaleForElement("final", "n1"))
+    }
+
+    @Test
     fun `no published snapshot means every action is stale`() {
         val fp = ScreenGuard.fingerprint("com.example", 0, false, false, listOf(sig("n1", "OK")))
         assertTrue(ScreenGuard.isStale(fp))

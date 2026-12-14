@@ -68,18 +68,6 @@ param(
 [string]$Profile = 'web'
 )
 
-# dsh 可执行文件：环境变量 → PATH → 常见安装位置
-function Get-DshPath {
-    if ($env:DSH_CLI -and (Test-Path $env:DSH_CLI)) { return $env:DSH_CLI }
-    $onPath = Get-Command dsh -ErrorAction SilentlyContinue
-    if ($onPath) { return $onPath.Source }
-    $cands = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'),
-        (Join-Path ${env:ProgramFiles} 'DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'),
-        'E:\DSH\resources\runtime\cli\bin\dsh.cmd'
-    )
-    return $cands | Where-Object { Test-Path $_ } | Select-Object -First 1
-}
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = [System.Text.Encoding]::UTF8
 

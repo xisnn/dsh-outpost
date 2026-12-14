@@ -3,8 +3,8 @@
  * 再点某一张卡片才进入那个队员的事件流（他的会话）。
  */
 import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { MotionModal as Modal } from './MotionModal';
+import { StyleSheet, Text, View } from 'react-native';
+import { MotionModal as Modal, SheetPanel, SheetContentScrollView, SheetScrim } from './MotionModal';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -49,10 +49,11 @@ export function TeamSheet({
   const { working } = teamSummary(states);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+    <Modal visible={visible} sheet transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+      <View style={[styles.backdrop, { backgroundColor: 'transparent' }]}>
+        <SheetScrim color={styles.backdrop?.backgroundColor} />
         <Pressable feedback="none" style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.card, { marginBottom: Math.max(insets.bottom, tv.space.lg) + 24 }]}>
+        <SheetPanel style={[styles.card, { marginBottom: Math.max(insets.bottom, tv.space.lg) + 24 }]}>
           <View style={styles.header}>
             <Text style={styles.title}>团队</Text>
             <Text style={styles.sub}>
@@ -60,7 +61,7 @@ export function TeamSheet({
             </Text>
           </View>
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+          <SheetContentScrollView style={styles.list} contentContainerStyle={styles.listContent}>
             {states.map((s) => (
               <Pressable
                 key={s.member.id}
@@ -107,7 +108,7 @@ export function TeamSheet({
                 <Text style={styles.chevron}>›</Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </SheetContentScrollView>
 
           {onOpenTasks && states.length > 0 ? (
             <Pressable
@@ -131,7 +132,7 @@ export function TeamSheet({
           >
             <Text style={styles.closeText}>关闭</Text>
           </Pressable>
-        </View>
+        </SheetPanel>
       </View>
     </Modal>
   );

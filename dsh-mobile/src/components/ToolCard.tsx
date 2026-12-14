@@ -93,7 +93,7 @@ function PulseDot({ color, styles }: { color: string; styles: Styles }) {
 }
 
 /** 一行 diff：前缀 + 文本，底色区分增删 */
-function DiffPreviewRow({ line, styles }: { line: DiffLine; styles: Styles }) {
+export function DiffPreviewRow({ line, styles }: { line: DiffLine; styles: Pick<Styles, 'diffRow' | 'diffRowAdd' | 'diffRowDel' | 'diffPrefix' | 'diffText'> }) {
   const prefix = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ';
   return (
     <View

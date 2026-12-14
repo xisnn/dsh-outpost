@@ -95,6 +95,29 @@ check('已显示时回到贴底区才收起', () =>
 check('NaN 当作贴底（不显示）', () =>
   shouldShowJumpToBottom(Number.NaN, true) === false ? true : 'NaN 不该让按钮出现',
 );
+check('恰好回到隐藏阈值（=96）且已显示：收起（共享语义边界）', () =>
+  shouldShowJumpToBottom(RETURN_TO_BOTTOM_PX, true) === false ? true : 'distance=96 已显示时必须收起',
+);
+check('恰好回到隐藏阈值（=96）且未显示：仍不显示', () =>
+  shouldShowJumpToBottom(RETURN_TO_BOTTOM_PX, false) === false ? true : 'distance=96 未显示时不该冒出',
+);
+check('恰好到显示阈值（=160）且未显示：不显示（严格大于）', () =>
+  shouldShowJumpToBottom(AWAY_FROM_BOTTOM_PX, false) === false ? true : 'distance=160 不该显示',
+);
+check('恰好到显示阈值（=160）且已显示：保持（迟滞区间）', () =>
+  shouldShowJumpToBottom(AWAY_FROM_BOTTOM_PX, true) === true ? true : 'distance=160 已显示时应保持',
+);
+check('刚过隐藏阈值（=97）且已显示：保持', () =>
+  shouldShowJumpToBottom(RETURN_TO_BOTTOM_PX + 1, true) === true ? true : 'distance=97 已显示时应保持',
+);
+check('NaN 且未显示：不显示', () =>
+  shouldShowJumpToBottom(Number.NaN, false) === false ? true : 'NaN 不该让按钮出现',
+);
+check('负距离（<=0）两种状态都视为贴底', () =>
+  shouldShowJumpToBottom(-5, true) === false && shouldShowJumpToBottom(-5, false) === false
+    ? true
+    : '负距离不该显示',
+);
 
 console.log('\n── 列表尾部签名 ─────────────────────────────────────────');
 
@@ -262,6 +285,15 @@ check('聊天页用纯函数判定离底与显隐（没有内联魔数）', () =
   const scrollHook = readFileSync('src/components/useChatScroll.ts', 'utf8');
   const usesHelper = /useChatScroll\(chat.items,/.test(chatSrc) && /shouldShowJumpToBottom\(/.test(scrollHook) && /distanceFromBottom\(/.test(scrollHook);
   return usesHelper ? true : 'ChatScreen 没走 core/scrollFollow 的判定函数';
+});
+check('管家屏复用共享迟滞判定与常量（无内联 160/96）', () => {
+  const butlerSrc = readFileSync('src/screens/AgentButlerScreen.tsx', 'utf8');
+  const usesShared = /setShowJumpFab\(\(prev\) => shouldShowJumpToBottom\(dist, prev\)\)/.test(butlerSrc);
+  const clearsViaConstant = /if \(dist < RETURN_TO_BOTTOM_PX\) setHasNewBelow\(false\)/.test(butlerSrc);
+  const noInlineThresholds = !/dist > 160|dist < 96/.test(butlerSrc);
+  return usesShared && clearsViaConstant && noInlineThresholds
+    ? true
+    : 'AgentButlerScreen 未复用 shouldShowJumpToBottom / RETURN_TO_BOTTOM_PX';
 });
 
 // ── 复制交互：长按面板，不再有常驻按钮 ──────────────────────────────

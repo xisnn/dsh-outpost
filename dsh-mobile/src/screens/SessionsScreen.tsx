@@ -5,7 +5,8 @@
  * 右上角「＋」新建手机专属会话（可切换模型、可发消息）。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 
 import { useApp } from '../App';

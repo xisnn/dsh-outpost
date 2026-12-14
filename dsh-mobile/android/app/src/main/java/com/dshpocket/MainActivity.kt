@@ -6,24 +6,42 @@ import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.dshpocket.agent.AgentReminderReceiver
+import com.dshpocket.agent.AgentRuntime
+import com.dshpocket.agent.AgentScheduledTasks
+import com.dshpocket.agent.PhoneBridge
 import com.dshpocket.runtime.RuntimeSupervisor
 
 class MainActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    AgentScheduledTasks.get(this).dispatch()
     // Recreating the Activity must not enqueue the same external share a second time.
-    if (savedInstanceState == null) ShareInbox.capture(this, intent)
+    if (savedInstanceState == null) {
+      ShareInbox.capture(this, intent)
+      captureSkillLaunch(intent)
+    }
   }
 
   override fun onResume() {
     super.onResume()
+    com.dshpocket.agent.RunWindowPower.resume(this)
     // A visible app is an explicit user session: keep an idle local runtime
     // (e.g. while managing memory) until the 15-minute service cap or a stop.
     RuntimeSupervisor.setAppForeground(true)
+    PhoneBridge.notifyCapabilitiesChanged("activity_resume")
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      PhoneBridge.notifyCapabilitiesChanged("window_focus")
+    }
   }
 
   override fun onPause() {
+    com.dshpocket.agent.RunWindowPower.pause(this)
     RuntimeSupervisor.setAppForeground(false)
     super.onPause()
   }
@@ -34,6 +52,28 @@ class MainActivity : ReactActivity() {
     // A warm singleTask delivery brings its own URI grants. Always capture this intent,
     // even when MainActivity's original launch intent was an ordinary launcher intent.
     ShareInbox.capture(this, intent)
+    captureSkillLaunch(intent)
+    if (intent.hasExtra(com.dshpocket.agent.RureaOverlayInbox.EXTRA_OVERLAY_ROUTE)) {
+      intent.removeExtra(com.dshpocket.agent.RureaOverlayInbox.EXTRA_OVERLAY_ROUTE)
+      PhoneBridge.notifyCapabilitiesChanged("r21_overlay_open")
+    }
+  }
+
+  private fun captureSkillLaunch(incoming: Intent?) {
+    incoming?.data?.takeIf { it.scheme == "rurea-attention" }?.schemeSpecificPart?.let {
+      AgentRuntime.get(this).openAttention(it)
+      incoming.data = null
+    }
+    incoming?.getStringExtra("buddy_mainline")?.let { id ->
+      incoming.removeExtra("buddy_mainline")
+      if (id.startsWith("buddy-")) runCatching { AgentRuntime.get(this, id).switchSession(id) }
+    }
+    val prompt = incoming?.getStringExtra(AgentReminderReceiver.EXTRA_SKILL_PROMPT)
+      ?.takeIf { it.isNotBlank() } ?: return
+    val slug = incoming.getStringExtra(AgentReminderReceiver.EXTRA_SKILL_SLUG)
+    incoming.removeExtra(AgentReminderReceiver.EXTRA_SKILL_PROMPT)
+    incoming.removeExtra(AgentReminderReceiver.EXTRA_SKILL_SLUG)
+    AgentRuntime.capturePendingSkillLaunch(slug, prompt)
   }
 
   /**

@@ -3,17 +3,10 @@
  *
  * ## 守什么
  *
- * `dsh-mobile/android/agent-core/src/test/` 下有 **62 个 JUnit 测试**：
- * 基线 38 个（AgentLoopTest 14 / CloudModelClientTest 13 / FileRunStoreTest 7 /
- * RunRecoveryTest 4），覆盖 Agent 循环、云端模型客户端、run 存储与运行恢复；
- * P4-0.1 P0-3 新增 15 个（ScreenGuardTest 10 / PhoneOpenPolicyTest 5），覆盖
- * 屏幕生成绑定与 phone_open 预发射拒绝；P4-0.2 增 4 个 ScreenGuard 安全方向
- * 负向测试；补充修复再增 5 个 staleDecision fail-closed 测试（ScreenGuardTest 14 -> 19）。
- * 它们**从未被任何 CI 步骤调用过** —— `android.yml` 里只出现
- * `:app:assembleDebug` 与 `:app:assembleRelease`，两者都不执行 `test`。
+ * 本门禁覆盖 agent-core JVM 测试。ADB 配对模块有独立的 Android 单测任务。
  *
  * 本 spec 守两件事：
- *   1. **测试本身还在、还是 62 个**（防止被删或被静默缩减）
+ *   1. **逐类核对 agent-core 测试文件与数量**（防止被删或被静默缩减）
  *   2. **CI 真的会执行它们**，且执行它们的 job：
  *        · 不带 `workflow_dispatch` 之类的 job 级 `if:`（否则几乎不会跑 ——
  *          现有的 `build-test` job 正是这样，只在手动触发时执行）
@@ -55,16 +48,154 @@ const read = (p) => readFileSync(path.join(repo, p), 'utf8');
 const androidDir = path.join(repo, 'dsh-mobile', 'android');
 const testRoot = path.join(androidDir, 'agent-core', 'src', 'test', 'kotlin', 'com', 'dshpocket', 'agent', 'core');
 
-/** 已知的六个测试类与它们应有的 @Test 数量（gradlew 实跑核实过 62/0） */
+/** agent-core 各测试类及其预期 @Test 数量。 */
 const EXPECTED = {
-  'AgentLoopTest.kt': 14,
-  'CloudModelClientTest.kt': 13,
-  'FileRunStoreTest.kt': 7,
-  'RunRecoveryTest.kt': 4,
+  'AccessibilityRepairPolicyTest.kt': 3,
+  'AppAccessPolicyTest.kt': 3,
+  'AudioMuteLedgerTest.kt': 4,
+  'ScrollFallbackPolicyTest.kt': 4,
+  // R25.5 内置后台浏览器安全策略、页面提取、路径边界与接管状态机。
+  'BrowserCoreTest.kt': 11,
+  'BuddyMemoryTest.kt': 5,
+  // R25.6 免 Root 本地 Linux 沙箱：扩展包清单/SHA-256/Zip-Slip/HTTP/SAF/卸载/PRoot/隔离护栏/超时/产出追踪。
+  'LinuxSandboxTest.kt': 17,
+  'SandboxBridgeTest.kt': 2,
+  // C2 安全门与 R11 微信单收件人审批、文档出站审批。
+  // AgentLoopTest +2（在途取消写 INTERRUPTED / hard-deny 不问批）；
+  // SensitiveWordMatch/ApprovalTtl/RunDeadline 各 +2。
+  'ActionSafetyPolicyTest.kt': 15,
+  // C1 流式 UX：AgentLoopTest 新增 2 条流式 observer 契约（14 -> 16），
+  // CloudModelClientTest 新增 5 条 Responses/Anthropic/Gemini 流式增量与失败闭环契约（13 -> 18）。
+  'AgentLoopTest.kt': 20,
+  'CloudModelClientTest.kt': 18,
+  // R27.12：补齐第 4 个尾部移动断点 / 网关 prompt_cache_key / 新一代 1M 窗口推断（11 -> 14）。
+  'PromptCacheTest.kt': 14,
+  // R27.12：跨步 & 跨轮 Prompt Cache 前缀命中率量化基准（三类高频场景，优化前 vs 优化后）。
+  'PromptCacheEfficiencyTest.kt': 6,
+  'ModelCapabilityProbeTest.kt': 5,
+  'FixedPhoneLocatorTest.kt': 1,
+  // C3 记忆与持久化深度，及 R9 Office 交付物持久化。
+  'FileRunStoreTest.kt': 19,
+  'PublishedWorkspaceTest.kt': 1,
+  'RunRecoveryTest.kt': 7,
+  'StorageMigratorTest.kt': 8,
   // P4-0.1 P0-3 设备控制安全：屏幕生成绑定 + phone_open 预发射拒绝。
   // P4-0.2 新增 4 个 isStaleScreen 安全方向负向测试（10 -> 14）。
   'ScreenGuardTest.kt': 19,
   'PhoneOpenPolicyTest.kt': 5,
+  // P6-next：审批节点身份绑定（9）+ 自定义输入 guarded fallback 契约（12）。
+  'ApprovalNodeBindingTest.kt': 9,
+  'TypeFallbackDecisionTest.kt': 12,
+  // P6-next 批2：敏感词词边界(10) + 审批TTL(9) + run deadline(8) + 取消边界(6) + 键注入三态(5)。
+  'SensitiveWordMatchTest.kt': 10,
+  'ApprovalTtlTest.kt': 9,
+  'RunDeadlineTest.kt': 8,
+  'InterruptPolicyTest.kt': 6,
+  'KeyOutcomeDecisionTest.kt': 5,
+  // R1 电脑节点 / Streamable HTTP MCP 客户端与安全门适配（14）。
+  'McpClientTest.kt': 14,
+  'RemoteMcpBoundaryTest.kt': 8,
+  'ArcQuickLauncherTest.kt': 4,
+  'AssistantPageTest.kt': 3,
+  // R3 手机独立助理策略校验（URL/提醒/技能Slug/安全门扩展）（10）。
+  'LocalAssistantPolicyTest.kt': 10,
+  // R4 多模型 ThinkingEffort / Stream Thinking + TokenUsage / 均衡安全门 / 每日技能调度（14）。
+  'PhaseR4ModelAndPolicyTest.kt': 14,
+  // R5 Pi/Hermes 工程加固：分层上下文压缩 / 工具错误恢复与熔断 / 断点检查点与安全续跑（18）。
+  'PhaseR5HarnessHardeningTest.kt': 18,
+  // R7 联网搜索与网页精读：SSRF/Redirect/FreeAuto/Bocha/Tavily/Brave/SearXNG/HTML提取/Loop集成（14）。
+  'PhaseR7WebSearchTest.kt': 14,
+  // R8 多模态图片与文件上传 + 工具级视觉通道 / PDF 翻页 / Vision 降级 / 步数合成与空回复自愈 / 并发批次保真 / phone_tap_xy 安全坐标兜底（26）。
+  'PhaseR8AttachmentsTest.kt': 26,
+  'AttachmentStorageTest.kt': 11,
+  'OfficeDocumentToolsTest.kt': 13,
+  'PowerPointDocumentToolsTest.kt': 11,
+  'OfficeEditAndPdfToolsTest.kt': 10,
+  'AppCatalogAndPlaybookTest.kt': 14,
+  'SomOverlayPlannerTest.kt': 6,
+  'BalancedPhoneAutonomyTest.kt': 8,
+  'AppShortcutPolicyTest.kt': 13,
+  'PlaybookRunTrackerTest.kt': 8,
+  'CollectionBudgetGuardTest.kt': 16,
+  'WorkspaceOutboundTest.kt': 4,
+  'AppPlaybookExploreTest.kt': 6,
+  'QuickPassTest.kt': 8,
+  'SplashSkipPolicyTest.kt': 10,
+  'MediaPipelineTest.kt': 6,
+  'PhoneGestureTest.kt': 3,
+  'PipelineActionSafetyTest.kt': 4,
+  'AgentTouchFeedbackTest.kt': 3,
+  // R16：敏感边界重构（单节点脱敏 vs 真敏感分级）/敏感页逃离/元素微变重定位/
+  // 三层点击兜底决策/完全访问三档自主（支付·密码·自身写操作铁律恒硬拒）。
+  'ScreenSensitivityTest.kt': 9,
+  'SensitiveEscapePolicyTest.kt': 4,
+  'ElementRelocatorTest.kt': 5,
+  'TapFallbackDecisionTest.kt': 4,
+  'FullAccessModeTest.kt': 8,
+  // R17：真·副屏人工接管状态机（21）/ 主屏溢出拉回策略（13）/ 系统弹窗让位守卫（8）。
+  'VirtualDisplayTakeoverTest.kt': 21,
+  'MainScreenSpillPolicyTest.kt': 13,
+  'DisplayDialogGuardTest.kt': 8,
+  'BatchStepRunnerTest.kt': 5,
+  'BatchConfigurationTest.kt': 10,
+  'MiniAppTest.kt': 7,
+  'StepWaitPolicyTest.kt': 5,
+  'RunSteerInboxTest.kt': 9,
+  'AgentRuntimeQueueTest.kt': 1,
+  'PhoneSeatSchedulerTest.kt': 7,
+  'PhoneDataPolicyTest.kt': 9,
+  'StopSummaryBuilderTest.kt': 2,
+  'ScreenOcrFallbackPolicyTest.kt': 3,
+  'FloatingCapsulePolicyTest.kt': 5,
+  'DemonstrationRecorderTest.kt': 4,
+  'ScheduleCalculatorTest.kt': 5,
+  'ScheduledTaskStoreTest.kt': 4,
+  'ConditionTriggerPolicyTest.kt': 3,
+  'UnattendedSafetyPolicyTest.kt': 5,
+  'SoulPersonaPolicyTest.kt': 4,
+  'SoulPersonaStoreTest.kt': 3,
+  'BackgroundKeepAlivePolicyTest.kt': 4,
+  'ThreadMessageDeletionPolicyTest.kt': 5,
+  'DemonstrationDraftBuilderTest.kt': 2,
+  'CapsuleTransitionTest.kt': 3,
+  'CaptureTrayTest.kt': 11,
+  'VoiceCallTest.kt': 8,
+  'DuplexVoiceTest.kt': 9,
+  'ToolPacksAndHistoryTest.kt': 8,
+  'SpeechExtensionTest.kt': 12,
+  'FileTransferRegressionTest.kt': 8,
+  // R26.4：后台虚拟屏需核实页面身份，缺失或敏感页 fail closed（7）。
+  'BackgroundDirectInputPolicyTest.kt': 8,
+  'VerifiedPhoneStepsTest.kt': 8,
+  'R278MinimalConfigAndCardsTest.kt': 8,
+  'R2781CapsuleOpticsAndCleanCopyTest.kt': 2,
+  'SkillManifestTest.kt': 6,
+  'SkillPackageImporterTest.kt': 5,
+  'ReadSkillToolTest.kt': 3,
+  // R27.9.6：随身拟回复 2.0（顶栏联系人去噪识别 / 3条结构化回复解析与兜底 / 分人上下文严格隔离 / 敏感过滤 / 安全直填与永不自动发送）。
+  'FloatingReplyAndPeopleContextTest.kt': 14,
+  // R27.9.8 / R27.9.8.1：本机系统助手 MCP（5 工具契约与固定顺序 / Prompt Cache 前缀稳定 / 高危硬拒含完全访问与入参藏词 /
+  // 厂商探测与精准候选包名 / 结果卡片清洗与防读旧卡片跟踪器 / 指令拼装 / 审批分级与无人值守护栏）。
+  'SystemAssistantMcpTest.kt': 16,
+  // R27.11：总结要点 / 提炼待办结构化解析与纯文本回退。
+  'FloatingQuickCardEngineTest.kt': 3,
+  'SelfStyleDreamTest.kt': 6,
+  // R27.10：无感做梦 2.0 语义记忆沉淀（6）+ 原生本地视频理解契约与采样策略（4）。
+  'SemanticDreamTest.kt': 6,
+  'VideoInspectPolicyTest.kt': 4,
+  // R27.13 副屏资料搜索：增量读屏回执与树质量读字（17）/ 视觉双角色与证据账本核查（18）/
+  // 不可逆硬拒、页数预算、屏幕诊断、停滞熔断与唯一执行入口（18）/ 资料研究编排、任务卡与运行记录（16）。
+  'R2713ScreenReadTest.kt': 17,
+  'R2713VisionAndEvidenceTest.kt': 18,
+  'R2713SafetyAndBudgetTest.kt': 21,
+  'R2713ResearchAndTaskTest.kt': 16,
+  // R27.14 手机设置自动化三层：厂商适配表四张（10）/ 无障碍代点编排 11 条铁律与失败处理（22）/
+  // 直接写系统设置的 settle·退避·收回·去掉再加回·退出码标记（12）/
+  // 检测改推送·配对码·厂商 ROM 字符串·高亮跳转（9）。
+  'R2714VendorSetupProfileTest.kt': 10,
+  'R2714AssistedVendorSetupTest.kt': 22,
+  'R2714SystemSettingsWriteTest.kt': 12,
+  'R2714SetupProbeAndPairingTest.kt': 9,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 
@@ -127,8 +258,27 @@ function parseJobs(src) {
 const wf = read('.github/workflows/android.yml');
 const jobs = parseJobs(wf);
 
+check(
+  /working-directory:\s*rurea-mcp-node\s*\n\s*run:\s*npm test\s*$/m.test(jobs.test?.code ?? ''),
+  'test job runs the standalone Rurea MCP node tests',
+);
+const jvmCode = jobs['jvm-tests']?.code ?? '';
+for (const task of [':adb-pairing:testDebugUnitTest', ':app:compileDebugKotlin']) {
+  check(
+    jvmCode.split('\n').some((line) => line.includes('gradlew') && line.trim().split(/\s+/).includes(task)),
+    `jvm-tests executes ${task}`,
+  );
+}
+check(
+  /\('adb-pairing', 'testDebugUnitTest'\)/.test(jvmCode) &&
+    /counts\['tests'\] == 0 or counts\['failures'\] or counts\['errors'\]/.test(jvmCode) &&
+    /if counts\['skipped'\]:/.test(jvmCode),
+  'jvm-tests requires nonempty reports with zero failures, errors and skips',
+);
+check(jobs['build-test']?.needs.includes('jvm-tests'), 'manual Android APK builds depend on jvm-tests');
+
 console.log('');
-console.log('── 1. 基线：62 个 JVM 测试确实存在且可运行 ──');
+console.log(`── 1. 基线：核对 ${EXPECTED_TOTAL} 个 agent-core JVM 测试 ──`);
 
 check(
   /include\s+':agent-core'/.test(read('dsh-mobile/android/settings.gradle')),
@@ -183,7 +333,7 @@ check(
   runnerJobs.length === 1,
   'android.yml 里恰好有一个 job 通过 gradlew 执行 :agent-core:test',
   runnerJobs.length === 0
-    ? `没有任何 job 执行它 —— 62 个测试永远不会运行。现有 job：${Object.keys(jobs).join(', ')}`
+    ? `没有任何 job 执行它 —— ${EXPECTED_TOTAL} 个测试不会运行。现有 job：${Object.keys(jobs).join(', ')}`
     : `有 ${runnerJobs.length} 个：${runnerJobs.map((j) => j.name).join(', ')}`,
 );
 
