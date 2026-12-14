@@ -28,6 +28,7 @@ interface IBackgroundDisplayService {
 
     String accessibilityRepairState() = 20;
     void setAccessibilityRepairEnabled(boolean enabled) = 21;
+    void setAccessibilityRepairConfig(boolean enabled, boolean priorGrantAuthorized, boolean tcpKeepaliveAllowed) = 22;
 
     void destroy() = 16777114;
 }

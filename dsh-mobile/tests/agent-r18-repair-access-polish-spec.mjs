@@ -18,7 +18,10 @@ test('R18 AIDL stays compatible and shell host is package constrained', () => {
   assert.match(service, /ENABLED_ACCESSIBILITY_SERVICES/);
   assert.match(service, /BuildConfig.APPLICATION_ID/);
   assert.match(service, /ComponentName.unflattenFromString\(componentName\) != expected/);
-  assert.doesNotMatch(service, /Settings\.Secure\.put|"settings", "put"|"pm", "grant"/);
+  assert.match(service, /AccessibilityKeepalivePolicy\.evaluateShellChannel/);
+  assert.match(service, /AccessibilityKeepalivePolicy\.shouldRetainDaemon/);
+  assert.match(service, /if \(!priorGrantAuthorized\) return/);
+  assert.doesNotMatch(service, /Settings\.Secure\.put|"pm", "grant"/);
   assert.doesNotMatch(read('android/app/src/main/AndroidManifest.xml'), /WRITE_SECURE_SETTINGS/);
 });
 

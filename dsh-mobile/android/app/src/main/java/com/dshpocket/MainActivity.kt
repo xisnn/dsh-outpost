@@ -33,6 +33,12 @@ class MainActivity : ReactActivity() {
     // Overlay delivery follows the resumed activity.
     AppForegroundTracker.isForeground = true
     PhoneBridge.notifyCapabilitiesChanged("activity_resume")
+    if (android.os.Build.VERSION.SDK_INT >= 31 &&
+      com.dshpocket.agent.AgentSettingsStore(this).accessibilityRepairEnabled() &&
+      !com.dshpocket.agent.OutpostAccessibilityService.hasResponsiveBinding()
+    ) {
+      com.dshpocket.agent.background.BackgroundDisplayController.get(this).requestAccessibilityRepair()
+    }
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

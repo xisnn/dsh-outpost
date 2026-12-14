@@ -285,6 +285,7 @@ class OutpostAccessibilityService : AccessibilityService() {
 
     private val screenCounter = AtomicInteger(0)
     private val capturedDisplaySizes = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, Int>>()
+    @Volatile private var lastMainWindowPackage: String? = null
     private var quickPass: QuickPassAccessibility? = null
     private var capsule: FloatingCapsuleController? = null
     internal fun refreshCapsule() = android.os.Handler(android.os.Looper.getMainLooper()).post { capsule?.onWindowChanged() }
@@ -294,6 +295,8 @@ class OutpostAccessibilityService : AccessibilityService() {
         quickPass?.clear()
         quickPass = QuickPassAccessibility(this)
         synchronized(Companion) { frameworkBinding = this; instance = this }
+        AgentSettingsStore(applicationContext).setAccessibilityEverAuthorized(true)
+        com.dshpocket.agent.background.BackgroundDisplayBinderProvider.syncAccessibilityRepairConfig(applicationContext)
         capsule?.close()
         capsule = FloatingCapsuleController(this).also { it.start() }
         BackgroundDisplayController.onAccessibilityBindingChanged()
@@ -315,6 +318,10 @@ class OutpostAccessibilityService : AccessibilityService() {
         }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             windowRevision++
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
+                if (pkg != null) lastMainWindowPackage = pkg
+            }
             val changedContentWindow = event.windowId.takeIf { event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED }
             capsule?.onWindowChanged(changedContentWindow)
         }
@@ -412,6 +419,15 @@ class OutpostAccessibilityService : AccessibilityService() {
         capsule?.close()
         capsule = null
         TeachRureaSession.interrupted(this)
+        val foregroundPkg = lastMainWindowPackage ?: mainApplicationPackage()
+        if (com.dshpocket.agent.core.AccessibilityKeepalivePolicy.isExplicitSettingsRevocation(
+                systemGrantPresent = systemGrantPresent(applicationContext),
+                foregroundPackage = foregroundPkg,
+            )
+        ) {
+            AgentSettingsStore(applicationContext).setAccessibilityEverAuthorized(false)
+            com.dshpocket.agent.background.BackgroundDisplayBinderProvider.syncAccessibilityRepairConfig(applicationContext)
+        }
         synchronized(Companion) {
             if (frameworkBinding !== this) return
             frameworkBinding = null

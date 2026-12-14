@@ -1,7 +1,9 @@
 package com.dshpocket.agent.background
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
 import android.content.ComponentName
@@ -26,6 +28,7 @@ import com.dshpocket.agent.OutpostAccessibilityService
 import com.dshpocket.agent.PhoneBridge
 import com.dshpocket.agent.AgentSettingsStore
 import com.dshpocket.agent.BackgroundAudioController
+import com.dshpocket.agent.core.AccessibilityKeepalivePolicy
 import com.dshpocket.agent.core.AppCatalog
 import com.dshpocket.agent.core.AppShortcutPolicy
 import com.dshpocket.agent.core.AppAccessPolicy
@@ -59,6 +62,7 @@ class BackgroundDisplayController private constructor(
         private const val MAX_RETRIES = 3
         private const val STATUS_REFRESH_MS = 2_500L
         private const val PACKAGE_REFRESH_MS = 30_000L
+        private const val REPAIR_RECONNECT_COOLDOWN_MS = 5_000L
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val MESSAGE_PERMISSION_REVOKED =
             "Shizuku 权限已被撤销，请在 Shizuku 中重新授权"
@@ -390,6 +394,7 @@ class BackgroundDisplayController private constructor(
 
     fun setTcpKeepaliveEnabled(enabled: Boolean): JSONObject {
         modeStore.setTcpKeepaliveEnabled(enabled)
+        BackgroundDisplayBinderProvider.syncAccessibilityRepairConfig(react)
         maybeRefreshDeviceStatusAsync()
         return status()
     }
@@ -1798,23 +1803,162 @@ class BackgroundDisplayController private constructor(
     private data class ShellRepairStatus(val binder: IBinder, val status: RepairStatus)
     @Volatile private var shellRepairStatus: ShellRepairStatus? = null
     private val repairRefresh = java.util.concurrent.atomic.AtomicBoolean()
+    private val repairReconnectInFlight = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var lastRepairReconnectFailureMs = 0L
     @Volatile private var repairCheckedAt = 0L
 
     private fun builtinHelper() = synchronized(lock) {
         service?.takeIf { activeBackend == BackendMode.BUILTIN && it.asBinder().isBinderAlive }
     }
 
-    fun requestAccessibilityRepair() {
+    fun requestAccessibilityRepair(allowDaemonReconnect: Boolean = true) {
         if (closed) return
         bindHandler.post {
-            if (AgentSettingsStore(react).accessibilityRepairEnabled() && !OutpostAccessibilityService.hasResponsiveBinding()) {
-                val component = ComponentName(react, OutpostAccessibilityService::class.java).flattenToString()
-                BackgroundDisplayBinderProvider.peekLiveBinder()?.let { binder ->
-                    runCatching { IBackgroundDisplayService.Stub.asInterface(binder).restartAccessibility(component, 0) }
+            val settings = AgentSettingsStore(react)
+            val connected = OutpostAccessibilityService.hasResponsiveBinding()
+            val systemGrant = OutpostAccessibilityService.systemGrantPresent(react)
+            if (connected || systemGrant) {
+                if (!settings.accessibilityEverAuthorized()) {
+                    settings.setAccessibilityEverAuthorized(true)
+                    BackgroundDisplayBinderProvider.syncAccessibilityRepairConfig(react)
                 }
             }
-            refreshRepairStatus()
+            val liveBinder = BackgroundDisplayBinderProvider.currentLiveBinder()
+            val keyguardLocked = runCatching {
+                react.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+            }.getOrDefault(false)
+            val screenInteractive = runCatching {
+                react.getSystemService(PowerManager::class.java)?.isInteractive != false
+            }.getOrDefault(true)
+            val action = AccessibilityKeepalivePolicy.decideForegroundRecovery(
+                AccessibilityKeepalivePolicy.ForegroundRecoveryInputs(
+                    repairEnabled = settings.accessibilityRepairEnabled(),
+                    accessibilityConnected = connected,
+                    priorGrantAuthorized = settings.accessibilityEverAuthorized(),
+                    systemGrantPresent = systemGrant,
+                    builtinPaired = modeStore.builtinPaired(),
+                    tcpKeepaliveEnabled = modeStore.tcpKeepaliveEnabled(),
+                    hasLiveDaemonBinder = liveBinder != null,
+                    hasReachableConnectEndpoint = true,
+                    screenInteractive = screenInteractive,
+                    keyguardLocked = keyguardLocked,
+                ),
+            )
+            val component = ComponentName(react, OutpostAccessibilityService::class.java).flattenToString()
+            when (action) {
+                AccessibilityKeepalivePolicy.ForegroundRecoveryAction.REPAIR_VIA_EXISTING_DAEMON -> {
+                    BackgroundDisplayBinderProvider.syncAccessibilityRepairConfig(react)
+                    liveBinder?.let { binder ->
+                        runCatching { IBackgroundDisplayService.Stub.asInterface(binder).restartAccessibility(component, 0) }
+                    }
+                    refreshRepairStatus()
+                }
+                AccessibilityKeepalivePolicy.ForegroundRecoveryAction.RECONNECT_DAEMON_AND_REPAIR -> {
+                    if (allowDaemonReconnect && Build.VERSION.SDK_INT >= 31) {
+                        reconnectRepairDaemonAndRestartAsync(component)
+                    } else {
+                        refreshRepairStatus()
+                    }
+                }
+                AccessibilityKeepalivePolicy.ForegroundRecoveryAction.NONE -> {
+                    refreshRepairStatus()
+                }
+            }
         }
+    }
+
+    private fun reconnectRepairDaemonAndRestartAsync(component: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (closed || (lastRepairReconnectFailureMs > 0L && now - lastRepairReconnectFailureMs < REPAIR_RECONNECT_COOLDOWN_MS)) {
+            refreshRepairStatus()
+            return
+        }
+        if (!repairReconnectInFlight.compareAndSet(false, true)) return
+        try {
+            daemonExecutor.execute {
+                try {
+                    if (closed) return@execute
+                    val binder = ensureRepairDaemonBinder()
+                    if (binder != null && binder.isBinderAlive) {
+                        lastRepairReconnectFailureMs = 0L
+                        BackgroundDisplayBinderProvider.syncAccessibilityRepairConfig(react)
+                        val result = runCatching {
+                            IBackgroundDisplayService.Stub.asInterface(binder).restartAccessibility(component, 0)
+                        }.getOrNull()
+                        Log.i(TAG, "Foreground accessibility repair triggered via daemon: $result")
+                        refreshRepairStatus()
+                    } else {
+                        lastRepairReconnectFailureMs = SystemClock.elapsedRealtime()
+                    }
+                } catch (t: Throwable) {
+                    lastRepairReconnectFailureMs = SystemClock.elapsedRealtime()
+                    Log.w(TAG, "Foreground accessibility repair daemon reconnect failed", t)
+                } finally {
+                    repairReconnectInFlight.set(false)
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            repairReconnectInFlight.set(false)
+        }
+    }
+
+    private fun ensureRepairDaemonBinder(): IBinder? {
+        BackgroundDisplayBinderProvider.currentLiveBinder()?.let { return it }
+        BackgroundDisplayBinderProvider.awaitRetainedBinder(react)?.let { return it }
+        val settings = AgentSettingsStore(react)
+        var endpoint = eligibleEndpoint(refreshLocalEndpointsBlocking())
+            ?: eligibleEndpoint(mdns.currentState().connect)
+        if (endpoint == null && isWifiConnected()) {
+            if (!mdns.currentState().discovering) mdns.start()
+            val deadline = SystemClock.elapsedRealtime() + 450L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                endpoint = eligibleEndpoint(mdns.currentState().connect)
+                if (endpoint != null) break
+                Thread.sleep(60)
+            }
+        }
+        val keyguardLocked = runCatching {
+            react.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        }.getOrDefault(false)
+        val screenInteractive = runCatching {
+            react.getSystemService(PowerManager::class.java)?.isInteractive != false
+        }.getOrDefault(true)
+        val action = AccessibilityKeepalivePolicy.decideForegroundRecovery(
+            AccessibilityKeepalivePolicy.ForegroundRecoveryInputs(
+                repairEnabled = settings.accessibilityRepairEnabled(),
+                accessibilityConnected = OutpostAccessibilityService.hasResponsiveBinding(),
+                priorGrantAuthorized = settings.accessibilityEverAuthorized(),
+                systemGrantPresent = OutpostAccessibilityService.systemGrantPresent(react),
+                builtinPaired = modeStore.builtinPaired(),
+                tcpKeepaliveEnabled = modeStore.tcpKeepaliveEnabled(),
+                hasLiveDaemonBinder = false,
+                hasReachableConnectEndpoint = endpoint != null,
+                screenInteractive = screenInteractive,
+                keyguardLocked = keyguardLocked,
+            ),
+        )
+        if (action != AccessibilityKeepalivePolicy.ForegroundRecoveryAction.RECONNECT_DAEMON_AND_REPAIR || endpoint == null) {
+            return null
+        }
+        val pending = BackgroundDisplayBinderProvider.armPendingToken(react)
+            ?: return BackgroundDisplayBinderProvider.currentLiveBinder()
+        val cmd = buildDaemonLaunchCommand(
+            react.packageName,
+            react.applicationInfo.sourceDir,
+            pending.authority,
+            pending.token,
+        )
+        Log.i(TAG, "Reconnecting repair daemon via ${endpoint.host}:${endpoint.port}")
+        AdbClient(endpoint.host, endpoint.port, adbKey).use { client ->
+            client.connect(8_000, requireTls = !modeStore.tcpKeepaliveEnabled())
+            client.shellCommand(cmd, 8_000)
+        }
+        val remoteBinder = pending.await(8_000L) ?: return null
+        modeStore.setBuiltinPaired(true)
+        modeStore.setLastConnectPort(endpoint.port)
+        if (endpoint.port == AccessibilityKeepalivePolicy.KEEPALIVE_ADB_PORT) tcpKeepaliveActive = true
+        cachedFallbackEndpoint = endpoint
+        return remoteBinder
     }
 
     private fun refreshRepairStatus() {

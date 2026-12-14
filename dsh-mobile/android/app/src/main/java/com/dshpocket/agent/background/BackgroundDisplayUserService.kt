@@ -28,6 +28,10 @@ import android.view.Display
 import android.view.Surface
 import android.view.accessibility.AccessibilityManager
 import com.dshpocket.BuildConfig
+import com.dshpocket.agent.background.adb.AdbMdnsDiscovery
+import com.dshpocket.agent.core.AccessibilityKeepalivePolicy
+import com.dshpocket.agent.core.AccessibilityKeepalivePolicy.HostPackageState
+import com.dshpocket.agent.core.AccessibilityKeepalivePolicy.ShellChannelStatus
 import com.dshpocket.agent.core.AccessibilityRepairMonitor
 import com.dshpocket.agent.core.AccessibilityRepairMonitor.Observation
 import com.dshpocket.agent.PhoneBridge
@@ -500,10 +504,11 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
     }
 
     override fun restartAccessibility(componentName: String, gapMs: Long): String {
+        if (ComponentName.unflattenFromString(componentName) != expected) return "REJECTED: component must belong to Rurea"
         val current = repair ?: return "UNAVAILABLE"
-        val grant = ensureAccessibilityEnabled(componentName)
-        if (grant != "AUTHORIZED") return grant
         if (!current.enabled) return "DISABLED"
+        val grant = ensureAccessibilityEnabled(componentName)
+        if (grant != "AUTHORIZED" && !current.canRestorePriorGrant()) return grant
         current.reportClientBindingLost(gapMs.coerceIn(0, 2_000))
         return "REQUESTED"
     }
@@ -517,11 +522,25 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         repair?.requestConsent(enabled)
     }
 
+    override fun setAccessibilityRepairConfig(
+        enabled: Boolean,
+        priorGrantAuthorized: Boolean,
+        tcpKeepaliveAllowed: Boolean,
+    ) {
+        repair?.requestConfig(enabled, priorGrantAuthorized, tcpKeepaliveAllowed)
+    }
+
     internal fun startAccessibilityMonitor(handler: Handler, recoverHost: () -> Boolean, checkHost: (Boolean) -> Unit) {
         repair = ShellAccessibilityRepair(requireNotNull(context), handler, recoverHost, checkHost)
     }
 
-    internal fun retainForAccessibility(): Boolean = repair?.let { it.enabled && it.wirelessDebugging() != false && it.appStopped() != true } == true
+    internal fun retainForAccessibility(): Boolean = repair?.let {
+        AccessibilityKeepalivePolicy.shouldRetainDaemon(
+            repairEnabled = it.enabled,
+            channel = it.shellChannelStatus(),
+            packageState = it.hostPackageState(),
+        )
+    } == true
 
     internal fun accessibilityHostExited() {
         repair?.reportClientBindingLost(0)
@@ -538,6 +557,10 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         private val enabledUri = Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED)
         private val wirelessUri = Settings.Global.getUriFor("adb_wifi_enabled")
         @Volatile var enabled = false
+            private set
+        @Volatile var priorGrantAuthorized = false
+            private set
+        @Volatile var tcpKeepaliveAllowed = true
             private set
         private val accessibility by lazy { shell.getSystemService(AccessibilityManager::class.java) }
         private var observing = false
@@ -564,6 +587,16 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
         fun requestConsent(value: Boolean) {
             enabled = value
             handler.post { setEnabled(enabled) }
+        }
+
+        fun requestConfig(value: Boolean, priorGrant: Boolean, tcpKeepalive: Boolean) {
+            enabled = value
+            priorGrantAuthorized = priorGrant
+            tcpKeepaliveAllowed = tcpKeepalive
+            handler.post {
+                setEnabled(enabled)
+                if (enabled) monitor.recheck()
+            }
         }
 
         fun reportClientBindingLost(delay: Long) {
@@ -616,53 +649,178 @@ class BackgroundDisplayUserService : IBackgroundDisplayService.Stub {
             else -> null
         }
 
-        fun appStopped(): Boolean? = try {
-            val info = shell.packageManager.getApplicationInfo(expected.packageName, 0)
-            info.flags and ApplicationInfo.FLAG_STOPPED != 0 || !info.enabled
-        } catch (_: NameNotFoundException) {
-            true
-        } catch (_: Exception) {
-            null
+        private fun adbTcpPort(): Int? {
+            val runtimePort = runCatching {
+                command(listOf("/system/bin/getprop", "service.adb.tcp.port"))
+            }.getOrNull()
+            AccessibilityKeepalivePolicy.parseAdbTcpPort(runtimePort)?.let { return it }
+            val persistPort = runCatching {
+                command(listOf("/system/bin/getprop", "persist.adb.tcp.port"))
+            }.getOrNull()
+            return AccessibilityKeepalivePolicy.parseAdbTcpPort(persistPort)
         }
 
-        private fun observation(): Observation {
+        private fun isLoopback5555Reachable(): Boolean =
+            AdbMdnsDiscovery.isTcpReachable("127.0.0.1", AccessibilityKeepalivePolicy.KEEPALIVE_ADB_PORT, 180)
+
+        fun shellChannelStatus(): ShellChannelStatus {
             val wireless = wirelessDebugging()
-            val stopped = appStopped()
-            checkHost(enabled && wireless != false && stopped != true)
-            if (wireless != true) return Observation.SHELL_DISCONNECTED
-            if (stopped != false || ensureAccessibilityEnabled(expected.flattenToString()) != "AUTHORIZED") {
-                return Observation.NEEDS_CONFIRMATION
+            val tcpPort = if (wireless == true || !tcpKeepaliveAllowed) null else adbTcpPort()
+            val loopback5555 = if (wireless == true || !tcpKeepaliveAllowed || tcpPort != AccessibilityKeepalivePolicy.KEEPALIVE_ADB_PORT) {
+                false
+            } else {
+                isLoopback5555Reachable()
             }
-            if (!clientBindingLost) {
-                val connected = runCatching {
+            return AccessibilityKeepalivePolicy.evaluateShellChannel(
+                adbWifiEnabled = wireless,
+                tcpKeepaliveAllowed = tcpKeepaliveAllowed,
+                adbTcpPort = tcpPort,
+                loopback5555Reachable = loopback5555,
+            )
+        }
+
+        fun hostPackageState(): HostPackageState = try {
+            val info = shell.packageManager.getApplicationInfo(expected.packageName, 0)
+            AccessibilityKeepalivePolicy.classifyHostPackage(
+                installed = true,
+                enabled = info.enabled,
+                stopped = info.flags and ApplicationInfo.FLAG_STOPPED != 0,
+            )
+        } catch (_: NameNotFoundException) {
+            HostPackageState.UNINSTALLED
+        } catch (_: Exception) {
+            HostPackageState.UNKNOWN
+        }
+
+        fun canRestorePriorGrant(): Boolean =
+            enabled && priorGrantAuthorized &&
+                shellChannelStatus() == ShellChannelStatus.AVAILABLE &&
+                hostPackageState() == HostPackageState.ACTIVE
+
+        private fun observation(): Observation {
+            val channel = shellChannelStatus()
+            val pkgState = hostPackageState()
+            val retain = AccessibilityKeepalivePolicy.shouldRetainDaemon(enabled, channel, pkgState)
+            checkHost(retain)
+            if (channel != ShellChannelStatus.AVAILABLE) return Observation.SHELL_DISCONNECTED
+            if (pkgState != HostPackageState.ACTIVE) return Observation.NEEDS_CONFIRMATION
+            val grantPresent = ensureAccessibilityEnabled(expected.flattenToString()) == "AUTHORIZED"
+            val serviceConnected = if (grantPresent && !clientBindingLost) {
+                runCatching {
                     accessibility.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
                         .any { ComponentName.unflattenFromString(it.id.orEmpty()) == expected }
                 }.getOrNull() ?: return Observation.NEEDS_CONFIRMATION
-                if (connected) return Observation.CONNECTED
+            } else {
+                false
             }
-            return if (unlockedAtHome()) Observation.AUTHORIZED else Observation.PROTECTED
+            val safeContext = if (!grantPresent || clientBindingLost || !serviceConnected) unlockedSafeContext() else true
+            return AccessibilityKeepalivePolicy.classifyObservation(
+                channel = channel,
+                packageState = pkgState,
+                grantPresent = grantPresent,
+                canRestoreGrant = priorGrantAuthorized,
+                serviceConnected = serviceConnected,
+                clientBindingLost = clientBindingLost,
+                safeScreenContext = safeContext,
+            )
         }
 
-        private fun unlockedAtHome(): Boolean = runCatching {
+        private fun unlockedSafeContext(): Boolean = runCatching {
             val keyguard = shell.getSystemService(KeyguardManager::class.java)
-            if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked ||
-                !shell.getSystemService(PowerManager::class.java).isInteractive) return false
-            val foreground = tasksOn(Display.DEFAULT_DISPLAY).firstOrNull() ?: return false
-            val top = taskInfoField("topActivity")?.get(foreground) as? ComponentName ?: return false
-            val home = shell.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-                PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo ?: return false
-            top == ComponentName(home.packageName, home.name) &&
-                !PhoneBridge.isSensitivePackage(top.packageName) && !AppCatalog.isPaymentRestricted(top.packageName)
+            val power = shell.getSystemService(PowerManager::class.java)
+            val foreground = tasksOn(Display.DEFAULT_DISPLAY).firstOrNull()
+            val top = foreground?.let { taskInfoField("topActivity")?.get(it) as? ComponentName }
+            val home = shell.packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY,
+            )?.activityInfo
+            val topPkg = top?.packageName
+            val sensitiveOrPayment = topPkg != null &&
+                (PhoneBridge.isSensitivePackage(topPkg) || AppCatalog.isPaymentRestricted(topPkg))
+            AccessibilityKeepalivePolicy.isSafeRepairForeground(
+                deviceLocked = keyguard.isDeviceLocked,
+                keyguardLocked = keyguard.isKeyguardLocked,
+                screenInteractive = power.isInteractive,
+                topPackage = topPkg,
+                topClassName = top?.className,
+                homePackage = home?.packageName,
+                homeClassName = home?.name,
+                selfPackage = expected.packageName,
+                sensitiveOrPayment = sensitiveOrPayment,
+            )
         }.getOrDefault(false)
 
+        private fun restoreOwnAccessibilityEntry(componentFlat: String): Boolean {
+            if (ComponentName.unflattenFromString(componentFlat) != expected) return false
+            return runCatching {
+                val current = command(listOf("settings", "get", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+                val merged = AccessibilityKeepalivePolicy.mergeServicePreservingOthers(current, expected.flattenToString())
+                command(listOf("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, merged))
+                command(listOf("settings", "put", "secure", Settings.Secure.ACCESSIBILITY_ENABLED, "1"))
+                val verify = command(listOf("settings", "get", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+                AccessibilityKeepalivePolicy.containsService(verify, expected.flattenToString())
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to restore Rurea accessibility entry", err)
+            }.getOrDefault(false)
+        }
+
+        private fun rebindOwnAccessibilityEntry(componentFlat: String): Boolean {
+            if (ComponentName.unflattenFromString(componentFlat) != expected) return false
+            return runCatching {
+                val original = command(listOf("settings", "get", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+                val without = AccessibilityKeepalivePolicy.removeServicePreservingOthers(original, expected.flattenToString())
+                if (without.isEmpty()) {
+                    command(listOf("settings", "delete", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+                } else {
+                    command(listOf("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without))
+                }
+                Thread.sleep(350L)
+                val reread = runCatching {
+                    command(listOf("settings", "get", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+                }.getOrDefault(without)
+                val withOurs = AccessibilityKeepalivePolicy.mergeServicePreservingOthers(reread, expected.flattenToString())
+                command(listOf("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, withOurs))
+                command(listOf("settings", "put", "secure", Settings.Secure.ACCESSIBILITY_ENABLED, "1"))
+                val verify = command(listOf("settings", "get", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+                val ok = AccessibilityKeepalivePolicy.containsService(verify, expected.flattenToString())
+                if (!ok && original.isNotBlank() && !original.equals("null", ignoreCase = true)) {
+                    runCatching {
+                        command(listOf("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, original))
+                    }
+                }
+                ok
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to rebind Rurea accessibility entry", err)
+            }.getOrDefault(false)
+        }
+
         private fun restoreRureaBinding() {
-            if (!enabled || !unlockedAtHome()) return
-            if (!recoverHost()) {
-                Log.d(TAG, "Accessibility repair is waiting for the Android binding")
+            if (!enabled ||
+                shellChannelStatus() != ShellChannelStatus.AVAILABLE ||
+                hostPackageState() != HostPackageState.ACTIVE ||
+                !unlockedSafeContext()
+            ) return
+            val expectedFlat = expected.flattenToString()
+            val grantPresent = ensureAccessibilityEnabled(expectedFlat) == "AUTHORIZED"
+            if (grantPresent) {
+                if (recoverHost()) {
+                    clientBindingLost = false
+                    Log.i(TAG, "Accessibility repair restored the Rurea binding (shell pid=" + Process.myPid() + ")")
+                    return
+                }
+                if (rebindOwnAccessibilityEntry(expectedFlat)) {
+                    clientBindingLost = false
+                    Log.i(TAG, "Accessibility repair cycled Rurea entry for rebind (shell pid=" + Process.myPid() + ")")
+                } else {
+                    Log.d(TAG, "Accessibility repair is waiting for the Android binding")
+                }
                 return
             }
-            clientBindingLost = false
-            Log.i(TAG, "Accessibility repair restored the Rurea binding (shell pid=" + Process.myPid() + ")")
+            if (!priorGrantAuthorized) return
+            if (restoreOwnAccessibilityEntry(expectedFlat)) {
+                clientBindingLost = false
+                Log.i(TAG, "Accessibility repair restored prior Rurea grant (shell pid=" + Process.myPid() + ")")
+            }
         }
     }
 
