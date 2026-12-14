@@ -18,6 +18,8 @@ import { ButlerWorkspacePicker } from '../components/ButlerWorkspacePicker';
 import { useApp } from '../App';
 import { useNav } from '../nav/NavHost';
 import { ChatScreen } from './ChatScreen';
+import { AgentButlerScreen } from './AgentButlerScreen';
+import { LocalProfileScreen } from './LocalProfileScreen';
 import { ProfileScreen } from './ProfileScreen';
 import { WorkspacesScreen } from './WorkspacesScreen';
 
@@ -37,11 +39,14 @@ function ButlerBoot({ busy }: { busy: boolean }) {
 export function HomeScreen({ active = true }: { active?: boolean }) {
   const tv = useTheme();
   const {
+    authed,
     butlerMode,
+    location,
     butlerSessionId,
     butlerBusy,
     butlerNeedWorkspace,
     pickButlerWorkspace,
+    setButlerMode,
     store,
   } = useApp();
   const [tab, setTab] = useState<HomeTab>(butlerMode ? 'butler' : 'workspaces');
@@ -87,15 +92,22 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
        * 两处都挂就会出现两个 Modal 互相挡触摸（用户点了没反应）。
        */}
       <ButlerWorkspacePicker
-        visible={butlerMode && !butlerSessionId && butlerNeedWorkspace}
+        visible={butlerMode && location === 'desktop' && !butlerSessionId && butlerNeedWorkspace}
         workspaces={store.workspaces}
         onPick={pickButlerWorkspace}
-        onCancel={() => {}}
+        // P4-0.1（N2）：首启弹层 previously 传了 no-op onCancel 且不允许取消，
+        // 空工作区时用户被锁死在整个 UI 之外（BACK 也走同一个 no-op），
+        // 且 butlerMode 已持久化 → 重启后再次陷入。现在取消 = 关闭管家模式
+        // 回到普通首页：不清任何数据，落盘 '0' 后重启不会再弹。
+        allowCancel
+        onCancel={() => setButlerMode(false)}
       />
       <View style={styles.body}>
         {butlerMode ? (
           <View style={[styles.pane, tab === 'butler' ? null : styles.hidden]}>
-            {butlerSessionId ? (
+            {location === 'local' ? (
+              <AgentButlerScreen active={active && tab === 'butler'} />
+            ) : butlerSessionId ? (
               <ChatScreen
                 // key 必须跟着 sessionId 变：切项目时会换成另一个会话，
                 // 不加 key 的话 React 复用同一个实例，内部 state（滚动位置、
@@ -117,7 +129,11 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
           </View>
         )}
         <View style={[styles.pane, tab === 'me' ? null : styles.hidden]}>
-          <ProfileScreen active={active && tab === 'me'} />
+          {authed ? (
+            <ProfileScreen active={active && tab === 'me'} />
+          ) : (
+            <LocalProfileScreen onOpenButler={() => setTab('butler')} />
+          )}
         </View>
       </View>
       <TabBar tab={tab} onChange={next => {

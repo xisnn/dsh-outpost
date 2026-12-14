@@ -150,6 +150,28 @@ test('create starts a session, resolves an agent and creates a goal', async () =
   assert.equal(goals.byAgent.get('session-1').phase, 'active');
 });
 
+test('a session allocated while the task is cancelled is still recorded', async () => {
+  const { manager, store, sessions } = await setup();
+  const realCreate = sessions.create.bind(sessions);
+  sessions.create = async (options) => {
+    const created = await realCreate(options);
+    // The cancel lands in the window between the host allocating a session and
+    // the manager recording it.
+    await manager.cancel(store.list()[0].id);
+    return created;
+  };
+
+  const created = await manager.create({ objective: 'o', cwd: WORKSPACE });
+  await waitFor(() => store.get(created.id).status === 'cancelled');
+
+  // The cancel stays authoritative, but sessionController's contract has no
+  // close/delete, so the recorded id is the only handle on the session. Losing
+  // it leaks the session for the life of the host and leaves its events
+  // unattributable.
+  assert.equal(store.get(created.id).sessionId, 'session-1');
+  assert.equal(manager.sessionToTask.get('session-1'), created.id);
+});
+
 test('goal complete maps the task to completed', async () => {
   const { manager, store, goals, sessions } = await setup();
   const created = await manager.create({ objective: 'o', cwd: WORKSPACE });
@@ -217,6 +239,28 @@ test('human interjection pauses the goal and waits for the user', async () => {
   const resumed = await manager.resume(created.id);
   assert.equal(resumed.status, 'running');
   assert.equal(goals.byAgent.get('session-1').phase, 'active');
+});
+
+test('a failed goal resume releases the whole lane, not just the active task', async (t) => {
+  const { manager, store, goals } = await setup();
+  t.after(() => manager.dispose());
+  const created = await manager.create({ objective: 'o', cwd: WORKSPACE });
+  await waitFor(() => store.get(created.id).status === 'running');
+  await manager.handleSessionEvent(created.id, {
+    type: 'user/message',
+    data: { source: { kind: 'user', rpcId: 'human-1' }, content: [{ type: 'text', text: 'stop' }] },
+  });
+  await waitFor(() => goals.byAgent.get('session-1').phase === 'paused');
+
+  goals.resume = () => { throw new Error('resume failed'); };
+  let pumps = 0;
+  const pump = manager.pump.bind(manager);
+  manager.pump = () => { pumps += 1; return pump(); };
+  await assert.rejects(manager.resume(created.id), { code: 'resume-failed' });
+  // A bare activeTaskId reset never pumps, so a task queued behind this one
+  // would stall until some unrelated event happened to release the lane.
+  assert.equal(manager.activeTaskId, null);
+  assert.equal(pumps, 1);
 });
 
 test('approval timeout pauses the goal and releases the lane', async () => {

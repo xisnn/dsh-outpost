@@ -128,6 +128,13 @@ const RPC_TIMEOUT_MS = 30_000;
 /** 探测类接口（ping / 兼容性检查）用更短的超时，避免拖住界面 */
 export const PROBE_TIMEOUT_MS = 8_000;
 
+/**
+ * P4-0.1（N1）：登录（token → cookie）握手自身的上限。
+ * 原生 cookie 调用另有 5s 有界超时；这里兜住「fetch 本身不返回」的情况，
+ * 保证配对按钮在任何故障下都能回到可操作状态。
+ */
+const LOGIN_TIMEOUT_MS = 20_000;
+
 /** 从 Set-Cookie 里提取 cookie 键值对（不含属性） */
 export function extractCookie(setCookieHeaders: string[] | null): string | undefined {
   if (!setCookieHeaders?.length) return undefined;
@@ -241,16 +248,28 @@ export class DshConnection {
     // 也就是**任何 token 都能通过**，认证被完全绕过。
     //
     // 清空只针对本服务地址，不影响用户连的其他 DSH 实例。
-    await this.clearCookieJar();
+    //
+    // P4-0.1（N1）：清理结果必须可信。清理「无法确认」或「确认有残留」时
+    // **中止登录** —— 带着可能残留的旧凭据继续，就等于允许旧 cookie 为
+    // 新 token 背书。清理调用本身有有界超时，不会把登录吊死。
+    const cleanup = await this.clearCookieJarDetailed();
+    if (cleanup.kind === 'partial' || cleanup.kind === 'unverified') {
+      throw new Error(
+        `登录前 cookie 清理无法确认（${cleanup.kind}），为防止旧凭据被复用已中止登录；请重试`,
+      );
+    }
 
     const url = `${this.baseUrl}/?token=${encodeURIComponent(token)}`;
     let res: Response | undefined;
     let fetchError: unknown;
+    const loginCtrl = new AbortController();
+    const loginTimer = setTimeout(() => loginCtrl.abort(), LOGIN_TIMEOUT_MS);
     try {
       res = await this.fetchImpl(url, {
         method: 'GET',
         credentials: 'include',
         headers: { Accept: 'text/html' },
+        signal: loginCtrl.signal,
       });
     } catch (e) {
       // 错误信息里带地址有助于排查，但必须脱敏 ——
@@ -262,6 +281,7 @@ export class DshConnection {
         `连接失败（fetch 阶段）：${msg}。地址=${redactUrl(this.baseUrl)}`,
       );
     } finally {
+      clearTimeout(loginTimer);
       void fetchError;
     }
 
@@ -302,35 +322,38 @@ export class DshConnection {
    * 这个判据失效 —— 错误的 token 也能通过认证。
    *
    * 只清本 baseUrl 下的 cookie，不影响用户连的其他 DSH 实例。
-   * 失败不阻断：读不到 CookieManager 时（纯 Node 环境）本来就没有
-   * 第二个存储需要清。
+   * P4-0.1（N1）：返回可信分类。`partial`/`unverified` 由 loginWithToken
+   * 视为登录中止条件；`unavailable`（平台没有第二个存储）才允许继续。
    */
-  private async clearCookieJar(): Promise<void> {
+  private async clearCookieJarDetailed(): Promise<
+    import('../cookieJar').CookieCleanupResult
+  > {
     try {
-      const { clearNativeCookieJar } = await import('../cookieJar');
-      await clearNativeCookieJar(this.baseUrl);
-    } catch {
-      // 清理失败也让登录继续 —— 但下面的判据会因此变得不严格。
-      // 这种情况在真机上不该出现（CookieManager 是 RN 的必需依赖），
-      // 真出现了说明宿主没注入 reader，那时 readCookieFromJar 也会返回空。
+      const { clearNativeCookieJarDetailed } = await import('../cookieJar');
+      return await clearNativeCookieJarDetailed(this.baseUrl);
+    } catch (e) {
+      // 连清理模块都加载/执行失败：结论只能是「无法确认」，绝不能当清干净。
+      const { describeError } = await import('../cookieJar');
+      return { kind: 'unverified', reason: describeError(e) };
     }
   }
 
   /** 从 RN 的原生 cookie 容器读回 dsh-auth cookie */
   private async readCookieFromJar(): Promise<string | undefined> {
-    // 优先用 @react-native-cookies/cookies（如果装了）
+    // P4-0.1（N1）：区分「读成功但为空」与「读失败」。
+    // 修前把超时/异常吞进空 catch，空 jar 落进状态码分支，原生故障被
+    // 伪装成服务端 HTTP 401。现在读失败会抛 CookieContainerError，
+    // 只有「读成功且确实没有 dsh-auth」才允许交给状态码判定。
+    let nativePresent = false;
+    let jarFault: string | undefined;
     try {
       const mod = await import('@react-native-cookies/cookies' as string);
       const cm = (mod as { default?: unknown }).default ?? mod;
       const get = (cm as { get?: (u: string) => Promise<Record<string, { value: string }>> }).get;
       if (get) {
-        // 加超时：原生 cookie 容器偶发不回调，不能让它把整个连接卡死
-        const all = await Promise.race([
-          get(this.baseUrl),
-          new Promise<Record<string, { value: string }>>((_, reject) =>
-            setTimeout(() => reject(new Error('CookieManager.get timeout')), 5000),
-          ),
-        ]);
+        nativePresent = true;
+        const { withNativeCookieTimeout } = await import('../cookieJar');
+        const all = await withNativeCookieTimeout(get(this.baseUrl), 'read');
         const parts = Object.entries(all ?? {})
           .filter(([name]) => name.startsWith('dsh-auth'))
           .map(([name, c]) => `${name}=${c.value}`);
@@ -339,6 +362,12 @@ export class DshConnection {
         }
       }
     } catch (e) {
+      if (nativePresent) {
+        const { describeError } = await import('../cookieJar');
+        jarFault = describeError(e);
+      }
+      // 模块本身不存在（纯 Node / 未重编 APK）：平台上没有第二个存储，
+      // 不算读失败，交给注入的 reader 或状态码判定。
     }
 
     // 兜底：让调用方从 native 层注入读取函数
@@ -347,6 +376,10 @@ export class DshConnection {
         return await this.cookieReader(this.baseUrl);
       } catch (e) {
       }
+    }
+    if (jarFault) {
+      const { CookieContainerError } = await import('../cookieJar');
+      throw new CookieContainerError(jarFault, 'read');
     }
     return undefined;
   }
@@ -378,83 +411,104 @@ export class DshConnection {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const url = `${this.baseUrl}/api/${endpoint}`;
-    let res: Response;
+    // 定时器必须覆盖到**响应体读完**，与 request() 的 finally 对齐。
+    //
+    // 此前是在收到响应头时就 clearTimeout，于是下面的 `await res.json()`
+    // 完全没有超时保护：服务端回了 200 头再卡住 body，Promise 就永久挂起 ——
+    // 不报错、不返回，上层 pending 状态永远结束不了（发送按钮死掉、spinner 永转）。
     try {
-      res = await this.fetchImpl(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Cookie: this.cookie,
-        },
-        body: JSON.stringify(body),
-        // ⚠️ 必须有超时。
+      let res: Response;
+      try {
+        res = await this.fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: this.cookie,
+          },
+          body: JSON.stringify(body),
+          // ⚠️ 必须有超时。
+          //
+          // 之前没有 signal，一旦网络半死不活（信号弱、切网、服务端卡住），
+          // fetch 会**永久挂起** —— 不报错、不返回、也不重试。
+          // 表现就是：界面一直转圈、连接状态卡在「检测中」、发消息没反应。
+          // 手机关掉再开 WiFi 才恢复。
+          signal: ctrl.signal,
+        });
+      } catch (e) {
+        const err = e as { name?: string; message?: string };
+        if (__DEV__) console.log('[transport] fetch failed', url, err?.name, err?.message);
+        // 超时单独给一条提示：和「连不上」不是一回事，
+        // 用户能做的事也不同（等一下再试 vs 检查地址/网络）。
+        if (err?.name === 'AbortError') {
+          throw makeRpcError(
+            endpoint,
+            'network',
+            `请求超时（${Math.round(timeoutMs / 1000)} 秒无响应）`,
+            e,
+          );
+        }
+        // 网络层的错误统一包一层可操作提示 —— 用户看到
+        // 「Network request failed」是不知道该怎么做的。
+        throw makeRpcError(endpoint, 'network', `${err?.name ?? ''}: ${err?.message ?? ''}`.trim(), e);
+      }
+      if (!res.ok) {
+        // HTTP 状态码本身也带信息：401 = 鉴权失效，403 = 访问地址限制，5xx = 服务端内部错
+        throw makeRpcError(endpoint, 'http', `HTTP ${res.status}`);
+      }
+      // P0-3：如果服务端在成功响应头中下发了轮换后的 dsh-auth Set-Cookie，同步更新内存 Cookie
+      try {
+        const setCookie = res.headers?.get?.('set-cookie');
+        if (setCookie && setCookie.includes('dsh-auth')) {
+          const rotated = extractCookie([setCookie]);
+          if (rotated && rotated.startsWith('dsh-auth') && rotated !== this.cookie) {
+            this.cookie = rotated;
+            void import('../cookieJar')
+              .then(({ syncNativeCookieJar }) => syncNativeCookieJar(this.baseUrl, rotated))
+              .catch(() => undefined);
+          }
+        }
+      } catch {
+        /* ignore header read differences across environments */
+      }
+      // 解析失败不能把原始异常抛给上层 —— 用户会看到
+      // "Unexpected token < in JSON" 这种完全看不懂的东西。
+      let parsed: { result?: RpcResult<T> } | undefined;
+      try {
+        parsed = (await res.json()) as { result?: RpcResult<T> };
+      } catch (e) {
+        // 响应体阶段被超时 abort 时，必须仍然说「超时」。
         //
-        // 之前没有 signal，一旦网络半死不活（信号弱、切网、服务端卡住），
-        // fetch 会**永久挂起** —— 不报错、不返回、也不重试。
-        // 表现就是：界面一直转圈、连接状态卡在「检测中」、发消息没反应。
-        // 手机关掉再开 WiFi 才恢复。
-        signal: ctrl.signal,
-      });
-      clearTimeout(timer);
-    } catch (e) {
-      clearTimeout(timer);
-      const err = e as { name?: string; message?: string };
-      if (__DEV__) console.log('[transport] fetch failed', url, err?.name, err?.message);
-      // 超时单独给一条提示：和「连不上」不是一回事，
-      // 用户能做的事也不同（等一下再试 vs 检查地址/网络）。
-      if (err?.name === 'AbortError') {
+        // 下面的 catch 原本无条件把 parsed 置空，于是 abort 会一路走到
+        // 「malformed response（没有 result 字段）」—— 把超时说成上游改了
+        // 返回格式，两者的可操作建议完全不同，也破坏了 fetch 阶段
+        // 已经建立的「超时单独提示」约定。
+        if (ctrl.signal.aborted || (e as { name?: string })?.name === 'AbortError') {
+          throw makeRpcError(
+            endpoint,
+            'network',
+            `请求超时（${Math.round(timeoutMs / 1000)} 秒无响应）`,
+            e,
+          );
+        }
+        parsed = undefined;
+      }
+      const result = parsed?.result;
+      if (!result) {
+        // 能拿到 200 但结构不对 —— 典型的「上游改了返回格式」
+        throw makeRpcError(endpoint, 'malformed', 'malformed response（没有 result 字段）');
+      }
+      if (result.ok === false) {
+        const err = result.error;
         throw makeRpcError(
           endpoint,
-          'network',
-          `请求超时（${Math.round(timeoutMs / 1000)} 秒无响应）`,
-          e,
+          'rpc',
+          `${err?.code ?? 'unknown'} ${err?.message ?? ''}`.trim(),
         );
       }
-      // 网络层的错误统一包一层可操作提示 —— 用户看到
-      // 「Network request failed」是不知道该怎么做的。
-      throw makeRpcError(endpoint, 'network', `${err?.name ?? ''}: ${err?.message ?? ''}`.trim(), e);
+      return result.value as T;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) {
-      // HTTP 状态码本身也带信息：401 = 鉴权失效，403 = 访问地址限制，5xx = 服务端内部错
-      throw makeRpcError(endpoint, 'http', `HTTP ${res.status}`);
-    }
-    // P0-3：如果服务端在成功响应头中下发了轮换后的 dsh-auth Set-Cookie，同步更新内存 Cookie
-    try {
-      const setCookie = res.headers?.get?.('set-cookie');
-      if (setCookie && setCookie.includes('dsh-auth')) {
-        const rotated = extractCookie([setCookie]);
-        if (rotated && rotated.startsWith('dsh-auth') && rotated !== this.cookie) {
-          this.cookie = rotated;
-          void import('../cookieJar')
-            .then(({ syncNativeCookieJar }) => syncNativeCookieJar(this.baseUrl, rotated))
-            .catch(() => undefined);
-        }
-      }
-    } catch {
-      /* ignore header read differences across environments */
-    }
-    // 解析失败不能把原始异常抛给上层 —— 用户会看到
-    // "Unexpected token < in JSON" 这种完全看不懂的东西。
-    let parsed: { result?: RpcResult<T> } | undefined;
-    try {
-      parsed = (await res.json()) as { result?: RpcResult<T> };
-    } catch {
-      parsed = undefined;
-    }
-    const result = parsed?.result;
-    if (!result) {
-      // 能拿到 200 但结构不对 —— 典型的「上游改了返回格式」
-      throw makeRpcError(endpoint, 'malformed', 'malformed response（没有 result 字段）');
-    }
-    if (result.ok === false) {
-      const err = result.error;
-      throw makeRpcError(
-        endpoint,
-        'rpc',
-        `${err?.code ?? 'unknown'} ${err?.message ?? ''}`.trim(),
-      );
-    }
-    return result.value as T;
   }
 
   /**

@@ -62,6 +62,21 @@ export interface ReasoningBlock {
   streaming?: boolean;
 }
 
+/**
+ * 未能归属到任何工具调用的结果，只留诊断线索。
+ *
+ * 刻意不记录工具输出、也不记录 ID 值：这些可能含敏感内容，
+ * 而诊断只需要「哪一条事件、为什么没绑上」。
+ */
+export interface UnattributedToolResult {
+  seq: number;
+  step?: number;
+  reason: 'missing-id' | 'conflicting-id';
+}
+
+/** 每轮诊断条数上限，避免长会话里无界增长。 */
+const MAX_UNATTRIBUTED_RESULTS = 5;
+
 export interface ToolBlock {
   kind: 'tool';
   callId: string;
@@ -73,6 +88,11 @@ export interface ToolBlock {
   isError?: boolean;
   /** 还没收到 tool/result */
   pending?: boolean;
+  /**
+   * 轮次已收尾但始终没收到结果 —— 与「仍在执行」和「已确认失败」都不同。
+   * 既不能显示成完成，也不能显示成失败。迟到的真实结果可以覆盖它。
+   */
+  resultUnconfirmed?: boolean;
 }
 
 /** 交付物：助手通过 present 工具发给用户的文件（图片/PDF 等） */
@@ -114,6 +134,8 @@ export interface Turn {
   /** completed / aborted / error / 未结束 */
   reason?: string;
   running: boolean;
+  /** 未归属的工具结果诊断（有界，不含输出）。正常会话里不存在此字段。 */
+  unattributedResults?: UnattributedToolResult[];
 }
 
 const EMPTY = '';
@@ -173,6 +195,57 @@ function textOf(blocks: unknown): string {
     .filter((b) => b.type === 'text')
     .map((b) => b.text ?? EMPTY)
     .join('');
+}
+
+/**
+ * tool/result 的 content 有两个形状：扁平 `[{type:'text'}]`，
+ * 以及 `[{type:'tool-result', content:[{type:'text'}]}]`（真实 Host 的嵌套形状，
+ * 网关 v0.10.3 的 toolResultDetails 也按这两个分支遍历）。
+ * 只认扁平形状会把整个 JSON 结构当成输出显示给用户。
+ */
+function toolResultText(content: unknown): string {
+  if (!Array.isArray(content)) return EMPTY;
+  const parts: string[] = [];
+  const visit = (blocks: unknown[]): void => {
+    for (const b of blocks) {
+      if (!b || typeof b !== 'object') continue;
+      const blk = b as { type?: unknown; text?: unknown; content?: unknown };
+      if (blk.type === 'text' && typeof blk.text === 'string') parts.push(blk.text);
+      else if (blk.type === 'tool-result' && Array.isArray(blk.content)) visit(blk.content);
+    }
+  };
+  visit(content);
+  return parts.join('');
+}
+
+/** 失败判定要覆盖嵌套块上的 isError 与 data.error，与网关 buildWireEvent 的口径一致。 */
+function toolResultIsError(message: Record<string, unknown>, data: Record<string, unknown>): boolean {
+  if (message.isError === true) return true;
+  if (data.error) return true;
+  const content = message.content;
+  if (!Array.isArray(content)) return false;
+  return content.some(
+    (b) => !!b && typeof b === 'object'
+      && (b as { type?: unknown }).type === 'tool-result'
+      && (b as { isError?: unknown }).isError === true,
+  );
+}
+
+/**
+ * 只接受明确且一致的工具调用 ID。
+ *
+ * 多个非空来源不一致时返回 conflict，调用方必须放弃绑定 —— 按字段优先级
+ * 静默挑一个会把结果归属到错误的调用上。空串与非字符串一律不算 ID，
+ * 也不允许退化成「按到达顺序认领第一个未决块」。
+ */
+function resolveCallId(candidates: unknown[]): { callId: string; conflict: boolean } {
+  const ids = new Set<string>();
+  for (const c of candidates) {
+    if (typeof c === 'string' && c) ids.add(c);
+  }
+  if (ids.size === 0) return { callId: '', conflict: false };
+  if (ids.size > 1) return { callId: '', conflict: true };
+  return { callId: [...ids][0], conflict: false };
 }
 
 function reasoningOf(blocks: unknown): string {
@@ -299,6 +372,17 @@ export function foldEvents(records: EventRecord[]): Turn[] {
       builder.turn.steps.push(s);
     }
     return s;
+  };
+
+  const noteUnattributed = (
+    turn: Turn,
+    seq: number,
+    step: number | undefined,
+    reason: UnattributedToolResult['reason'],
+  ): void => {
+    const list = turn.unattributedResults ?? (turn.unattributedResults = []);
+    if (list.length >= MAX_UNATTRIBUTED_RESULTS) return;
+    list.push({ seq, ...(step === undefined ? {} : { step }), reason });
   };
 
   for (const ev of events) {
@@ -441,11 +525,18 @@ export function foldEvents(records: EventRecord[]): Turn[] {
         const existing = callId
           ? step.blocks.find((x): x is ToolBlock => x.kind === 'tool' && x.callId === callId)
           : undefined;
+        const { input, raw } = parseArguments(d.arguments);
+        const toolName = typeof d.name === 'string' ? d.name : 'tool';
         if (existing) {
           if (existing.output === undefined) existing.pending = true;
+          // 结果先到时建的是占位块（name='tool'、空参数），真实调用到达后补齐。
+          if (existing.name === 'tool' && toolName !== 'tool') {
+            existing.name = toolName;
+            existing.input = input;
+            existing.rawArguments = raw;
+            if (DELEGATING_TOOLS.has(toolName)) b.turn.delegated = true;
+          }
         } else {
-          const { input, raw } = parseArguments(d.arguments);
-          const toolName = typeof d.name === 'string' ? d.name : 'tool';
           step.blocks.push({
             kind: 'tool',
             callId,
@@ -466,20 +557,35 @@ export function foldEvents(records: EventRecord[]): Turn[] {
         const turnNo = num(d.turn) ?? current?.turn.turn ?? 0;
         const b = ensureTurn(turnNo);
         const message = (d.message ?? {}) as Record<string, unknown>;
-        const callId =
-          (typeof message.toolCallId === 'string' && message.toolCallId) ||
-          (typeof d.toolCallId === 'string' ? d.toolCallId : '');
+        const source = (message.source ?? {}) as Record<string, unknown>;
+        const { callId, conflict } = resolveCallId([
+          message.toolCallId,
+          source.callId,
+          d.toolCallId,
+          d.callId,
+        ]);
+
+        // 没有明确一致的 ID 就不认领任何块：宁可在界面上保持「结果未确认」，
+        // 也不能把结果挂到错误的调用上。
+        if (!callId) {
+          noteUnattributed(b.turn, ev.seq, num(d.step), conflict ? 'conflicting-id' : 'missing-id');
+          current = b;
+          break;
+        }
 
         // 在所有 step 里找对应工具块
         const target = b.turn.steps
           .flatMap((s) => s.blocks)
           .find((x): x is ToolBlock => x.kind === 'tool' && x.callId === callId);
 
-        const output = textOf(message.content) || asText(message.content);
+        const output = toolResultText(message.content) || asText(message.content);
+        const isError = toolResultIsError(message, d);
         if (target) {
           target.output = output;
-          target.isError = message.isError === true;
+          target.isError = isError;
           target.pending = false;
+          // 真实结果到达即推翻「未确认」，包括 turn/end 之后迟到的结果。
+          target.resultUnconfirmed = undefined;
         } else if (callId) {
           // 找不到调用记录：单独建一个已完成的工具块
           const stepNo = num(d.step) ?? currentStepNo ?? 1;
@@ -490,7 +596,7 @@ export function foldEvents(records: EventRecord[]): Turn[] {
             name: 'tool',
             input: {},
             output,
-            isError: message.isError === true,
+            isError,
             pending: false,
           });
         }
@@ -505,6 +611,13 @@ export function foldEvents(records: EventRecord[]): Turn[] {
         b.turn.running = false;
         b.turn.endedAt = ev.time;
         b.turn.reason = reason?.kind;
+        // 轮次已结束却仍没有结果的工具：落「结果未确认」，
+        // 不能继续显示「执行中」（永远转圈），也不能当成完成或失败。
+        for (const s of b.turn.steps) {
+          for (const blk of s.blocks) {
+            if (blk.kind === 'tool' && blk.pending) blk.resultUnconfirmed = true;
+          }
+        }
         if (current?.turn.turn === turnNo) current = undefined;
         currentStepNo = undefined;
         break;
@@ -692,7 +805,8 @@ function areBlocksEqual(a: Block, b: Block): boolean {
       argsEqual &&
       a.output === b.output &&
       a.isError === b.isError &&
-      a.pending === b.pending
+      a.pending === b.pending &&
+      a.resultUnconfirmed === b.resultUnconfirmed
     );
   }
   return false;
@@ -736,6 +850,19 @@ function areBlockArraysEqual(a: readonly Block[], b: readonly Block[]): boolean 
   return true;
 }
 
+function areUnattributedEqual(
+  a: readonly UnattributedToolResult[] | undefined,
+  b: readonly UnattributedToolResult[] | undefined,
+): boolean {
+  const la = a ?? [];
+  const lb = b ?? [];
+  if (la.length !== lb.length) return false;
+  return la.every((x, i) => {
+    const y = lb[i]!;
+    return x.seq === y.seq && x.step === y.step && x.reason === y.reason;
+  });
+}
+
 export function areTurnsStructurallyEqual(a: Turn, b: Turn): boolean {
   if (a === b) return true;
   if (
@@ -745,7 +872,8 @@ export function areTurnsStructurallyEqual(a: Turn, b: Turn): boolean {
     a.endedAt !== b.endedAt ||
     a.reason !== b.reason ||
     a.delegated !== b.delegated ||
-    a.completionTaskCount !== b.completionTaskCount
+    a.completionTaskCount !== b.completionTaskCount ||
+    !areUnattributedEqual(a.unattributedResults, b.unattributedResults)
   ) {
     return false;
   }
