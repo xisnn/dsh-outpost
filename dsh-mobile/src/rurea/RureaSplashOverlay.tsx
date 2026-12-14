@@ -16,11 +16,9 @@ import {
   RUREA_SPLASH_TIMING,
   resolveRureaSplashWhisper,
 } from '../core/rureaSplash';
-import { resolveBrandSplashSurface } from '../core/brandSplash';
 import { useReduceMotion } from '../design/useReduceMotion';
-import { brandArt } from '../core/brandArt';
-import { useBrandIdentity, useDisplayName } from '../core/useBrand';
-import { useTheme } from '../design/theme';
+import { useDisplayName } from '../core/useBrand';
+import { typography } from '../design/typography';
 
 interface RureaSplashOverlayProps {
   ready?: boolean;
@@ -33,13 +31,10 @@ export function RureaSplashOverlay({
 }: RureaSplashOverlayProps) {
   const { width: windowWidth } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
-  const { brand } = useBrandIdentity();
   const displayName = useDisplayName();
-  const { isDark } = useTheme();
-  // Scheme A: always match each brand's native light paper art edge even in dark mode (0px seam, zero flash).
-  const splashSurface = resolveBrandSplashSurface(brand, isDark);
+  const splashSurface = RUREA_SPLASH_PALETTE;
   const splashBg = splashSurface.bg;
-  const splashArt = brandArt[brand].splash;
+  const splashArt = require('./assets/rurea-splash.jpg');
   const enteredAt = useRef(Date.now()).current;
   const [displayReady, setDisplayReady] = useState(false);
 
@@ -411,7 +406,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   tagline: {
-    fontFamily: Platform.select({ ios: 'Georgia', android: 'serif', default: 'serif' }),
+    fontFamily: typography.display.fontFamily,
     fontSize: 13.5,
     letterSpacing: 0.8,
     color: RUREA_SPLASH_PALETTE.subtitle,

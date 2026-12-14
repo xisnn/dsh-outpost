@@ -36,7 +36,7 @@ internal class VoiceRecognition(private val context: Context) {
         val session = Any()
         token = session
         // The fixture is only readable by this isolated, debuggable emulator build.
-        if (BuildConfig.DEBUG && BuildConfig.BUNDLED_TEST_ENTRY && context.packageName == "com.dshoutpost.p1.r21" &&
+        if (BuildConfig.DEBUG && BuildConfig.BUNDLED_TEST_ENTRY && context.packageName.startsWith("com.dshoutpost.p1.") &&
             (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
         ) {
             val fixture = context.filesDir.resolve("r21-voice-fixture.txt")

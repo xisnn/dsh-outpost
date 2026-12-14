@@ -152,38 +152,6 @@ check('release 段不信任用户证书', () => {
   return !m[0].includes('src="user"') ? true : 'release 也信任用户证书，有 MITM 风险';
 });
 
-// ── 4. 代码里没有明文发 token 到公网的口子 ──────────────────────
-const transport = readFileSync('src/core/transport/index.ts', 'utf8');
-
-check('loginWithToken 有地址安全校验', () => {
-  const i = transport.indexOf('async loginWithToken');
-  if (i < 0) return '找不到 loginWithToken';
-  const body = transport.slice(i, i + 900);
-  return body.includes('checkBaseUrlSecurity') ? true : '登录前没校验地址';
-});
-
-check('登录失败的错误信息做了脱敏', () => {
-  const i = transport.indexOf('连接失败（fetch 阶段）');
-  if (i < 0) return '找不到错误信息';
-  const around = transport.slice(Math.max(0, i - 200), i + 300);
-  return around.includes('redactUrl') ? true : '错误信息里直接拼了 baseUrl';
-});
-
-const gateway = readFileSync('src/core/approvalGateway.ts', 'utf8');
-check('网关 close reason 做了脱敏', () => {
-  const i = gateway.indexOf("ev?.reason");
-  if (i < 0) return '找不到 reason 使用处';
-  const around = gateway.slice(Math.max(0, i - 300), i + 200);
-  return around.includes('redactUrl') ? true : '服务端 reason 会直接显示给用户';
-});
-
-const pairScreen = readFileSync('src/screens/PairScreen.tsx', 'utf8');
-check('配对页在连接前校验地址安全性', () =>
-  pairScreen.includes('checkBaseUrlSecurity')
-    ? true
-    : '配对页没校验，用户要等连接失败才知道地址不安全',
-);
-
 // ── 5. 日志与凭据落盘位置 ───────────────────────────────────────
 const startWeb = readFileSync('../start-dsh-web.ps1', 'utf8');
 

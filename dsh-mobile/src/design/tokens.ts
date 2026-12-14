@@ -16,10 +16,12 @@
 export const radius = {
   xs: 4,
   sm: 8,
-  md: 12,
-  lg: 16,
-  xl: 20,
+  md: 14,
+  lg: 18,
+  xl: 22,
   bubble: 18,
+  composer: 26,
+  sheet: 24,
   pill: 999,
 } as const;
 
@@ -33,7 +35,7 @@ export const space = {
   xl: 20,
   xxl: 28,
   xxxl: 40,
-  turnGap: 24,
+  turnGap: 28,
   itemGap: 10,
 } as const;
 
@@ -63,11 +65,12 @@ export const weight = {
 export const layout = {
   bubbleMaxWidthRatio: 0.84,
   assistantInset: 2,
-  screenPadding: 18,
+  screenPadding: 20,
   headerHeight: 52,
-  composerMinHeight: 46,
+  controlHeight: 44,
+  composerMinHeight: 48,
   composerMaxHeight: 132,
-  chatMaxWidth: 760,
+  chatMaxWidth: 680,
   avatarSm: 32,
   avatarMd: 44,
   avatarLg: 52,
@@ -488,7 +491,7 @@ export const themeLabels: Record<ThemeMode, string> = {
   system: '跟随系统',
 };
 
-/** 品牌展示名（同时是各自桌面启动别名的默认软件名） */
+/** 应用内主题的默认展示名 */
 export const brandNames: Record<BrandId, string> = {
   rurea: 'Rurea',
   hotaru: 'Hotaru',

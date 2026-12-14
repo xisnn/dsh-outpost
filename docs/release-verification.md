@@ -1,6 +1,6 @@
 # Rurea Android 独立发布线与签名验证规范
 
-正式发布由 `.github/workflows/android.yml` 的 `v*` 标签构建执行。发布前必须通过移动端双测试链（`test:agentChain` + `test:dshChain`）、TypeScript 类型检查、Android JVM 单元测试（`:agent-core:test`、`:adb-pairing:testDebugUnitTest`）、App Kotlin 编译（`:app:compileDebugKotlin`）、版本号单调递增校验、APK 签名有效性校验，以及包名与版本校验。
+正式发布由 `.github/workflows/android.yml` 的 `v*` 标签构建执行。发布前必须通过移动端测试（`test:agentChain` + `test:shared`）、TypeScript 类型检查、Android JVM 单元测试（`:agent-core:test`、`:adb-pairing:testDebugUnitTest`）、App Kotlin 编译（`:app:compileDebugKotlin`）、版本号单调递增校验、APK 签名有效性校验，以及包名与版本校验。
 
 正式包使用受保护的私有签名证书。证书 SHA-256 必须与仓库变量 `EXPECTED_CERT_SHA256` 一致；缺少签名材料、指纹不匹配或使用仓库内的公开 debug 证书时，发布必须硬失败，严禁静默回退 debug 签名。下载后的文件完整性通过 Release 附件 `SHA256SUMS.txt` 校验。
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 仓库与构建 | 基线、候选提交、APK 与内嵌 JS 的 SHA-256，ARM64 与 x86_64 runner 身份，独立验证正式签名与版本水位线。 |
 | 安全回归 | 付款与自界面拒绝、人格与工作区、凭据与 FTS、伙伴保留和删除、沙箱与桥、接管与语音。为源码、JVM、托管机和双机证据分别注明版本。 |
-| 并发与性能 | 压缩回写冲突、手机座位和后台回传、计量事务与别名切换。核对长列表 P99、侧栏 PSS、真实缓存读写与续航原始数据。 |
+| 并发与性能 | 压缩回写冲突、手机座位和后台回传、计量事务与应用内主题切换。核对长列表 P99、侧栏 PSS、真实缓存读写与续航原始数据。 |
 | 设备交接 | 托管机隔离包清理和关机租约回读。vivo、小米分别附 Hotaru 流式锚点、末行、键盘收起三项回执，以及 ARM64、语音、性能和权限恢复回执。线上供应商与双机待验项由发布负责人跟踪。 |
 
 本地安全回归记录见 [R27.7 验收归档](../_test-artifacts/r277-final-redteam-audit/ACCEPTANCE.md)。两台实机按 [双机回归表](rurea-dual-device-acceptance.md) 执行，使用 [离线回执脚本](../scripts/r277-dual-device-receipt.mjs) 校验完整性。
@@ -36,10 +36,10 @@
    - `./gradlew :adb-pairing:testDebugUnitTest`
    - `./gradlew :app:compileDebugKotlin`
    - `npm run typecheck`
-   - `npm run test:agentChain`（以及 CI 中的 `test:dshChain`、`test:integration`、`test:node20`）
+   - `npm run test:agentChain` 与 `npm run test:shared`
 2. **版本号与水位线校验**：
    - 执行 `node scripts/version-code.mjs --tag vX.Y.Z`，确认推导出的 `versionCode` 严格大于 `.github/release-floor.json` 中的 `minVersionCode`。
-   - 同步核对 `dsh-mobile/package.json`、`dsh-mobile/package-lock.json` 与 `dsh-outpost-desktop/package.json` 版本一致。
+   - 同步核对 `dsh-mobile/package.json` 与 `dsh-mobile/package-lock.json` 版本一致。
    - 正式发布完成后，及时将 `.github/release-floor.json` 的 `minVersionCode` 与 `publishedVersion` 抬升至刚发布的版本（只增不减）。
 3. **只读签名预演**：
    - 触发 `.github/workflows/signing-verify.yml`（`permissions: contents: read`，不发 Release），确认 Secrets、keystore、v2 签名、`EXPECTED_CERT_SHA256`、`SHA256SUMS.txt` 解析链路与缺签名负向测试全绿。

@@ -94,9 +94,7 @@ test('R25.5 browser surface uses themed controls and takeover handoff', () => {
   assert.match(screen, /清除登录态与缓存/);
   assert.doesNotMatch(screen, /Alert\.alert/);
 
-  const app = read('src/App.tsx');
-  assert.match(app, /case ['"]Browser['"]/);
   const standalone = read('src/rurea/RureaApp.tsx');
-  assert.match(standalone, /case 'DshClient'/);
+  assert.doesNotMatch(standalone, /DshClient/);
   assert.match(standalone, /case 'Browser'/);
 });

@@ -11,7 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.dshpocket.MainActivity
-import com.dshpocket.runtime.RuntimeSupervisor
+import com.dshpocket.AppForegroundTracker
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -165,7 +165,7 @@ internal object RureaOverlayInbox {
                 val app = context.applicationContext
                 val check = Runnable {
                     val blocked = synchronized(this@RureaOverlayInbox) {
-                        pending?.token === item.token && !RuntimeSupervisor.isAppForeground()
+                        pending?.token === item.token && !AppForegroundTracker.isForeground
                     }
                     if (blocked) {
                         postFallbackNotification(app, item)

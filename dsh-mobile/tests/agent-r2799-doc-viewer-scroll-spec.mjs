@@ -29,7 +29,6 @@ function deferred() {
 test('1. FloatingDocumentViewer removes gesture-stealing outer responder and configures nestedScrollEnabled + flex:1 across all ScrollViews', () => {
   const viewer = read('src/components/FloatingDocumentViewer.tsx');
   const previewContent = read('src/components/DocumentPreviewContent.tsx');
-  const fullscreenViewer = read('src/components/DocumentViewer.tsx');
 
   // Outer card must NOT claim responder on touch start (breaks Android ScrollView inside Modal)
   assert.doesNotMatch(viewer, /onStartShouldSetResponder/);
@@ -57,14 +56,6 @@ test('1. FloatingDocumentViewer removes gesture-stealing outer responder and con
   assert.match(previewContent, /sheetScroll:\s*\{\s*flex:\s*1\s*\}/);
   assert.equal(sheetScrolls.filter((p) => /style=\{styles\.sheetScroll\}/.test(p)).length, 2);
 
-  // Fullscreen DocumentViewer also equips all ScrollViews with flex:1 + nestedScrollEnabled + showsVerticalScrollIndicator
-  const fullScrolls = [...fullscreenViewer.matchAll(/<ScrollView\b([\s\S]*?)>/g)].map((m) => m[1]);
-  assert.equal(fullScrolls.length, 3, 'DocumentViewer should have 3 ScrollViews (md/text/docx)');
-  for (const props of fullScrolls) {
-    assert.match(props, /style=\{styles\.scroll\}/);
-    assert.match(props, /\bnestedScrollEnabled\b/);
-    assert.match(props, /\bshowsVerticalScrollIndicator\b/);
-  }
 });
 
 test('2. FloatingDocumentViewer replaces legacy single-page layout UI & debug text with continuous multi-page scroll and HIG segmented toggle', () => {
@@ -276,7 +267,6 @@ test('7. AgentSidebarDrawer buddy row and live screen banner use stacked styles 
     'src/core/documentLayoutPreview.ts',
     'src/components/FloatingDocumentViewer.tsx',
     'src/components/DocumentPreviewContent.tsx',
-    'src/components/DocumentViewer.tsx',
     'src/components/AgentSidebarDrawer.tsx',
   ]) {
     assert.doesNotMatch(read(rel), forbidden, `forbidden name in ${rel}`);

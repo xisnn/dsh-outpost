@@ -77,9 +77,7 @@ console.log('── 1. package.json：公开脚本名未变，链条作为真值
 
 check(existsSync(runner), 'tests/run-suite.mjs 存在');
 
-// CI 调的就是这三个名字（android.yml: npm test / npm run test:integration /
-// npm run test:node20），改名会静默让 CI 跑不到东西。
-for (const name of ['test', 'test:integration', 'test:node20']) {
+for (const name of ['test']) {
   check(typeof scripts[name] === 'string', `package.json 仍有 "${name}" 脚本（CI 依赖这个名字）`);
   check(
     /node tests\/run-suite\.mjs /.test(scripts[name] || ''),
@@ -90,8 +88,17 @@ for (const name of ['test', 'test:integration', 'test:node20']) {
 
 // 声明式链条必须保留：它是"跑哪些命令"的唯一真值来源，聚合器读它，
 // 因此不存在第二份命令清单会漂移。
-for (const name of ['test:chain', 'test:integration:chain', 'test:node20:chain']) {
-  check(typeof scripts[name] === 'string', `"${name}" 保留为声明式链条`);
+for (const name of [
+  'test:chain',
+  'test:jvm',
+  'test:core',
+  'test:ui',
+  'test:settings',
+  'test:call',
+  'test:mcp',
+  'test:guards',
+]) {
+  check(typeof scripts[name] === 'string', `"${name}" 保留为声明式领域链条`);
 }
 check(
   /npm run typecheck$/.test(scripts['test:chain'] || ''),
@@ -102,11 +109,6 @@ check(
   'typecheck 脚本本身未被改动',
   scripts.typecheck,
 );
-check(
-  /node20-sim\.cjs/.test(scripts['test:node20:chain'] || ''),
-  'test:node20:chain 仍带 --require ./tests/support/node20-sim.cjs（Node 20 语义模拟不能丢）',
-);
-
 console.log('');
 console.log('── 2. 等价性：聚合器展开的命令与旧链逐字一致（独立算法交叉验证）──');
 
@@ -177,17 +179,6 @@ check(
   );
 }
 
-// test:node20:chain 的 --require 前缀必须原样透传
-{
-  const d = run(['--dry-run', 'test:node20:chain']);
-  const lines = d.out.split('\n').filter((l) => /^\d+\t/.test(l)).map((l) => l.slice(l.indexOf('\t') + 1));
-  check(d.code === 0, '--dry-run test:node20:chain 退出码 0');
-  check(
-    lines.length === 5 && lines.every((c) => /--require \.\/tests\/support\/node20-sim\.cjs/.test(c)),
-    'test:node20:chain 的 5 条命令全部保留 --require node20-sim.cjs 前缀',
-    lines.join(' | ').slice(0, 240),
-  );
-}
 
 // --dry-run 在规划阶段就会 existsSync 检查 tsx/tsc 入口，
 // 所以它能成功本身就证明两个 JS 入口在真实仓库里存在。

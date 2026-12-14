@@ -198,7 +198,7 @@ test('R25.6 keeps base APK free of bundled rootfs or interpreter payloads', () =
   );
 });
 
-test('R25.6 frontend follows themed UI rules, approval preview and preserves DshClient', () => {
+test('R25.6 frontend follows themed UI rules, approval preview and uses the Rurea shell', () => {
   const screen = read('src/screens/AgentSandboxScreen.tsx');
   assert.match(screen, /useTheme/);
   assert.match(screen, /useDialog/);
@@ -212,9 +212,7 @@ test('R25.6 frontend follows themed UI rules, approval preview and preserves Dsh
   assert.match(ui, /sandbox_exec/);
   assert.match(ui, /args\.command/);
 
-  const app = read('src/App.tsx');
-  assert.match(app, /case 'AgentSandbox'/);
   const standalone = read('src/rurea/RureaApp.tsx');
-  assert.match(standalone, /case 'DshClient'/);
+  assert.doesNotMatch(standalone, /DshClient/);
   assert.match(standalone, /case 'AgentSandbox'/);
 });

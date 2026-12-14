@@ -20,12 +20,12 @@
     },
     "lib/registry-lock.js": {
       "pristineHash": null,
-      "patchedHash": "00ea4859cfa9cc3b2903ad8c8bf9bb32f45bab403dc12c31e422e20d24237cb9"
+      "patchedHash": "b48896ac52c25f376abacd4e9f3777662f06d3d5edbf7370483576e03fe7da04"
     }
   },
   "addedFiles": [
     "lib/home-paths.mjs",
     "lib/registry-lock.js"
   ],
-  "at": "2026-11-14T17:33:42.281Z"
+  "at": "2026-12-13T15:35:35.098Z"
 }

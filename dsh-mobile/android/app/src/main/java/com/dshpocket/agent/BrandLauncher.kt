@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -14,7 +13,6 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -27,42 +25,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executor
 
-/**
- * 双品牌桌面身份：原生桌面主图标 / 软件名切换 + 用户自定义图片与名字。
- *
- * Android 不允许运行期改写已签名 APK 的主图标像素与桌面文字，因此这里提供两条官方路径：
- *   1. 内置预设品牌 —— 通过 `<activity-alias>` 启用/停用，真实改变系统桌面的图标与名字；
- *   2. 任意自选图片 + 任意自填名字 —— 通过 `ShortcutManagerCompat.requestPinShortcut`
- *      生成一个专属桌面入口，不伪装成主图标。
- *
- * 内部 Intent（通知回跳、无障碍、悬浮窗、助理会话）始终直接指向 `MainActivity`，
- * 与启动别名无关，因此切换别名不会造成任何断链。
- */
+/** In-app avatars, user-requested pinned shortcuts and overlay colors. */
 internal class BrandLauncher(private val react: ReactApplicationContext, private val io: Executor) : BaseActivityEventListener() {
-
-    private val brandPrefs = react.getSharedPreferences("outpost-brand", Context.MODE_PRIVATE)
-
-    private data class Alias(val brand: String, val component: ComponentName)
-
-    // Alias classes live in the Gradle `namespace` (com.dshpocket), not the applicationId,
-    // so the ComponentName must pair the application package with the namespace-qualified class.
-    // The class name is read from this module's own R class so it can never drift from the manifest.
-    private val aliases: List<Alias> = listOf(
-        Alias("rurea", ComponentName(react.packageName, "com.dshpocket.LauncherRurea")),
-        Alias("hotaru", ComponentName(react.packageName, "com.dshpocket.LauncherHotaru")),
-    )
-
-    init {
-        // Fail loudly at construction if an alias is not declared, rather than silently
-        // leaving the launcher on the previous brand.
-        val pm = react.packageManager
-        aliases.forEach { alias ->
-            check(pm.getComponentEnabledSetting(alias.component) != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT ||
-                runCatching { pm.getActivityInfo(alias.component, PackageManager.MATCH_DISABLED_COMPONENTS) }.isSuccess) {
-                "桌面启动别名未声明：${alias.component.flattenToShortString()}"
-            }
-        }
-    }
 
     private var pendingPick: Promise? = null
     private var pendingBuddy: String? = null
@@ -77,41 +41,6 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
             pendingPick?.reject("BRAND_PICKER_CLOSED", "图片选择已结束")
             pendingPick = null
         }
-    }
-
-    // ── 启动别名 ────────────────────────────────────────────────────────
-
-    /** 当前启用的启动别名品牌；一个都没启用时返回 null。 */
-    fun activeBrand(): String? = synchronized(aliasLock) {
-        brandPrefs.getString("selectedBrand", null)?.takeIf { value -> aliases.any { it.brand == value } }
-            ?: aliases.firstOrNull(::enabled)?.brand
-    }
-
-    private fun enabled(alias: Alias): Boolean {
-        val pm = react.packageManager
-        return when (pm.getComponentEnabledSetting(alias.component)) {
-            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> pm.getActivityInfo(alias.component, PackageManager.MATCH_DISABLED_COMPONENTS).enabled
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-            else -> false
-        }
-    }
-
-    fun switchBrand(brand: String): Boolean = synchronized(aliasLock) {
-        val target = aliases.firstOrNull { it.brand == brand } ?: error("未知的桌面品牌")
-        val others = aliases.filter { it != target }
-        if (enabled(target) && others.none(::enabled)) return@synchronized true
-        val pm = react.packageManager
-        val changes = listOf(target to PackageManager.COMPONENT_ENABLED_STATE_ENABLED) +
-            others.map { it to PackageManager.COMPONENT_ENABLED_STATE_DISABLED }
-        if (Build.VERSION.SDK_INT >= 33) {
-            pm.setComponentEnabledSettings(changes.map { (alias, state) ->
-                PackageManager.ComponentEnabledSetting(alias.component, state, PackageManager.DONT_KILL_APP)
-            })
-        } else {
-            for ((alias, state) in changes) pm.setComponentEnabledSetting(alias.component, state, PackageManager.DONT_KILL_APP)
-        }
-        check(brandPrefs.edit().putString("selectedBrand", brand).commit())
-        true
     }
 
     // ── 自定义图片导入 ──────────────────────────────────────────────────
@@ -220,8 +149,7 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     /**
      * 把「自选图片 + 自填名字」作为专属图标发送到桌面。
      *
-     * 图标使用用户自选图片（没有则用当前品牌的官方图标）；入口始终指向 SplashActivity，
-     * 因此与启动别名状态无关。
+     * 未选头像时使用 Rurea 图标，快捷方式始终指向 SplashActivity。
      */
     fun requestPinnedShortcut(name: String, iconUri: String?): Boolean {
         val label = name.trim().takeIf { it.isNotEmpty() } ?: error("请填写快捷方式名称"
@@ -252,10 +180,8 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
         return roundedShortcutBitmap(decoded)
     }
 
-    /** 当前品牌官方图标（桌面别名用的同一张 mipmap）。 */
     private fun officialBitmap(): Bitmap {
-        val brand = activeBrand() ?: "rurea"
-        val resId = if (brand == "hotaru") com.dshpocket.R.mipmap.ic_launcher_hotaru else com.dshpocket.R.mipmap.ic_launcher
+        val resId = com.dshpocket.R.mipmap.ic_launcher
         val drawable = requireNotNull(react.getDrawable(resId)) { "无法读取内置图标" }
         val bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -298,7 +224,6 @@ internal class BrandLauncher(private val react: ReactApplicationContext, private
     )
 
     companion object {
-        private val aliasLock = Any()
         private const val REQUEST_PICK = 19261
         private const val MAX_SOURCE_BYTES = 12L * 1024 * 1024
         private const val MAX_SOURCE_PIXELS = 64L * 1024 * 1024

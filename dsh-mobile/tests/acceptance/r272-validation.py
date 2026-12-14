@@ -30,7 +30,7 @@ def command(name, cwd, args):
 
 def build():
     args=gradle+['-PreactNativeArchitectures=x86_64','-PDSH_TEST_APPLICATION_ID=com.dshoutpost.p1.r272',
-                 '-PDSH_TEST_ENTRY_FILE='+str(mobile/'index.rurea.js'),':app:assembleDebug',':app:assembleDebugAndroidTest',':r271-fixture:assembleDebug']
+                 '-PDSH_TEST_ENTRY_FILE='+str(mobile/'index.js'),':app:assembleDebug',':app:assembleDebugAndroidTest',':r271-fixture:assembleDebug']
     if command('build',android,args):return 1
     directory=archive/'candidate';directory.mkdir(exist_ok=True)
     shutil.copyfile(android/'app/build/outputs/apk/debug/app-debug.apk',directory/'rurea.apk')

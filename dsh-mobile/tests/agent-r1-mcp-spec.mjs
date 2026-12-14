@@ -9,7 +9,7 @@
  *      - AgentMcpStore Android Keystore 加密存储与 host 变更丢弃旧 Token；
  *      - AgentRuntime 仅在云端运行挂载远端 MCP 工具、stop 取消在途请求、事件脱敏、snapshot 暴露 remoteMcp；
  *      - AgentModule testMcpNode 运行在后台 probeExecutor；AgentOverlayController 识别 mcp__ 工具；
- *      - AgentNodesScreen 无 useApp() 耦合，RureaApp/App 注册 'AgentNodes'，AgentButlerScreen 底部保留 insets.bottom 安全边距。
+ *      - AgentNodesScreen 无 useApp() 耦合，RureaApp 注册 'AgentNodes'，AgentButlerScreen 底部保留 insets.bottom 安全边距。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -208,8 +208,6 @@ test('R1 native Keystore store, runtime injection, bridge, overlay, and CDS scre
   const rureaApp = fs.readFileSync(new URL('../src/rurea/RureaApp.tsx', import.meta.url), 'utf8');
   assert.match(rureaApp, /case 'AgentNodes':/);
 
-  const appTsx = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  assert.match(appTsx, /case 'AgentNodes':/);
 });
 
 
@@ -218,7 +216,7 @@ test('service directory offers editable templates, protected headers, discovery 
   const directory = source('screens/AgentNodesScreen.tsx');
   for (const field of ['技术文档检索', '本机工作区', '自定义请求头 JSON', 'headersJson.trim() || null', 'testMcpNode', 'setMcpNodeEnabled', "nav.push('McpCallLog')"]) assert.ok(directory.includes(field), field);
   assert.match(directory, /value=\{headersJson\} onChangeText=\{setHeadersJson\} secureTextEntry/);
-  for (const shell of ['App.tsx','rurea/RureaApp.tsx']) assert.match(source(shell), /case 'McpCallLog':/);
+  assert.match(source('rurea/RureaApp.tsx'), /case 'McpCallLog':/);
 });
 
 test('MCP log renders native outcomes and never renders transport payloads', async () => {

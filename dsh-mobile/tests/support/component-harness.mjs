@@ -11,7 +11,7 @@ export function loadSource(file, modules = {}) {
   const code = ts.transpileModule(fs.readFileSync(new URL(file, sourceRoot), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, jsx: ts.JsxEmit.React },
   }).outputText;
-  vm.runInNewContext(code, { exports, console,
+  vm.runInNewContext(code, { exports, console, __DEV__: modules.__DEV__ ?? false,
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timer.unref(); return timer; }, clearTimeout,
     requestAnimationFrame: globalThis.requestAnimationFrame?.bind(globalThis), cancelAnimationFrame: globalThis.cancelAnimationFrame?.bind(globalThis),
     URL: globalThis.URL, URLSearchParams: globalThis.URLSearchParams,
@@ -132,7 +132,6 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     ...extraModules,
   };
   modules['./FileTypeBadge'] = loadSource('components/FileTypeBadge.tsx', modules);
-  modules['./CredentialText'] = loadSource('components/CredentialText.tsx', modules);
   const Component = loadSource(file, modules)[exported];
   function nodes(node, pathKey = '0') {
     if (!node || typeof node !== 'object') return [];

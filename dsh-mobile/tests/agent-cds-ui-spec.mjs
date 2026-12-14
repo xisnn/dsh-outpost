@@ -320,9 +320,7 @@ test('CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell 
     '../src/components/AgentApprovalPrompt.tsx',
     '../src/components/AgentBackgroundRecoveryNotice.tsx',
     '../src/components/AgentButlerStyles.ts',
-    '../src/components/AgentMemoryDraftCard.tsx',
-    '../src/components/AgentMoreMenuSheet.tsx',
-    '../src/components/AgentSessionsSheet.tsx',
+    '../src/components/PhoneSeatNotice.tsx',
     '../src/components/AgentStreamingReply.tsx',
     '../src/components/AgentThreadMessageRow.tsx',
     '../src/components/RureaLiveAvatar.tsx',
@@ -333,10 +331,8 @@ test('CDS tokens, native probe endpoint guard, theme hydration, and Rurea shell 
   }
 });
 
-test('RureaApp defers loading the legacy app until the DshClient route renders', () => {
-  let legacyLoads = 0;
+for (const dev of [false, true]) test(`Rurea shell routes and demo gate (__DEV__=${dev})`, () => {
   let nav;
-  const LegacyApp = () => null;
   const react = {
     createElement(type, props, ...children) {
       if (type === 'NavHost') nav = props;
@@ -350,7 +346,7 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
     'AgentHistoryScreen', 'AgentNodesScreen', 'AgentWorkspaceScreen', 'BackgroundDisplayScreen',
   ].map(name => [`../screens/${name}`, { [name]: name }]));
   const { default: RureaApp } = loadSource('rurea/RureaApp.tsx', {
-    ...screenModules,
+    __DEV__: dev, ...screenModules,
     react: { ...react, default: react },
     'react-native-gesture-handler': { GestureHandlerRootView: 'GestureHandlerRootView' },
     'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider' },
@@ -366,13 +362,8 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
     './VoiceCallScreen': { VoiceCallScreen: 'VoiceCallScreen' },
     // R26.3：悬浮文档查看器 + 小书架的唯一宿主（挂在 App 根部）。
     '../components/DocumentViewerHost': { DocumentViewerHost: 'DocumentViewerHost' },
-    get '../App'() {
-      legacyLoads += 1;
-      return { default: LegacyApp };
-    },
   });
 
-  assert.equal(legacyLoads, 0);
   RureaApp();
   assert.equal(nav.initial.name, 'AgentButler');
   assert.equal(nav.render(nav.initial, true).type, 'AgentButlerScreen');
@@ -380,12 +371,9 @@ test('RureaApp defers loading the legacy app until the DshClient route renders',
   assert.equal(nav.header.type, 'CallBanner');
   const settings = nav.render({ name: 'AgentSettings' }, true);
   assert.equal(settings.type, 'AgentSettingsScreen');
-  assert.equal(settings.props.showDshEntry, true);
-  assert.equal(legacyLoads, 0);
-
-  const legacy = nav.render({ name: 'DshClient' }, true);
-  assert.equal(legacy.type, LegacyApp);
-  assert.equal(legacyLoads, 1);
+  assert.equal('showDshEntry' in settings.props, false);
+  assert.equal(nav.render({ name: 'DshClient' }, true).type, 'AgentButlerScreen');
+  assert.equal(nav.render({ name: 'AgentDemo' }, true).type, dev ? 'AgentDemoScreen' : 'AgentButlerScreen');
 });
 
 test('RureaLiveAvatar motion helpers, WebP assets, reduceMotion fallback, and welcome tap whisper work end-to-end', () => {
@@ -445,6 +433,10 @@ test('RureaLiveAvatar motion helpers, WebP assets, reduceMotion fallback, and we
   });
   const staticImages = staticHero.nodes().filter((node) => node.type === 'Image');
   assert.equal(staticImages.length, 1, 'reduceMotion hero must render single static image without blink overlay');
+  const coveredHero = componentHarness('components/RureaLiveAvatar.tsx', 'RureaLiveAvatar', {
+    variant: 'hero', visible: false, reduceMotionOverride: false,
+  });
+  assert.deepEqual(coveredHero.nodes().find(node => node.type === 'Image').props.source, staticImages[0].props.source);
   assert.notEqual(
     livePortrait.props.source,
     staticImages[0].props.source,

@@ -2,6 +2,7 @@ package com.dshpocket
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -10,7 +11,8 @@ import com.dshpocket.agent.AgentReminderReceiver
 import com.dshpocket.agent.AgentRuntime
 import com.dshpocket.agent.AgentScheduledTasks
 import com.dshpocket.agent.PhoneBridge
-import com.dshpocket.runtime.RuntimeSupervisor
+import com.dshpocket.agent.background.BackgroundPairingNotification
+import com.dshpocket.agent.background.BackgroundPairingSettings
 
 class MainActivity : ReactActivity() {
 
@@ -22,14 +24,14 @@ class MainActivity : ReactActivity() {
       ShareInbox.capture(this, intent)
       captureSkillLaunch(intent)
     }
+    capturePairingSettings(intent)
   }
 
   override fun onResume() {
     super.onResume()
     com.dshpocket.agent.RunWindowPower.resume(this)
-    // A visible app is an explicit user session: keep an idle local runtime
-    // (e.g. while managing memory) until the 15-minute service cap or a stop.
-    RuntimeSupervisor.setAppForeground(true)
+    // Overlay delivery follows the resumed activity.
+    AppForegroundTracker.isForeground = true
     PhoneBridge.notifyCapabilitiesChanged("activity_resume")
   }
 
@@ -42,7 +44,7 @@ class MainActivity : ReactActivity() {
 
   override fun onPause() {
     com.dshpocket.agent.RunWindowPower.pause(this)
-    RuntimeSupervisor.setAppForeground(false)
+    AppForegroundTracker.isForeground = false
     super.onPause()
   }
 
@@ -53,9 +55,18 @@ class MainActivity : ReactActivity() {
     // even when MainActivity's original launch intent was an ordinary launcher intent.
     ShareInbox.capture(this, intent)
     captureSkillLaunch(intent)
+    capturePairingSettings(intent)
     if (intent.hasExtra(com.dshpocket.agent.RureaOverlayInbox.EXTRA_OVERLAY_ROUTE)) {
       intent.removeExtra(com.dshpocket.agent.RureaOverlayInbox.EXTRA_OVERLAY_ROUTE)
       PhoneBridge.notifyCapabilitiesChanged("r21_overlay_open")
+    }
+  }
+
+  private fun capturePairingSettings(incoming: Intent?) {
+    if (incoming?.action != BackgroundPairingNotification.ACTION_OPEN_PAIRING_SETTINGS) return
+    incoming.action = null
+    runCatching { BackgroundPairingSettings.open(this) }.onFailure { failure ->
+      Toast.makeText(this, failure.message ?: "请返回 Rurea 重试配对", Toast.LENGTH_LONG).show()
     }
   }
 

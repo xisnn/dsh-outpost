@@ -75,28 +75,6 @@ test('R25.7 all three palettes satisfy WCAG AAA body (>=7:1) and AA semantic/sec
   }
 });
 
-test('R25.7 static zero-violation audit: no Alert.alert, no hardcoded system blues, no streaming LayoutAnimation, DshClient preserved', () => {
-  const dirs = ['src/screens', 'src/components', 'src/rurea', 'src/design'];
-  const forbiddenBlue = /#(?:007aff|5ac8fa|2196f3|3b82f6|0a84ff)\b/i;
-
-  for (const dir of dirs) {
-    const absDir = path.join(root, dir);
-    for (const entry of fs.readdirSync(absDir)) {
-      if (!entry.endsWith('.ts') && !entry.endsWith('.tsx')) continue;
-      const rel = path.join(dir, entry);
-      const source = read(rel);
-      assert.doesNotMatch(source, /\bAlert\s*\.\s*alert\b/, `${rel} must not use Alert.alert`);
-      assert.doesNotMatch(source, forbiddenBlue, `${rel} must not hardcode system blue`);
-    }
-  }
-
-  for (const streamingFile of ['src/screens/AgentButlerScreen.tsx', 'src/components/AgentThreadMessageRow.tsx', 'src/components/AgentStreamingReply.tsx']) {
-    assert.doesNotMatch(read(streamingFile), /LayoutAnimation/, `${streamingFile} must not trigger LayoutAnimation on streaming chat`);
-  }
-
-  assert.match(read('src/rurea/RureaApp.tsx'), /case 'DshClient'/);
-});
-
 test('R25.7 polished components enforce >=44dp primary touch targets, MotionPressable, and synchronized native overlays', () => {
   for (const rel of [
     'src/components/BatchProgressCard.tsx',

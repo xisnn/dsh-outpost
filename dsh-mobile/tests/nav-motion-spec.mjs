@@ -14,7 +14,8 @@ function fixture() {
   let owner;
   const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const react = {
-    createContext: () => ({ Provider: 'Provider' }),
+    createContext: value => ({ value, Provider: 'Provider' }),
+    useContext: context => context.value,
     createElement: (type, props, ...children) => ({
       type, props: { ...props, ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) },
     }),
@@ -27,8 +28,9 @@ function fixture() {
       const i = current.cursor++;
       const slot = current.hooks[i] ??= { value: typeof initial === 'function' ? initial() : initial };
       return [slot.value, (value) => {
-        assert.equal(current.rendering, false, 'state updates must stay outside render');
+        assert.equal(!current.rendering || current.allowRenderUpdate, true, 'unexpected state update during render');
         assert.equal(current.unmounted, false, 'state update after unmount');
+        if (current.rendering) current.renderUpdate = true;
         slot.value = typeof value === 'function' ? value(slot.value) : value;
       }];
     },
@@ -133,17 +135,20 @@ function fixture() {
     return exports;
   }
   function mount(component, initialProps) {
-    const current = { hooks: [], effects: [], cursor: 0, rendering: false, unmounted: false };
+    const current = { hooks: [], effects: [], cursor: 0, rendering: false, unmounted: false, allowRenderUpdate: component.name === 'SettingsPageNavigator' };
     let props = initialProps;
     return {
       tree: null,
       render(next = props) {
         props = next;
-        current.cursor = 0;
-        current.effects = [];
-        current.rendering = true;
-        owner = current;
-        try { this.tree = component(props); } finally { current.rendering = false; owner = null; }
+        do {
+          current.cursor = 0;
+          current.effects = [];
+          current.rendering = true;
+          current.renderUpdate = false;
+          owner = current;
+          try { this.tree = component(props); } finally { current.rendering = false; owner = null; }
+        } while (current.renderUpdate);
         current.effects.forEach((effect) => effect());
         return this.tree;
       },
@@ -153,7 +158,11 @@ function fixture() {
       },
     };
   }
+  react.useLayoutEffect = react.useEffect;
+  modules['./NavigationPane'] = load('../src/nav/NavigationPane.tsx');
   modules['../core/adaptiveNavigation'] = load('../src/core/adaptiveNavigation.ts');
+  modules['./settingsStrings'] = load('../src/core/settingsStrings.ts');
+  modules['../core/settingsPages'] = load('../src/core/settingsPages.ts');
   const nav = load('../src/nav/NavHost.tsx');
   function host(render = (screen) => screen.name, rootIsList = false) {
     const result = mount(nav.NavHost, { initial: { name: 'Home' }, render, rootIsList });
@@ -172,6 +181,26 @@ function fixture() {
 const names = (host) => Array.from(host.nav.stack, (screen) => screen.name);
 const touch = (pageX, locationX = pageX) => ({ nativeEvent: { pageX, locationX } });
 
+test('input guards retain identity across a transition but obey the latest committed owner', () => {
+  const {load, mount} = fixture();
+  const {NavigationPane} = load('../src/nav/NavigationPane.tsx');
+  const pane = mount(NavigationPane, {active: true, width: 411});
+  const first = pane.render();
+  const ownsInput = first.props.children.props.value;
+  assert.equal(ownsInput(), true);
+  const hidden = pane.render({active: false, width: 411});
+  assert.equal(hidden.props.children.props.value, ownsInput);
+  assert.equal(first.props.onStartShouldSetResponderCapture(), true);
+  let moving = true;
+  const top = pane.render({active: true, width: 320, acceptsInput: () => !moving});
+  assert.equal(top.props.children.props.value, ownsInput);
+  assert.equal(ownsInput(), false);
+  moving = false;
+  assert.equal(ownsInput(), true);
+  pane.unmount();
+  assert.equal(ownsInput(), false);
+});
+
 test('only the top entry is active, including duplicate Chat sessions', () => {
   const seen = [];
   const h = fixture().host((screen, active) => { seen.push({ name: screen.name, active }); return screen.name; });
@@ -188,24 +217,53 @@ test('only the top entry is active, including duplicate Chat sessions', () => {
   h.unmount();
 });
 
-test('Home stays still; pushed panes enter on mount and stop on gesture/unmount', () => {
+test('the outgoing pane rejects another touch before React commits the push', () => {
+  const f = fixture();
+  const host = f.host();
+  const initial = host.panes[0];
+  const pane = f.mount(initial.type, initial.props);
+  const oldTree = pane.render();
+  const context = oldTree.props.children.props;
+  assert.equal(oldTree.props.onStartShouldSetResponderCapture(), false);
+  assert.equal(context.value(), true);
+  assert.equal(initial.props.children.props.value.isCurrent(), true);
+  host.nav.push('BackgroundDisplay');
+  assert.equal(oldTree.props.onStartShouldSetResponderCapture(), true);
+  assert.equal(context.value(), false);
+  assert.equal(initial.props.children.props.value.isCurrent(), false);
+  host.nav.pop(); host.render();
+  assert.equal(context.value(), true);
+  pane.unmount(); host.unmount();
+});
+
+test('push mounts at the viewport edge with the outgoing pane in place; pop reverses the same offset', () => {
   const f = fixture();
   const h = f.host();
-  const home = f.mount(h.panes[0].type, h.panes[0].props);
-  home.render();
-  assert.equal(f.env.animations.length, 0);
-  h.nav.push('Chat'); h.render();
-  const pane = f.mount(h.panes[1].type, h.panes[1].props);
-  pane.render();
+  h.nav.push('BackgroundDisplay'); h.render();
+  const [underlay, top] = h.panes;
   const enter = f.env.animations.at(-1);
-  assert.equal(enter.value.value, 0);
-  assert.equal(enter.config.toValue, 1);
-  assert.equal(enter.config.duration, 220);
-  h.gesture.onPanResponderGrant(); h.render();
-  pane.render(h.panes[1].props);
-  assert.equal(enter.stopped, true);
   assert.equal(enter.value.value, 1);
-  pane.unmount(); home.unmount(); h.unmount();
+  assert.equal(enter.config.toValue, 0);
+  assert.equal(enter.config.duration, 220);
+  assert.equal(underlay.props.coverOffset, enter.value);
+  assert.equal(top.props.offset, enter.value);
+  assert.equal(top.props.active, false);
+  const pane = f.mount(top.type, top.props);
+  const tree = pane.render();
+  assert.equal(tree.props.pointerEvents, 'none');
+  assert.equal(tree.props.importantForAccessibility, 'no-hide-descendants');
+  assert.equal(tree.props.style[1].transform[0].translateX.outputRange[1], 400);
+  enter.value.value = 0.55;
+  h.nav.pop(); h.render();
+  assert.equal(enter.stopped, true);
+  const exit = f.env.animations.at(-1);
+  assert.equal(exit.value, enter.value);
+  assert.equal(exit.value.value, 0.55);
+  assert.equal(exit.config.toValue, 1);
+  exit.finish(); h.render();
+  assert.deepEqual(names(h), ['Home']);
+  assert.equal(h.panes[0].props.active, true);
+  pane.unmount(); h.unmount();
 });
 
 test('programmatic pop animates and late completion cannot remove a rapid push', () => {
@@ -213,7 +271,7 @@ test('programmatic pop animates and late completion cannot remove a rapid push',
   h.nav.push('A'); h.nav.push('B'); h.render();
   h.nav.pop();
   const pop = f.env.animations.at(-1);
-  assert.equal(pop.config.toValue, 400);
+  assert.equal(pop.config.toValue, 1);
   h.render();
   assert.deepEqual(names(h), ['Home', 'A', 'B']);
   h.nav.push('C'); h.render();
@@ -223,7 +281,7 @@ test('programmatic pop animates and late completion cannot remove a rapid push',
   assert.deepEqual(names(h), ['Home', 'A', 'C']);
   h.nav.pop(); f.env.animations.at(-1).finish(); h.render();
   assert.deepEqual(names(h), ['Home', 'A']);
-  assert.equal(h.panes.at(-1).props.dragX.value, 0);
+  assert.equal(h.panes.at(-1).props.offset.value, 0);
   h.unmount();
 });
 
@@ -239,7 +297,7 @@ test('rapid pops, same-screen reset and Android back preserve stack identity', (
   const oldKey = h.panes[0].props.key;
   h.nav.reset('Home'); h.render();
   assert.notEqual(h.panes[0].props.key, oldKey);
-  assert.equal(h.panes[0].props.animateEnter, false);
+  assert.equal(h.panes[0].props.offset.value, 0);
   h.nav.push('Chat'); h.render();
   assert.equal(f.env.back(), true);
   f.env.animations.at(-1).finish(); h.render();
@@ -263,10 +321,11 @@ test('returning to root preserves its key and defeats a late pop callback', () =
 test('cancelled edge drags settle; new navigation and unmount stop old animations', () => {
   const f = fixture(); const h = f.host();
   h.nav.push('A'); h.render();
+  f.env.animations.at(-1).finish(); h.render();
   h.gesture.onPanResponderGrant();
   h.gesture.onPanResponderMove(null, { dx: 80 });
-  const drag = h.panes.at(-1).props.dragX;
-  assert.equal(drag.value, 80);
+  const drag = h.panes.at(-1).props.offset;
+  assert.equal(drag.value, 80 / 400);
   h.gesture.onPanResponderTerminate();
   const settle = f.env.animations.at(-1);
   assert.equal(settle.kind, 'spring');
@@ -285,8 +344,8 @@ test('reduced motion keeps direct edge dragging and immediately settles/dismisse
   const pane = f.mount(h.panes[1].type, h.panes[1].props); pane.render();
   h.gesture.onPanResponderGrant();
   h.gesture.onPanResponderMove(null, { dx: 60 });
-  const drag = h.panes[1].props.dragX;
-  assert.equal(drag.value, 60);
+  const drag = h.panes[1].props.offset;
+  assert.equal(drag.value, 60 / 400);
   h.gesture.onPanResponderRelease(null, { dx: 60, vx: 0 });
   assert.equal(drag.value, 0);
   h.gesture.onPanResponderGrant();
@@ -315,7 +374,7 @@ test('width/preference changes complete pending pops without stale callbacks', (
   assert.equal(resizePop.stopped, true);
   assert.deepEqual(names(h), ['Home']);
   h.nav.push('C'); h.render(); h.nav.pop();
-  assert.equal(f.env.animations.at(-1).config.toValue, 700);
+  assert.equal(f.env.animations.at(-1).config.toValue, 1);
   f.env.animations.at(-1).finish(); h.render();
   assert.deepEqual(names(h), ['Home']); h.unmount();
 });
@@ -328,7 +387,7 @@ test('wide columns retain entry keys through resizing and keep only the current 
   f.env.width=1200;f.env.height=800;seen.length=0;h.render();h.render();
   assert.deepEqual(Array.from(h.panes,p=>p.props.key),keys);
   assert.deepEqual(Array.from(h.panes,p=>p.props.active),[false,true,false,true]);
-  assert.equal(h.panes[1].props.covered,false);assert.equal(h.panes[2].props.layoutStyle.display,'none');
+  assert.equal(h.panes[1].props.coverOffset,undefined);assert.equal(h.panes[2].props.layoutStyle.display,'none');
   assert.equal(h.panes[3].props.layoutStyle.left,336);
   assert.equal(h.panes[1].props.children.props.value.column,'master');
   assert.equal(h.panes[3].props.children.props.value.column,'detail');
@@ -366,6 +425,62 @@ test('docked keyboard preserves wide columns; short windows and large fonts use 
   f.env.fontScale=1;h.render();assert.equal(h.panes[0].props.active,true);
   f.env.reduced=true;h.render();assert.equal(f.env.back(),true);h.render();assert.deepEqual(names(h),['Home']);h.unmount();
   const butler=f.host(undefined,false);butler.nav.push('Chat');butler.render();assert.equal(butler.panes[0].props.active,false);butler.unmount();
+});
+
+test('settings pages share one first-frame offset for the whole page and reverse without remounting retained rows', () => {
+  const f = fixture();
+  const { SettingsPageNavigator } = f.load('../src/nav/SettingsPageNavigator.tsx');
+  const view = f.mount(SettingsPageNavigator, { page: 'home', active: true, children: id => ({ title: id, body: id }) });
+  const panes = page => Array.from(view.render({ page, active: true, children: id => ({ title: id, body: id }) }).props.children).filter(Boolean);
+  const find = (pages, id) => pages.find(element => element.props.testID === 'settings-page-' + id);
+  const home = find(panes('home'), 'home');
+  assert.equal(f.env.animations.length, 0);
+  const entered = panes('phone');
+  const phone = find(entered, 'phone');
+  const push = f.env.animations.at(-1);
+  assert.equal(phone.props.offset.value, 1);
+  assert.equal(phone.props.children.body, 'phone');
+  assert.equal(phone.props.children.title, 'phone');
+  assert.equal(find(entered, 'home').props.key, home.props.key);
+  assert.equal(find(entered, 'home').props.coverOffset, phone.props.offset);
+  assert.ok(entered.every(element => !element.props.active));
+  push.value.value = 0.4;
+  const returned = panes('home');
+  const pop = f.env.animations.at(-1);
+  assert.equal(pop.value, push.value);
+  assert.equal(pop.value.value, 0.4);
+  assert.equal(pop.config.toValue, 1);
+  assert.equal(push.stopped, true);
+  assert.equal(find(returned, 'home').props.key, home.props.key);
+  push.callback({ finished: true });
+  assert.equal(find(panes('home'), 'home').props.active, false);
+  pop.finish();
+  assert.equal(find(panes('home'), 'home').props.active, true);
+  assert.equal(find(panes('home'), 'phone'), undefined);
+  view.unmount();
+});
+
+test('settings sibling and cross-level jumps move, and reduced motion settles without a stale completion', () => {
+  const f = fixture();
+  const { SettingsPageNavigator } = f.load('../src/nav/SettingsPageNavigator.tsx');
+  const view = f.mount(SettingsPageNavigator, { page: 'home', active: true, children: id => id });
+  const pages = page => Array.from(view.render({ page, active: true, children: id => id }).props.children).filter(Boolean);
+  pages('home');
+  pages('phoneData'); f.env.animations.at(-1).finish(); pages('phoneData');
+  assert.deepEqual(pages('phoneData').map(pane => pane.props.children), ['home', 'phoneData']);
+  pages('about'); f.env.animations.at(-1).finish(); pages('about');
+  const aboutToAdvanced = pages('advanced');
+  const sibling = f.env.animations.at(-1);
+  assert.equal(aboutToAdvanced.find(pane => pane.props.children === 'advanced').props.offset, sibling.value);
+  assert.equal(sibling.value.value, 1);
+  f.env.reduced = true;
+  assert.deepEqual(pages('advanced').filter(pane => pane.props.active).map(pane => pane.props.children), ['advanced']);
+  assert.equal(sibling.stopped, true);
+  sibling.callback({ finished: true });
+  const count = f.env.animations.length;
+  assert.deepEqual(pages('home').map(pane => pane.props.children), ['home']);
+  assert.equal(f.env.animations.length, count);
+  view.unmount();
 });
 
 test('segmented cancellation returns to selection and confirmed release/accessibility still select', () => {
@@ -415,27 +530,4 @@ test('segment stretches on release, retargets during travel and stays still duri
   tree.props.onPressIn(touch(30)); tree.props.onResponderMove(touch(160));
   assert.equal(position.value, 0);
   segment.unmount();
-});
-
-test('tabs animate only selection/press, preserve a11y and snap with reduced motion', () => {
-  const f = fixture(); const { TabBar } = f.load('../src/components/TabBar.tsx');
-  const bar = f.mount(TabBar, { tab: 'workspaces', items: ['workspaces', 'me'], onChange() {} });
-  const tree = bar.render(); const item = tree.props.children[1];
-  const tab = f.mount(item.type, item.props); let button = tab.render();
-  assert.equal(f.env.animations.length, 0);
-  assert.equal(button.props.accessibilityRole, 'tab');
-  button = tab.render({ ...item.props, active: true });
-  assert.equal(f.env.animations.at(-1).config.duration, 160);
-  const count = f.env.animations.length;
-  tab.render({ ...item.props, active: true, onPress() {} });
-  assert.equal(f.env.animations.length, count);
-  button.props.onPressIn();
-  assert.equal(f.env.animations.at(-1).config.duration, 100);
-  button.props.onPressOut(); const release = f.env.animations.at(-1);
-  f.env.reduced = true; button = tab.render({ ...item.props, active: true });
-  assert.equal(release.stopped, true);
-  button.props.onPressIn(); button.props.onPressOut();
-  assert.equal(release.value.value, 1);
-  assert.equal(f.env.animations.at(-1), release);
-  tab.unmount(); bar.unmount();
 });

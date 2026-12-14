@@ -13,7 +13,7 @@ import android.os.SystemClock
 internal class VoiceCallFixture private constructor(private val dir: File) {
     companion object {
         fun open(context: Context): VoiceCallFixture? {
-            if (!BuildConfig.DEBUG || !BuildConfig.BUNDLED_TEST_ENTRY || context.packageName !in setOf("com.dshoutpost.p1.r2310", "com.dshoutpost.p1.r254", "com.dshoutpost.p1.r273") ||
+            if (!BuildConfig.DEBUG || !BuildConfig.BUNDLED_TEST_ENTRY || !context.packageName.startsWith("com.dshoutpost.p1.") ||
                 Build.HARDWARE !in setOf("ranchu", "goldfish")) return null
             val dir = File(context.filesDir, "voice-call-test")
             return if (dir.isDirectory) VoiceCallFixture(dir) else null

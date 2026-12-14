@@ -128,12 +128,6 @@ _qrcheck/
 _qc/
 _q2/
 
-# �������ֹ�������
-dsh-outpost-desktop/release/
-dsh-outpost-desktop/node_modules/
-dsh-outpost-desktop/_build.bat
-dsh-outpost-desktop/_e.log
-dsh-outpost-desktop/_e.err
 
 # 本轮及后续构建/测试日志（本地证据，不入库）
 BUILD-LOG-*.txt

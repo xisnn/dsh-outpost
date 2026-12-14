@@ -80,7 +80,6 @@ test('dialog renders labeled 44dp actions with semantic colors in each palette a
 
 test('active Rurea modules use themed alerts, switches and text inputs', () => {
   const src = fileURLToPath(new URL('../src/', import.meta.url));
-  const legacy = path.resolve(src, 'App.tsx');
   const seen = new Set();
   function visit(file) {
     if (seen.has(file)) return;
@@ -116,7 +115,6 @@ test('active Rurea modules use themed alerts, switches and text inputs', () => {
     }
   }
   visit(path.resolve(src, 'rurea/RureaApp.tsx'));
-  visit(legacy);
   for (const name of ['screens/QuickPassScreen.tsx', 'components/ImageViewer.tsx', 'screens/AgentMemoryScreen.tsx']) {
     assert.ok(seen.has(path.resolve(src, name)), name);
   }

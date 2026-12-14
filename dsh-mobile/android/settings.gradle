@@ -7,28 +7,19 @@ include ':agent-core'
 include ':adb-pairing'
 includeBuild('../node_modules/@react-native/gradle-plugin')
 
-if (providers.gradleProperty('DSH_TEST_APPLICATION_ID').orNull in ['com.dshoutpost.p1.r271', 'com.dshoutpost.p1.r272']) {
-    include ':r271-fixture'
-    project(':r271-fixture').projectDir = file('../tests/acceptance/r271-fixture')
-}
-
-// R27.13 offline synthetic research source, used only by the emulator acceptance.
-if (providers.gradleProperty('DSH_R2713_FIXTURE').isPresent()) {
-    include ':r2713-fixture'
-    project(':r2713-fixture').projectDir = file('../tests/acceptance/r2713-fixture')
-}
-
-if (providers.gradleProperty('DSH_R21_FIXTURE').isPresent()) {
-    include ':r21-fixture'
-    project(':r21-fixture').projectDir = file('../tests/acceptance/r21-fixture')
-}
-
-if (providers.gradleProperty('DSH_R19_FIXTURE').isPresent()) {
-    include ':r19-fixture'
-    project(':r19-fixture').projectDir = file('../tests/acceptance/r19-fixture')
-}
-
-if (providers.gradleProperty('DSH_R18_FIXTURE').isPresent()) {
-    include ':r18-fixture'
-    project(':r18-fixture').projectDir = file('../tests/acceptance/r18-fixture')
+// Optional isolated acceptance fixture module(s) under ../tests/acceptance/<name> (comma-separated).
+def testFixtureModules = providers.gradleProperty('DSH_TEST_FIXTURE_MODULE').orNull
+if (testFixtureModules != null && !testFixtureModules.trim().isEmpty()) {
+    def acceptanceRoot = file('../tests/acceptance').canonicalFile
+    testFixtureModules.split(',').collect { it.trim() }.findAll { it }.each { modName ->
+        if (!(modName ==~ '[a-z0-9][a-z0-9_-]*')) {
+            throw new GradleException("Invalid DSH_TEST_FIXTURE_MODULE name: ${modName}")
+        }
+        def modDir = new File(acceptanceRoot, modName).canonicalFile
+        if (!modDir.path.startsWith(acceptanceRoot.path + File.separator) || !modDir.isDirectory()) {
+            throw new GradleException("DSH_TEST_FIXTURE_MODULE directory not found under tests/acceptance/: ${modName}")
+        }
+        include ":${modName}"
+        project(":${modName}").projectDir = modDir
+    }
 }

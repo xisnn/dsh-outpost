@@ -194,76 +194,13 @@ check(
 );
 
 console.log('');
-console.log('── P1-2 隧道服务 token / CORS ──');
-
-const tunnel = read('dsh-plugin-connect/tunnel-service.mjs');
-check(
-  !/172\\\.\\d\+\\\.\\d\+\\\.\\d\+\|192\\\.168\\\.\\d\+\\\.\\d\+\|10\\\.\\d\+\\\.\\d\+\\\.\\d\+/.test(
-    tunnel,
-  ),
-  '旧「放行任意私网 origin」的正则已移除',
-);
-check(/function isAllowedOrigin/.test(tunnel), '存在 isAllowedOrigin 判定');
-check(
-  /function allowedOrigins/.test(tunnel) && /127\.0\.0\.1/.test(tunnel),
-  '允许列表以 127.0.0.1 / localhost 为基线',
-);
-check(
-  /if \(origin && !isAllowedOrigin\(origin\)\)/.test(tunnel),
-  '有 Origin 时不匹配即 403',
-);
-// 关键顺序：拒绝必须在 OPTIONS 之前、在动作之前
-const guardIdx = tunnel.indexOf('if (origin && !isAllowedOrigin(origin))');
-const optIdx = tunnel.indexOf("if (req.method === 'OPTIONS')");
-check(
-  guardIdx > 0 && optIdx > guardIdx,
-  'origin 拒绝发生在 OPTIONS 与任何动作之前',
-);
-
-// 行为：把 allowlist 逻辑抽出来跑一遍
-const allowedOriginsSrc = tunnel.slice(
-  tunnel.indexOf('function allowedOrigins()'),
-  tunnel.indexOf('function isAllowedOrigin'),
-);
-check(
-  /list\.add\(`http:\/\/\$\{host\}:\$\{port\}`\)/.test(tunnel) ||
-    /allowedOrigins/.test(tunnel),
-  '允许列表按「host:port」精确匹配（不是私网通配）',
-);
-
-console.log('');
 console.log('── P1-4 明文 HTTP 覆盖 ──');
 
 const netsec = read('dsh-mobile/src/core/net-security.ts');
 check(/export function assertSecureUrl/.test(netsec), '新增 assertSecureUrl 出口校验');
 
-const transport = read('dsh-mobile/src/core/transport/index.ts');
-check(
-  /assertSecureUrl\(this\.baseUrl, '连接地址'\)/.test(transport),
-  'DshConnection 构造期校验（覆盖 RPC / WS / 上传 / 下载）',
-);
-
-const gw = read('dsh-mobile/src/core/approvalGateway.ts');
-check(
-  /assertSecureUrl\(baseUrl, '网关地址'\)/.test(gw),
-  'ApprovalGateway 构造期校验',
-);
-
-const upload = read('dsh-mobile/src/core/rpc/upload.ts');
-check(/assertSecureUrl\(this\.conn\.baseUrl/.test(upload), '上传路径单独校验（绕过 conn.call）');
-
 const fileurl = read('dsh-mobile/src/core/fileUrl.ts');
 check(/assertSecureUrl\(baseUrl/.test(fileurl), '文件下载路径单独校验');
-
-const app = read('dsh-mobile/src/App.tsx');
-check(
-  /const savedBaseInsecure = savedBase \? checkBaseUrlSecurity\(savedBase\) : null/.test(app),
-  '恢复 @dsh/baseUrl 时重新校验',
-);
-check(
-  /const usableBase = savedBaseInsecure \? null : savedBase/.test(app),
-  '地址不安全时不自动登录',
-);
 
 // 行为：assertSecureUrl 的判定
 const privOk = [

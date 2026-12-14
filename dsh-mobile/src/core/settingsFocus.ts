@@ -28,6 +28,7 @@ export const FOCUS_KEYS = {
   ACCESSIBILITY: 'accessibility',
   BATTERY: 'battery',
   ASSISTANT: 'system_assistant',
+  FLOATING_CAPSULE: 'floating_capsule',
 
   // 文件与备份
   OUTPUTS: 'outputs',
@@ -38,7 +39,6 @@ export const FOCUS_KEYS = {
 
   // 高级与诊断
   DIAGNOSTICS: 'diagnostics',
-  LEGACY_CLIENT: 'legacy_client',
 } as const;
 
 export type FocusKey = (typeof FOCUS_KEYS)[keyof typeof FOCUS_KEYS];

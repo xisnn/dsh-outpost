@@ -208,7 +208,7 @@ function nextAction(messages) {
     case 13: {
       const json = extractJson(lastContent);
       if (json && Array.isArray(json.evidenceIds)) evidence.ledgerIds = json.evidenceIds;
-      if (json && json.inboxSessionId) evidence.inbox = json;
+      if (json && json.sessionId) evidence.collection = json;
       return call('phone_key', { key: 'home' });
     }
     default:

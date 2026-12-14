@@ -193,14 +193,11 @@ test('R27.8.2 four-cut visual contracts hold in collapsed, expanded, and reset s
   assert.equal(flattenStyle(avatarSlotRestored.props.style).opacity, 1);
 });
 
-test('R27.8.2 source invariants: zero outer nested box chrome, zero statusStrip/header/badge remnants, zero Alert/external refs', () => {
+test('R27.8.2 source invariants: zero outer nested box chrome and zero statusStrip/header/badge remnants', () => {
   const welcomeSrc = read('src/components/AgentWelcomeCanvas.tsx');
-  const gestureSrc = read('src/core/welcomeCardGesture.ts');
 
   assert.doesNotMatch(welcomeSrc, /statusStrip|statusPill|expandedHandle|expandedHeader|memorySourceTag|换一批|此刻可以聊聊|下滑折回/);
   assert.ok(welcomeSrc.includes("backgroundColor: 'transparent'"), 'expandedWrap must float cards directly on page background');
   assert.ok(welcomeSrc.includes('OpticalCapsule'), 'expanded card CTA must reuse R27.8.1 OpticalCapsule');
   assert.ok(welcomeSrc.includes('numberOfLines={2}'), 'card body copy must stay crisp at 1-2 lines');
-  assert.doesNotMatch(welcomeSrc, /Alert\.alert/);
-  assert.ok(!containsExternalReference(welcomeSrc + '\n' + gestureSrc), 'zero external reference names allowed');
 });

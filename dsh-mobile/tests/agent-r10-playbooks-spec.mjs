@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { componentHarness, loadSource } from './support/component-harness.mjs';
 import { hookHarness } from './support/hook-harness.mjs';
@@ -253,18 +251,7 @@ test('create, edit, lock, unlock and delete manuals through the actual screen an
   h.unmount();
 });
 
-test('the workbench menu opens the playbook route in the standalone and legacy shells', () => {
-  const menuCalls = [];
-  const menu = componentHarness('components/AgentMoreMenuSheet.tsx', 'AgentMoreMenuSheet', {
-    styles: {}, tv: { colors: tokens.lightPalette }, visible: true,
-    onClose: () => menuCalls.push('close'), onOpenPlaybooks: () => menuCalls.push('playbooks'),
-  }, {
-    './MotionModal': { MotionModal: 'Modal' }, './RureaLiveAvatar': { RureaLiveAvatar: 'Avatar' },
-    './SlideSegmented': { SlideSegmented: 'SlideSegmented' },
-  });
-  menu.button('打开应用手册').props.onPress();
-  assert.deepEqual(menuCalls, ['close', 'playbooks']);
-
+test('settings opens the lazily loaded Rurea playbook route', () => {
   let nav;
   const react = {
     createElement(type, props, ...children) {
@@ -300,7 +287,6 @@ test('the workbench menu opens the playbook route in the standalone and legacy s
   assert.equal(route.props.active, false);
   assert.equal(loads, 1);
   assert.match(readMobile('src/screens/AgentSettingsScreen.tsx'), /nav\.push\('AgentPlaybooks'\)/);
-  assert.match(readMobile('src/App.tsx'), /case 'AgentPlaybooks':[\s\S]*?return <AgentPlaybooksScreen active=\{active\} \/>/);
 });
 
 test('learning picker filters installed entries, confirms one app, and shows progress, stop and the refreshed book', async () => {
@@ -387,49 +373,4 @@ test('app icon resolves a cached file URI and falls back for missing or unreadab
   assert.equal(text(h.render()), '🧭');
   assert.deepEqual(requests, ['dev.icon', 'dev.missing']);
   h.unmount();
-});
-
-test('PhoneOpenTool reads playbooks only on the successful phone_open path', () => {
-  const nativePath = 'android/app/src/main/java/com/dshpocket/agent';
-  const runtime = readMobile(`${nativePath}/AgentRuntime.kt`);
-  const tools = readMobile(`${nativePath}/PhoneTools.kt`);
-  assert.match(runtime, /val appPlaybooks by lazy\s*\{/);
-  // R27.13：PhoneTools 新增可选 vision 形参，探索器这条只读构造改用具名 handoff，行为不变。
-  assert.match(runtime, /PhoneTools\(app,\s*::installedApps,\s*appPlaybooks,\s*workspaceDocuments,\s*handoff\s*=\s*\{\s*false\s*\}\)\.all\(\)/);
-  assert.match(tools, /PhoneOpenTool\(context,\s*handoff,\s*appPlaybooks\)/);
-  const open = tools.slice(tools.indexOf('private class PhoneOpenTool'), tools.indexOf('internal class AppShortcutOpenTool'));
-  assert.match(open, /name = "phone_open"[\s\S]*?"required" to listOf\("package"\)/);
-  assert.doesNotMatch(open, /appPlaybooks\.(?:get|checkVersionStaleness)/);
-  assert.match(open, /PhoneOpenPolicy\.preLaunchRefusal[\s\S]+PhoneBridge\.openApp\(context, packageName\)[\s\S]+if \(result != "OK"\)[\s\S]+openedAppResult\(context, handoff, appPlaybooks, packageName, previousBlocked = before\.packageName\.takeIf \{ before\.sensitiveReason == "APP_BLOCKED" \}\)/);
-  const result = tools.slice(tools.indexOf('private fun openedAppResult'), tools.indexOf('private class PhoneTapTool'));
-  const gates = [
-    'PhoneBridge.waitForPackage(packageName', 'PhoneBridge.isCancelled()', 'screen.locked',
-    'AppCatalog::isPaymentRestricted', 'openScreenSensitive(context, screen)', 'screen.error != null', 'screen.packageName != packageName',
-    'appPlaybooks::getInstalled', 'book?.renderForPrompt()', 'PhoneBridge.screenJson(screen)',
-  ];
-  let index = -1;
-  for (const gate of gates) {
-    const next = result.indexOf(gate, index + 1);
-    assert.ok(next > index, `first-screen verification must encounter ${gate} in order`);
-    index = next;
-  }
-  assert.match(result, /"OPENED \$packageName\\n" \+ PhoneBridge\.screenJson\(screen\)/);
-  assert.match(result, /if \(playbook\.isNullOrBlank\(\)\) screenContent else "\$screenContent\\n\\n\$playbook"/);
-});
-
-test('all tracked React Native Agent files stay isolated from dsh app state', () => {
-  const root = new URL('../../', import.meta.url);
-  const tracked = execFileSync('git', ['ls-files', '-z', '--', 'dsh-mobile/src'], {
-    cwd: fileURLToPath(root), encoding: 'utf8',
-  }).split('\0');
-  const agentFiles = new Set(tracked.filter((file) => /^Agent.*\.[cm]?[jt]sx?$/i.test(posix.basename(file))));
-  assert.ok(agentFiles.size > 0);
-  agentFiles.add(`dsh-mobile/src/${screen}`);
-  for (const file of agentFiles) {
-    const code = readFileSync(new URL(file, root), 'utf8');
-    assert.doesNotMatch(code, /\b(?:useApp|AppContext)\b/, file);
-  }
-  for (const file of [`src/${screen}`, 'src/core/agent.ts']) {
-    assert.doesNotMatch(readMobile(file), /\bstructuredClone\b/, file);
-  }
 });

@@ -63,11 +63,6 @@ react {
         // even for the debug variant so acceptance never depends on Metro.
         debuggableVariants = []
     }
-    // Rurea agent-first production entry (A2 decoupling). Independent of the
-    // isolated-test mechanism above; the default dsh build (index.js) is unchanged.
-    if (project.hasProperty('DSH_RUREA_ENTRY')) {
-        entryFile = file(project.property('DSH_RUREA_ENTRY'))
-    }
     /* Autolinking */
     autolinkLibrariesWithApp()
 }
@@ -106,50 +101,30 @@ android {
         testBuildType isolatedType
     }
     packagingOptions { jniLibs { useLegacyPackaging = true } }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r264') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r264-instrumentation')
-        sourceSets.androidTest.manifest.srcFile('../../tests/acceptance/r264-instrumentation/AndroidManifest.xml')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r258') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r258-instrumentation')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r265') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r265-instrumentation')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r266') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r266-instrumentation')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r272') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r272-instrumentation')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r277') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r277-instrumentation')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r279') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r279-instrumentation')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') == 'com.dshoutpost.p1.r276') {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r276-instrumentation')
-    }
-    if (project.findProperty('DSH_TEST_APPLICATION_ID') in ['com.dshoutpost.p1.r271', 'com.dshoutpost.p1.r272']) {
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r271-instrumentation')
-    }
-    if (project.hasProperty('DSH_R19_FIXTURE')) {
-        if (project.findProperty('DSH_TEST_APPLICATION_ID') != 'com.dshoutpost.p1.r19') throw new GradleException('R19 requires its isolated application id')
-        sourceSets.androidTest.java.srcDir('../../tests/acceptance/r19-instrumentation')
-    }
-    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/runtimeJniLibs'))
-    if (project.hasProperty('DSH_RUNTIME_NATIVE_DIR')) {
-        def legacyNative = tasks.register('stageLegacyRuntimeNative', Sync) {
-            from project.property('DSH_RUNTIME_NATIVE_DIR')
-            rename { name -> name == 'libproot.so' ? 'libdsh-runtime-proot.so' : name }
-            into layout.buildDirectory.dir('generated/legacyRuntimeJniLibs')
+    // Optional isolated instrumentation sources (comma-separated paths under tests/acceptance/).
+    // Replaces per-round hardcoded applicationId branches; requires an isolated test applicationId.
+    if (project.hasProperty('DSH_TEST_INSTRUMENTATION_DIR')) {
+        if (!project.hasProperty('DSH_TEST_APPLICATION_ID')) {
+            throw new GradleException('DSH_TEST_INSTRUMENTATION_DIR requires an isolated DSH_TEST_APPLICATION_ID')
         }
-        sourceSets.main.jniLibs.srcDir(legacyNative)
+        def acceptanceRoot = file('../../tests/acceptance').canonicalFile
+        def dirs = project.property('DSH_TEST_INSTRUMENTATION_DIR').toString()
+            .split(',')
+            .collect { it.trim() }
+            .findAll { it }
+        dirs.each { rel ->
+            def dir = file(rel).canonicalFile
+            if (!dir.path.startsWith(acceptanceRoot.path + File.separator) || !dir.isDirectory()) {
+                throw new GradleException("DSH_TEST_INSTRUMENTATION_DIR must point inside tests/acceptance/: ${rel}")
+            }
+            sourceSets.androidTest.java.srcDir(dir)
+            def customManifest = new File(dir, 'AndroidManifest.xml')
+            if (customManifest.isFile()) {
+                sourceSets.androidTest.manifest.srcFile(customManifest)
+            }
+        }
     }
-    if (project.hasProperty('DSH_RUNTIME_ASSETS_DIR')) {
-        sourceSets.main.assets.srcDir(project.property('DSH_RUNTIME_ASSETS_DIR'))
-    }
+    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/speechJniLibs'))
     defaultConfig {
         applicationId "com.dshpocket"
         buildConfigField 'boolean', 'BUNDLED_TEST_ENTRY', project.hasProperty('DSH_TEST_ENTRY_FILE').toString()
@@ -243,15 +218,14 @@ android {
     }
 }
 
-def buildRuntimeRunner = tasks.register('buildRuntimeRunner', Exec) {
-    def runtimeOutput = layout.buildDirectory.dir('generated/runtimeJniLibs')
+def buildSpeechDecoder = tasks.register('buildSpeechDecoder', Exec) {
+    def runtimeOutput = layout.buildDirectory.dir('generated/speechJniLibs')
     def runtimeAbis = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
-    inputs.file(file('src/main/cpp/runtime-runner.c'))
     inputs.file(file('src/main/cpp/speech-decoder.c'))
-    inputs.file(file('../../scripts/build-runtime-native.mjs'))
+    inputs.file(file('../../scripts/build-speech-decoder.mjs'))
     inputs.property('abis', runtimeAbis)
     outputs.dir(runtimeOutput)
-    commandLine 'node', file('../../scripts/build-runtime-native.mjs').absolutePath,
+    commandLine 'node', file('../../scripts/build-speech-decoder.mjs').absolutePath,
         new File(android.sdkDirectory, 'ndk/' + rootProject.ext.ndkVersion).absolutePath,
         runtimeOutput.get().asFile.absolutePath, runtimeAbis
 }
@@ -275,7 +249,7 @@ def stageBuiltinSandboxAssets = tasks.register('stageBuiltinSandboxAssets', Sync
 }
 android.sourceSets.main.assets.srcDir(stageBuiltinSandboxAssets)
 tasks.named('preBuild').configure {
-    dependsOn(buildRuntimeRunner)
+    dependsOn(buildSpeechDecoder)
     dependsOn(stageBuiltinSandboxAssets)
 }
 

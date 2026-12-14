@@ -355,7 +355,5 @@ test('Phase R3 cross-layer Kotlin, AndroidManifest, RN bridge, and useApp isolat
   }
 
   const rureaApp = fs.readFileSync(new URL('../src/rurea/RureaApp.tsx', import.meta.url), 'utf8');
-  const appTsx = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.match(rureaApp, /case 'AgentWorkspace':/);
-  assert.match(appTsx, /case 'AgentWorkspace':/);
 });

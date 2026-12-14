@@ -37,7 +37,7 @@ test('Android release façade uses Rurea assets and keeps upgrade and signing ga
   assert.match(workflow, /\[ "\$PKG" = "com\.dshpocket" \]/);
   assert.match(workflow, /DEBUG_CERT_SHA256=/);
   assert.match(workflow, /EXPECTED_CERT_SHA256/);
-  assert.match(workflow, /sha256sum \*\.apk \*\.tgz/);
+  assert.match(workflow, /sha256sum \*\.apk > SHA256SUMS\.txt/);
   assert.match(workflow, /Verified|apksigner/);
 });
 

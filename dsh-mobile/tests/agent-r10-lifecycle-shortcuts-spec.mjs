@@ -89,7 +89,7 @@ test('shortcut launch stays bound to the validated Android package and display',
   const tools = android('PhoneTools');
   assert.match(tools, /AppShortcutOpenTool\(context, handoff, appPlaybooks\)/);
   assert.match(tools, /name = "app_shortcut_open"[\s\S]+validate\(call, packageName\)[\s\S]+isDeviceLocked\(context\)[\s\S]+openScreenSensitive\(context, before\)[\s\S]+PhoneBridge\.openShortcut\(context, shortcut, before.displayId\)/);
-  assert.match(android('AgentRuntime'), /ON_DEMAND_DISPLAY_TOOLS = setOf\([^)]*"app_shortcut_open"/);
+  assert.match(android('AgentRuntime'), /ON_DEMAND_DISPLAY_TOOLS = BackgroundKeepAlivePolicy\.visionTools \+ setOf\([^)]*"app_shortcut_open"/);
   const bridge = android('PhoneBridge');
   assert.match(bridge, /AppShortcutPolicy\.isShellSafe\(packageName, validatedUri\)[\s\S]+Intent\(Intent\.ACTION_VIEW, Uri\.parse\(validatedUri\)\)\s*\.setPackage\(packageName\)[\s\S]+\.resolveActivity\(intent, PackageManager\.MATCH_DEFAULT_ONLY\)[\s\S]+activity\?\.packageName != packageName/);
   const display = android('background/BackgroundDisplayController');

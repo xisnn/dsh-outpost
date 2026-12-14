@@ -197,33 +197,9 @@ test('refreshes trigger history, excludes its app and disables the triggering ru
   h.unmount();
 });
 
-test('the more menu displays live status and opens the screen in both application shells', async () => {
-  const callbacks = [];
-  let state = { enabled: false, scope: 'TASK_ONLY', todayCount: 0 };
-  let refresh;
-  const { quickPassSummary } = loadSource('core/quickPass.ts', { 'react-native': {} });
-  const menu = componentHarness('components/AgentMoreMenuSheet.tsx', 'AgentMoreMenuSheet', {
-    visible: true, styles: {}, tv: { colors: theme.lightPalette },
-    onClose: () => callbacks.push('close'), onOpenQuickPass: () => callbacks.push('quick-pass'),
-  }, {
-    './MotionModal': { MotionModal: 'Modal' }, './RureaLiveAvatar': { RureaLiveAvatar: 'Avatar' },
-    './SlideSegmented': { SlideSegmented: 'SlideSegmented' },
-    '../core/quickPass': { quickPassSummary, quickPassClient: { get: async () => state, subscribe: (listener) => { refresh = listener; return () => {}; } } },
-  });
-  const dispose = menu.effects[0]();
-  await turn();
-  menu.render();
-  assert.match(menu.text(), /已关闭/);
-  state = { enabled: true, scope: 'ALWAYS', todayCount: 3 };
-  refresh();
-  await turn();
-  menu.render();
-  assert.match(menu.text(), /全天候 · 今日 3 次/);
-  menu.button('打开快捷通过').props.onPress();
-  assert.deepEqual(callbacks, ['close', 'quick-pass']);
-  dispose();
+test('settings and the Rurea shell expose QuickPass', async () => {
   const source = (file) => readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
-  for (const file of ['App.tsx', 'rurea/RureaApp.tsx']) assert.match(source(file), /case 'QuickPass':[\s\S]*?<QuickPassScreen active=\{active\}/);
+  assert.match(source('rurea/RureaApp.tsx'), /case 'QuickPass':[\s\S]*?<QuickPassScreen active=\{active\}/);
   assert.match(source('screens/AgentSettingsScreen.tsx'), /nav\.push\('QuickPass'\)/);
 });
 

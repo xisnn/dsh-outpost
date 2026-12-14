@@ -223,7 +223,7 @@ test('agentRecovery classifies STORAGE_DOWNGRADE_BLOCKED and RUN_ACTIVE cleanly'
   assert.match(activeErr.title, /仍在执行中/);
 });
 
-test('C3 wiring spans StorageMigrator, RunStore/RunRecovery, native stores/runtime/module, JS client, screens, and Rurea/App routes', () => {
+test('C3 wiring spans StorageMigrator, RunStore/RunRecovery, native stores/runtime/module, JS client, screens, and Rurea routes', () => {
   const migrator = fs.readFileSync(
     new URL('../android/agent-core/src/main/kotlin/com/dshpocket/agent/core/StorageMigrator.kt', import.meta.url),
     'utf8',
@@ -311,6 +311,4 @@ test('C3 wiring spans StorageMigrator, RunStore/RunRecovery, native stores/runti
 
   const rureaApp = fs.readFileSync(new URL('../src/rurea/RureaApp.tsx', import.meta.url), 'utf8');
   assert.match(rureaApp, /case 'AgentHistory':/);
-  const dshApp = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  assert.match(dshApp, /case 'AgentHistory':/);
 });

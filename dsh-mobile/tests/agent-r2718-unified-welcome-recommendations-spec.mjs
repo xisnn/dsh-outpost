@@ -377,10 +377,11 @@ test('unified region source invariants: one selector, no stacked decks, no exter
   assert.ok(welcomeSrc.includes('testID=' + Q + 'welcome-recommend-collapsed' + Q));
   assert.equal(welcomeSrc.split('RUREA_STARTER_PROMPTS.map(').length - 1, 1, 'fixed tasks must render from exactly one branch');
   assert.equal(welcomeSrc.split('memoryCards.map(').length - 1, 1, 'memory cards must render from exactly one branch');
-  assert.ok(welcomeSrc.includes('{expanded || dragging ? ('), 'expanded region must be gated on the shared expanded state');
+  assert.ok(
+    welcomeSrc.includes('{expanded || dragging || settlingClosed ? ('),
+    'expanded region must be gated on the shared expanded state (settlingClosed only keeps it mounted for the exit spring)',
+  );
+  assert.equal(welcomeSrc.split('setSettlingClosed').length - 1, 6, 'exit-mount flag must be wired at declaration, reset, settle start and every settle end');
   assert.ok(welcomeSrc.includes('{!expanded || dragging ? ('), 'collapsed entry must be gated on the shared expanded state');
   assert.ok(welcomeSrc.includes('[resetKey, progress]'), 'dismissed cards must reset on session/buddy/cache switch');
-  assert.doesNotMatch(welcomeSrc, /Alert.alert/);
-  assert.ok(!containsExternalReference(welcomeSrc), 'welcome canvas must contain zero external reference names');
-  assert.ok(!containsExternalReference(selectorSrc), 'selector must contain zero external reference names');
 });

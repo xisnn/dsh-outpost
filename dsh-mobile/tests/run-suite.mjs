@@ -15,7 +15,7 @@
  *
  * **注意这不是"假绿"问题**：`&&` 链失败时退出码非零，CI 是红的；一条完整
  * 跑通的链意味着全部命令都通过了。本文件解决的是**诊断完整性**，不是信号
- * 真伪。（真正的假绿通道是契约测试的静默 skip，见 `contract-skip-guard-spec.mjs`。）
+ * 真伪。
  *
  * ## 设计约束（第二方复核意见 2）
  *
@@ -23,17 +23,12 @@
  *     `package.json` 的 `engines` 是 `>=20`。因此只用 Node 20 一定有的 API：
  *     不用 `import.meta.dirname`（20.11+ 才有），不用 `--test` 的 glob 位置
  *     参数（版本相关，未经验证），不用 `Array.prototype.toSorted` 之类。
- *   · **必须保留原有执行语义** —— 105 条命令里有 71 条 `tsx` 裸调用、
- *     8 条 `tsx --test`、12 条 `node --test`、18 条裸 `node`、3 条
- *     `node --require ./tests/support/node20-sim.cjs`、2 条 `tsx --require …`、
- *     1 条 `tsc --noEmit`。这里**不重新发明命令**：仍然从 `package.json`
+ *   · **必须保留原有执行语义** —— 仍然从 `package.json`
  *     出发按 `&&` 与 `npm run X` 传递展开，得到与旧链**逐字相同**的命令列表，
  *     然后逐条原样执行。`--require` / `--test` 等前缀全部原样透传。
  *   · **不用 glob、不用 shell 通配** —— 命令来自 `package.json`，不来自文件
  *     系统扫描；执行用 `spawnSync(file, args, { shell: false })`，不经 shell。
- *   · **不并行** —— 现有 spec 共享 `globalThis` shim 状态（三个互不同步的
- *     cookie jar，见审计报告 TEST-04），并行会引入与本改动无关的失败。
- *     保持串行，语义与旧链一致。
+ *   · **不并行** —— 保持原有套件执行顺序，避免共享状态互相影响。
  *
  * ## 为什么绕开 node_modules/.bin
  *
@@ -50,9 +45,9 @@
  * ## 用法
  *
  *   node tests/run-suite.mjs                     # 默认跑 test:chain
- *   node tests/run-suite.mjs test:integration:chain
+ *   node tests/run-suite.mjs test:shared
  *   node tests/run-suite.mjs --dry-run           # 只打印将要执行的命令，不执行
- *   node tests/run-suite.mjs --dry-run test:chain test:integration:chain
+ *   node tests/run-suite.mjs --dry-run test:chain test:shared
  */
 
 import { spawnSync } from 'node:child_process';

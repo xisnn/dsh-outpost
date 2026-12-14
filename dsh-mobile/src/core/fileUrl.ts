@@ -13,7 +13,7 @@
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { assertSecureUrl } from './net-security';
 import { isInstallablePackage } from './installable';
-import { sha256Hex } from './pendingSend/fingerprint';
+import { sha256Hex } from './sha256';
 
 /** 把路径转成一个安全的本地文件名（避免中文/冒号在文件系统里出问题） */
 function cacheName(path: string): string {

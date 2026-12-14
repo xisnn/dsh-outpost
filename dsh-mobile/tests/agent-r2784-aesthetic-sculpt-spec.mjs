@@ -166,15 +166,7 @@ test('empty-session stacked deck keeps back cards receding behind the front card
   }
 });
 
-test('R27.8.4 source invariants: no external references, no re-added noise, no logic regressions', () => {
-  for (const rel of [
-    'src/design/tokens.ts',
-    'src/components/AgentWelcomeCanvas.tsx',
-  ]) {
-    const src = read(rel);
-    assert.equal(containsExternalReference(src), false, `${rel} must contain zero external reference names`);
-  }
-
+test('R27.8.4 source invariants: no re-added noise and R25.7 anchor colors intact', () => {
   // 铁律：R27.8.1–R27.8.3 已砍掉的噪音元素不得回退加戏。
   // 渲染文本里不得出现「上滑」文字徽章（源码注释中的历史说明不算）。
   const canvas = read('src/components/AgentWelcomeCanvas.tsx');

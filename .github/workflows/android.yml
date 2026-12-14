@@ -1,12 +1,17 @@
 name: Android APK
 
-# ## 这个工作流的两条路径
+# ## 这个工作流的三条路径
 #
-# 1. **测试构建**（workflow_dispatch，任意分支）
+# 1. **自动 PR / main CI**（pull_request / push main）
+#    - 经由 `npm test`（`run-suite.mjs`）跑全量 JS 领域测试与 `typecheck`（不因前置失败跳过类型检查）
+#    - 跑 `rurea-mcp-node` 单测、Android JVM 单测（`:agent-core:test` + `:adb-pairing:testDebugUnitTest`）与 `:app:compileDebugKotlin`
+#    - **绝不触碰签名 Secrets，绝不上传发布包，绝不创建 Release**
+#
+# 2. **测试构建**（workflow_dispatch，任意分支）
 #    - 可用 debug 签名，只上传 Actions Artifact
 #    - **绝不创建 Release**
 #
-# 2. **正式发布**（push tag v*）
+# 3. **正式发布**（push tag v*）
 #    - 必须有完整签名材料，否则整个 job 失败
 #    - 构建前后都校验签名证书指纹
 #    - 校验通过后才创建正式 Release
@@ -24,7 +29,12 @@ name: Android APK
 # 现在：签名为空 / 指纹不匹配 / 版本号不递增 → 一律**硬失败**，不发 Release。
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -40,10 +50,10 @@ on:
 permissions:
   contents: read
 
-# 同一个 tag 重复推送时不要并发抢跑（避免两次同时发布）
+# PR 重复推送时取消过期运行；main 与 tag 永不中断（避免发布被取消或并发抢跑）
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ══════════════════════════════════════════════════════════════
@@ -51,10 +61,6 @@ jobs:
   # ══════════════════════════════════════════════════════════════
   test:
     runs-on: ubuntu-latest
-    env:
-      # The real gateway integration tests need the pinned npm fixture on CI,
-      # where a user's local DSH profile is not installed.
-      DSH_GATEWAY_PLUGIN_DIR: ${{ github.workspace }}/dsh-mobile/node_modules/dsh-plugin-mobile-gateway
     steps:
       - uses: actions/checkout@v5
 
@@ -77,38 +83,14 @@ jobs:
         working-directory: dsh-mobile
         run: npm ci
 
-      - name: Rurea agent chain (agent-core CI wiring + agent UI)
+      - name: Rurea mobile test suite and typecheck (run-suite)
         working-directory: dsh-mobile
-        run: npm run test:agentChain
-
-      - name: dsh client chain (legacy client regression)
-        working-directory: dsh-mobile
-        run: npm run test:dshChain
-
-      - name: Typecheck
-        working-directory: dsh-mobile
-        run: npm run typecheck
-
-      # Pure Host tests use fakes; DSH supplies the bundle's runtime services and imports.
-      - name: Host butler unit tests
-        working-directory: dsh-outpost-butler
         run: npm test
 
       - name: Rurea MCP node unit tests
         working-directory: rurea-mcp-node
         run: npm test
 
-      # 起本地模拟 DSH（HTTP + WebSocket）跑真实协议行为，不需要外部服务
-      - name: Integration tests (fake DSH server)
-        working-directory: dsh-mobile
-        run: npm run test:integration
-
-      # CI 的 Node 20 没有全局 WebSocket（21+ 才有），本地开发常用 24。
-      # 这一步删掉全局 WebSocket 复现 Node 20 环境，保证测试在支持的
-      # 所有 Node 版本上都真能跑（曾因此出现「本地全过、CI 全红」）。
-      - name: Integration tests under Node 20 semantics
-        working-directory: dsh-mobile
-        run: npm run test:node20
 
   # ══════════════════════════════════════════════════════════════
   # Android JVM 测试和 App Kotlin 编译门禁。正式发布和手动测试包均依赖它。
@@ -210,36 +192,6 @@ jobs:
             dsh-mobile/android/adb-pairing/build/test-results/
           if-no-files-found: ignore
 
-  desktop:
-    needs: test
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: dsh-outpost-desktop/package-lock.json
-      - name: Verify desktop release version
-        if: startsWith(github.ref, 'refs/tags/')
-        working-directory: dsh-outpost-desktop
-        run: node -e "if ('v' + require('./package.json').version !== process.env.GITHUB_REF_NAME) process.exit(1)"
-      - name: Install desktop dependencies
-        working-directory: dsh-outpost-desktop
-        run: npm ci
-      - name: Desktop tests
-        working-directory: dsh-outpost-desktop
-        run: npm test
-      - name: Package desktop ZIP
-        working-directory: dsh-outpost-desktop
-        run: npm run pack
-      - uses: actions/upload-artifact@v5
-        with:
-          name: dsh-outpost-desktop-zip
-          path: dsh-outpost-desktop/release/DSH-Outpost-Desktop-*-win-x64.zip
-          if-no-files-found: error
-          retention-days: 30
-
   # ══════════════════════════════════════════════════════════════
   # 测试构建（手动触发）：debug 签名，只出 Artifact，不发 Release
   # ══════════════════════════════════════════════════════════════
@@ -306,28 +258,20 @@ jobs:
             -PDSH_VERSION_NAME="${{ steps.ver.outputs.version }}" \
             -PDSH_VERSION_CODE="${{ steps.ver.outputs.code }}"
 
-      - name: Package Host butler bundle
-        run: |
-          mkdir -p out
-          npm pack ./dsh-outpost-butler --pack-destination out
-          ( cd out && sha256sum *.tgz > SHA256SUMS.txt )
-
       - name: Upload test APK
         uses: actions/upload-artifact@v5
         with:
           name: rurea-test-apk
           path: |
             dsh-mobile/android/app/build/outputs/apk/debug/app-debug.apk
-            out/*.tgz
-            out/SHA256SUMS.txt
           retention-days: 14
 
   # ══════════════════════════════════════════════════════════════
   # 正式发布：仅在 push tag 时执行，签名门禁严格
   # ══════════════════════════════════════════════════════════════
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, desktop, jvm-tests]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, jvm-tests]
     runs-on: ubuntu-latest
     # 只在这个 job 给写权限
     permissions:
@@ -578,11 +522,6 @@ jobs:
           echo "CERT=$ACTUAL" >> "$GITHUB_OUTPUT"
           echo "APK SHA-256: $SHA256"
 
-      - name: Download desktop release ZIP
-        uses: actions/download-artifact@v5
-        with:
-          name: dsh-outpost-desktop-zip
-          path: out
 
       - name: Prepare release files
         run: |
@@ -591,10 +530,7 @@ jobs:
           mkdir -p out
           APK="dsh-mobile/android/app/build/outputs/apk/release/app-release.apk"
           cp "$APK" "out/rurea-${VERSION}.apk"
-          npm pack ./dsh-outpost-butler --pack-destination out
-          test -f "out/DSH-Outpost-Desktop-${{ steps.ver.outputs.version }}-win-x64.zip"
-          # SHA256SUMS covers Android, the installable Host bundle and desktop.
-          ( cd out && sha256sum *.apk *.tgz > SHA256SUMS.txt && sha256sum *.zip >> SHA256SUMS.txt )
+          ( cd out && sha256sum *.apk > SHA256SUMS.txt )
           cat out/SHA256SUMS.txt
           ls -lh out/
 
@@ -609,8 +545,6 @@ jobs:
           name: rurea-release-apk
           path: |
             out/*.apk
-            out/*.tgz
-            out/*.zip
             out/SHA256SUMS.txt
           retention-days: 90
 
@@ -620,8 +554,6 @@ jobs:
         with:
           files: |
             out/*.apk
-            out/*.tgz
-            out/*.zip
             out/SHA256SUMS.txt
           prerelease: false
           make_latest: true
@@ -636,16 +568,14 @@ jobs:
             1. 下载 `rurea-${{ steps.ver.outputs.tag }}.apk`。
             2. 在 Android 设置中允许当前安装来源安装未知应用，然后安装 APK。
             3. 首次打开 Rurea，配置自己的模型服务商和 API Key。
-            4. 若使用电脑节点或配套 Host，再按需配置 MCP 节点与工作区。
+            4. 若使用电脑节点，再按需配置 MCP 节点与工作区。
 
             Android applicationId 继续使用 `com.dshpocket`，用于保持已有安装的覆盖升级、Keystore 凭据和本机聊天数据连续性。正式包使用受保护的发布证书，安装前请核对本 Release 附带的 SHA-256 信息。
-
-            Windows 配套助手仍发布为 `DSH-Outpost-Desktop-${{ steps.ver.outputs.version }}-win-x64.zip`。下载后退出旧版，解压到新目录运行。
 
             ### 产物校验
 
             - `rurea-${{ steps.ver.outputs.tag }}.apk` 是手机安装包。
-            - `SHA256SUMS.txt` 同时记录 APK、Host bundle 和 Windows ZIP 的 SHA-256。
+            - `SHA256SUMS.txt` 记录 APK 的 SHA-256。
             - Release 资产的包名、versionName、versionCode、签名方案和证书指纹均经过 CI 门禁核验。
 
             ```

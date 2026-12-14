@@ -7,6 +7,7 @@ import {useDialog} from '../components/RureaDialog';
 import {SlideSegmented} from '../components/SlideSegmented';
 import {ThemedTextInput} from '../components/ThemedTextInput';
 import {useTheme} from '../design/theme';
+import {typography} from '../design/typography';
 import {HIG_ACTION_ROW, HIG_GROUP_RADIUS, HIG_INSET_MARGIN} from '../design/higLayout';
 import {capsuleContainerStyle, capsuleTextStyle} from './capsuleOptics';
 
@@ -92,7 +93,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   const [state, setState] = useState<Snapshot>();
   const [status, setStatus] = useState('');
   const [activeCard, setActiveCard] = useState<'free' | 'natural' | 'realtime'>('free');
-  const [form, setForm] = useState(defaults);
+  const [natural, setNatural] = useState(defaults);
+  const [realtime, setRealtime] = useState(defaults);
   const [reuseNaturalId, setReuseNaturalId] = useState<string | null>(null);
   const [reuseRealtimeId, setReuseRealtimeId] = useState<string | null>(null);
   const [naturalAdvanced, setNaturalAdvanced] = useState(false);
@@ -157,13 +159,17 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
       setReuseNaturalId(firstModel.id);
       setReuseRealtimeId(firstModel.id);
     }
-    setForm(old => ({
+    setNatural(old => ({
       ...old,
-      voice: selectedProfile?.voice || naturalProfile?.voice || realtimeProfile?.voice || old.voice,
+      voice: naturalProfile?.voice || old.voice,
       speed: String(naturalProfile?.speed ?? 1),
       base: naturalProfile?.speech ? naturalProfile.speech.replace(/\/audio\/speech$/, '') : inferSpeechBase(firstModel ?? undefined),
       speechModel: naturalProfile?.speechModel || old.speechModel,
       asrModel: naturalProfile?.asrModel || old.asrModel,
+    }));
+    setRealtime(old => ({
+      ...old,
+      voice: realtimeProfile?.voice || old.voice,
       realtime: realtimeProfile?.realtime || inferRealtimeEndpoint(firstModel ?? undefined),
       realtimeModel: realtimeProfile?.realtimeModel || old.realtimeModel,
     }));
@@ -204,6 +210,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   }
 
   function applyNaturalVoice() {
+    const form = natural;
     const chosenModel = reusableModels.find(m => m.id === reuseNaturalId);
     const existing = state?.profiles.find(p => p.id === NATURAL_ID);
     const hasReusableOrSavedKey = Boolean(form.key.trim() || chosenModel || existing?.hasKey);
@@ -242,7 +249,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                 form.key.trim() ? null : reuseNaturalId,
                 true,
               );
-              setForm(old => ({...old, key: '', headers: ''}));
+              setNatural(old => old === form ? {...old, key: '', headers: ''} : old);
               return '已启用拟人好听音色，可立即轻点试听';
             });
           },
@@ -252,6 +259,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   }
 
   function applyRealtimeCall() {
+    const form = realtime;
     const chosenModel = reusableModels.find(m => m.id === reuseRealtimeId);
     const existing = state?.profiles.find(p => p.id === REALTIME_ID);
     const hasReusableOrSavedKey = Boolean(form.key.trim() || chosenModel || existing?.hasKey);
@@ -290,7 +298,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                 form.key.trim() ? null : reuseRealtimeId,
                 true,
               );
-              setForm(old => ({...old, key: '', headers: ''}));
+              setRealtime(old => old === form ? {...old, key: '', headers: ''} : old);
               return '已启用低延迟实时通话';
             });
           },
@@ -359,7 +367,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
     );
   };
 
-  const field = (key: keyof typeof defaults, label: string, secret = false) => (
+  type UpdateForm = typeof setNatural;
+  const field = (form: typeof defaults, setForm: UpdateForm, key: keyof typeof defaults, label: string, secret = false) => (
     <View key={key} style={s.fieldWrap}>
       <Text style={[s.fieldLabel, {color: colors.textSecondary}]}>{label}</Text>
       <ThemedTextInput
@@ -382,7 +391,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   const needOfflinePack = state ? !state.systemAsrAvailable || Boolean(pack?.installed) || Boolean(pack?.busy) : false;
   const showOfflineArea = needOfflinePack || offlineExpanded;
 
-  const voicePillsView = (
+  const voicePillsView = (form: typeof defaults, setForm: UpdateForm) => (
     <View style={s.pillGroup}>
       <Text style={[s.subLabel, {color: colors.textSecondary}]}>选择喜欢的说话声</Text>
       <View style={s.row}>
@@ -395,7 +404,7 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
     </View>
   );
 
-  const keyReusePicker = (currentId: string | null, onPick: (id: string | null) => void) => (
+  const keyReusePicker = (form: typeof defaults, currentId: string | null, onPick: (id: string | null) => void) => (
     <View style={s.pillGroup}>
       <Text style={[s.subLabel, {color: colors.textSecondary}]}>
         {reusableModels.length > 0 ? '一键复用已配置的大模型密钥' : '密钥来源'}
@@ -600,8 +609,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
 
           {(activeCard === 'natural' || isNaturalActive) && (
             <View style={[s.cardBody, {borderTopColor: colors.border}]}>
-              {keyReusePicker(reuseNaturalId, setReuseNaturalId)}
-              {voicePillsView}
+              {keyReusePicker(natural, reuseNaturalId, setReuseNaturalId)}
+              {voicePillsView(natural, setNatural)}
               <View style={s.actionRow}>
                 {isNaturalActive &&
                   button('试听当前音色', () => {
@@ -633,12 +642,12 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
               </MotionPressable>
               {naturalAdvanced && (
                 <View style={[s.subPanel, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
-                  {field('base', '服务地址（选填）')}
-                  {field('speed', '语速（0.25–4）')}
-                  {field('speechModel', '朗读模型')}
-                  {field('asrModel', '转写模型')}
-                  {field('key', 'API Key', true)}
-                  {field('headers', '自定义请求头（可选）', true)}
+                  {field(natural, setNatural, 'base', '服务地址（选填）')}
+                  {field(natural, setNatural, 'speed', '语速（0.25–4）')}
+                  {field(natural, setNatural, 'speechModel', '朗读模型')}
+                  {field(natural, setNatural, 'asrModel', '转写模型')}
+                  {field(natural, setNatural, 'key', 'API Key', true)}
+                  {field(natural, setNatural, 'headers', '自定义请求头（可选）', true)}
                 </View>
               )}
             </View>
@@ -674,8 +683,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
 
           {(activeCard === 'realtime' || isRealtimeActive) && (
             <View style={[s.cardBody, {borderTopColor: colors.border}]}>
-              {keyReusePicker(reuseRealtimeId, setReuseRealtimeId)}
-              {voicePillsView}
+              {keyReusePicker(realtime, reuseRealtimeId, setReuseRealtimeId)}
+              {voicePillsView(realtime, setRealtime)}
               <View style={s.actionRow}>
                 {button(isRealtimeActive ? '更新实时通话配置' : '启用低延迟实时通话', applyRealtimeCall, {
                   tone: 'primary',
@@ -702,10 +711,10 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
               </MotionPressable>
               {realtimeAdvanced && (
                 <View style={[s.subPanel, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
-                  {field('realtime', '实时连接地址')}
-                  {field('realtimeModel', '实时语音模型')}
-                  {field('key', '独立 API Key（留空则复用已选密钥）', true)}
-                  {field('headers', '自定义请求头（可选）', true)}
+                  {field(realtime, setRealtime, 'realtime', '实时连接地址')}
+                  {field(realtime, setRealtime, 'realtimeModel', '实时语音模型')}
+                  {field(realtime, setRealtime, 'key', '独立 API Key（留空则复用已选密钥）', true)}
+                  {field(realtime, setRealtime, 'headers', '自定义请求头（可选）', true)}
                 </View>
               )}
             </View>
@@ -751,7 +760,7 @@ const s = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  title: {fontSize: 16, fontWeight: '700'},
+  title: typography.heading,
   subTitle: {fontSize: 14, fontWeight: '700'},
   subLabel: {fontSize: 12.5, fontWeight: '600'},
   hint: {fontSize: 13, lineHeight: 19},

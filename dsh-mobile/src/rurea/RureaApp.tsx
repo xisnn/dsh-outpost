@@ -1,15 +1,3 @@
-/**
- * Rurea agent-first shell (A2 decoupling).
- *
- * The phone agent is the primary surface; the legacy dsh client lives behind a
- * single entry (AgentSettings → "dsh 客户端", showDshEntry). This shell hosts the
- * Agent* screens with ONLY theme + motion + navigation + the OutpostAgent bridge
- * — no DshConnection / Store / pairing / credential machinery. The Agent* screens
- * are useApp()-free (verified), and the native agent core talks to cloud models
- * directly, so the agent runs fully independent of the dsh gateway.
- *
- * Both index.js and index.rurea.js register this shell.
- */
 import 'react-native-gesture-handler';
 import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar } from 'react-native';
@@ -77,8 +65,7 @@ function renderScreen(screen: Screen, active: boolean) {
     }
     case 'AgentSettings': {
       const {AgentSettingsScreen} = require('../screens/AgentSettingsScreen') as typeof import('../screens/AgentSettingsScreen');
-      // showDshEntry: the single legacy-dsh entry, only in the Rurea context.
-      return <AgentSettingsScreen showDshEntry page={settingsPage(screen.params?.page)} active={active} />;
+      return <AgentSettingsScreen page={settingsPage(screen.params?.page)} active={active} />;
     }
     case 'AgentMemory': {
       const {AgentMemoryScreen} = require('../screens/AgentMemoryScreen') as typeof import('../screens/AgentMemoryScreen');
@@ -139,16 +126,13 @@ function renderScreen(screen: Screen, active: boolean) {
     }
     case 'Browser': {
       const {BrowserScreen} = require('../screens/BrowserScreen') as typeof import('../screens/BrowserScreen');
-      return <BrowserScreen active={active} threadId={screen.params?.threadId as string | undefined} />;
+      return <BrowserScreen active={active} threadId={screen.params?.threadId as string | undefined}
+        artifactPath={screen.params?.artifactPath as string | undefined} />;
     }
     case 'AgentDemo': {
+      if (!__DEV__) return <AgentButlerScreen active={active} voiceCalls />;
       const {AgentDemoScreen} = require('../screens/AgentDemoScreen') as typeof import('../screens/AgentDemoScreen');
       return <AgentDemoScreen active={active} />;
-    }
-    case 'DshClient': {
-      // Evaluate the legacy client on first entry. Metro caches the loaded module.
-      const { default: DshApp } = require('../App') as typeof import('../App');
-      return <DshApp />;
     }
     default:
       return <AgentButlerScreen active={active} voiceCalls />;
@@ -159,12 +143,11 @@ function ThemedStatusBar({ splashActive }: { splashActive: boolean }) {
   const tv = useTheme();
   const statusBar = resolveSplashStatusBar({
     splashActive,
-    brand: tv.brand,
     isDark: tv.isDark,
     themeBg: tv.colors.bg,
   });
   useEffect(() => {
-    void agentClient.setOverlayTheme(tv.resolvedMode).catch(() => {});
+    void agentClient.setOverlayTheme(tv.resolvedMode, tv.brand).catch(() => {});
   }, [tv.resolvedMode, tv.brand]);
   return (
     <StatusBar

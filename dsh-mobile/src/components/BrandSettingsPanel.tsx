@@ -2,7 +2,7 @@
  * 「外观与品牌」页的品牌身份面板。
  *
  * 三块能力：
- *   1. 官方内置品牌（Rurea / Hotaru）双主题预览卡，一键切换整套 UI 与原生桌面图标；
+ *   1. 官方内置品牌（Rurea / Hotaru）双主题预览卡，一键切换应用内外观；
  *   2. 自定义显示名 —— App 内全站实时生效，可一键恢复当前主题默认名；
  *   3. 自定义本地图片头像（系统选择器安全导入）与「发送专属图标到桌面」。
  */
@@ -66,7 +66,6 @@ export function BrandSettingsPanel({ focusKey }: { focusKey?: FocusKey } = {}) {
   const displayName = resolveDisplayName(identity);
   const [draft, setDraft] = useState(identity.customName ?? '');
   const [busy, setBusy] = useState(false);
-  const [launcherBrand, setLauncherBrand] = useState<BrandId | null>(null);
   // 「聊天页悬浮人物头像」开关：默认开启，持久化，重启保留。
   const floatingAvatar = useSyncExternalStore(
     subscribeFloatingAvatar,
@@ -89,42 +88,20 @@ export function BrandSettingsPanel({ focusKey }: { focusKey?: FocusKey } = {}) {
 
   useEffect(() => { setDraft(identity.customName ?? ''); }, [identity.customName]);
 
-  const refreshLauncher = useCallback(() => {
-    void nativeBridge.activeLauncherBrand().then(setLauncherBrand).catch(() => setLauncherBrand(null));
-  }, []);
-  useEffect(refreshLauncher, [refreshLauncher]);
-
   const styles = useMemo(() => makeStyles(tv), [tv]);
 
-  const applyBrand = useCallback((brand: BrandId) => {
-    if (busy || (brand === identity.brand && (!nativeBridge.supported || launcherBrand === brand))) return;
+  const applyBrand = useCallback(async (brand: BrandId) => {
+    if (busy || brand === identity.brand) return;
     setBusy(true);
-    const switchingLauncher = nativeBridge.supported && launcherBrand !== brand;
-    const commit = async () => {
-      try {
-        // The launcher alias is the OS-visible half of the same brand switch.
-        if (switchingLauncher) {
-          await nativeBridge.switchLauncherBrand(brand);
-          refreshLauncher();
-        }
-        await setBrand(brand);
-        haptic('confirm');
-      } catch (error) {
-        showDialog('切换品牌', error instanceof Error ? error.message : String(error));
-      } finally {
-        setBusy(false);
-      }
-    };
-    if (!switchingLauncher) { void commit(); return; }
-    showDialog(
-      `切换到 ${brandNames[brand]} 桌面图标`,
-      '桌面图标与名字切换后，系统桌面需要几秒刷新，应用可能短暂重启。聊天记录与设置不会丢失。',
-      [
-        { text: '取消', style: 'cancel', onPress: () => setBusy(false) },
-        { text: '切换', onPress: () => void commit() },
-      ],
-    );
-  }, [busy, identity.brand, launcherBrand, refreshLauncher, showDialog]);
+    try {
+      await setBrand(brand);
+      haptic('confirm');
+    } catch (error) {
+      showDialog('切换主题', error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, identity.brand, showDialog]);
 
   const applyName = useCallback(() => {
     const next = normalizeCustomName(draft);
@@ -221,7 +198,7 @@ export function BrandSettingsPanel({ focusKey }: { focusKey?: FocusKey } = {}) {
           })}
         </View>
         <Text style={styles.hint}>
-          同步更新头像、配色、通话背景与桌面图标。
+          即时切换头像、配色和通话背景，桌面图标保持不变。
         </Text>
       </View>
 
@@ -335,7 +312,7 @@ export function BrandSettingsPanel({ focusKey }: { focusKey?: FocusKey } = {}) {
       <View style={styles.card}>
         <Text style={styles.capTitle}>用自定义图片和名字生成专属桌面入口</Text>
         <Text style={[styles.capSub, { marginTop: 4 }]}>
-          内置预设可以直接换主图标；自定义名称「{displayName}」或自选头像可发送为专属桌面入口。
+          自定义名称「{displayName}」或自选头像可发送为专属桌面入口。
         </Text>
         <View style={styles.actionRow}>
           <Pressable

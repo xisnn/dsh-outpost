@@ -29,7 +29,7 @@ class PreflightReviewTest {
     @Before fun isolatedBundle() {
         assumeTrue(app.packageName == "com.dshoutpost.p1.r2310" && Build.HARDWARE in setOf("ranchu", "goldfish"))
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        until("review activity resumed") { com.dshpocket.runtime.RuntimeSupervisor.isAppForeground() }
+        until("review activity resumed") { com.dshpocket.AppForegroundTracker.isForeground }
     }
 
     private fun until(label: String, test: () -> Boolean) {

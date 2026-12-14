@@ -21,8 +21,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { ToolBlock } from '../core/fold';
-import { toolStatus, TOOL_STATUS_LABEL } from '../core/toolStatus';
+import { type ToolBlock, toolStatus, TOOL_STATUS_LABEL } from '../core/toolStatus';
 import { buildOutputPreview, parseToolDiff, toolPath, type DiffLine, type ToolDiff } from '../core/toolDiff';
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
@@ -263,7 +262,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginHorizontal: space.lg + 2,
       marginBottom: space.sm,
       backgroundColor: C.toolBg,
-      borderRadius: radius.md,
+      borderRadius: radius.lg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.toolBorder,
       overflow: 'hidden',
@@ -272,8 +271,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     head: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: space.md + 2,
-      paddingVertical: 11,
+      paddingHorizontal: space.lg,
+      paddingVertical: space.md,
     },
     iconCol: { width: 24, alignItems: 'center', justifyContent: 'center' },
     iconBadge: {

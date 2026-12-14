@@ -147,6 +147,23 @@ test('R26.3: built-in document previews go through the shared floating viewer ho
   assert.deepEqual(calls, [{ name: document.name, uri: document.relativePath }]);
 });
 
+test('Registered HTML cards pass the exact library path to the in-app browser', () => {
+  const file = { ...deliverable, name: 'report-75jdsh.html', kind: 'file', relativePath: '@library/public/first/report-75jdsh.html' };
+  const calls = [];
+  const overrides = {
+    '../nav/NavHost': { useOptionalNav: () => ({ push: (route, params) => calls.push([route, params.artifactPath]) }) },
+    '../core/localConfiguration': { localConfiguration: { preview: () => assert.fail('HTML fell back to text preview') } },
+  };
+  const chat = componentHarness(cardSource, 'AgentDeliverableCard', {
+    deliverable: file,
+    onPreview: (output) => calls.push(['chat', output.relativePath]),
+  }, overrides);
+  chat.button('预览 ' + file.name).props.onPress();
+  const oldLibrary = componentHarness(cardSource, 'AgentDeliverableCard', { deliverable: file }, overrides);
+  oldLibrary.button('预览 ' + file.name).props.onPress();
+  assert.deepEqual(calls, [['chat', file.relativePath], ['Browser', file.relativePath]]);
+});
+
 test('Download storage permission is requested only on Android API 26–28 saves', async () => {
   const path = deliverable.relativePath;
   const calls = [];
@@ -204,11 +221,69 @@ test('Agent screens and components keep document delivery independent of applica
     for (const entry of readdirSync(url, { withFileTypes: true })) {
       if (entry.isDirectory()) {
         checkDirectory(new URL(`${entry.name}/`, url));
-      } else if (entry.isFile() && (/^Agent.*\.tsx?$/.test(entry.name) || entry.name === 'DocumentViewer.tsx')) {
+      } else if (entry.isFile() && (/^Agent.*\.tsx?$/.test(entry.name) || /^(?:DocumentViewerHost|FloatingDocumentViewer|DocumentPreviewContent)\.tsx$/.test(entry.name))) {
         const code = readFileSync(new URL(entry.name, url), 'utf8');
         assert.doesNotMatch(code, /\buseApp\s*\(|\bimport\s+[^;]*\b(?:useApp|AppContext)\b/, entry.name);
       }
     }
   }
   checkDirectory(new URL('../src/', import.meta.url));
+});
+
+test('Library opens the remaining ordered rows without a drag and cancels stale frames', async () => {
+  const original = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame];
+  const frames = new Map();
+  let serial = 0;
+  let ready = false;
+  globalThis.requestAnimationFrame = callback => { frames.set(++serial, callback); return serial; };
+  globalThis.cancelAnimationFrame = token => frames.delete(token);
+  const tick = () => {
+    const pending = [...frames.values()];
+    frames.clear();
+    pending.forEach(callback => callback());
+  };
+  const rows = Array.from({length: 32}, (_, index) => ({relativePath: 'public/' + index}));
+  try {
+    const library = componentHarness('components/BuddyFileLibrary.tsx', 'BuddyFileLibrary', {
+      active: true, files: [], directory: null, onOwner() {},
+    }, {
+      '../core/agent': {agentClient: {
+        sessions: async () => ({sessions: [{id: 'other', buddyId: 'other'}]}),
+        scopedOutputs: async () => rows,
+      }},
+      'react-native-safe-area-context': {useSafeAreaInsets: () => ({bottom: 0})},
+      '../nav/NavigationPane': {useNavigationInput: () => () => ready},
+      './AgentDeliverableCard': {LibraryOutputCard: 'Card'},
+      './OpticalCapsule': {OpticalCapsule: 'Capsule'},
+    });
+    library.effects[0]();
+    await afterAction();
+    library.render();
+    library.effects[1]();
+    await afterAction();
+    const first = library.render().props;
+    assert.equal(first.initialNumToRender, 4);
+    assert.equal(first.maxToRenderPerBatch, 1);
+    assert.equal(first.data[0].output, rows[0]);
+    const cancel = library.effects[2]();
+    tick();
+    cancel();
+    assert.equal(frames.size, 0);
+    const viewport = library.render().props.data;
+    assert.ok(viewport.length > first.initialNumToRender && viewport.length < rows.length);
+    const cancelRetry = library.effects[2]();
+    tick();
+    assert.equal(frames.size, 1);
+    cancelRetry();
+    assert.equal(frames.size, 0);
+    library.effects[2]();
+    ready = true;
+    tick();
+    const all = library.render().props.data;
+    assert.equal(all.length, 33);
+    rows.forEach((row, index) => assert.equal(all[index].output, row));
+    assert.ok(all.at(-1).directory);
+  } finally {
+    [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = original;
+  }
 });

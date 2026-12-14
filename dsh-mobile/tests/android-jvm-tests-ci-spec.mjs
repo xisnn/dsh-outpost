@@ -50,6 +50,7 @@ const testRoot = path.join(androidDir, 'agent-core', 'src', 'test', 'kotlin', 'c
 
 /** agent-core 各测试类及其预期 @Test 数量。 */
 const EXPECTED = {
+  'AccessibilityRepairMonitorTest.kt': 5,
   'AccessibilityRepairPolicyTest.kt': 3,
   'AppAccessPolicyTest.kt': 3,
   'AudioMuteLedgerTest.kt': 4,
@@ -67,7 +68,7 @@ const EXPECTED = {
   // C1 流式 UX：AgentLoopTest 新增 2 条流式 observer 契约（14 -> 16），
   // CloudModelClientTest 新增 5 条 Responses/Anthropic/Gemini 流式增量与失败闭环契约（13 -> 18）。
   'AgentLoopTest.kt': 20,
-  'CloudModelClientTest.kt': 18,
+  'CloudModelClientTest.kt': 20,
   // R27.12：补齐第 4 个尾部移动断点 / 网关 prompt_cache_key / 新一代 1M 窗口推断（11 -> 14）。
   'PromptCacheTest.kt': 14,
   // R27.12：跨步 & 跨轮 Prompt Cache 前缀命中率量化基准（三类高频场景，优化前 vs 优化后）。
@@ -75,13 +76,13 @@ const EXPECTED = {
   'ModelCapabilityProbeTest.kt': 5,
   'FixedPhoneLocatorTest.kt': 1,
   // C3 记忆与持久化深度，及 R9 Office 交付物持久化。
-  'FileRunStoreTest.kt': 19,
-  'PublishedWorkspaceTest.kt': 1,
+  'FileRunStoreTest.kt': 20,
+  'PublishedWorkspaceTest.kt': 2,
   'RunRecoveryTest.kt': 7,
   'StorageMigratorTest.kt': 8,
   // P4-0.1 P0-3 设备控制安全：屏幕生成绑定 + phone_open 预发射拒绝。
   // P4-0.2 新增 4 个 isStaleScreen 安全方向负向测试（10 -> 14）。
-  'ScreenGuardTest.kt': 19,
+  'ScreenGuardTest.kt': 20,
   'PhoneOpenPolicyTest.kt': 5,
   // P6-next：审批节点身份绑定（9）+ 自定义输入 guarded fallback 契约（12）。
   'ApprovalNodeBindingTest.kt': 9,
@@ -121,7 +122,7 @@ const EXPECTED = {
   'AppPlaybookExploreTest.kt': 6,
   'QuickPassTest.kt': 8,
   'SplashSkipPolicyTest.kt': 10,
-  'MediaPipelineTest.kt': 6,
+  'MediaPipelineTest.kt': 7,
   'PhoneGestureTest.kt': 3,
   'PipelineActionSafetyTest.kt': 4,
   'AgentTouchFeedbackTest.kt': 3,
@@ -136,10 +137,10 @@ const EXPECTED = {
   'VirtualDisplayTakeoverTest.kt': 21,
   'MainScreenSpillPolicyTest.kt': 13,
   'DisplayDialogGuardTest.kt': 8,
-  'BatchStepRunnerTest.kt': 5,
+  'BatchStepRunnerTest.kt': 6,
   'BatchConfigurationTest.kt': 10,
   'MiniAppTest.kt': 7,
-  'StepWaitPolicyTest.kt': 5,
+  'StepWaitPolicyTest.kt': 6,
   'RunSteerInboxTest.kt': 9,
   'AgentRuntimeQueueTest.kt': 1,
   'PhoneSeatSchedulerTest.kt': 7,
@@ -157,6 +158,9 @@ const EXPECTED = {
   'BackgroundKeepAlivePolicyTest.kt': 4,
   'ThreadMessageDeletionPolicyTest.kt': 5,
   'DemonstrationDraftBuilderTest.kt': 2,
+  'CapsuleHttpTransportTest.kt': 3,
+  'CapsuleReplyAdoptionTest.kt': 5,
+  'CapsuleRequestsTest.kt': 5,
   'CapsuleTransitionTest.kt': 3,
   'CaptureTrayTest.kt': 11,
   'VoiceCallTest.kt': 8,
@@ -173,7 +177,7 @@ const EXPECTED = {
   'SkillPackageImporterTest.kt': 5,
   'ReadSkillToolTest.kt': 3,
   // R27.9.6：随身拟回复 2.0（顶栏联系人去噪识别 / 3条结构化回复解析与兜底 / 分人上下文严格隔离 / 敏感过滤 / 安全直填与永不自动发送）。
-  'FloatingReplyAndPeopleContextTest.kt': 14,
+  'FloatingReplyAndPeopleContextTest.kt': 19,
   // R27.9.8 / R27.9.8.1：本机系统助手 MCP（5 工具契约与固定顺序 / Prompt Cache 前缀稳定 / 高危硬拒含完全访问与入参藏词 /
   // 厂商探测与精准候选包名 / 结果卡片清洗与防读旧卡片跟踪器 / 指令拼装 / 审批分级与无人值守护栏）。
   'SystemAssistantMcpTest.kt': 16,
@@ -186,16 +190,17 @@ const EXPECTED = {
   // R27.13 副屏资料搜索：增量读屏回执与树质量读字（17）/ 视觉双角色与证据账本核查（18）/
   // 不可逆硬拒、页数预算、屏幕诊断、停滞熔断与唯一执行入口（18）/ 资料研究编排、任务卡与运行记录（16）。
   'R2713ScreenReadTest.kt': 17,
-  'R2713VisionAndEvidenceTest.kt': 18,
+  'R2713VisionAndEvidenceTest.kt': 20,
+  'ScreenModelReceiptTest.kt': 2,
   'R2713SafetyAndBudgetTest.kt': 21,
-  'R2713ResearchAndTaskTest.kt': 16,
+  'R2713ResearchAndTaskTest.kt': 17,
   // R27.14 手机设置自动化三层：厂商适配表四张（10）/ 无障碍代点编排 11 条铁律与失败处理（22）/
   // 直接写系统设置的 settle·退避·收回·去掉再加回·退出码标记（12）/
   // 检测改推送·配对码·厂商 ROM 字符串·高亮跳转（9）。
   'R2714VendorSetupProfileTest.kt': 10,
   'R2714AssistedVendorSetupTest.kt': 22,
   'R2714SystemSettingsWriteTest.kt': 12,
-  'R2714SetupProbeAndPairingTest.kt': 9,
+  'R2714SetupProbeAndPairingTest.kt': 10,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 
@@ -256,8 +261,21 @@ function parseJobs(src) {
 }
 
 const wf = read('.github/workflows/android.yml');
+const wfCode = codeOnly(wf);
 const jobs = parseJobs(wf);
 
+check(
+  /^ {2}pull_request:/m.test(wfCode) && /^ {2}push:\s*\n(?: {4}.*\n)*? {4}branches:\s*\n {6}-\s*main/m.test(wfCode),
+  'android.yml triggers automatically on pull_request and push to main',
+);
+check(
+  /working-directory:\s*dsh-mobile\s*\n\s*run:\s*npm test\s*$/m.test(jobs.test?.code ?? ''),
+  'test job runs dsh-mobile suite and typecheck via npm test (run-suite.mjs)',
+);
+check(
+  !/npm run test:agentChain|npm run test:shared/.test(jobs.test?.code ?? ''),
+  'test job no longer splits into legacy fail-fast test:agentChain/test:shared steps',
+);
 check(
   /working-directory:\s*rurea-mcp-node\s*\n\s*run:\s*npm test\s*$/m.test(jobs.test?.code ?? ''),
   'test job runs the standalone Rurea MCP node tests',
@@ -384,14 +402,21 @@ if (runnerJobs.length === 1) {
       `release.needs=${JSON.stringify(release.needs)}`,
     );
     check(
-      release.needs.includes('test') && release.needs.includes('desktop'),
-      'release 原有的 needs（test、desktop）未被削弱',
+      release.needs.includes('test') && release.needs.includes('jvm-tests'),
+      'release 原有的 needs（test、jvm-tests）未被削弱',
       `release.needs=${JSON.stringify(release.needs)}`,
     );
     check(
-      /^ {4}if:\s*startsWith\(github\.ref, 'refs\/tags\/v'\)/m.test(release.body),
-      'release 的 tag 触发条件未被改动（不改变发布时机）',
+      /^ {4}if:\s*github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/m.test(release.body),
+      'release 的 tag 触发条件严格锁死在 push v* tag（PR / push main / workflow_dispatch 不可触发）',
     );
+    check(
+      jobs['build-test']?.jobIf === "github.event_name == 'workflow_dispatch'",
+      'build-test 仅在 workflow_dispatch 手动触发',
+      `build-test if: ${jobs['build-test']?.jobIf}`,
+    );
+    check(!/secrets\./.test(jobs.test?.code ?? ''), 'test job 不引用任何 secrets');
+    check(!/secrets\./.test(jobs['build-test']?.code ?? ''), 'build-test job 不引用任何 secrets');
   }
 
   console.log('');

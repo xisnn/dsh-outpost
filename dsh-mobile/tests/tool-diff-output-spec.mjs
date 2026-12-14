@@ -6,6 +6,7 @@
  */
 
 import fs from 'node:fs';
+import { componentHarness } from './support/component-harness.mjs';
 
 const { readFileSync } = fs;
 
@@ -202,10 +203,16 @@ check('复制全部只在查看器内部', () => {
   const viewerHasCopy = /复制全部/.test(viewerSrc) && /copyTextToClipboard\(fullText\)/.test(viewerSrc);
   return !cardHasCopy && viewerHasCopy ? true : '复制入口位置不对';
 });
-check('工具箱卡片没有常驻复制按钮', () => {
-  const thinkingSrc = readFileSync('src/components/Thinking.tsx', 'utf8');
-  const bad = (s) => /<CopyTextButton/.test(s) || /copyTextToClipboard\s*\(/.test(s);
-  return bad(thinkingSrc) || bad(cardSrc) ? 'Thinking/ToolCard 出现复制入口' : true;
+check('工具卡没有常驻复制按钮，展开思考过程后才能复制正文', () => {
+  if (/<CopyTextButton|copyTextToClipboard\s*\(/.test(cardSrc)) return '工具卡出现复制入口';
+  const copied = [];
+  const thinking = componentHarness('components/AgentThinkingAccordion.tsx', 'AgentThinkingAccordion',
+    { thinkingText: '  测试内容  ' }, { './clipboard': { copyTextToClipboard: value => copied.push(value) } });
+  if (thinking.button('复制思考过程')) return '收起时仍可复制';
+  thinking.button('展开思考过程').props.onPress();
+  thinking.render();
+  thinking.button('复制思考过程').props.onPress();
+  return copied.length === 1 && copied[0] === '测试内容' ? true : '未复制展开后的思考正文';
 });
 check('查看器完整展示原输出（不受预览上限影响）', () => {
   // 查看器接收 content 原样、不做 slice；静态检查确认没有截断调用

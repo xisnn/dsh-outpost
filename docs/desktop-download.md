@@ -1,4 +1,6 @@
-# 下载桌面助手
+# 下载桌面助手（历史版本）
+
+桌面助手已经停止随 Rurea 构建。下文仅供维护历史版本时参考。
 
 ## v0.18.2
 
@@ -140,8 +142,6 @@ Get-FileHash "DSH-Outpost-Desktop-0.15.5-win-x64.zip.part01" -Algorithm MD5
 1. 右键 → 全部解压
 2. 双击 `DSH Outpost.exe`
 3. 遇到 SmartScreen → **更多信息 → 仍要运行**
-
-详见 [桌面助手 README](../dsh-outpost-desktop/README.md)。
 
 ---
 

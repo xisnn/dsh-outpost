@@ -1,5 +1,5 @@
 /**
- * 品牌视觉资产表：按品牌给出头像、开屏与全屏通话立绘。
+ * 品牌视觉资产表：按品牌给出头像与全屏通话立绘。
  *
  * Rurea 沿用既有全部资产（执剑樱花明月）；Hotaru 使用樱花白猫柔月原画。
  * 用户自选头像优先于品牌官方头像。
@@ -23,8 +23,6 @@ export interface BrandArt {
   avatarLive: ImageSourcePropType;
   /** 眨眼叠层；Hotaru 无眨眼帧，置 null 表示不叠加 */
   avatarBlink: ImageSourcePropType | null;
-  /** 开屏主视觉 */
-  splash: ImageSourcePropType;
   /** 全屏语音通话立绘（768×1376 画幅） */
   callBackground: ImageSourcePropType;
   /** 该品牌是否使用「眨眼叠层 + 呼吸立绘」的专属动效 */
@@ -37,8 +35,6 @@ export const brandArt: Record<BrandId, BrandArt> = {
     avatarLive: RUREA_AVATAR_LIVE,
     avatarBlink: RUREA_AVATAR_BLINK,
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    splash: require('../rurea/assets/rurea-splash.jpg'),
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     callBackground: require('../rurea/assets/rurea-voice-call-bg.jpg'),
     hasBlink: true,
   },
@@ -46,8 +42,6 @@ export const brandArt: Record<BrandId, BrandArt> = {
     avatar: HOTARU_AVATAR,
     avatarLive: HOTARU_AVATAR,
     avatarBlink: null,
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    splash: require('../rurea/assets/hotaru-splash.jpg'),
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     callBackground: require('../rurea/assets/hotaru-voice-call-bg.jpg'),
     hasBlink: false,

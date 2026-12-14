@@ -26,7 +26,7 @@ import com.dshpocket.R
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.AgentTouchEvent
 import com.dshpocket.agent.core.CapsuleOptics
-import com.dshpocket.runtime.RuntimeSupervisor
+import com.dshpocket.AppForegroundTracker
 import org.json.JSONObject
 
 /**
@@ -160,7 +160,7 @@ class AgentOverlayController(
         started = true
         try {
             val palette = currentPalette()
-            val inForeground = RuntimeSupervisor.isAppForeground()
+            val inForeground = AppForegroundTracker.isForeground
             renderedThemeMode = palette.key
             renderedInForeground = inForeground
             // R26.3：前台不挂系统浮窗；退到后台后由 update() 立即浮出。
@@ -202,7 +202,7 @@ class AgentOverlayController(
         }
 
         val palette = currentPalette()
-        val inForeground = RuntimeSupervisor.isAppForeground()
+        val inForeground = AppForegroundTracker.isForeground
 
         // R26.3：系统顶部悬浮状态胶囊「仅退到后台时显示」。
         // App 在前台时彻底不挂这个系统浮窗 —— 应用内已有居中标题与人物头像，

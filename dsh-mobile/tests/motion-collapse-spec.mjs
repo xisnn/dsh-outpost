@@ -1,5 +1,6 @@
 // Exercise actual TSX with controlled hooks and Animated completions; no native runtime.
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
@@ -17,10 +18,31 @@ const toolStatusModule = (() => {
     target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS,
   } }).outputText;
   const exports = {};
-  // toolStatus.ts 只有 type-only import，转译后不产生 require
   vm.runInNewContext(code, { exports, require: () => ({}) });
   return exports;
 })();
+
+const { toolStatus, TOOL_STATUS_LABEL } = toolStatusModule;
+test('toolStatus 四态映射正确', () => {
+  assert.equal(toolStatus({ pending: true }), 'running');
+  assert.equal(toolStatus({ pending: true, resultUnconfirmed: true }), 'unconfirmed');
+  assert.equal(toolStatus({ pending: false, isError: true }), 'failed');
+  assert.equal(toolStatus({ pending: false, isError: false }), 'done');
+  assert.equal(toolStatus({}), 'done');
+});
+
+test('未确认优先于 isError：缺失结果不得显示成失败', () => {
+  assert.equal(toolStatus({ pending: true, resultUnconfirmed: true, isError: true }), 'unconfirmed');
+});
+
+test('文案区分三态，未确认不复用「完成」或「失败」', () => {
+  assert.equal(TOOL_STATUS_LABEL.done, '完成');
+  assert.equal(TOOL_STATUS_LABEL.failed, '失败');
+  assert.equal(TOOL_STATUS_LABEL.running, '执行中');
+  assert.equal(TOOL_STATUS_LABEL.unconfirmed, '结果未确认');
+  assert.notEqual(TOOL_STATUS_LABEL.unconfirmed, TOOL_STATUS_LABEL.done);
+  assert.notEqual(TOOL_STATUS_LABEL.unconfirmed, TOOL_STATUS_LABEL.failed);
+});
 
 const MOTION = { press: 100, enter: 160, exit: 120, layout: 240, navigation: 240 };
 const source = name => readFileSync(new URL('../src/components/' + name, import.meta.url), 'utf8');
@@ -252,7 +274,7 @@ check('unmount stops pending animation and prevents stale completion from settin
   assert.equal(closing.stopped, true); assert.equal(h.updates, updates);
 });
 
-for (const [file, decoration] of [['Thinking.tsx', 'Dot'], ['ToolCard.tsx', 'PulseDot']]) {
+for (const [file, decoration] of [['ToolCard.tsx', 'PulseDot']]) {
   check(file + ' persistent decoration stops and restarts with reduced motion', () => {
     const h = harness(file, '\nexports.Decoration = ' + decoration + ';');
     const props = { delay: 0, color: '#888', styles: {}, reduceMotion: true };
@@ -268,7 +290,7 @@ for (const [file, decoration] of [['Thinking.tsx', 'Dot'], ['ToolCard.tsx', 'Pul
 }
 
 check('all three callers retain controlled Collapse and shared press feedback', () => {
-  for (const file of ['Thinking.tsx', 'ToolCard.tsx', 'WorkGroupCard.tsx']) {
+  for (const file of ['ToolCard.tsx']) {
     const text = source(file);
     assert.match(text, /<Collapse open=\{open\}>/);
     assert.doesNotMatch(text, /\{open\s*\?\s*\(\s*<Collapse/);

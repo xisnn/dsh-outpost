@@ -133,45 +133,7 @@ adb shell pm list packages | Select-String dshpocket   # 应无输出
 
 ---
 
-## 七、Windows 程序
-
-### 可用产物
-
-```
-dsh-outpost-desktop\release\DSH-Outpost-Desktop-0.16.4-win-x64.zip   139.7 MB
-dsh-outpost-desktop\release\win-unpacked\DSH Outpost.exe             228.0 MB
-```
-
-zip 是完整可用的便携版（解压即用），已验证包含：
-- `resources/scripts/gateway-patch-gate.ps1`
-- `resources/patches/mobile-gateway-mgmt-auth/{apply.mjs,patch.mjs,README.md}`
-
-### portable .exe 未能在 CI 沙箱内构建
-
-```
-⨯ mkdir ...\electron-builder\Cache\nsis\<随机数字>: Access is denied
-```
-
-我已排查：
-- 父进程能创建同名目录 ✅
-- `app-builder.exe --help` 能正常运行 ✅
-- 手动预置 `nsis` 与 `nsis-resources` 包后，**又出现新的随机目录名**（第三方依赖）
-
-结论：NSIS 打包需要 `app-builder` 反复创建缓存子目录，而本会话沙箱限制
-其对**子进程文件操作**的权限。**不是代码或配置问题。**
-
-**你自己在终端里构建 portable 即可**（无沙箱限制）：
-
-```powershell
-cd E:\work\dsBot\dsh-outpost-desktop
-npm run dist
-```
-
-产物：`release\DSH-Outpost-Desktop-0.16.4-portable.exe`
-
----
-
-## 八、本轮改动
+## 七、本轮改动
 
 | 文件 | 说明 |
 |---|---|
