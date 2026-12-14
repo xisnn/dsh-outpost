@@ -250,7 +250,9 @@ object SystemAssistantBridge {
         val service = OutpostAccessibilityService.instance
             ?: return finish(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED: 无障碍服务未连接")
 
+        var restoreCardNodes = false
         return try {
+            restoreCardNodes = service.setAssistantCardNodesIncluded(true)
             val beforeCard: String
             if (toolName == "assistant_search") {
                 // 通道 1：ACTION_SEND 直投搜索。超级小爱自己补「搜索一下：」前缀。
@@ -326,6 +328,8 @@ object SystemAssistantBridge {
         } catch (error: Exception) {
             Log.w(TAG, "assistant invoke failed", error)
             finish(ToolStatus.ERROR, "ASSISTANT_FAILED: ${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            if (restoreCardNodes) service.setAssistantCardNodesIncluded(false)
         }
     }
 }

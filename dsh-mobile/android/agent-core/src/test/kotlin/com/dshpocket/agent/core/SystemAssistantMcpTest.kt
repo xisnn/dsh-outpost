@@ -267,6 +267,21 @@ class SystemAssistantMcpTest {
         assertEquals("", tracker.resultOrEmpty())
     }
 
+    @Test fun searchReferenceCountAloneNeverCompletesTheReply() {
+        val tracker = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L, searchQuery = "嫦娥六号")
+        val summary = "搜索到10篇参考信息"
+        assertNull(tracker.update("正在思考...", 0L))
+        assertNull(tracker.update(summary, 1_400L))
+        assertNull(tracker.update(summary, 5_500L))
+        assertEquals("", tracker.resultOrEmpty())
+
+        val body = "嫦娥六号任务历时53天。\n本次搜索到10篇参考信息，其中两篇来自国家航天局。"
+        assertNull(tracker.update("$summary\n嫦娥六号", 6_000L))
+        assertNull(tracker.update("$summary\n$body", 6_800L))
+        assertNull(tracker.update(body, 7_999L))
+        assertEquals(body, tracker.update("搜索到 10 篇参考信息\n$body", 8_000L))
+    }
+
     @Test fun pendingPlaceholderThenStreamingLongReplyReturnsCompleteStableText() {
         val tracker = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L, searchQuery = "上海天气")
         val header = "搜索一下：上海天气\n正在思考..."

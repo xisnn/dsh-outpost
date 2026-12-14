@@ -1664,6 +1664,16 @@ class OutpostAccessibilityService : AccessibilityService() {
             }
     }
 
+    /** 小爱 7.13 的正文位于默认被无障碍树省略的子节点中。只在助手调用期间展开，返回是否改变了标志。 */
+    internal fun setAssistantCardNodesIncluded(include: Boolean): Boolean {
+        val info = serviceInfo ?: return false
+        val flag = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        if ((info.flags and flag != 0) == include) return false
+        info.flags = if (include) info.flags or flag else info.flags and flag.inv()
+        serviceInfo = info
+        return true
+    }
+
     /** 读取某个 resource-id 节点的可见文本（含子节点文本），多张卡片时优先最新可见一张，找不到返回 null。 */
     fun resourceText(
         resourceId: String,
@@ -1678,6 +1688,8 @@ class OutpostAccessibilityService : AccessibilityService() {
             fun collect(current: AccessibilityNodeInfo?, depth: Int) {
                 if (current == null || depth > MAX_DEPTH) return
                 if (current.isPassword) return
+                // 第一张 lyt_card 是用户问题，长问题的 text 和 contentDescription 都可能被截断。
+                if (current.viewIdResourceName == "com.miui.voiceassist:id/template_query_text") return
                 current.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
                 current.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
                 for (index in 0 until current.childCount) collect(current.getChild(index), depth + 1)
