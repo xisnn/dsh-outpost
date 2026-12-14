@@ -10,6 +10,7 @@ import { supportsFloatingCapsule } from '../core/agent';
 import { getOutpostAgentNative } from '../core/outpostBridge';
 import { FOCUS_KEYS } from '../core/settingsFocus';
 import { DangerSwitchCard, SettingsCard, SettingsRow } from './SettingsRows';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 
 type AppRow = { packageName: string; name: string; blocked: boolean; recommended: boolean };
 
@@ -25,6 +26,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   const tv = useTheme();
   const [apps, setApps] = useState<AppRow[]>([]);
   const [query, setQuery] = useState('');
+  const [packageFilter, setPackageFilter] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [repair, setRepair] = useState(false);
   const [mute, setMute] = useState(true);
@@ -45,12 +47,13 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return apps;
+    const pkg = advancedOpen ? packageFilter.trim().toLowerCase() : '';
+    if (!needle && !pkg) return apps;
     return apps.filter(app => {
       const haystack = advancedOpen ? `${app.name} ${app.packageName}` : app.name;
-      return haystack.toLowerCase().includes(needle);
+      return haystack.toLowerCase().includes(needle) && app.packageName.toLowerCase().includes(pkg);
     });
-  }, [apps, query, advancedOpen]);
+  }, [apps, query, advancedOpen, packageFilter]);
 
   const toggle = async (packageName: string, blocked: boolean) => {
     if (!native || !(await native.setAppAccess(packageName, blocked))) throw new Error('应用访问设置保存失败');
@@ -131,17 +134,14 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
       onChangeText={setQuery}
       style={[styles.search, { color: tv.colors.text, backgroundColor: tv.colors.bg, borderColor: tv.colors.borderStrong }]}
     />
-    <Pressable
-      feedback="row"
-      accessibilityRole="button"
+    <CollapsibleDrawer title="高级" open={advancedOpen} onToggle={() => setAdvancedOpen(v => !v)}
       accessibilityLabel={advancedOpen ? '收起高级包名筛选' : '展开高级包名筛选'}
-      onPress={() => setAdvancedOpen(v => !v)}
-      style={styles.advancedToggle}
-    >
-      <Text style={[styles.advancedToggleText, { color: tv.colors.textSecondary }]}>
-        {advancedOpen ? '高级 ▾  已显示 Android 包名筛选' : '高级 ▸  显示包名与按包名筛选'}
-      </Text>
-    </Pressable>
+      subtitle="显示包名与按包名筛选" style={{ marginHorizontal: -16, marginBottom: filtered.length ? 0 : -16 }}>
+      <TextInput accessibilityLabel="按包名筛选" placeholder="仅匹配包名，例如 com.android"
+        placeholderTextColor={tv.colors.textFaint} value={packageFilter} onChangeText={setPackageFilter}
+        autoCapitalize="none" autoCorrect={false}
+        style={[styles.search, { marginHorizontal: 16, marginBottom: 12, color: tv.colors.text, backgroundColor: tv.colors.bg, borderColor: tv.colors.borderStrong }]} />
+    </CollapsibleDrawer>
     {filtered.map((app, index) => <View key={app.packageName} style={[styles.row, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tv.colors.border }]}>
       <View style={styles.info}>
         <Text style={{ color: tv.colors.text, fontSize: 14.5, fontWeight: '600' }}>{app.name}{app.recommended ? ' · 建议禁用' : ''}</Text>
@@ -156,7 +156,7 @@ export function AppAccessPanel({ section = 'apps' }: { section?: 'phone' | 'apps
   </View>;
 }
 const styles = StyleSheet.create({
-  card: { borderRadius: HIG_GROUP_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 12, marginTop: 12 },
+  card: { overflow: 'hidden', borderRadius: HIG_GROUP_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 12, marginTop: 12 },
   sectionBlock: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 10 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   countPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
@@ -164,8 +164,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 15, fontWeight: '600' },
   body: { fontSize: 13, lineHeight: 19, marginTop: 3 },
   search: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, minHeight: 46, fontSize: 14 },
-  advancedToggle: { minHeight: 36, justifyContent: 'center' },
-  advancedToggleText: { fontSize: 12.5, fontWeight: '500' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingVertical: 6 },
   info: { flex: 1, minWidth: 0 },
   package: { fontSize: 11.5, marginTop: 2, fontFamily: 'monospace' },

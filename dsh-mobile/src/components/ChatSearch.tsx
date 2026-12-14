@@ -129,6 +129,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     triggerGlyph: {color: C.textTertiary, fontSize: 15, fontWeight: '600'},
     triggerText: {color: C.textSecondary, fontSize: tv.type.xs + 0.5, fontWeight: '500'},
     openBox: {
+      overflow: 'hidden',
       borderRadius: tv.radius.lg,
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
@@ -163,11 +164,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: 4,
       paddingBottom: 4,
     },
-    results: {maxHeight: 200},
+    results: {maxHeight: 200, marginHorizontal: -10, marginBottom: -6},
     hitRow: {
       minHeight: 46,
       paddingVertical: 8,
-      paddingHorizontal: 4,
+      paddingHorizontal: 14,
       gap: 3,
     },
     hitSep: {

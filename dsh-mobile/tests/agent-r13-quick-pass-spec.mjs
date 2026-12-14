@@ -82,6 +82,7 @@ function setup(initial = {}) {
     '../components/RureaDialog': { useDialog: () => (...args) => alerts.push(args) },
     '../components/Header': { Header: 'Header' },
     '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/CollapsibleDrawer': { CollapsibleDrawer: 'CollapsibleDrawer' },
     '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
     '../components/clipboard': { copyTextToClipboard: (value) => { clipboard = value; return true; }, readTextFromClipboard: async () => clipboard },
     '../core/agent': { agentClient: { subscribePhoneCapabilities: () => () => {}, openAccessibilitySettings: async () => { settings++; } } },

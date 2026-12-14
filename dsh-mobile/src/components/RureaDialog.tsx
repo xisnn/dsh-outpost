@@ -71,7 +71,6 @@ const styles = StyleSheet.create({
     padding: space.xl,
     borderRadius: radius.sheet,
     borderWidth: StyleSheet.hairlineWidth,
-    elevation: 14,
     shadowColor: '#1E172B',
     shadowOpacity: 0.18,
     shadowRadius: 24,

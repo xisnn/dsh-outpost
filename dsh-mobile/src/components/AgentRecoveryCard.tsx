@@ -9,6 +9,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { useTheme } from '../design/theme';
 import type { AgentRecoveryActionId, AgentRecoveryPlan } from '../core/agentRecovery';
 
@@ -46,17 +47,6 @@ export function AgentRecoveryCard({
           >
             {plan.title}
           </Text>
-          {plan.detail ? (
-            <Pressable
-              onPress={() => setExpanded((prev) => !prev)}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel={expanded ? '收起技术详情' : '查看技术详情'}
-              style={styles.detailToggle}
-            >
-              <Text style={styles.detailToggleText}>{expanded ? '收起详情' : '查看详情'}</Text>
-            </Pressable>
-          ) : null}
         </View>
 
         <Text style={styles.hint}>{plan.hint}</Text>
@@ -65,13 +55,14 @@ export function AgentRecoveryCard({
           <Text style={styles.sideEffectWarning}>{plan.sideEffectWarning}</Text>
         ) : null}
 
-        {expanded && plan.detail ? (
+        {plan.detail ? <CollapsibleDrawer title="技术详情" open={expanded} onToggle={() => setExpanded((prev) => !prev)}
+          accessibilityLabel={expanded ? '收起技术详情' : '查看技术详情'} style={styles.detailToggle}>
           <View style={styles.detailBox}>
             <Text style={styles.detailText} selectable>
               {plan.detail}
             </Text>
           </View>
-        ) : null}
+        </CollapsibleDrawer> : null}
 
         <View style={styles.actions}>
           {plan.actions.map((action) => {
@@ -122,7 +113,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     wrap: { paddingHorizontal: tv.layout.screenPadding, marginTop: tv.space.md, alignItems: 'flex-start' },
     wrapCompact: { paddingHorizontal: 0, marginTop: tv.space.sm, alignItems: 'stretch' },
     card: {
-      maxWidth: '94%',
+      width: '94%',
       paddingHorizontal: tv.space.lg,
       paddingVertical: tv.space.md,
       borderRadius: tv.radius.lg,
@@ -130,7 +121,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.danger,
     },
-    cardCompact: { maxWidth: '100%' },
+    cardCompact: { width: '100%' },
     warningCard: { borderColor: C.warning },
     dangerCard: { borderColor: C.danger },
     headerRow: {
@@ -142,8 +133,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     title: { flex: 1, fontSize: tv.type.sm, fontWeight: '600' },
     warningTitle: { color: C.warning },
     dangerTitle: { color: C.danger },
-    detailToggle: { paddingVertical: 2, paddingHorizontal: 4 },
-    detailToggleText: { color: C.textTertiary, fontSize: tv.type.xs },
+    detailToggle: { marginHorizontal: -tv.space.lg },
     hint: {
       color: C.textSecondary,
       fontSize: tv.type.xs,
@@ -157,6 +147,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: tv.space.xs,
     },
     detailBox: {
+      marginHorizontal: tv.space.lg,
       marginTop: tv.space.sm,
       padding: tv.space.sm,
       borderRadius: tv.radius.sm,

@@ -417,12 +417,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     actionList: {
       marginTop: 8,
-      gap: 4,
+      marginHorizontal: -tv.space.lg,
+      marginBottom: -tv.space.lg,
     },
     actionRow: {
       minHeight: 48,
-      borderRadius: tv.radius.md,
-      paddingHorizontal: 10,
+      paddingHorizontal: tv.space.lg,
       paddingVertical: 8,
       flexDirection: 'row',
       alignItems: 'center',

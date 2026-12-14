@@ -103,10 +103,7 @@ export function AgentSlashSkillsTray({
                   feedback="row"
                   accessibilityRole="button"
                   accessibilityLabel={`选择技能 ${skill.title}`}
-                  style={({ pressed }: { pressed: boolean }) => [
-                    styles.itemRow,
-                    pressed ? { backgroundColor: tv.colors.bgCard } : null,
-                  ]}
+                  style={styles.itemRow}
                 >
                   <OpticalCapsule
                     label={`/${skill.slug}`}

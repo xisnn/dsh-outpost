@@ -134,6 +134,7 @@ const makeStyles = (tv: ReturnType<typeof useTheme>, compact: boolean) => {
   const C = tv.colors;
   return StyleSheet.create({
     card: {
+      overflow: 'hidden',
       borderRadius: tv.radius.md,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
@@ -181,6 +182,8 @@ const makeStyles = (tv: ReturnType<typeof useTheme>, compact: boolean) => {
       fontWeight: '600',
     },
     row: {
+      marginHorizontal: -tv.space.md,
+      paddingHorizontal: tv.space.md,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',

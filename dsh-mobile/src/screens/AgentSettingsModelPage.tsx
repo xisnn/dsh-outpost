@@ -4,7 +4,7 @@ import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { useDialog } from '../components/RureaDialog';
 import { AgentRecoveryCard } from '../components/AgentRecoveryCard';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
-import { OpticalCapsule } from '../components/OpticalCapsule';
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { SlideSegmented } from '../components/SlideSegmented';
 import { SectionLabel } from '../components/ui';
 import {
@@ -938,6 +938,31 @@ export function AgentSettingsModelPage({
     );
   }, [clear, showDialog]);
 
+  const visiblePreset = (preset: ModelProviderPreset, i: number) =>
+    !guided || i < 2 || preset.id === activePresetId || preset.id === 'custom';
+  const renderPreset = (preset: ModelProviderPreset) => {
+    const selected = activePresetId === preset.id;
+    return (
+      <Pressable
+        key={preset.id}
+        onPress={() => selectPreset(preset)}
+        accessibilityRole="button"
+        accessibilityLabel={`选择服务商 ${preset.name}`}
+        accessibilityState={{ selected }}
+        style={[styles.presetChip, selected ? styles.presetChipActive : null]}
+      >
+        <Text style={[styles.presetName, selected ? styles.presetNameActive : null]}>
+          {preset.name}
+        </Text>
+        {!guided && (
+          <Text style={[styles.presetBadge, selected ? styles.presetBadgeActive : null]}>
+            {preset.badge}
+          </Text>
+        )}
+      </Pressable>
+    );
+  };
+
   return (
     <>
       {!guided && (
@@ -1021,35 +1046,15 @@ export function AgentSettingsModelPage({
       <SectionLabel text="选择服务商" />
       <View style={styles.card}>
         <View style={styles.presetGrid}>
-          {MODEL_PROVIDER_PRESETS.filter(
-            (preset, i) => !guided || showProviders || i < 2 || preset.id === activePresetId || preset.id === 'custom',
-          ).map((preset) => {
-            const selected = activePresetId === preset.id;
-            return (
-              <Pressable
-                key={preset.id}
-                onPress={() => selectPreset(preset)}
-                accessibilityRole="button"
-                accessibilityLabel={`选择服务商 ${preset.name}`}
-                accessibilityState={{ selected }}
-                style={[styles.presetChip, selected ? styles.presetChipActive : null]}
-              >
-                <Text style={[styles.presetName, selected ? styles.presetNameActive : null]}>
-                  {preset.name}
-                </Text>
-                {!guided && (
-                  <Text style={[styles.presetBadge, selected ? styles.presetBadgeActive : null]}>
-                    {preset.badge}
-                  </Text>
-                )}
-              </Pressable>
-            );
-          })}
+          {MODEL_PROVIDER_PRESETS.filter(visiblePreset).map(renderPreset)}
         </View>
         {guided ? (
-          <Pressable accessibilityRole="button" onPress={() => setShowProviders((value) => !value)} style={{ marginTop: 10 }}>
-            <Text style={styles.softCardBtnText}>{showProviders ? '收起服务商列表' : '更多服务商'}</Text>
-          </Pressable>
+          <CollapsibleDrawer title="更多服务商" open={showProviders} onToggle={() => setShowProviders(value => !value)}
+            style={[styles.advancedToggle, styles.advancedToggleBottom]}>
+            <View style={[styles.presetGrid, styles.advancedBox]}>
+              {MODEL_PROVIDER_PRESETS.filter((preset, i) => !visiblePreset(preset, i)).map(renderPreset)}
+            </View>
+          </CollapsibleDrawer>
         ) : (
           <Text style={styles.hint}>{activePreset.description}</Text>
         )}
@@ -1139,29 +1144,10 @@ export function AgentSettingsModelPage({
         </Text>
 
         {!guided ? (
-          <>
-            <Pressable
-              onPress={() => setAdvancedOpen((prev) => !prev)}
-              accessibilityRole="button"
-              accessibilityLabel={advancedOpen ? '收起高级设置（高级 ▾）' : '展开高级设置（高级 ▸）'}
-              accessibilityState={{ expanded: advancedOpen }}
-              style={styles.advancedToggle}
-            >
-              <OpticalCapsule
-                height={32}
-                kind="trailing-icon"
-                trailingGlyph={advancedOpen ? '▾' : '▸'}
-                label="高级"
-                fontSize={tv.type.xs + 0.5}
-                style={{ backgroundColor: tv.colors.fillControl }}
-                textStyle={styles.advancedToggleText}
-                glyphStyle={styles.advancedToggleText}
-              />
-              <Text style={styles.advancedSummary} numberOfLines={1}>
-                协议 · 地址 · 名称{hasCustomHeaders ? ' · 已设请求头' : ''}
-              </Text>
-            </Pressable>
-            {advancedOpen ? (
+          <CollapsibleDrawer title="高级" open={advancedOpen} onToggle={() => setAdvancedOpen(prev => !prev)}
+              accessibilityLabel={advancedOpen ? '收起高级设置' : '展开高级设置'}
+              subtitle={'协议 · 地址 · 名称' + (hasCustomHeaders ? ' · 已设请求头' : '')}
+              style={[styles.advancedToggle, styles.advancedToggleBottom]}>
               <View style={styles.advancedBox}>
                 <Text style={[styles.label, { marginTop: 0 }]}>备注名称</Text>
                 <TextInput
@@ -1223,8 +1209,7 @@ export function AgentSettingsModelPage({
                   accessibilityLabel="自定义请求头 JSON"
                 />
               </View>
-            ) : null}
-          </>
+          </CollapsibleDrawer>
         ) : null}
       </View>
 
@@ -1680,28 +1665,9 @@ export function AgentSettingsModelPage({
                 </View>
 
                 {/* 单层「高级」折叠：SearXNG 实例地址、自定义端点与局域网 HTTP */}
-                <Pressable
-                  onPress={() => setWebAdvancedOpen((prev) => !prev)}
-                  accessibilityRole="button"
-                  accessibilityLabel={webAdvancedOpen ? '收起搜索高级设置（高级 ▾）' : '展开搜索高级设置（高级 ▸）'}
-                  accessibilityState={{ expanded: webAdvancedOpen }}
-                  style={styles.advancedToggle}
-                >
-                  <OpticalCapsule
-                    height={32}
-                    kind="trailing-icon"
-                    trailingGlyph={webAdvancedOpen ? '▾' : '▸'}
-                    label="高级"
-                    fontSize={tv.type.xs + 0.5}
-                    style={{ backgroundColor: tv.colors.fillControl }}
-                    textStyle={styles.advancedToggleText}
-                    glyphStyle={styles.advancedToggleText}
-                  />
-                  <Text style={styles.advancedSummary} numberOfLines={1}>
-                    {webProvider === 'searxng' ? 'SearXNG 实例地址 · 局域网 HTTP' : '自定义请求端点'}
-                  </Text>
-                </Pressable>
-                {webAdvancedOpen ? (
+                <CollapsibleDrawer title="高级" open={webAdvancedOpen} onToggle={() => setWebAdvancedOpen(prev => !prev)}
+                  accessibilityLabel={webAdvancedOpen ? '收起搜索高级设置' : '展开搜索高级设置'}
+                  subtitle={webProvider === 'searxng' ? 'SearXNG 实例地址 · 局域网 HTTP' : '自定义请求端点'} style={styles.advancedToggle}>
                   <View style={styles.advancedBox}>
                     <Text style={[styles.label, { marginTop: 0 }]}>
                       {webProvider === 'searxng' ? 'SearXNG 实例地址' : '自定义请求端点（可选）'}
@@ -1755,7 +1721,7 @@ export function AgentSettingsModelPage({
                       </Pressable>
                     ) : null}
                   </View>
-                ) : null}
+                </CollapsibleDrawer>
               </>
             ) : null}
 

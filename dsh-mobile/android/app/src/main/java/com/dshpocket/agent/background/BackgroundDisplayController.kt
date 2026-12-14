@@ -1,6 +1,9 @@
 package com.dshpocket.agent.background
 
+import android.app.Activity
 import android.app.NotificationManager
+import android.provider.Settings
+import android.view.WindowManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
@@ -88,7 +91,13 @@ class BackgroundDisplayController private constructor(
                 instance ?: BackgroundDisplayController(react.applicationContext).also { instance = it }
             }
 
-        fun onAccessibilityBindingChanged() { instance?.requestAccessibilityRepair() }
+        internal fun activePairingGuide() = instance?.takeIf { it.pairingGuideActive }
+
+        fun onAccessibilityBindingChanged() {
+            val controller = instance ?: return
+            controller.requestAccessibilityRepair()
+            controller.onAccessibilityOverlayAvailable()
+        }
 
         fun close(react: Context) {
             synchronized(this) {
@@ -166,6 +175,10 @@ class BackgroundDisplayController private constructor(
     @Volatile
     private var lastNotifiedPairingPort = -1
 
+    @Volatile
+    internal var pairingCard: BackgroundPairingOverlay? = null
+        private set
+    private val submittingCode = java.util.concurrent.atomic.AtomicBoolean()
     private var pairingGuideTimeoutRunnable: Runnable? = null
     private var retryAttempts = 0
     private var retryRunnable: Runnable? = null
@@ -394,20 +407,87 @@ class BackgroundDisplayController private constructor(
         return status()
     }
 
-    /**
-     * Starts mDNS discovery AND posts a persistent notification-shade pairing helper with
-     * [android.app.RemoteInput] so the user can enter the 6-digit Wireless Debugging code without
-     * leaving System Settings or closing the pairing dialog.
-     */
+    internal fun detachCard(card: BackgroundPairingOverlay) {
+        if (card === pairingCard) pairingCard = null
+    }
+
+    // Main thread only. Prefers TYPE_ACCESSIBILITY_OVERLAY first because Android 12+ / HyperOS
+    // System Settings sets HIDE_NON_SYSTEM_OVERLAY_WINDOWS and hides TYPE_APPLICATION_OVERLAY,
+    // whereas TYPE_ACCESSIBILITY_OVERLAY stays visible & interactive over the pairing dialog.
+    internal fun openPairingInput(activity: Activity? = null, expand: Boolean = true): Boolean {
+        if (!pairingGuideActive) return false
+        val a11yContext = OutpostAccessibilityService.activeOverlayContext()
+        val existing = pairingCard
+        if (existing != null && a11yContext != null &&
+            existing.windowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        ) {
+            pairingCard = null
+            existing.dismiss()
+        }
+        if (pairingCard == null) {
+            fun show(host: Context, windowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) =
+                runCatching {
+                    BackgroundPairingOverlay(host, this, windowType).apply {
+                        show()
+                        updatePort(lastNotifiedPairingPort)
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "pairing overlay show failed (type=$windowType, act=${host is Activity}): ${err.message}")
+                }.getOrNull()
+
+            val canDraw = Build.VERSION.SDK_INT >= 26 && Settings.canDrawOverlays(react)
+            pairingCard = when {
+                a11yContext != null ->
+                    show(a11yContext, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                        ?: if (canDraw) show(react, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) else null
+                canDraw -> show(react, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                else -> null
+            } ?: activity?.let { show(it) }
+        }
+        if (expand) pairingCard?.expand()
+        if (activity != null && pairingCard?.context !== activity) activity.finish()
+        return pairingCard != null
+    }
+
+    private fun onAccessibilityOverlayAvailable() {
+        if (!pairingGuideActive || OutpostAccessibilityService.activeOverlayContext() == null) return
+        mainHandler.post {
+            if (!pairingGuideActive) return@post
+            val current = pairingCard
+            if (current == null || current.windowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+                openPairingInput(expand = false)
+            }
+        }
+    }
+
+    private fun endPairingGuide() {
+        cancelPairingGuideTimeout()
+        pairingGuideActive = false
+        lastNotifiedPairingPort = -1
+        val staleCard = pairingCard
+        pairingCard = null
+        if (staleCard != null) {
+            mainHandler.post { staleCard.dismiss() }
+        }
+        BackgroundPairingNotification.dismiss(react)
+    }
+
     fun startPairingGuide(): JSONObject {
+        val staleCard = pairingCard
+        pairingCard = null
         pairingGuideActive = true
         lastNotifiedPairingPort = -1
         schedulePairingGuideTimeout()
+        mainHandler.post {
+            staleCard?.dismiss()
+            openPairingInput(expand = false)
+        }
         mdns.start()
         refreshLocalEndpointsAsync()
         val currentPairing = mdns.currentState().pairing
         if (currentPairing != null && currentPairing.port > 0) {
             lastNotifiedPairingPort = currentPairing.port
+            mainHandler.post { pairingCard?.updatePort(lastNotifiedPairingPort) }
             BackgroundPairingNotification.showPortReadyForInput(react, currentPairing.port)
         } else {
             BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
@@ -416,37 +496,34 @@ class BackgroundDisplayController private constructor(
     }
 
     fun stopPairingGuide(): JSONObject {
-        cancelPairingGuideTimeout()
-        pairingGuideActive = false
-        lastNotifiedPairingPort = -1
-        BackgroundPairingNotification.dismiss(react)
+        endPairingGuide()
         return status()
     }
 
     fun submitNotificationPairCode(rawCode: String, onComplete: (() -> Unit)? = null) {
+        if (!pairingGuideActive || !submittingCode.compareAndSet(false, true)) {
+            onComplete?.invoke()
+            return
+        }
         daemonExecutor.execute {
             try {
                 if (!pairingGuideActive) return@execute
                 // Android may show the pairing dialog before advertising it on the local network.
-                // Only accept the port the user read alongside the code on this phone.
-                val parts = rawCode.trim().split(Regex("\\s+"), limit = 2)
-                val cleaned = parts.first()
+                // Accept "123456", "123456 37223", or "123456:37223", and fall back to read-only dialog port.
+                val parts = rawCode.trim().split(Regex("[\\s:：,，/]+"), limit = 2).filter { it.isNotEmpty() }
+                val cleaned = parts.firstOrNull().orEmpty()
                 val suppliedPort = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65535 }
-                val pairingPort = suppliedPort ?: mdns.currentState().pairing?.port ?: lastNotifiedPairingPort
-                if (cleaned.length != 6 || !cleaned.all { it in '0'..'9' } || (parts.size > 1 && suppliedPort == null)) {
-                    if (pairingPort > 0) {
-                        BackgroundPairingNotification.showPortReadyForInput(
-                            react,
-                            pairingPort,
-                            "请输入完整的 6 位数字配对码（刚才输入了 ${cleaned.length} 位）",
-                        )
-                    } else {
-                        BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
-                    }
-                    return@execute
-                }
-                if (pairingPort <= 0) {
-                    BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
+                val pairingPort = suppliedPort
+                    ?: mdns.currentState().pairing?.port
+                    ?: lastNotifiedPairingPort.takeIf { it > 0 }
+                    ?: OutpostAccessibilityService.readSettingsPairingDialog()?.port
+                    ?: -1
+                if (cleaned.length != 6 || !cleaned.all { it in '0'..'9' } ||
+                    (parts.size > 1 && suppliedPort == null) || pairingPort <= 0) {
+                    mainHandler.post { openPairingInput() }
+                    BackgroundPairingNotification.showPortReadyForInput(
+                        react, pairingPort, "请核对配对码和端口，或点此通知手填",
+                    )
                     return@execute
                 }
 
@@ -466,9 +543,7 @@ class BackgroundDisplayController private constructor(
                 val ready = connectedStatus.optBoolean("connected") &&
                     connectedStatus.optInt("displayId", -1) > 0
                 if (ready || modeStore.builtinPaired()) {
-                    cancelPairingGuideTimeout()
-                    pairingGuideActive = false
-                    lastNotifiedPairingPort = -1
+                    endPairingGuide()
                     BackgroundPairingNotification.showSuccess(
                         react,
                         tcpKeepaliveActive = connectedStatus.optBoolean("tcpKeepaliveEnabled") &&
@@ -476,6 +551,7 @@ class BackgroundDisplayController private constructor(
                     )
                 } else {
                     val errText = if (connectedStatus.isNull("error")) "" else connectedStatus.optString("error")
+                    mainHandler.post { pairingCard?.retry() }
                     BackgroundPairingNotification.showPortReadyForInput(
                         react,
                         pairingPort,
@@ -483,14 +559,13 @@ class BackgroundDisplayController private constructor(
                     )
                 }
             } catch (t: Throwable) {
-                val currentPort = mdns.currentState().pairing?.port ?: lastNotifiedPairingPort
-                val reason = t.message?.takeIf { it.isNotBlank() } ?: "配对码错误或弹窗已关闭，请重新点「使用配对码配对设备」"
-                if (currentPort > 0) {
-                    BackgroundPairingNotification.showPortReadyForInput(react, currentPort, reason)
-                } else {
-                    BackgroundPairingNotification.showWaitingForDialog(react, isWifiConnected())
-                }
+                if (!pairingGuideActive) return@execute
+                mainHandler.post { pairingCard?.retry() }
+                BackgroundPairingNotification.showPortReadyForInput(
+                    react, lastNotifiedPairingPort, "请核对当前弹窗上的配对码与端口，点此通知手填",
+                )
             } finally {
+                submittingCode.set(false)
                 onComplete?.invoke()
             }
         }
@@ -498,13 +573,7 @@ class BackgroundDisplayController private constructor(
 
     private fun schedulePairingGuideTimeout() {
         cancelPairingGuideTimeout()
-        val runnable = Runnable {
-            if (pairingGuideActive) {
-                pairingGuideActive = false
-                lastNotifiedPairingPort = -1
-                BackgroundPairingNotification.dismiss(react)
-            }
-        }
+        val runnable = Runnable { if (pairingGuideActive) endPairingGuide() }
         synchronized(lock) { pairingGuideTimeoutRunnable = runnable }
         mainHandler.postDelayed(runnable, 5 * 60_000L)
     }
@@ -769,6 +838,9 @@ class BackgroundDisplayController private constructor(
         mdnsStatus = current
         if (pairingGuideActive) {
             val pairingEp = current.pairing
+            if ((pairingEp?.port ?: -1) != lastNotifiedPairingPort) {
+                mainHandler.post { pairingCard?.updatePort(pairingEp?.port ?: -1) }
+            }
             if (pairingEp != null && pairingEp.port > 0 && pairingEp.port != lastNotifiedPairingPort) {
                 lastNotifiedPairingPort = pairingEp.port
                 BackgroundPairingNotification.showPortReadyForInput(react, pairingEp.port)
@@ -1386,9 +1458,7 @@ class BackgroundDisplayController private constructor(
         }
         BackgroundModeStore(react).markAuthorized()
         if (pairingGuideActive) {
-            cancelPairingGuideTimeout()
-            pairingGuideActive = false
-            lastNotifiedPairingPort = -1
+            endPairingGuide()
             BackgroundPairingNotification.showSuccess(react, modeStore.tcpKeepaliveEnabled() && tcpKeepaliveActive)
         }
         retryAttempts = 0

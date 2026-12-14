@@ -21,6 +21,7 @@ import { useReduceMotion } from '../design/useReduceMotion';
 import { useTheme } from '../design/theme';
 import { typography } from '../design/typography';
 import { PauseGlyph } from './VectorGlyphs';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import type { FocusKey, FocusTarget, FocusTargetHost } from '../core/settingsFocus';
 import {
   SETTINGS_CARD_BOTTOM,
@@ -284,6 +285,7 @@ export interface SettingsRowProps {
   attention?: boolean;
   /** 折叠行提供展开态；普通导航行保持 undefined */
   expanded?: boolean;
+  children?: React.ReactNode;
   testID?: string;
   /** 是不是这一组的第一行（第一行不画分隔线） */
   first?: boolean;
@@ -306,6 +308,7 @@ export function SettingsRow({
   accessibilityHint,
   attention = false,
   expanded,
+  children,
   testID,
   first,
 }: SettingsRowProps) {
@@ -314,8 +317,8 @@ export function SettingsRow({
   const peak = tv.isDark ? SETTINGS_FOCUS_PEAK_ALPHA_DARK : SETTINGS_FOCUS_PEAK_ALPHA_LIGHT;
   const highlight = anim.interpolate({ inputRange: [0, 1], outputRange: [0, peak] });
   const pressable = trailing !== 'switch';
-  const body = (
-    <View style={styles.row}>
+  const content = (
+    <>
       <Animated.View
         ref={overlayRef}
         onLayout={onLayout}
@@ -386,7 +389,7 @@ export function SettingsRow({
       ) : null}
       {trailing === 'capsule' && capsule ? (
         <View style={[styles.capsule, { backgroundColor: tv.colors.fillControl }]}>
-          <Text style={{ color: toneColor(capsule.tone, tv.colors), fontSize: SETTINGS_ROW_SUBTITLE_SIZE }}>
+          <Text numberOfLines={1} style={{ color: toneColor(capsule.tone, tv.colors), fontSize: SETTINGS_ROW_SUBTITLE_SIZE }}>
             {capsule.label}
           </Text>
         </View>
@@ -398,28 +401,31 @@ export function SettingsRow({
           onValueChange={onValueChange}
           accessibilityLabel={accessibilityLabel ?? title}
           accessibilityHint={accessibilityHint}
-          accessibilityState={expanded === undefined ? undefined : { expanded }}
           testID={testID}
           style={{ width: SETTINGS_SWITCH_WIDTH, height: SETTINGS_SWITCH_HEIGHT }}
           {...switchColors(tv.colors, Boolean(checked))}
         />
-      ) : (
-        <Text style={{ color: tv.colors.textFaint, fontSize: SETTINGS_ROW_VALUE_SIZE }}>
-          {expanded === undefined ? '›' : expanded ? '⌃' : '⌄'}
-        </Text>
-      )}
-    </View>
+      ) : expanded === undefined ? (
+        <Text style={{ color: tv.colors.textFaint, fontSize: SETTINGS_ROW_VALUE_SIZE }}>›</Text>
+      ) : null}
+    </>
   );
+  const body = <View style={styles.row}>{content}</View>;
   return (
     <>
       {first ? null : <SettingsDivider hasIcon={Boolean(icon)} />}
-      {pressable ? (
+      {expanded !== undefined && onPress ? (
+        <CollapsibleDrawer open={expanded} onToggle={onPress} header={content}
+          headerStyle={[styles.row, { paddingVertical: 0 }]} testID={testID}
+          accessibilityLabel={accessibilityLabel ?? title} accessibilityHint={accessibilityHint}>
+          {children}
+        </CollapsibleDrawer>
+      ) : pressable ? (
         <Pressable
           feedback="row"
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel ?? title}
           accessibilityHint={accessibilityHint}
-          accessibilityState={expanded === undefined ? undefined : { expanded }}
           testID={testID}
           onPress={onPress}
         >
@@ -692,6 +698,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
+    flexShrink: 0,
   },
   attentionDot: {
     width: SETTINGS_ATTENTION_DOT_SIZE,

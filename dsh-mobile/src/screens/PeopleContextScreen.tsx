@@ -7,6 +7,7 @@ import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { OpticalCapsule } from '../components/OpticalCapsule';
 import { useDialog } from '../components/RureaDialog';
 import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
@@ -301,22 +302,16 @@ export function PeopleContextScreen({ active = true }: { active?: boolean }) {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <SectionLabel text="我的回话风格" />
         <View style={styles.groupedCard}>
-          <Pressable
-            accessibilityRole="button"
+          <CollapsibleDrawer open={styleEditorOpen} onToggle={openStyleEditor} disabled={busy}
             accessibilityLabel={styleEditorOpen ? '收起我的回话风格' : '查看或编辑我的回话风格'}
-            onPress={openStyleEditor}
-            feedback="row"
-            disabled={busy}
-            style={styles.styleSummaryRow}
-          >
+            headerStyle={styles.styleSummaryRow} header={
             <View style={styles.styleSummaryText}>
               <Text style={state.selfStyleProfile ? styles.styleProfile : styles.styleEmpty}>
                 {styleSummary}
               </Text>
-              <Text style={styles.styleActionHint}>{styleEditorOpen ? '收起' : '查看与编辑'} ›</Text>
+              <Text style={styles.styleActionHint}>{styleEditorOpen ? '收起' : '查看与编辑'}</Text>
             </View>
-          </Pressable>
-          {styleEditorOpen ? (
+          }>
             <View style={styles.styleEditor}>
               <View style={styles.rowDivider} />
               <TextInput
@@ -358,7 +353,7 @@ export function PeopleContextScreen({ active = true }: { active?: boolean }) {
                 </View>
               </View>
             </View>
-          ) : null}
+          </CollapsibleDrawer>
         </View>
 
         <View style={styles.groupedCard}>
@@ -662,6 +657,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingVertical: 12,
     },
     styleSummaryText: {
+      flex: 1,
       gap: tv.space.xs,
     },
     styleProfile: {

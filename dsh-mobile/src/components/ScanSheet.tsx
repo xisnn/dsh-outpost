@@ -221,7 +221,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       shadowOpacity: 0.9,
       shadowRadius: 8,
       shadowOffset: { width: 0, height: 0 },
-      elevation: 6,
     },
     frameHint: {
       position: 'absolute',

@@ -201,6 +201,7 @@ const EXPECTED = {
   'R2714AssistedVendorSetupTest.kt': 22,
   'R2714SystemSettingsWriteTest.kt': 12,
   'R2714SetupProbeAndPairingTest.kt': 10,
+  'WirelessPairingDialogTest.kt': 3,
 };
 const EXPECTED_TOTAL = Object.values(EXPECTED).reduce((a, b) => a + b, 0);
 

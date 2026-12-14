@@ -114,17 +114,13 @@ test('R27.9.4 Delivery 2: AgentSandboxScreen slims main surface, collapses advan
   const radios = screen.nodes().filter((n) => n.props?.accessibilityRole === 'radio');
   assert.equal(radios.length, 3, 'timeout profile radios must appear exactly once');
 
-  // Advanced section starts collapsed and hidden from accessibility
-  const advToggle = screen.button('高级 ▸');
+  const advToggle = screen.button('展开高级');
   assert.equal(advToggle.props.accessibilityState.expanded, false);
-  const hiddenContainer = screen.nodes().find((n) => n.props?.accessibilityElementsHidden === true);
-  assert.ok(hiddenContainer, 'collapsed advanced container must hide from accessibility');
-  assert.equal(hiddenContainer.props.style.display, 'none');
-
-  // Tapping toggle expands Advanced
+  assert.ok(!screen.nodes().some(n => n.props?.accessibilityLabel === '保存清单配置'));
   advToggle.props.onPress();
   screen.render();
-  assert.ok(screen.button('高级 ▾'), 'toggling advanced must switch label to 高级 ▾');
+  assert.equal(screen.button('收起高级').props.accessibilityState.expanded, true);
+  assert.ok(screen.button('保存清单配置'));
 
   // Reset button asks confirmation and calls sandboxResetBuiltIn
   screen.button('重置环境').props.onPress();

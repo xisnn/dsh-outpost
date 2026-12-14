@@ -175,7 +175,8 @@ test('R27.8 UI contracts: 3-card zero-jargon speech, direct title rename, keyboa
   const settings = `${read('src/screens/AgentSettingsScreen.tsx')}\n${read('src/screens/AgentSettingsModelPage.tsx')}`;
   assert.ok(settings.includes('connectAndFetchModels'));
   assert.ok(settings.includes('一键连接并拉取模型'));
-  assert.ok(settings.includes('高级 ▸'));
+  assert.equal(settings.split('<CollapsibleDrawer title="高级"').length - 1, 2);
+  assert.doesNotMatch(settings, /高级 [▸▾▴]/);
   assert.ok(settings.includes('全选'));
   assert.ok(settings.includes('反选'));
 

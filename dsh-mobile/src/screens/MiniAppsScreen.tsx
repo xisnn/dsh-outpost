@@ -1,3 +1,4 @@
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {requireNativeComponent, ScrollView, StyleSheet, Text, View, type ViewProps} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -94,13 +95,14 @@ export function MiniAppsScreen({active}: {active: boolean}) {
       </View>}
       {apps.map(app => <View key={app.id} style={styles.cardWrap}>
         <MiniAppCard app={app}>
-          <Action label={current?.id === app.id ? '收起数据' : '查看数据'} onPress={() => run(async () => {
-            if (current?.id === app.id) setCurrent(null); else setCurrent({id: app.id, data: await miniApps.data(app.id)});
-          })} />
           <Action label="导出定义包" onPress={() => run(async () => { if (await miniApps.transfer(app.id)) setNotice('已导出定义包'); })} />
           <Action label="清空数据" tone="danger" onPress={() => change(app, 'clear')} />
           <Action label="删除小工具" tone="danger" onPress={() => change(app, 'delete')} />
         </MiniAppCard>
+        <CollapsibleDrawer style={{borderRadius: 16, backgroundColor: colors.surfaceElevated}} open={current?.id === app.id}
+        title={current?.id === app.id ? '收起数据' : '查看数据'} onToggle={() => run(async () => {
+          if (current?.id === app.id) setCurrent(null); else setCurrent({id: app.id, data: await miniApps.data(app.id)});
+        })}>
         {current?.id === app.id && <View style={[styles.dataBox, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
           <View style={styles.dataHeader}>
             <Text style={[styles.dataTitle, {color: colors.text}]}>本地存储概览</Text>
@@ -114,6 +116,7 @@ export function MiniAppsScreen({active}: {active: boolean}) {
           {current.data.records.slice().reverse().map(r => <Text selectable key={r.id} style={[styles.dataRow, {color: colors.textSecondary}]}>{new Date(r.at).toLocaleString()} · {JSON.stringify(r.value)}</Text>)}
           {!Object.keys(current.data.kv).length && !current.data.records.length ? <Text style={[styles.dataRow, {color: colors.textTertiary}]}>尚无已保存键值或记录</Text> : null}
         </View>}
+        </CollapsibleDrawer>
       </View>)}
     </ScrollView></View>;
 }

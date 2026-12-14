@@ -6,6 +6,7 @@ import { ActivityIndicator, FlatList, ScrollView, StyleSheet, Text, View } from 
 import { Header } from '../components/Header';
 import { AppPlaybookIcon } from '../components/AppPlaybookIcon';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { SlideSegmented, type SegmentOption } from '../components/SlideSegmented';
 import { agentClient, type AgentAppCatalogRow, type AgentAppPlaybook, type AgentAppPlaybookLearning, type AgentPlaybookRule } from '../core/agent';
 import { HIG_ACTION_ROW } from '../design/higLayout';
@@ -330,21 +331,20 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
     const selected = selectedPackage === app.packageName;
     const book = byPackage.get(app.packageName);
     const learningBlocked = book?.pinned || book?.source === 'user';
+    const summary = <View style={{ flexGrow: 1, flexShrink: 1, gap: tv.space.sm }}>
+      {appHeader(app.packageName, app.label, app.paymentRestricted ? '支付禁用' : statusLabel(book))}
+      {app.summary !== '未建档' ? <Text style={styles.body}>{app.summary}</Text> : null}
+      {app.keywords.length > 0 ? <Text style={styles.meta}>{app.keywords.join(' · ')}</Text> : null}
+    </View>;
+    if (app.paymentRestricted) return (
+      <Pressable disabled accessibilityRole="button" accessibilityLabel={'选择 ' + app.label}
+        accessibilityState={{disabled: true}} style={styles.card}>{summary}</Pressable>
+    );
     return (
-      <View style={[styles.card, selected && styles.selected]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={(selected ? '收起 ' : '选择 ') + app.label}
-          accessibilityState={{ selected, disabled: app.paymentRestricted }}
-          disabled={app.paymentRestricted}
-          onPress={() => { setActionError(null); setSelectedPackage(selected ? null : app.packageName); }}
-        >
-          {appHeader(app.packageName, app.label, app.paymentRestricted ? '支付禁用' : statusLabel(book))}
-        </Pressable>
-        {app.summary !== '未建档' ? <Text style={styles.body}>{app.summary}</Text> : null}
-        {app.keywords.length > 0 ? <Text style={styles.meta}>{app.keywords.join(' · ')}</Text> : null}
-        {selected ? (
-          <View style={styles.field}>
+      <CollapsibleDrawer open={selected} style={[styles.card, {padding: 0, gap: 0}, selected && styles.selected]}
+        header={summary} accessibilityLabel={(selected ? '收起 ' : '选择 ') + app.label}
+        onToggle={() => { setActionError(null); setSelectedPackage(selected ? null : app.packageName); }}>
+          <View style={[styles.field, {paddingHorizontal: tv.space.lg, paddingBottom: tv.space.lg}]}>
             <Text style={styles.meta}>
               {book?.pinned ? '请先在已学手册中解除锁定。' : learningBlocked ?
                 '此手册由你编辑。移除后可重新学习。' : '只读踩点约 6～10 步，不点赞不发消息不付费。'}
@@ -356,8 +356,7 @@ export function AgentPlaybooksScreen({ active = true }: { active?: boolean }) {
               }) : null}
             </View>
           </View>
-        ) : null}
-      </View>
+      </CollapsibleDrawer>
     );
   };
 
@@ -490,19 +489,24 @@ function RuleEditor({ rule, index, disabled, change, remove }: { rule: AgentPlay
   const theme = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [expanded, setExpanded] = useState(false);
+  const renderField = ([key, label]: typeof ruleFields[number]) => <View key={key} style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput accessibilityLabel={label} style={styles.input} editable={!disabled} value={rule[key]} maxLength={130}
+        autoCapitalize="none" onChangeText={value => change(key, value)} />
+    </View>;
   return <View style={styles.ruleCard}>
     <View style={styles.ruleHead}>
       <View style={styles.ruleBadge}><Text style={styles.ruleBadgeText}>步骤 {index + 1}</Text></View>
       <Text accessibilityRole="header" style={styles.ruleTitle} numberOfLines={1}>{rule.name.trim() || `关键步骤 ${index + 1}`}</Text>
     </View>
-    {ruleFields.slice(0, expanded ? ruleFields.length : 5).map(([key, label]) => <View key={key} style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
-      <TextInput accessibilityLabel={label} style={styles.input} editable={!disabled} value={rule[key]} maxLength={130}
-        autoCapitalize="none" onChangeText={value => change(key, value)} />
-    </View>)}
+    {ruleFields.slice(0, 5).map(renderField)}
+    <CollapsibleDrawer title="更多核验条件" open={expanded} onToggle={() => setExpanded(!expanded)}
+      accessibilityLabel={expanded ? '收起更多核验条件' : '展开更多核验条件'} style={styles.moreDrawer}>
+      <View style={{paddingHorizontal: theme.space.md, gap: theme.space.sm, paddingBottom: theme.space.md}}>
+        {ruleFields.slice(5).map(renderField)}
+      </View>
+    </CollapsibleDrawer>
     <View style={styles.actions}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.button} onPress={() => setExpanded(!expanded)}>
-        <Text style={styles.buttonText}>{expanded ? '收起更多条件' : '更多核验条件'}</Text></Pressable>
       <Pressable accessibilityRole="button" style={[styles.button, styles.dangerButton]} disabled={disabled} onPress={remove}>
         <Text style={styles.danger}>移除此步骤</Text></Pressable>
     </View>
@@ -521,10 +525,12 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
       borderRadius: radius.xl, padding: space.lg, gap: space.sm,
     },
     ruleCard: {
+      overflow: 'hidden',
       backgroundColor: colors.surfaceElevated, borderColor: colors.borderStrong, borderWidth: StyleSheet.hairlineWidth,
       borderRadius: radius.lg, padding: space.md, gap: space.sm,
     },
     ruleHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+    moreDrawer: { marginHorizontal: -space.md },
     ruleBadge: {
       paddingHorizontal: 9, paddingVertical: 3, borderRadius: radius.pill, backgroundColor: colors.brandWash,
     },

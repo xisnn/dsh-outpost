@@ -46,8 +46,7 @@ export function PhoneHealthChecklist({
         expanded={expanded}
         accessibilityLabel={expanded ? '收起本机自检' : '展开本机自检'}
         onPress={() => setExpanded(open => !open)}
-      />
-      {expanded ? <>
+      >
         {items.map(item => (
           <SettingsRow
             key={item.key}
@@ -69,7 +68,7 @@ export function PhoneHealthChecklist({
           accessibilityLabel="刷新本机自检状态"
           onPress={onRefresh}
         /> : null}
-      </> : null}
+      </SettingsRow>
     </SettingsCard>
   );
 }

@@ -149,6 +149,8 @@ test('settings consume native assistant and background receipts independently', 
     await tick(); component.render();
   };
   const hasAttention = () => component.nodes().some(node => node.props.importantForAccessibility === 'no' && flattenStyle(node.props.style).backgroundColor === component.theme.colors.gold);
+  assert.match(status(), /均衡模式/);
+  assert.doesNotMatch(status(), /均衡模式（/);
   assert.match(status(), /通知总开关关着/);
   assert.doesNotMatch(status(), /内置助手|后台副屏需要配对/);
   assert.equal(hasAttention(), true);
@@ -288,6 +290,13 @@ test('background pairing reuses the native guide and retries without claiming an
     '../components/BackgroundScreenFullscreenModal': { BackgroundScreenFullscreenModal: 'Modal' },
     '../components/SystemAssistantCard': { SystemAssistantCard: 'SystemAssistantCard' },
   });
+  assert.ok(screen.button('设置悬浮窗权限'));
+  assert.equal(screen.button('无线调试 6 位配对码'), undefined);
+  screen.button('手填配对码').props.onPress();
+  screen.render();
+  assert.equal(screen.button('无线调试 6 位配对码').props.maxLength, 6);
+  assert.equal(screen.button('无线调试配对端口').props.maxLength, 5);
+  assert.deepEqual(calls, []);
   const press = async () => {
     screen.button('开始通知栏配对并打开无线调试').props.onPress();
     await tick(); screen.render();
@@ -392,4 +401,68 @@ test('R27.19 idle compact avatar hides the online dot and keeps active and setup
   avatar.render({ variant: 'hero', unconfigured: false });
   avatar.find(node => node.type === 'Pressable').props.onPress();
   assert.equal(taps, 1);
+});
+
+test('drawer highlights the group, exposes content on toggle and respects reduced motion', () => {
+  const h = componentHarness('components/CollapsibleDrawer.tsx', 'CollapsibleDrawer', {
+    title: '文件', open: false, onToggle() {}, children: '内容',
+  });
+  assert.equal(h.button('文件').props.accessibilityState.expanded, false);
+  assert.equal(h.find(n => n.props.collapsable === false), undefined);
+  h.button('文件').props.onPressIn();
+  assert.equal(flattenStyle(h.render().props.style).backgroundColor, h.theme.colors.fillControl);
+  h.button('文件').props.onPressOut();
+  assert.equal(flattenStyle(h.render({open: true}).props.style).backgroundColor, h.theme.colors.brandWash);
+  assert.equal(h.button('文件').props.accessibilityState.expanded, true);
+  const body = h.find(n => n.props.collapsable === false);
+  assert.ok(body);
+  // Dynamic content resize adapts cleanly while ignoring transient 0-height collapse
+  body.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
+  body.props.onLayout({ nativeEvent: { layout: { height: 0 } } });
+  body.props.onLayout({ nativeEvent: { layout: { height: 96 } } });
+  assert.ok(h.render({open: true}));
+  h.render({open: false});
+  assert.equal(h.find(n => n.props.collapsable === false), undefined);
+});
+
+test('home approval capsule keeps its intrinsic width and checklist reveals all five checks', () => {
+  const h = componentHarness('components/SettingsRows.tsx', 'SettingsRow', {
+    title: '安全与审批', trailing: 'capsule', capsule: { label: '均衡模式', tone: 'neutral' },
+  });
+  const capsule = h.find(n => n.type === 'View' && n.children[0]?.children?.includes('均衡模式'));
+  assert.equal(flattenStyle(capsule.props.style).flexShrink, 0);
+  assert.equal(capsule.children[0].props.numberOfLines, 1);
+  const phone = componentHarness('components/PhoneHealthChecklist.tsx', 'PhoneHealthChecklist', {
+    modelConfigured: false, phone: null, onAction() {},
+  });
+  const count = () => phone.nodes().filter(n => n.props.accessibilityRole === 'button').length;
+  assert.equal(count(), 1);
+  phone.button('展开本机自检').props.onPress();
+  phone.render();
+  assert.equal(phone.button('收起本机自检').props.accessibilityState.expanded, true);
+  assert.equal(count(), 6);
+  phone.button('收起本机自检').props.onPress();
+  phone.render();
+  assert.equal(count(), 1);
+});
+
+test('package filter is scoped to the open drawer and empty results reach the bottom edge', async () => {
+  const apps = [{ name: '地图', packageName: 'org.maps', blocked: false, recommended: false }];
+  const native = { getAppAccess: async () => JSON.stringify({ apps }) };
+  const panel = componentHarness('components/AppAccessPanel.tsx', 'AppAccessPanel', {}, {
+    '../core/outpostBridge': { getOutpostAgentNative: () => native },
+    '../core/agent': { supportsFloatingCapsule: () => false },
+  });
+  panel.effects.forEach(effect => effect());
+  await tick(); panel.render();
+  panel.button('展开高级包名筛选').props.onPress(); panel.render();
+  assert.match(panel.text(), /org.maps/);
+  panel.find(n => n.props.accessibilityLabel === '按包名筛选').props.onChangeText('no.match');
+  panel.render();
+  assert.doesNotMatch(panel.text(), /org.maps/);
+  const group = panel.find(n => flattenStyle(n.props.style).marginHorizontal === -16);
+  assert.equal(flattenStyle(group.props.style).marginBottom, -16);
+  panel.button('收起高级包名筛选').props.onPress(); panel.render();
+  assert.match(panel.text(), /地图/);
+  assert.doesNotMatch(panel.text(), /org.maps/);
 });

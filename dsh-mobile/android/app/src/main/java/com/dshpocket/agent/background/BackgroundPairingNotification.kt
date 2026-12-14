@@ -9,7 +9,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import com.dshpocket.MainActivity
+import com.dshpocket.agent.OutpostAccessibilityService
 
 /**
  * Interactive notification-shade helper for standalone (zero-PC) Android 11+ Wireless Debugging
@@ -25,6 +27,7 @@ object BackgroundPairingNotification {
     const val NOTIFICATION_ID = 4408
     const val KEY_PAIR_CODE = "rurea_wireless_pair_code"
     const val ACTION_SUBMIT_PAIR_CODE = "com.dshpocket.agent.background.ACTION_SUBMIT_PAIR_CODE"
+    const val ACTION_EXPAND_OVERLAY = "com.dshpocket.agent.background.ACTION_EXPAND_OVERLAY"
     const val ACTION_CANCEL_PAIRING = "com.dshpocket.agent.background.ACTION_CANCEL_PAIRING"
     const val ACTION_OPEN_PAIRING_SETTINGS = "com.dshpocket.agent.background.ACTION_OPEN_PAIRING_SETTINGS"
 
@@ -67,6 +70,39 @@ object BackgroundPairingNotification {
         )
     }
 
+    private fun inputIntent(context: Context): PendingIntent {
+        // Android 12+ Settings hides TYPE_APPLICATION_OVERLAY via HIDE_NON_SYSTEM_OVERLAY_WINDOWS,
+        // so only expand the overlay directly when TYPE_ACCESSIBILITY_OVERLAY is active (or pre-API 31).
+        val canVisibleOverlay = OutpostAccessibilityService.activeOverlayContext() != null ||
+            (Build.VERSION.SDK_INT in 26..30 && Settings.canDrawOverlays(context))
+        if (canVisibleOverlay) {
+            val expandIntent = Intent(context, BackgroundPairingReceiver::class.java).apply {
+                action = ACTION_EXPAND_OVERLAY
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                NOTIFICATION_ID + 4,
+                expandIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        return PendingIntent.getActivity(
+            context, NOTIFICATION_ID + 3,
+            Intent(context, BackgroundPairingInputActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    // Launch directly from the user's notification tap, never via a broadcast trampoline.
+    // Always keep RemoteInput available so users without overlay permission can still type
+    // directly in the notification shade without pausing System Settings.
+    private fun Notification.Builder.inputActions(context: Context) = apply {
+        val input = inputIntent(context)
+        setContentIntent(input)
+        addAction(remoteInputAction(context))
+        addAction(Notification.Action.Builder(null, "手填配对码", input).build())
+    }
+
     private fun cancelAction(context: Context): Notification.Action {
         val cancelIntent = Intent(context, BackgroundPairingReceiver::class.java).apply {
             action = ACTION_CANCEL_PAIRING
@@ -87,7 +123,7 @@ object BackgroundPairingNotification {
 
     private fun remoteInputAction(context: Context): Notification.Action {
         val remoteInput = RemoteInput.Builder(KEY_PAIR_CODE)
-            .setLabel("输入弹窗上的 6 位数字配对码")
+            .setLabel("输入 6 位码（无端口时加空格写端口）")
             .build()
         val submitIntent = Intent(context, BackgroundPairingReceiver::class.java).apply {
             action = ACTION_SUBMIT_PAIR_CODE
@@ -123,7 +159,7 @@ object BackgroundPairingNotification {
                 "请先连接 Wi-Fi 再开启「无线调试」"
             }
             val body = if (wifiConnected) {
-                "点此通知打开配对设置。已看到系统配对码时，请保留弹窗，直接用下方按钮填码。若未自动发现，在配对码后加空格和系统弹窗地址冒号后的数字。"
+                "保留系统弹窗，点此通知手填配对码。未发现端口时，填写地址冒号后的数字。"
             } else {
                 "首次配对需要连接 Wi-Fi。"
             }
@@ -136,8 +172,10 @@ object BackgroundPairingNotification {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setContentIntent(contentTapIntent(context, openPairingSettings = true))
-                .apply { if (wifiConnected) addAction(remoteInputAction(context)) }
+                .apply {
+                    if (wifiConnected) inputActions(context)
+                    else setContentIntent(contentTapIntent(context, openPairingSettings = true))
+                }
                 .addAction(cancelAction(context))
                 .build()
             nm.notify(NOTIFICATION_ID, notification)
@@ -149,12 +187,12 @@ object BackgroundPairingNotification {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             ensureChannel(nm)
             val title = if (errorHint.isNullOrBlank()) {
-                "已找到这台手机，填入 6 位配对码"
+                if (port > 0) "已找到这台手机，填入 6 位配对码" else "点此手填配对码和端口"
             } else {
-                "配对未成功，请重新输入 6 位配对码"
+                "点此手填配对码和端口"
             }
             val body = errorHint?.takeIf { it.isNotBlank() }
-                ?: "请保持下方系统「无线调试配对码」弹窗开启，点「填入 6 位配对码」直接发送，无需切回 Rurea。"
+                ?: "保留系统弹窗，点此通知手填配对码，无需切回 Rurea。"
             val notification = newBuilder(context)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentTitle(title)
@@ -164,8 +202,7 @@ object BackgroundPairingNotification {
                 .setOnlyAlertOnce(false)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setContentIntent(contentTapIntent(context))
-                .addAction(remoteInputAction(context))
+                .inputActions(context)
                 .addAction(cancelAction(context))
                 .build()
             nm.notify(NOTIFICATION_ID, notification)
@@ -238,14 +275,29 @@ class BackgroundPairingReceiver : BroadcastReceiver() {
                 BackgroundDisplayController.get(context).stopPairingGuide()
             }
 
+            BackgroundPairingNotification.ACTION_EXPAND_OVERLAY -> {
+                val guide = BackgroundDisplayController.activePairingGuide()
+                    ?: BackgroundDisplayController.get(context).also { it.startPairingGuide() }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    guide.openPairingInput(expand = true)
+                }
+            }
+
             BackgroundPairingNotification.ACTION_SUBMIT_PAIR_CODE -> {
-                val results = RemoteInput.getResultsFromIntent(intent)
+                val results = runCatching { RemoteInput.getResultsFromIntent(intent) }.getOrNull()
                 val rawCode = results
                     ?.getCharSequence(BackgroundPairingNotification.KEY_PAIR_CODE)
                     ?.toString()
                     .orEmpty()
+                val guide = BackgroundDisplayController.activePairingGuide() ?: return
+                if (rawCode.isBlank()) {
+                    if (!guide.openPairingInput()) BackgroundPairingNotification.showPortReadyForInput(
+                        context, -1, "通知栏没有传回配对码，点此通知打开输入卡",
+                    )
+                    return
+                }
                 val pending = goAsync()
-                BackgroundDisplayController.get(context).submitNotificationPairCode(rawCode) {
+                guide.submitNotificationPairCode(rawCode) {
                     runCatching { pending.finish() }
                 }
             }

@@ -458,6 +458,7 @@ export function AgentSettingsScreen({
   }, []);
 
   const approvalOption = APPROVAL_MODE_OPTIONS.find((option) => option.value === approvalMode);
+  const approvalBadgeLabel = approvalOption?.label.split('（')[0] ?? '均衡模式';
   const rowStates: Record<string, HomeRowState> = useMemo(
     () => ({
       model: {
@@ -467,13 +468,13 @@ export function AgentSettingsScreen({
       phone: { attention: defaultAssistant === false },
       safety: {
         capsule: {
-          label: approvalOption?.label ?? '',
+          label: approvalBadgeLabel,
           tone: approvalMode === 'full_access' ? 'warn' : 'neutral',
         },
       },
       about: { value: APP_VERSION },
     }),
-    [approvalMode, approvalOption?.label, defaultAssistant, modelReady, modelSummary.model],
+    [approvalBadgeLabel, approvalMode, defaultAssistant, modelReady, modelSummary.model],
   );
 
   const searchItems = useMemo(

@@ -5,6 +5,7 @@ import { agentClient, type AgentPptOutline } from '../core/agent';
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { MotionPressable as Pressable } from './MotionPressable';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 
 type OutlineState =
   | { phase: 'loading' }
@@ -97,17 +98,12 @@ export function AgentPptPreviewModal({ name, relativePath, onClose, actions }: {
                         {excerpt ? <Text style={styles.excerpt} numberOfLines={4}>{excerpt}</Text> : null}
                       </View>
                       {slide.notes ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`第 ${slide.index} 页演讲者备注`}
-                          accessibilityState={{ expanded }}
-                          onPress={() => setExpandedNotes((entries) => ({ ...entries, [slide.index]: !entries[slide.index] }))}
-                          style={styles.button}
-                        >
-                          <Text style={styles.buttonText}>{expanded ? '收起演讲者备注' : '展开演讲者备注'}</Text>
-                        </Pressable>
+                        <CollapsibleDrawer title="演讲者备注" open={expanded}
+                          onToggle={() => setExpandedNotes((entries) => ({ ...entries, [slide.index]: !entries[slide.index] }))}
+                          accessibilityLabel={`第 ${slide.index} 页演讲者备注`} style={{ borderRadius: tv.radius.md }}>
+                          <Text style={styles.notes} selectable>{slide.notes}</Text>
+                        </CollapsibleDrawer>
                       ) : null}
-                      {slide.notes && expanded ? <Text style={styles.notes} selectable>{slide.notes}</Text> : null}
                     </View>
                   );
                 })}

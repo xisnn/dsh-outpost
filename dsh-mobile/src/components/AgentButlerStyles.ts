@@ -5,6 +5,58 @@ import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics'
 
 import { typography } from '../design/typography';
 
+export const FLOATING_AVATAR_FEATHER_TAIL = 28;
+
+export function parseColorToRgb(color: string): [number, number, number] | null {
+  const trimmed = color.trim();
+  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
+  if (hexMatch) {
+    const hex = hexMatch[1];
+    if (hex.length === 3) {
+      return [
+        parseInt(hex[0] + hex[0], 16),
+        parseInt(hex[1] + hex[1], 16),
+        parseInt(hex[2] + hex[2], 16),
+      ];
+    }
+    return [
+      parseInt(hex.slice(0, 2), 16),
+      parseInt(hex.slice(2, 4), 16),
+      parseInt(hex.slice(4, 6), 16),
+    ];
+  }
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[\d.]+)?\s*\)$/i.exec(trimmed);
+  if (rgbMatch) {
+    return [
+      Math.min(255, Number(rgbMatch[1])),
+      Math.min(255, Number(rgbMatch[2])),
+      Math.min(255, Number(rgbMatch[3])),
+    ];
+  }
+  return null;
+}
+
+/**
+ * 顶部悬浮头像纵向羽化渐变（自适应任意主题底色：宣纸浅底 / 暗夜深底 / Hotaru 樱粉底）：
+ * 顶部 100% 不透明与顶栏无缝衔接，头像区域柔和过渡，下沿延展 28dp 平滑归 0% 全透明，
+ * 且透明终点保留同色 RGB 通道以避免浅底灰边。
+ */
+export function buildAvatarFadeGradient(bgColor: string): string {
+  const rgb = parseColorToRgb(bgColor);
+  if (!rgb) {
+    return `linear-gradient(to bottom, ${bgColor} 0%, ${bgColor} 42%, transparent 100%)`;
+  }
+  const [r, g, b] = rgb;
+  return (
+    `linear-gradient(to bottom, ` +
+    `rgba(${r},${g},${b},1) 0%, ` +
+    `rgba(${r},${g},${b},0.96) 42%, ` +
+    `rgba(${r},${g},${b},0.82) 68%, ` +
+    `rgba(${r},${g},${b},0.36) 84%, ` +
+    `rgba(${r},${g},${b},0) 100%)`
+  );
+}
+
 export function makeAgentButlerStyles(tv: Theme) {
   const C = tv.colors;
   const shadowColor = tv.isDark ? '#09070E' : '#2E243B';
@@ -17,8 +69,6 @@ export function makeAgentButlerStyles(tv: Theme) {
       paddingHorizontal: tv.layout.screenPadding,
       paddingBottom: 10,
       backgroundColor: C.bg,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: C.border,
       gap: 10,
     },
     topBarCenter: {
@@ -38,7 +88,6 @@ export function makeAgentButlerStyles(tv: Theme) {
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
-      elevation: tv.isDark ? 0 : 1,
       shadowColor,
       shadowOpacity: tv.isDark ? 0 : 0.05,
       shadowRadius: 6,
@@ -173,6 +222,14 @@ export function makeAgentButlerStyles(tv: Theme) {
       fontSize: 15,
       fontWeight: '600',
     },
+    floatingAvatarFadeMask: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 3,
+      backgroundColor: 'transparent',
+    },
     floatingAvatarOverlay: {
       position: 'absolute',
       top: 2,
@@ -194,7 +251,6 @@ export function makeAgentButlerStyles(tv: Theme) {
       borderColor: C.border,
       alignItems: 'center',
       justifyContent: 'center',
-      elevation: tv.isDark ? 0 : 1,
       shadowColor,
       shadowOpacity: tv.isDark ? 0 : 0.05,
       shadowRadius: 6,
@@ -274,7 +330,6 @@ export function makeAgentButlerStyles(tv: Theme) {
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
-      elevation: tv.isDark ? 0 : 1,
       shadowColor,
       shadowOpacity: tv.isDark ? 0 : 0.05,
       shadowRadius: 8,
@@ -321,7 +376,7 @@ export function makeAgentButlerStyles(tv: Theme) {
     dangerText: { color: C.danger, fontSize: tv.type.sm, fontWeight: '600' },
     queueStatus: { ...capsuleTextStyle(tv.type.xs), color: C.textSecondary, fontWeight: '500' },
     queuePill: {
-      ...capsuleContainerStyle({ height: 40, kind: 'trailing-icon', trailingGlyph: '▾', fontSize: tv.type.xs }),
+      ...capsuleContainerStyle({ height: 40, kind: 'text-only', fontSize: tv.type.xs }),
       minHeight: 44,
       marginTop: 4,
       backgroundColor: C.fillControl,
@@ -337,7 +392,7 @@ export function makeAgentButlerStyles(tv: Theme) {
     queueSteerTarget: {
       backgroundColor: C.brandWash,
     },
-    queueMenu: { alignSelf: 'stretch', alignItems: 'flex-end', marginTop: 4 },
+    queueMenu: { alignSelf: 'flex-end', minWidth: 168, maxWidth: '100%', marginTop: 4, borderRadius: tv.radius.lg, backgroundColor: C.fillControl },
     miniAppCard: {
       marginTop: tv.space.sm,
       paddingHorizontal: tv.space.md + 2,
@@ -349,7 +404,6 @@ export function makeAgentButlerStyles(tv: Theme) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      elevation: tv.isDark ? 0 : 1,
       shadowColor,
       shadowOpacity: tv.isDark ? 0 : 0.05,
       shadowRadius: 8,

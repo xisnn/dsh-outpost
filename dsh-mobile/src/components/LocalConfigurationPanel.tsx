@@ -5,7 +5,6 @@ import {
   HIG_ACTION_ROW,
   HIG_GROUP_RADIUS,
   HIG_INSET_MARGIN,
-  HIG_ROW_MIN_HEIGHT,
   HIG_ROW_PADDING_H,
   HIG_ROW_TITLE_SIZE,
   higConcentricRadius,
@@ -13,6 +12,7 @@ import {
 import { switchColors } from '../design/switchColors';
 import { localConfiguration as config } from '../core/localConfiguration';
 import type { AgentDeliverable } from '../core/agent';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { MotionPressable } from './MotionPressable';
 import { ThemedTextInput } from './ThemedTextInput';
 import { useDialog } from './RureaDialog';
@@ -82,57 +82,6 @@ export function LocalConfigurationPanel({
       setPassword('');
     }
   };
-
-  const accordionRow = (
-    label: string,
-    open: boolean,
-    press: () => void,
-    disabled = false,
-    focus?: { overlay: React.ReactNode },
-  ) => (
-    <View style={{ position: 'relative' }}>
-      {focus?.overlay}
-      <MotionPressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityState={{ expanded: open, disabled }}
-        feedback="row"
-        disabled={disabled}
-        onPress={press}
-        style={{
-          minHeight: HIG_ROW_MIN_HEIGHT,
-          paddingHorizontal: HIG_ROW_PADDING_H,
-          paddingVertical: 10,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          opacity: disabled ? 0.5 : 1,
-        }}
-      >
-        <Text
-          style={{
-            flex: 1,
-            color: colors.text,
-            fontSize: HIG_ROW_TITLE_SIZE,
-            fontWeight: '500',
-          }}
-          numberOfLines={1}
-        >
-          {label}
-        </Text>
-        <Text
-          style={{
-            color: colors.textFaint,
-            fontSize: 15,
-            fontWeight: '500',
-          }}
-        >
-          {open ? '▴' : '▾'}
-        </Text>
-      </MotionPressable>
-    </View>
-  );
 
   const actionBtn = (
     label: string,
@@ -244,18 +193,12 @@ export function LocalConfigurationPanel({
       ) : null}
 
       <View style={groupCard}>
-        {accordionRow(
-          '产出文件库',
-          section === 'files',
-          () => {
+        <CollapsibleDrawer title="产出文件库" open={section === 'files'} disabled={busy} overlay={filesFocus.overlay}
+          onToggle={() => {
             setSection(section === 'files' ? null : 'files');
             setPassword('');
-            void refresh();
-          },
-          busy,
-          filesFocus,
-        )}
-        {section === 'files' && (
+            if (section !== 'files') void refresh();
+          }}>
           <View
             style={{
               gap: 10,
@@ -297,7 +240,7 @@ export function LocalConfigurationPanel({
               </Text>
             )}
           </View>
-        )}
+        </CollapsibleDrawer>
         <View
           style={{
             height: StyleSheet.hairlineWidth,
@@ -305,17 +248,11 @@ export function LocalConfigurationPanel({
             marginLeft: HIG_ROW_PADDING_H,
           }}
         />
-        {accordionRow(
-          '备份与迁移',
-          section === 'backup',
-          () => {
+        <CollapsibleDrawer title="备份与迁移" open={section === 'backup'} disabled={busy} overlay={backupFocus.overlay}
+          onToggle={() => {
             setSection(section === 'backup' ? null : 'backup');
             setPassword('');
-          },
-          busy,
-          backupFocus,
-        )}
-        {section === 'backup' && (
+          }}>
           <View
             style={{
               gap: 10,
@@ -362,7 +299,7 @@ export function LocalConfigurationPanel({
               })}
             </View>
           </View>
-        )}
+        </CollapsibleDrawer>
       </View>
     </>
   );

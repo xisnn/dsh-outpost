@@ -101,7 +101,7 @@ function fixture() {
   class Value { constructor(value){this.value=value;} setValue(value){this.value=value;} interpolate(config){return {value:this,...config};} }
   const native={
     Pressable:'Pressable',Modal:'Modal',View:'View',ScrollView:'ScrollView',
-    StyleSheet:{flatten(value){if(!Array.isArray(value))return value;return Object.assign({},...value.filter(Boolean).map(v=>this.flatten(v)));}},
+    StyleSheet:{create:x=>x,absoluteFillObject:{position:'absolute',left:0,top:0,right:0,bottom:0},flatten(value){if(!Array.isArray(value))return value;return Object.assign({},...value.filter(Boolean).map(v=>this.flatten(v)));}},
     Easing:{quad:'quad',cubic:'cubic',out:x=>x,in:x=>x},
     Animated:{Value,View:'AnimatedView',createAnimatedComponent:x=>x,multiply:(a,b)=>({a,b}),parallel(animations){return {start(){animations.forEach(animation=>animation.start());},stop(){animations.forEach(animation=>animation.stop());}};},spring(value,config){
       const animation = this.timing(value, config);
@@ -125,7 +125,9 @@ function fixture() {
       if(name==='react-native')return native;
       if(name==='../design/haptics')return {haptic() {}};
       if(name==='../nav/NavigationPane')return {useNavigationInput:()=>()=>env.acceptsNavigationInput};
-      if(name==='../design/theme')return {useThemeOptional:()=>({colors:{brand:'#756497'}})};
+      if(name==='../design/higLayout')return {};
+      if(name==='./MotionPressable')return {MotionPressable:'Pressable'};
+      if(name==='../design/theme')return {useTheme:()=>({colors:{}}),useThemeOptional:()=>({colors:{brand:'#756497'}})};
       if(name==='../core/gesturePhysics')return load('core/gesturePhysics.ts');
       if(name==='../design/motion')return {MOTION:{press:100,enter:160,exit:120,sheetEnter:300,sheetExit:220,reducedFade:120},useMotionPreference:()=>env.reduced};
       throw new Error('Unexpected import '+name);
@@ -340,4 +342,47 @@ test('dialog panel scales from .95 with an independent scrim; Reduce Motion remo
   h.env.reduced = true;
   assert.equal(panelStyle().transform.length, 0);
   assert.equal(panelStyle().opacity, opacity);
+});
+
+test('row press fills the original bounds without adding a transform, including reduced motion', () => {
+  for (const reduced of [false, true]) {
+    const h = fixture(); h.env.reduced = reduced;
+    const { MotionPressable } = h.load('components/MotionPressable.tsx');
+    const style = { transform: [{ translateX: 3 }] };
+    const row = h.render(MotionPressable, { feedback: 'row', style, children: '外观与品牌', onPress() {} });
+    const mask = row.props.children.children[0];
+    assert.equal(mask.props.pointerEvents, 'none');
+    assert.equal(mask.props.style[0], h.native.StyleSheet.absoluteFillObject);
+    for (const down of [true, false]) {
+      row.props[down ? 'onPressIn' : 'onPressOut']({});
+      h.animations.at(-1)?.finish();
+      assert.equal(mask.props.style[1].opacity.value, Number(down));
+      assert.equal(h.native.StyleSheet.flatten(row.props.style).transform, style.transform);
+    }
+    if (reduced) assert.equal(h.animations.length, 0);
+  }
+});
+
+test('drawer rotates and reveals via one 240ms progress, ignoring invalid measurements', () => {
+  const h = fixture();
+  const { CollapsibleDrawer } = h.load('components/CollapsibleDrawer.tsx');
+  const render = open => h.render(CollapsibleDrawer, { open, header: 'count', children: 'checks' });
+  render(false);
+  const measure = render(true).children[2].children[0].props.onLayout;
+  for (const height of [120, 0, 120.25]) measure({nativeEvent: {layout: {height}}});
+  const [, header, body] = render(true).children;
+  assert.equal(h.animations.length, 1);
+  const { value, config } = h.animations[0];
+  assert.equal(config.duration, 240);
+  assert.equal(config.easing, 'cubic');
+  const rotate = header.children[1].props.style.transform[0].rotate;
+  assert.deepEqual([...rotate.outputRange], ['0deg', '180deg']);
+  assert.equal(rotate.value, value);
+  assert.equal(body.props.style[1].height.a, value);
+  assert.equal(body.props.style[1].height.b, 120);
+  assert.equal(body.props.style[1].opacity, value);
+  assert.equal(body.children[0].children[0].props.style.transform[0].translateY.value, value);
+  assert.equal(render(false).children[2].props.pointerEvents, 'none');
+  h.animations.at(-1).finish();
+  assert.equal(render(false).children[2], false);
 });

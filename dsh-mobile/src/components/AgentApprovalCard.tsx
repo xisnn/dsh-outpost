@@ -2,7 +2,7 @@
  * Rurea × CDS 安全审批卡片（借鉴 McpToolDecisionCard）：
  * - 人类可读的一行操作摘要 + 风险级别徽标 + 等宽数字 TTL 倒计时胶囊；
  * - 遵循 CDS 单闭合边框原则：卡片内部「拒绝」等次要动作无冗余描边，采用柔和底填充；
- * - 原始 JSON 参数与校验摘要默认收起在 Collapse 详情区，支持按需展开审阅。
+ * - 原始 JSON 参数与校验摘要默认收起在详情区，支持按需展开审阅。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
@@ -10,7 +10,7 @@ import { Animated, StyleSheet, Text, View } from 'react-native';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { DiffPreviewRow } from './ToolCard';
 import { continuity, MOTION, useMotionPreference } from '../design/motion';
-import { Collapse } from './ui';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { useTheme } from '../design/theme';
 import { APPROVAL_BACKGROUND_LOST_TEXT, type AgentApproval } from '../core/agent';
 import { summarizeApprovalAction } from '../core/agentUi';
@@ -150,19 +150,9 @@ export function AgentApprovalCard({
           </View>
         ) : null}
 
-        <Pressable
-          onPress={() => setDetailsOpen((prev) => !prev)}
-          accessibilityRole="button"
-          accessibilityLabel={detailsOpen ? '收起参数与校验摘要' : '查看完整参数与校验摘要'}
-          accessibilityState={{ expanded: detailsOpen }}
-          style={styles.detailToggle}
-        >
-          <Text style={styles.detailToggleText}>
-            {detailsOpen ? '收起参数与校验摘要 ⌃' : '查看完整参数与校验摘要 ⌄'}
-          </Text>
-        </Pressable>
-
-        <Collapse open={detailsOpen}>
+        <CollapsibleDrawer open={detailsOpen} onToggle={() => setDetailsOpen((prev) => !prev)}
+          title={detailsOpen ? '收起参数与校验摘要' : '查看完整参数与校验摘要'}
+          style={styles.detailToggle}>
           <View style={styles.detailBox}>
             <Text style={styles.digestLine}>
               校验摘要 {approval.digest.slice(0, 12)}… · 工具名 {approval.toolName}
@@ -180,7 +170,7 @@ export function AgentApprovalCard({
               ))
             )}
           </View>
-        </Collapse>
+        </CollapsibleDrawer>
 
         <View style={styles.actions}>
           <Pressable
@@ -244,7 +234,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.warning,
-      elevation: tv.isDark ? 0 : 2,
       shadowColor,
       shadowOpacity: tv.isDark ? 0 : 0.06,
       shadowRadius: 10,
@@ -349,9 +338,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.dangerWash,
     },
     alertText: { color: C.danger, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.48, fontWeight: '500' },
-    detailToggle: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingVertical: 8, marginTop: 2 },
-    detailToggleText: { color: C.textTertiary, fontSize: tv.type.xs, fontWeight: '600' },
+    detailToggle: { marginHorizontal: -tv.space.lg, marginTop: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },
     detailBox: {
+      marginHorizontal: tv.space.lg,
       padding: tv.space.sm + 2,
       borderRadius: tv.radius.sm + 2,
       backgroundColor: C.bg,

@@ -19,6 +19,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import com.dshpocket.agent.background.BackgroundDisplayController
 import android.view.accessibility.AccessibilityWindowInfo
 import com.dshpocket.agent.core.ActionSafetyPolicy
 import com.dshpocket.agent.core.AppCatalog
@@ -32,6 +33,7 @@ import com.dshpocket.agent.core.ChatHeaderContactExtractor
 import com.dshpocket.agent.core.QuickPassStore
 import com.dshpocket.agent.core.SafeChatInputPolicy
 import com.dshpocket.agent.core.ScrollFallbackPolicy
+import com.dshpocket.agent.core.WirelessPairingDialog
 import com.dshpocket.agent.core.ElementRelocator
 import com.dshpocket.agent.core.PlaybookObservation
 import com.dshpocket.agent.core.PlaybookRunTracker
@@ -129,10 +131,17 @@ class OutpostAccessibilityService : AccessibilityService() {
             return true
         }
 
+        @Synchronized internal fun activeOverlayContext(): android.content.Context? =
+            instance?.takeIf { runCatching { it.serviceInfo }.getOrNull() != null }
+
+        /** Strictly read-only scan of visible com.android.settings windows for Wireless Debugging pairing code/port. */
+        internal fun readSettingsPairingDialog(): WirelessPairingDialog.Fields? =
+            instance?.scanSettingsPairingDialog()
+
         @Synchronized internal fun disconnectClientForAcceptance(context: android.content.Context): Boolean {
             if (!com.dshpocket.BuildConfig.DEBUG || context.packageName != "com.dshoutpost.p1.p6next" || frameworkBinding == null) return false
             instance = null
-            com.dshpocket.agent.background.BackgroundDisplayController.get(context).requestAccessibilityRepair()
+            BackgroundDisplayController.get(context).requestAccessibilityRepair()
             return true
         }
 
@@ -287,7 +296,7 @@ class OutpostAccessibilityService : AccessibilityService() {
         synchronized(Companion) { frameworkBinding = this; instance = this }
         capsule?.close()
         capsule = FloatingCapsuleController(this).also { it.start() }
-        com.dshpocket.agent.background.BackgroundDisplayController.onAccessibilityBindingChanged()
+        BackgroundDisplayController.onAccessibilityBindingChanged()
         Log.i("DshPhoneA11y", "service connected")
         PhoneBridge.notifyCapabilitiesChanged("accessibility_connected")
     }
@@ -310,6 +319,15 @@ class OutpostAccessibilityService : AccessibilityService() {
             capsule?.onWindowChanged(changedContentWindow)
         }
         if (event != null) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                BackgroundDisplayController.activePairingGuide()?.pairingCard?.let { card ->
+                    runCatching { scanSettingsPairingDialog() }
+                        .getOrNull()
+                        ?.let { pair -> card.post { card.applyDetectedPair(pair) } }
+                }
+            }
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) capsule?.onContentChanged(event.windowId)
             PhoneScreenEvents.signal()
             TeachRureaSession.record(this, event)
@@ -342,6 +360,54 @@ class OutpostAccessibilityService : AccessibilityService() {
             ?.root?.packageName?.toString()
     }.getOrNull()
 
+    private fun scanSettingsPairingDialog(): WirelessPairingDialog.Fields? = runCatching {
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        val seenWindowIds = HashSet<Int>()
+        val defaultWindows = if (Build.VERSION.SDK_INT >= 30) {
+            windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY).orEmpty()
+        } else {
+            windows.orEmpty()
+        }
+        for (window in defaultWindows) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = window.root ?: continue
+            if (root.packageName?.toString() == "com.android.settings" && seenWindowIds.add(window.id)) {
+                roots.add(root)
+            }
+        }
+        rootInActiveWindow?.takeIf {
+            it.packageName?.toString() == "com.android.settings" && seenWindowIds.add(it.windowId)
+        }?.let(roots::add)
+
+        for (root in roots) {
+            val lines = mutableListOf<String>()
+            var codeById: String? = null
+            var endpointById: String? = null
+            var remaining = 200
+            fun visit(node: AccessibilityNodeInfo) {
+                if (--remaining < 0 || node.isPassword || node.isEditable) return
+                val text = node.text?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty() && node.isVisibleToUser) {
+                    lines.add(text)
+                    val resId = node.viewIdResourceName.orEmpty()
+                    if (resId == "com.android.settings:id/pairing_code" || resId.endsWith(":id/pairing_code")) {
+                        codeById = text
+                    } else if (resId == "com.android.settings:id/ip_addr" || resId.endsWith(":id/ip_addr")) {
+                        endpointById = text
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    if (remaining <= 0) break
+                    node.getChild(i)?.let(::visit)
+                }
+            }
+            visit(root)
+            val parsed = WirelessPairingDialog.read("com.android.settings", lines, codeById, endpointById)
+            if (parsed != null) return@runCatching parsed
+        }
+        null
+    }.getOrNull()
+
     private fun clearFrameworkBinding() {
         capsule?.close()
         capsule = null
@@ -352,7 +418,7 @@ class OutpostAccessibilityService : AccessibilityService() {
             instance = null
         }
         com.dshpocket.agent.background.MainScreenSpillMonitor.onMainWindowChange(applicationContext)
-        com.dshpocket.agent.background.BackgroundDisplayController.onAccessibilityBindingChanged()
+        BackgroundDisplayController.onAccessibilityBindingChanged()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {

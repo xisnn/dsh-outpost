@@ -18,7 +18,7 @@ export const RUREA_SCENE_OPTIONS: readonly {
 ];
 
 export type CallBackgroundSelection =
-  | { kind: 'builtin'; brand: BrandId; scene?: RureaSceneMode }
+  | { kind: 'builtin'; brand: BrandId; renderMode?: 'live2d' | 'static'; scene?: RureaSceneMode }
   | { kind: 'custom'; uri: string; name: string };
 
 export function isRureaSceneMode(value: unknown): value is RureaSceneMode {
@@ -86,7 +86,9 @@ function isSelection(value: unknown): value is CallBackgroundSelection {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
   if (item.kind === 'builtin') {
-    return isBrandId(item.brand) && (item.scene === undefined || isRureaSceneMode(item.scene));
+    return isBrandId(item.brand) &&
+      (item.renderMode === undefined || item.renderMode === 'static' || item.renderMode === 'live2d') &&
+      (item.scene === undefined || isRureaSceneMode(item.scene));
   }
   return (
     item.kind === 'custom' &&

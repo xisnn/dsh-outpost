@@ -135,7 +135,7 @@ export function SettingsAppearancePage({
 
       <SectionLabel text="交互手感" />
       <View style={styles.card}>
-        <View style={styles.approvalHead}>
+        <View style={[styles.approvalHead, styles.focusRow]}>
           <SettingsRowHighlight focusKey={FOCUS_KEYS.HAPTICS} />
           <Text style={[styles.capTitle, { flex: 1 }]}>交互触感反馈</Text>
           <Switch
@@ -152,7 +152,7 @@ export function SettingsAppearancePage({
           />
         </View>
         {hapticsEnabled ? (
-          <View style={{ marginTop: tv.space.md, gap: tv.space.sm }}>
+          <View style={[styles.focusRow, { gap: tv.space.sm }]}>
             <SettingsRowHighlight focusKey={FOCUS_KEYS.HAPTIC_INTENSITY} />
             <View style={styles.approvalHead}>
               <Text style={[styles.capSub, { flex: 1 }]}>震感档位</Text>
@@ -224,13 +224,14 @@ export function SettingsSafetyPage({
       </View>
       <SectionLabel text="审批策略" />
       <View style={styles.card}>
+        <SettingsRowHighlight focusKey={FOCUS_KEYS.APPROVAL_MODE} />
         <View style={styles.approvalList}>
-          <SettingsRowHighlight focusKey={FOCUS_KEYS.APPROVAL_MODE} />
           {APPROVAL_MODE_OPTIONS.map((option) => {
             const selected = approvalMode === option.value;
             return (
               <Pressable
                 key={option.value}
+                feedback="row"
                 onPress={() => onChooseApprovalMode(option.value)}
                 accessibilityRole="button"
                 accessibilityLabel={`切换审批策略为 ${option.label}`}

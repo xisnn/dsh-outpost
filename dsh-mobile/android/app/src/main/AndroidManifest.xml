@@ -200,6 +200,12 @@
         android:name="com.dshpocket.agent.AgentScheduledWakeJob"
         android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
+      <activity
+        android:name="com.dshpocket.agent.background.BackgroundPairingInputActivity"
+        android:exported="false" android:excludeFromRecents="true" android:taskAffinity=""
+        android:launchMode="singleTop" android:noHistory="true"
+        android:windowSoftInputMode="stateVisible|adjustResize"
+        android:theme="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar" />
       <receiver
         android:name="com.dshpocket.agent.background.BackgroundPairingReceiver"
         android:exported="false" />

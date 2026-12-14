@@ -390,7 +390,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingTop: railInset,
       paddingBottom: tv.space.xs,
       overflow: 'hidden',
-      elevation: tv.isDark ? 0 : 1,
       shadowColor,
       shadowOpacity: tv.isDark ? 0 : 0.07,
       shadowRadius: 8,

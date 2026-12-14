@@ -186,6 +186,7 @@ export function makeSettingsStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
+      overflow: 'hidden',
     },
     presetGrid: {
       flexDirection: 'row',
@@ -359,33 +360,17 @@ export function makeSettingsStyles(tv: ReturnType<typeof useTheme>) {
       minHeight: 46,
     },
     advancedToggle: {
+      marginHorizontal: -HIG_ROW_PADDING_H,
       marginTop: tv.space.md,
-      minHeight: 44,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingTop: tv.space.sm,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.border,
-      gap: 8,
     },
-    advancedToggleText: {
-      color: C.brand,
-      fontSize: tv.type.xs + 0.5,
-      fontWeight: '600',
-    },
-    advancedSummary: {
-      color: C.textTertiary,
-      fontSize: tv.type.xs,
-      flexShrink: 1,
+    advancedToggleBottom: {
+      marginBottom: -HIG_ROW_PADDING_H,
     },
     advancedBox: {
-      marginTop: tv.space.sm,
-      padding: tv.space.md,
-      borderRadius: tv.radius.md,
-      backgroundColor: C.bgRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: C.border,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingBottom: tv.space.md,
     },
     catalogToolbar: {
       flexDirection: 'row',
@@ -591,10 +576,16 @@ export function makeSettingsStyles(tv: ReturnType<typeof useTheme>) {
       color: C.textSecondary,
       fontWeight: '600',
     },
+    focusRow: {
+      marginHorizontal: -HIG_ROW_PADDING_H,
+      paddingHorizontal: HIG_ROW_PADDING_H,
+      paddingVertical: tv.space.sm,
+    },
     approvalList: {
       gap: 8,
     },
     approvalCard: {
+      overflow: 'hidden',
       padding: tv.space.sm + 2,
       borderRadius: tv.radius.md,
       backgroundColor: C.fillControl,

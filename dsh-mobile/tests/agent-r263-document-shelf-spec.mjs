@@ -252,8 +252,10 @@ test('floating avatar is 76-84dp, follows brand/custom avatar, and yields to the
   assert.ok(size >= 76 && size <= 84, `avatar size ${size} outside 76-84dp`);
   assert.match(src, /floatingAvatar && !showWelcome/);
   assert.match(src, /variant="hero"/);
-  // R27.9.2：移除整宽矩形遮罩（avatarScrollFeather / floatingAvatarFeather），仅保留圆形悬浮头像浮层。
+  // 悬浮圆形头像浮于顶层，下方仅叠加同底色平滑渐变羽化遮罩（无实心横条），文字滚动自然渐隐。
   assert.match(src, /styles\.floatingAvatarOverlay/);
+  assert.match(src, /styles\.floatingAvatarFadeMask/);
+  assert.match(src, /buildAvatarFadeGradient\(tv\.colors\.bg\)/);
   assert.doesNotMatch(src, /styles\.avatarScrollFeather|styles\.floatingAvatarFeather/);
   // 收起态通话横条在 NavHost header 上，结构上不与头像带重叠。
   assert.match(read('src/rurea/RureaApp.tsx'), /header=\{<CallBanner \/>\}/);

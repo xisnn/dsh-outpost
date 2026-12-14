@@ -1,6 +1,7 @@
-import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   Animated,
+  DeviceEventEmitter,
   Easing,
   findNodeHandle,
   Image,
@@ -40,13 +41,15 @@ const NativeCallBackgroundView =
     ? requireNativeComponent<{uri: string; playing: boolean; style?: object}>('RureaCallBackgroundView')
     : null;
 
+type BridgeMessage = {viewTag?: number; seq?: number; data?: string};
+
 type NativeCallLive2DProps = {
   callState: Live2DCallMode;
   backgroundMode: RureaSceneMode;
   paused: boolean;
   reducedMotion: boolean;
   interruptSeq: number;
-  onBridgeMessage?: (event: {nativeEvent?: {data?: string}}) => void;
+  onBridgeMessage?: (event: {nativeEvent?: BridgeMessage}) => void;
   style?: object;
 };
 
@@ -107,6 +110,7 @@ export interface CallPortraitProps {
   energy: Animated.Value;
   brand: BrandId;
   background?: CallBackgroundSelection;
+  backgroundPending?: boolean;
   callState?: CallState;
   live2dMode?: Live2DCallMode;
   paused?: boolean;
@@ -127,6 +131,7 @@ export const CallPortrait = memo(function CallPortrait({
   energy,
   brand,
   background,
+  backgroundPending,
   callState,
   live2dMode,
   paused,
@@ -140,21 +145,24 @@ export const CallPortrait = memo(function CallPortrait({
   const [loaded, setLoaded] = useState(false);
   const [glReady, setGlReady] = useState(false);
   const [glFailed, setGlFailed] = useState(false);
+  const glReadyRef = useRef(false);
+  const glFailedRef = useRef(false);
   const live2dRef = useRef<unknown>(null);
-  const live2dOpacity = useRef(new Animated.Value(0.01)).current;
+  const lastMessage = useRef<BridgeMessage>({});
   const lastAudioSentAtRef = useRef(0);
 
   const portraitBrand = background?.kind === 'builtin' ? background.brand : brand;
   const art = brandArt[portraitBrand];
   const customBackground = background?.kind === 'custom' ? {uri: background.uri} : null;
   const sceneMode = getRureaSceneMode(background);
-  const useLive2D = shouldUseLive2DPortrait({
+  const liveRequested = !backgroundPending && shouldUseLive2DPortrait({
     platform: Platform?.OS,
     hasNativeView: !!NativeCallLive2DView,
     brand,
     background,
-    failed: glFailed,
+    failed: false,
   });
+  const useLive2D = liveRequested && !glFailed;
   const effectivePaused = paused ?? !animate;
   const effectiveReduced = reducedMotion ?? !animate;
   const effectiveLive2DMode = live2dMode ?? mapVoiceCallStateToLive2D(callState ?? 'Idle');
@@ -173,16 +181,23 @@ export const CallPortrait = memo(function CallPortrait({
   }, [fallbackAnimate, pulse]);
 
   useEffect(() => {
-    if (!useLive2D) {
+    if (!liveRequested) {
+      glFailedRef.current = false;
+      setGlFailed(false);
+      lastMessage.current = {};
+      glReadyRef.current = false;
       setGlReady(false);
-      live2dOpacity.setValue(0.01);
       onActiveSceneChange?.(null);
     }
-  }, [useLive2D, live2dOpacity, onActiveSceneChange]);
+  }, [liveRequested, onActiveSceneChange]);
 
   useEffect(() => {
     if (!useLive2D || glReady) return;
     const timer = setTimeout(() => {
+      if (glReadyRef.current || glFailedRef.current) return;
+      glReadyRef.current = false;
+      glFailedRef.current = true;
+      setGlReady(false);
       setGlFailed(true);
       onActiveSceneChange?.(null);
       onWebGLError?.({
@@ -209,43 +224,47 @@ export const CallPortrait = memo(function CallPortrait({
     });
   }, [useLive2D, glReady, effectivePaused, audioLevelSource]);
 
-  const handleBridgeMessage = (event: {nativeEvent?: {data?: string}}) => {
-    const raw = event?.nativeEvent?.data;
-    if (typeof raw !== 'string') return;
+  const receive = useCallback(({viewTag, seq, data: raw}: BridgeMessage) => {
+    if (!useLive2D || glFailedRef.current || typeof raw !== 'string') return;
+    const nativeTag = typeof findNodeHandle === 'function'
+      ? findNodeHandle(live2dRef.current as Parameters<typeof findNodeHandle>[0])
+      : null;
+    if (viewTag != null && nativeTag != null && viewTag !== nativeTag) return;
+    const last = lastMessage.current;
+    if (seq == null ? last.data === raw : seq <= (last.seq ?? 0)) return;
     const parsed = parseLive2DBridgeEvent(raw);
     if (!parsed) return;
+    lastMessage.current = {seq, data: raw};
     if (parsed.type === 'ready') {
+      if (glReadyRef.current) return;
+      glReadyRef.current = true;
       setGlReady(true);
       onActiveSceneChange?.(parsed.activeBackground);
       onWebGLReady?.(parsed);
-      if (effectiveReduced || typeof Animated.timing !== 'function') {
-        live2dOpacity.setValue(1);
-      } else {
-        Animated.timing(live2dOpacity, {
-          toValue: 1,
-          duration: 260,
-          delay: 80,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-          isInteraction: false,
-        }).start();
-      }
       return;
     }
     if (parsed.type === 'stateChanged') {
-      onActiveSceneChange?.(parsed.activeBackground);
+      if (glReadyRef.current) {
+        onActiveSceneChange?.(parsed.activeBackground);
+      }
       return;
     }
     if (parsed.type === 'error') {
+      glReadyRef.current = false;
+      setGlReady(false);
+      onActiveSceneChange?.(null);
       if (!parsed.recoverable) {
-        setGlReady(false);
+        glFailedRef.current = true;
         setGlFailed(true);
-        live2dOpacity.setValue(0.01);
-        onActiveSceneChange?.(null);
       }
       onWebGLError?.(parsed);
     }
-  };
+  }, [useLive2D, onActiveSceneChange, onWebGLReady, onWebGLError]);
+  useLayoutEffect(() => {
+    if (!useLive2D) return;
+    const sub = DeviceEventEmitter.addListener('RureaCallLive2DEvent', receive);
+    return () => sub.remove();
+  }, [useLive2D, receive]);
   const scale = Math.max(width / 768, height / 1376);
   const frame = {width: 768 * scale, height: 1376 * scale};
   const left = (width - frame.width) / 2, top = (height - frame.height) / 2;
@@ -272,7 +291,7 @@ export const CallPortrait = memo(function CallPortrait({
         transform: [{scale: fallbackAnimate ? Animated.add(1, Animated.add(Animated.multiply(pulse, 0.016), Animated.multiply(energy, 0.024))) : 1}] }]} /> : null}
     {!customBackground && fallbackAnimate && petals.map((_, index) => <Petal key={index} index={index} width={width} height={height} tint={petalTint} />)}
     {useLive2D && NativeCallLive2DView ? (
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {opacity: live2dOpacity}]}>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <NativeCallLive2DView
           ref={live2dRef as never}
           callState={effectiveLive2DMode}
@@ -280,10 +299,10 @@ export const CallPortrait = memo(function CallPortrait({
           paused={effectivePaused}
           reducedMotion={effectiveReduced}
           interruptSeq={interruptSeq}
-          onBridgeMessage={handleBridgeMessage}
+          onBridgeMessage={({nativeEvent}) => nativeEvent && receive(nativeEvent)}
           style={StyleSheet.absoluteFill}
         />
-      </Animated.View>
+      </View>
     ) : null}
   </View>;
 });

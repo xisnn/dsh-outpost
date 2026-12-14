@@ -3,6 +3,7 @@ import {AppState, NativeModules, ScrollView, StyleSheet, Text, View} from 'react
 import {Header} from '../components/Header';
 import {MotionPressable} from '../components/MotionPressable';
 import {OpticalCapsule} from '../components/OpticalCapsule';
+import {CollapsibleDrawer} from '../components/CollapsibleDrawer';
 import {useDialog} from '../components/RureaDialog';
 import {SlideSegmented} from '../components/SlideSegmented';
 import {ThemedTextInput} from '../components/ThemedTextInput';
@@ -92,7 +93,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   const dialog = useDialog();
   const [state, setState] = useState<Snapshot>();
   const [status, setStatus] = useState('');
-  const [activeCard, setActiveCard] = useState<'free' | 'natural' | 'realtime'>('free');
+  const [naturalOpen, setNaturalOpen] = useState(false);
+  const [realtimeOpen, setRealtimeOpen] = useState(false);
   const [natural, setNatural] = useState(defaults);
   const [realtime, setRealtime] = useState(defaults);
   const [reuseNaturalId, setReuseNaturalId] = useState<string | null>(null);
@@ -151,9 +153,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
     const naturalProfile = state.profiles.find(p => p.id === NATURAL_ID || (p.mode !== 'realtime' && p.id === state.selected));
     const realtimeProfile = state.profiles.find(p => p.id === REALTIME_ID || p.mode === 'realtime');
     const firstModel = state.reusableModels?.[0] ?? null;
-    if (selectedProfile?.mode === 'realtime') setActiveCard('realtime');
-    else if (selectedProfile) setActiveCard('natural');
-    else setActiveCard('free');
+    setRealtimeOpen(selectedProfile?.mode === 'realtime');
+    setNaturalOpen(!!selectedProfile && selectedProfile.mode !== 'realtime');
 
     if (firstModel) {
       setReuseNaturalId(firstModel.id);
@@ -389,7 +390,6 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
   const packRatio =
     pack && pack.total > 0 ? Math.min(100, Math.max(4, Math.round((pack.progress * 100) / pack.total))) : 18;
   const needOfflinePack = state ? !state.systemAsrAvailable || Boolean(pack?.installed) || Boolean(pack?.busy) : false;
-  const showOfflineArea = needOfflinePack || offlineExpanded;
 
   const voicePillsView = (form: typeof defaults, setForm: UpdateForm) => (
     <View style={s.pillGroup}>
@@ -436,6 +436,80 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
     },
   ];
 
+  const offlinePanel = (
+    <View style={[s.subPanel, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
+      <View style={s.packHeader}>
+        <Text style={[s.subTitle, {color: colors.text}]}>
+          {state?.systemAsrAvailable ? '离线中文语音包' : '检测到手机缺少系统语音识别'}
+        </Text>
+        <View style={[s.badge, {backgroundColor: pack?.installed ? colors.successWash : colors.fillControl}]}>
+          <Text style={[s.badgeText, {color: pack?.installed ? colors.success : colors.textSecondary}]}>
+            {pack?.installed ? '已安装 · ' + size(pack.bytes) : '未安装'}
+          </Text>
+        </View>
+      </View>
+      <Text style={[s.hint, {color: colors.textSecondary}]}>
+        下载约 42 MiB 离线中文语音包，无网也能顺畅语音输入与通话。
+      </Text>
+      {pack?.busy || installing ? (
+        <View style={s.progressWrap}>
+          <Text style={[s.hint, {color: colors.text, fontVariant: ['tabular-nums']}]}>
+            正在下载：{size(pack?.progress || 0)} / {size(pack?.total || 0)}
+          </Text>
+          <View style={[s.track, {backgroundColor: colors.fillControl}]}>
+            <View style={[s.fill, {width: `${packRatio}%`, backgroundColor: colors.brand}]} />
+          </View>
+          {button('取消下载', () => api.cancelPack(), {tone: 'danger'})}
+        </View>
+      ) : (
+        <View style={s.actionRow}>
+          {!!pack?.installed &&
+            button(
+              '卸载',
+              () =>
+                dialog('卸载离线中文语音包？', '将释放 ' + size(pack.bytes) + ' 空间。', [
+                  {text: '保留', style: 'cancel'},
+                  {
+                    text: '卸载',
+                    style: 'destructive',
+                    onPress: () => {
+                      void perform(() => api.uninstall(), '已卸载离线中文语音包');
+                    },
+                  },
+                ]),
+              {tone: 'danger'},
+            )}
+          {button('本地导入', () => install(true))}
+          {button('下载离线中文语音包', () => install(false), {tone: 'primary'})}
+        </View>
+      )}
+      <SlideSegmented
+        compact
+        options={ROUTE_OPTIONS}
+        value={state?.policy ?? 'auto'}
+        onChange={k => {
+          void perform(() => api.policy(k));
+        }}
+        accessibilityLabel="语音识别策略"
+      />
+      <CollapsibleDrawer title="高级" open={customManifestOpen} onToggle={() => setCustomManifestOpen(v => !v)}
+        accessibilityLabel={customManifestOpen ? '收起离线包高级选项' : '展开离线包高级选项'}
+        subtitle="自定义离线包清单" style={{marginHorizontal: -12, marginBottom: -12}}>
+        <ThemedTextInput
+          accessibilityLabel="语音包清单"
+          placeholder="自定义离线包清单地址"
+          placeholderTextColor={colors.textFaint}
+          multiline
+          autoCapitalize="none"
+          autoCorrect={false}
+          value={manifest}
+          onChangeText={setManifest}
+          style={[s.input, {margin: 12, color: colors.text, borderColor: colors.borderStrong, backgroundColor: colors.bg}]}
+        />
+      </CollapsibleDrawer>
+    </View>
+  );
+
   return (
     <View style={{flex: 1, backgroundColor: colors.bg}}>
       <Header title="语音与通话" />
@@ -455,7 +529,8 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
             accessibilityLabel="选择免费随开随打"
             accessibilityState={{selected: isFreeActive}}
             onPress={() => {
-              setActiveCard('free');
+              setNaturalOpen(false);
+              setRealtimeOpen(false);
               choose('system', '');
             }}
             style={s.cardHead}
@@ -479,10 +554,6 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
           </MotionPressable>
 
           <View style={s.actionRow}>
-            {!needOfflinePack &&
-              button(offlineExpanded ? '收起离线语音包' : '离线中文语音包', () =>
-                setOfflineExpanded(v => !v),
-              )}
             {button('轻点试听', () => {
               setStatus('正在试听…');
               void perform(() => api.audition());
@@ -490,105 +561,18 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
             {!isFreeActive && button('切换到免费模式', () => choose('system', ''), {tone: 'primary'})}
           </View>
 
-          {showOfflineArea && (
-            <View style={[s.subPanel, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
-              <View style={s.packHeader}>
-                <Text style={[s.subTitle, {color: colors.text}]}>
-                  {state?.systemAsrAvailable ? '离线中文语音包' : '检测到手机缺少系统语音识别'}
-                </Text>
-                <View style={[s.badge, {backgroundColor: pack?.installed ? colors.successWash : colors.fillControl}]}>
-                  <Text style={[s.badgeText, {color: pack?.installed ? colors.success : colors.textSecondary}]}>
-                    {pack?.installed ? '已安装 · ' + size(pack.bytes) : '未安装'}
-                  </Text>
-                </View>
-              </View>
-              <Text style={[s.hint, {color: colors.textSecondary}]}>
-                下载约 42 MiB 离线中文语音包，无网也能顺畅语音输入与通话。
-              </Text>
-              {pack?.busy || installing ? (
-                <View style={s.progressWrap}>
-                  <Text style={[s.hint, {color: colors.text, fontVariant: ['tabular-nums']}]}>
-                    正在下载：{size(pack?.progress || 0)} / {size(pack?.total || 0)}
-                  </Text>
-                  <View style={[s.track, {backgroundColor: colors.fillControl}]}>
-                    <View style={[s.fill, {width: `${packRatio}%`, backgroundColor: colors.brand}]} />
-                  </View>
-                  {button('取消下载', () => api.cancelPack(), {tone: 'danger'})}
-                </View>
-              ) : (
-                <View style={s.actionRow}>
-                  {!!pack?.installed &&
-                    button(
-                      '卸载',
-                      () =>
-                        dialog('卸载离线中文语音包？', '将释放 ' + size(pack.bytes) + ' 空间。', [
-                          {text: '保留', style: 'cancel'},
-                          {
-                            text: '卸载',
-                            style: 'destructive',
-                            onPress: () => {
-                              void perform(() => api.uninstall(), '已卸载离线中文语音包');
-                            },
-                          },
-                        ]),
-                      {tone: 'danger'},
-                    )}
-                  {button('本地导入', () => install(true))}
-                  {button('下载离线中文语音包', () => install(false), {tone: 'primary'})}
-                </View>
-              )}
-              <SlideSegmented
-                compact
-                options={ROUTE_OPTIONS}
-                value={state?.policy ?? 'auto'}
-                onChange={k => {
-                  void perform(() => api.policy(k));
-                }}
-                accessibilityLabel="语音识别策略"
-              />
-              <MotionPressable
-                accessibilityRole="button"
-                accessibilityLabel={customManifestOpen ? '收起离线包高级选项' : '展开离线包高级选项'}
-                onPress={() => setCustomManifestOpen(v => !v)}
-                style={s.advToggle}
-              >
-                <OpticalCapsule
-                  height={32}
-                  kind="trailing-icon"
-                  trailingGlyph={customManifestOpen ? '▾' : '▸'}
-                  label="高级"
-                  fontSize={12.5}
-                  style={{backgroundColor: colors.fillControl}}
-                  textStyle={{color: colors.brand, fontWeight: '600'}}
-                  glyphStyle={{color: colors.brand}}
-                />
-              </MotionPressable>
-              {customManifestOpen && (
-                <ThemedTextInput
-                  accessibilityLabel="语音包清单"
-                  placeholder="自定义离线包清单地址"
-                  placeholderTextColor={colors.textFaint}
-                  multiline
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  value={manifest}
-                  onChangeText={setManifest}
-                  style={[s.input, {color: colors.text, borderColor: colors.borderStrong, backgroundColor: colors.bg}]}
-                />
-              )}
-            </View>
+          {needOfflinePack ? offlinePanel : (
+            <CollapsibleDrawer title="离线中文语音包" style={s.advToggle} open={offlineExpanded}
+              onToggle={() => setOfflineExpanded(v => !v)}>
+              {offlinePanel}
+            </CollapsibleDrawer>
           )}
         </View>
 
         {/* 卡 2：拟人好听音色 */}
-        <View style={cardStyle(isNaturalActive)}>
-          <MotionPressable
-            accessibilityRole="button"
-            accessibilityLabel="展开拟人好听音色设置"
-            accessibilityState={{expanded: activeCard === 'natural' || isNaturalActive}}
-            onPress={() => setActiveCard('natural')}
-            style={s.cardHead}
-          >
+        <CollapsibleDrawer style={[cardStyle(isNaturalActive), {padding: 0, gap: 0}]} open={naturalOpen}
+          accessibilityLabel={naturalOpen ? '收起拟人好听音色设置' : '展开拟人好听音色设置'}
+          onToggle={() => setNaturalOpen(v => !v)} headerStyle={s.cardHead} header={<>
             <View style={[s.cardIcon, {backgroundColor: isNaturalActive ? colors.brandWash : colors.fillControl}]}>
               <Text style={[s.cardIconText, {color: isNaturalActive ? colors.brand : colors.textSecondary}]}>✦</Text>
             </View>
@@ -605,64 +589,39 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                 更自然温暖的拟人说话声，一键复用已配好的大模型密钥即可启用。
               </Text>
             </View>
-          </MotionPressable>
-
-          {(activeCard === 'natural' || isNaturalActive) && (
-            <View style={[s.cardBody, {borderTopColor: colors.border}]}>
-              {keyReusePicker(natural, reuseNaturalId, setReuseNaturalId)}
-              {voicePillsView(natural, setNatural)}
-              <View style={s.actionRow}>
-                {isNaturalActive &&
-                  button('试听当前音色', () => {
-                    setStatus('正在试听…');
-                    void perform(() => api.audition());
-                  })}
-                {button(isNaturalActive ? '保存并应用音色' : '启用拟人音色', applyNaturalVoice, {
-                  tone: 'primary',
+          </>}>
+          <View style={[s.cardBody, {borderTopColor: colors.border}]}>
+            {keyReusePicker(natural, reuseNaturalId, setReuseNaturalId)}
+            {voicePillsView(natural, setNatural)}
+            <View style={s.actionRow}>
+              {isNaturalActive &&
+                button('试听当前音色', () => {
+                  setStatus('正在试听…');
+                  void perform(() => api.audition());
                 })}
-              </View>
-              <MotionPressable
-                accessibilityRole="button"
-                accessibilityLabel={naturalAdvanced ? '收起拟人音色高级参数' : '展开拟人音色高级参数'}
-                accessibilityState={{expanded: naturalAdvanced}}
-                onPress={() => setNaturalAdvanced(v => !v)}
-                style={s.advToggle}
-              >
-                <OpticalCapsule
-                  height={32}
-                  kind="trailing-icon"
-                  trailingGlyph={naturalAdvanced ? '▾' : '▸'}
-                  label="高级"
-                  fontSize={12.5}
-                  style={{backgroundColor: colors.fillControl}}
-                  textStyle={{color: colors.brand, fontWeight: '600'}}
-                  glyphStyle={{color: colors.brand}}
-                />
-                <Text style={[s.advHint, {color: colors.textTertiary}]}>自定义中转地址 · 单独密钥 · 语速</Text>
-              </MotionPressable>
-              {naturalAdvanced && (
-                <View style={[s.subPanel, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
-                  {field(natural, setNatural, 'base', '服务地址（选填）')}
-                  {field(natural, setNatural, 'speed', '语速（0.25–4）')}
-                  {field(natural, setNatural, 'speechModel', '朗读模型')}
-                  {field(natural, setNatural, 'asrModel', '转写模型')}
-                  {field(natural, setNatural, 'key', 'API Key', true)}
-                  {field(natural, setNatural, 'headers', '自定义请求头（可选）', true)}
-                </View>
-              )}
+              {button(isNaturalActive ? '保存并应用音色' : '启用拟人音色', applyNaturalVoice, {
+                tone: 'primary',
+              })}
             </View>
-          )}
-        </View>
+            <CollapsibleDrawer title="高级" open={naturalAdvanced} onToggle={() => setNaturalAdvanced(v => !v)}
+              accessibilityLabel={naturalAdvanced ? '收起拟人音色高级参数' : '展开拟人音色高级参数'}
+              subtitle="自定义中转地址、单独密钥、语速" style={s.advToggle}>
+              <View style={[s.subPanel, {marginHorizontal: 16, marginBottom: 16, backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
+                {field(natural, setNatural, 'base', '服务地址（选填）')}
+                {field(natural, setNatural, 'speed', '语速（0.25–4）')}
+                {field(natural, setNatural, 'speechModel', '朗读模型')}
+                {field(natural, setNatural, 'asrModel', '转写模型')}
+                {field(natural, setNatural, 'key', 'API Key', true)}
+                {field(natural, setNatural, 'headers', '自定义请求头（可选）', true)}
+              </View>
+            </CollapsibleDrawer>
+          </View>
+        </CollapsibleDrawer>
 
         {/* 卡 3：低延迟实时通话 */}
-        <View style={cardStyle(isRealtimeActive)}>
-          <MotionPressable
-            accessibilityRole="button"
-            accessibilityLabel="展开低延迟实时通话设置"
-            accessibilityState={{expanded: activeCard === 'realtime' || isRealtimeActive}}
-            onPress={() => setActiveCard('realtime')}
-            style={s.cardHead}
-          >
+        <CollapsibleDrawer style={[cardStyle(isRealtimeActive), {padding: 0, gap: 0}]} open={realtimeOpen}
+          accessibilityLabel={realtimeOpen ? '收起低延迟实时通话设置' : '展开低延迟实时通话设置'}
+          onToggle={() => setRealtimeOpen(v => !v)} headerStyle={s.cardHead} header={<>
             <View style={[s.cardIcon, {backgroundColor: isRealtimeActive ? colors.brandWash : colors.fillControl}]}>
               <Text style={[s.cardIconText, {color: isRealtimeActive ? colors.brand : colors.textSecondary}]}>◉</Text>
             </View>
@@ -679,47 +638,27 @@ export function SpeechSettingsScreen({active}: {active: boolean}) {
                 全双工语音直连，像打电话一样低延迟对讲、开口即可随时打断。
               </Text>
             </View>
-          </MotionPressable>
-
-          {(activeCard === 'realtime' || isRealtimeActive) && (
-            <View style={[s.cardBody, {borderTopColor: colors.border}]}>
-              {keyReusePicker(realtime, reuseRealtimeId, setReuseRealtimeId)}
-              {voicePillsView(realtime, setRealtime)}
-              <View style={s.actionRow}>
-                {button(isRealtimeActive ? '更新实时通话配置' : '启用低延迟实时通话', applyRealtimeCall, {
-                  tone: 'primary',
-                })}
-              </View>
-              <MotionPressable
-                accessibilityRole="button"
-                accessibilityLabel={realtimeAdvanced ? '收起实时通话高级参数' : '展开实时通话高级参数'}
-                accessibilityState={{expanded: realtimeAdvanced}}
-                onPress={() => setRealtimeAdvanced(v => !v)}
-                style={s.advToggle}
-              >
-                <OpticalCapsule
-                  height={32}
-                  kind="trailing-icon"
-                  trailingGlyph={realtimeAdvanced ? '▾' : '▸'}
-                  label="高级"
-                  fontSize={12.5}
-                  style={{backgroundColor: colors.fillControl}}
-                  textStyle={{color: colors.brand, fontWeight: '600'}}
-                  glyphStyle={{color: colors.brand}}
-                />
-                <Text style={[s.advHint, {color: colors.textTertiary}]}>自定义中转站参数与请求头</Text>
-              </MotionPressable>
-              {realtimeAdvanced && (
-                <View style={[s.subPanel, {backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
-                  {field(realtime, setRealtime, 'realtime', '实时连接地址')}
-                  {field(realtime, setRealtime, 'realtimeModel', '实时语音模型')}
-                  {field(realtime, setRealtime, 'key', '独立 API Key（留空则复用已选密钥）', true)}
-                  {field(realtime, setRealtime, 'headers', '自定义请求头（可选）', true)}
-                </View>
-              )}
+          </>}>
+          <View style={[s.cardBody, {borderTopColor: colors.border}]}>
+            {keyReusePicker(realtime, reuseRealtimeId, setReuseRealtimeId)}
+            {voicePillsView(realtime, setRealtime)}
+            <View style={s.actionRow}>
+              {button(isRealtimeActive ? '更新实时通话配置' : '启用低延迟实时通话', applyRealtimeCall, {
+                tone: 'primary',
+              })}
             </View>
-          )}
-        </View>
+            <CollapsibleDrawer title="高级" open={realtimeAdvanced} onToggle={() => setRealtimeAdvanced(v => !v)}
+              accessibilityLabel={realtimeAdvanced ? '收起实时通话高级参数' : '展开实时通话高级参数'}
+              subtitle="自定义中转站参数与请求头" style={s.advToggle}>
+              <View style={[s.subPanel, {marginHorizontal: 16, marginBottom: 16, backgroundColor: colors.bgRaised, borderColor: colors.border}]}>
+                {field(realtime, setRealtime, 'realtime', '实时连接地址')}
+                {field(realtime, setRealtime, 'realtimeModel', '实时语音模型')}
+                {field(realtime, setRealtime, 'key', '独立 API Key（留空则复用已选密钥）', true)}
+                {field(realtime, setRealtime, 'headers', '自定义请求头（可选）', true)}
+              </View>
+            </CollapsibleDrawer>
+          </View>
+        </CollapsibleDrawer>
       </ScrollView>
     </View>
   );
@@ -737,6 +676,7 @@ const s = StyleSheet.create({
   card: {
     borderRadius: HIG_GROUP_RADIUS,
     padding: 16,
+    overflow: 'hidden',
     gap: 12,
   },
   cardHead: {
@@ -755,6 +695,7 @@ const s = StyleSheet.create({
   cardIconText: {fontSize: 18, fontWeight: '700'},
   cardHeadMain: {flex: 1, gap: 4},
   cardTitleRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -774,12 +715,13 @@ const s = StyleSheet.create({
   },
   cardBody: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 12,
+    padding: 16,
     gap: 12,
   },
   pillGroup: {gap: 8},
   subPanel: {
     borderRadius: 12,
+    overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
     padding: 12,
     gap: 10,
@@ -796,15 +738,7 @@ const s = StyleSheet.create({
   },
   buttonFull: {width: '100%', alignSelf: 'stretch'},
   buttonText: {...capsuleTextStyle(13.5), fontWeight: '600'},
-  advToggle: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  advText: {fontSize: 13, fontWeight: '600'},
-  advHint: {fontSize: 12, flexShrink: 1},
+  advToggle: {marginHorizontal: -16, marginBottom: -16},
   input: {
     minHeight: 46,
     borderWidth: StyleSheet.hairlineWidth,

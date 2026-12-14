@@ -238,19 +238,42 @@ function createAnimatedHookHarness({ reduced = false, width = 411, height = 890 
   return { env, load, mount };
 }
 
-// ── 1. 悬浮圆形头像无整宽矩形遮罩 ──────────────────────────────────────────
+// ── 1. 悬浮圆形头像平滑纵向渐变羽化遮罩（无硬分割条） ────────────────────────
 
-test('floating avatar clears the message viewport while preserving its circular overlay and welcome yield', () => {
+test('floating avatar uses a theme-adaptive vertical gradient fade mask while keeping circular overlay and welcome yield', () => {
   const butler = `${read('src/screens/AgentButlerScreen.tsx')}\n${read('src/screens/AgentButlerFeed.tsx')}`;
   const styles = read('src/components/AgentButlerStyles.ts');
 
   assert.doesNotMatch(butler, /floatingAvatarBand|floatingAvatarFeather|avatarScrollFeather/);
   assert.doesNotMatch(styles, /floatingAvatarBand:|floatingAvatarFeather:|avatarScrollFeather:/);
+  assert.doesNotMatch(styles, /topBar:\s*\{[^}]*borderBottomWidth/);
   assert.match(butler, /styles\.floatingAvatarOverlay/);
+  assert.match(butler, /styles\.floatingAvatarFadeMask/);
+  assert.match(butler, /testID=\{showFloatingAvatar \? "floating-avatar-fade-mask" : "welcome-fade-mask"\}[\s\S]*pointerEvents="none"/);
   assert.match(butler, /floatingAvatar && !showWelcome && !uiFlags\.titleEditing/);
   assert.match(butler, /showFloatingAvatar[\s\S]{0,40}Math\.max\(FLOATING_AVATAR_SIZE, layout\.floatingAvatarHeight\)/);
-  assert.match(butler, /style=\{\[styles\.scroll, \{ marginTop: floatingAvatarInset \}\]\}/);
-  assert.match(styles, /floatingAvatarOverlay:\s*\{[\s\S]*position:\s*'absolute'[\s\S]*backgroundColor:\s*'transparent'/);
+  assert.match(butler, /style=\{styles\.scroll\}/);
+  assert.match(butler, /showFloatingAvatar \? \{ paddingTop: tv\.space\.sm \+ floatingAvatarInset \} : null/);
+  assert.match(styles, /floatingAvatarFadeMask:\s*\{[\s\S]*position:\s*'absolute'[\s\S]*zIndex:\s*3[\s\S]*backgroundColor:\s*'transparent'/);
+  assert.match(styles, /floatingAvatarOverlay:\s*\{[\s\S]*position:\s*'absolute'[\s\S]*zIndex:\s*4[\s\S]*backgroundColor:\s*'transparent'/);
+
+  // Verify pure gradient builder adapts across xuan-paper light, dark night, and Hotaru sakura backgrounds.
+  const styleMod = loadSource('components/AgentButlerStyles.ts', {
+    'react-native': { Platform: { OS: 'android' }, StyleSheet: { create: (x) => x, hairlineWidth: 1 } },
+  });
+  assert.ok(
+    styleMod.FLOATING_AVATAR_FEATHER_TAIL >= 24 && styleMod.FLOATING_AVATAR_FEATHER_TAIL <= 32,
+    `feather tail ${styleMod.FLOATING_AVATAR_FEATHER_TAIL} should extend 24-32dp past avatar bottom`,
+  );
+  const lightGrad = styleMod.buildAvatarFadeGradient('#FAF5EE');
+  assert.match(lightGrad, /^linear-gradient\(to bottom, rgba\(250,245,238,1\) 0%,/);
+  assert.match(lightGrad, /rgba\(250,245,238,0\) 100%\)$/);
+  const darkGrad = styleMod.buildAvatarFadeGradient('#141219');
+  assert.match(darkGrad, /^linear-gradient\(to bottom, rgba\(20,18,25,1\) 0%,/);
+  assert.match(darkGrad, /rgba\(20,18,25,0\) 100%\)$/);
+  const hotaruGrad = styleMod.buildAvatarFadeGradient('#FFF5F8');
+  assert.match(hotaruGrad, /^linear-gradient\(to bottom, rgba\(255,245,248,1\) 0%,/);
+  assert.match(hotaruGrad, /rgba\(255,245,248,0\) 100%\)$/);
 });
 
 // ── 2. 侧边抽屉关闭再开动画状态机 + 全宽右拉仲裁 + 自动收键盘 ──────────────
@@ -469,6 +492,8 @@ test('AgentSandboxScreen keeps SHA-256 import guard, isolates import from downlo
   if (typeof stop === 'function') stop();
 
   // 1) Empty manifest + tap 「从文件导入」: shows in-place SHA-256 hint, does NOT call download or toggle busy
+  screen.button('展开高级').props.onPress();
+  screen.render();
   const importBtn = screen.button('从文件导入');
   assert.equal(importBtn.props.style.flex, 1, 'import button must have fixed flex: 1 to prevent width squeeze');
   importBtn.props.onPress();

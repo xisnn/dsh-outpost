@@ -122,6 +122,7 @@ function harness(name = 'MotionCollapse.tsx', extra = '') {
     '../design/theme': { useTheme: () => ({}) },
     '../design/tokens': { motion: { thinkingCycleMs: 1600 }, toolMeta: () => ({}) },
     '../core/toolDiff': {}, './ui': { Collapse: 'Collapse' },
+    './CollapsibleDrawer': { CollapsibleDrawer: 'CollapsibleDrawer', CollapsibleChevron: 'CollapsibleChevron' },
     '../core/toolStatus': toolStatusModule,
     './MotionPressable': { MotionPressable: 'Pressable' }, './ToolOutputViewer': {},
   }, extra);
@@ -289,13 +290,12 @@ for (const [file, decoration] of [['ToolCard.tsx', 'PulseDot']]) {
   });
 }
 
-check('all three callers retain controlled Collapse and shared press feedback', () => {
+check('tool cards use the shared drawer and press feedback', () => {
   for (const file of ['ToolCard.tsx']) {
     const text = source(file);
-    assert.match(text, /<Collapse open=\{open\}>/);
-    assert.doesNotMatch(text, /\{open\s*\?\s*\(\s*<Collapse/);
+    assert.match(text, /<CollapsibleDrawer open=\{open\}/);
     assert.match(text, /MotionPressable as Pressable/);
-    assert.match(text, /accessibilityState=\{\{ expanded: open \}\}/);
+    assert.match(text, /accessibilityHint="展开或收起工具详情"/);
   }
   assert.match(source('ui.tsx'), /export \{ MotionCollapse as Collapse \} from '\.\/MotionCollapse'/);
 });

@@ -25,6 +25,7 @@ import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { OpticalCapsule } from '../components/OpticalCapsule';
 import { ScanSheet } from '../components/ScanSheet';
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { SystemAssistantCard } from '../components/SystemAssistantCard';
 import { SectionLabel } from '../components/ui';
 import { HIG_ACTION_ROW } from '../design/higLayout';
@@ -758,18 +759,6 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                     </Text>
                   </Pressable>
                   <Pressable
-                    onPress={() =>
-                      setExpandedTools((prev) => ({ ...prev, [node.id]: !prev[node.id] }))
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel={`${toolsExpanded ? '收起' : '查看'} ${node.name} 的工具列表`}
-                    style={styles.softBtn}
-                  >
-                    <Text style={styles.softBtnText}>
-                      {toolsExpanded ? '收起工具' : `工具 (${node.tools.length})`}
-                    </Text>
-                  </Pressable>
-                  <Pressable
                     onPress={() => openEditForm(node)}
                     disabled={busy || downgradeBlocked}
                     accessibilityRole="button"
@@ -789,7 +778,10 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                   </Pressable>
                 </View>
 
-                {toolsExpanded ? (
+                <CollapsibleDrawer open={toolsExpanded} onToggle={() => setExpandedTools((prev) => ({ ...prev, [node.id]: !prev[node.id] }))}
+                  title={toolsExpanded ? '收起工具列表' : `工具列表（${node.tools.length}）`}
+                  accessibilityLabel={`${toolsExpanded ? '收起' : '查看'} ${node.name} 的工具列表`}
+                  style={styles.toolsDrawer}>
                   <View style={styles.toolsList}>
                     {node.tools.length === 0 ? (
                       <Text style={styles.toolsEmpty}>
@@ -832,7 +824,7 @@ export function AgentNodesScreen({ active = true }: { active?: boolean }) {
                       })
                     )}
                   </View>
-                ) : null}
+                </CollapsibleDrawer>
               </View>
             );
           })
@@ -1035,6 +1027,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     emptyTitle: { color: C.text, fontSize: tv.type.base, fontWeight: '600' },
     emptyBody: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.55 },
     nodeCard: {
+      overflow: 'hidden',
       marginHorizontal: tv.layout.screenPadding,
       marginBottom: tv.space.md,
       padding: tv.space.md,
@@ -1090,12 +1083,14 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     dangerSoftText: { color: C.danger, fontSize: tv.type.xs, fontWeight: '500' },
     toolsList: {
+      paddingHorizontal: tv.space.md, paddingBottom: tv.space.md,
       marginTop: 6,
       paddingTop: 8,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.border,
       gap: 8,
     },
+    toolsDrawer: { marginTop: 4, marginHorizontal: -tv.space.md, marginBottom: -tv.space.md },
     toolsEmpty: { color: C.textTertiary, fontSize: tv.type.xs },
     toolItem: {
       padding: 10,

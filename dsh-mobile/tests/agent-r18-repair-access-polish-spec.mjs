@@ -75,6 +75,7 @@ test('repair switch stays off when saving fails and updates on a successful retr
   const h = hookHarness(react => loadSource('components/AppAccessPanel.tsx', {
     react, 'react-native': native, '../design/theme': {useTheme: () => ({colors: {}})},
     './MotionPressable': {MotionPressable: 'Pressable'},
+    './CollapsibleDrawer': {CollapsibleDrawer: 'CollapsibleDrawer'},
     './SettingsRows': {SettingsCard: 'SettingsCard', SettingsRow: 'SettingsRow', DangerSwitchCard: 'DangerSwitchCard'},
   }).AppAccessPanel, { section: 'phone' });
   const tick = () => new Promise(resolve => setImmediate(resolve));

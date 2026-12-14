@@ -1,3 +1,4 @@
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Platform, StyleSheet, Switch, Text, View} from 'react-native';
 import {agentClient, type AgentSessionsState, type AgentSessionSummary} from '../core/agent';
@@ -313,15 +314,10 @@ export function BuddyPanel({
 
                 {!creating && id && (
                   <>
-                    <View style={styles.sectionCard}>
-                      <View style={styles.cardHeaderRow}>
-                        <Text style={styles.cardTitle}>独立人格</Text>
-                        {button(persona ? '收起编辑器' : '编辑人格', () => setPersona(!persona), {
-                          selected: persona,
-                        })}
-                      </View>
-                      {persona && <SoulPersonaEditor session={id} />}
-                    </View>
+                    <CollapsibleDrawer title="独立人格" open={persona} disabled={busy} onToggle={() => setPersona(!persona)}
+                      accessibilityLabel={persona ? '收起编辑器' : '编辑人格'} style={[styles.sectionCard, {padding: 0, gap: 0}]}>
+                      <View style={{padding: tv.space.md}}><SoulPersonaEditor session={id} /></View>
+                    </CollapsibleDrawer>
 
                     <View style={styles.sectionCard}>
                       <Text style={styles.cardTitle}>工作区与授权目录</Text>

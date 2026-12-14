@@ -2,7 +2,11 @@ import React from 'react';
 import { ScrollView, Text, View, type GestureResponderHandlers, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 
 import { AgentApprovalPrompt } from '../components/AgentApprovalPrompt';
-import type { makeAgentButlerStyles } from '../components/AgentButlerStyles';
+import {
+  buildAvatarFadeGradient,
+  FLOATING_AVATAR_FEATHER_TAIL,
+  type makeAgentButlerStyles,
+} from '../components/AgentButlerStyles';
 import { AgentDeliverableList } from '../components/AgentDeliverableCard';
 import { AgentExecutionTimeline } from '../components/AgentExecutionTimeline';
 import { AgentMessageAttachments } from '../components/AgentMessageAttachments';
@@ -42,7 +46,7 @@ import {
 } from '../core/agentRecovery';
 import type { ChatCompactVisibility } from '../core/chatDisplayPreference';
 import { HorizontalGestureYieldProvider } from '../core/horizontalGestureYield';
-import type { OnboardingState, OnboardingStep, Progress } from '../core/onboarding';
+import { resumeCardStep, type OnboardingState, type OnboardingStep, type Progress } from '../core/onboarding';
 import type { StreamingBubbleState } from '../core/agentStream';
 import { useTheme } from '../design/theme';
 
@@ -245,6 +249,7 @@ export function AgentButlerFeed({
   onQueueAction,
 }: AgentButlerFeedProps) {
   const tv = useTheme();
+  const showResume = progress === 'done' && onboardingState && !onboardingState.cardDismissed && resumeCardStep(onboardingState);
   const handoffBackground = handoff?.background === true;
   const handoffHandedOver = handoffBackground && handoff?.stage === 'handed_over';
   const handoffProblem = handoff?.problem ?? null;
@@ -261,30 +266,6 @@ export function AgentButlerFeed({
         onChatBoundsChange(width, height);
       }}
     >
-      {showFloatingAvatar ? (
-        <View
-          style={styles.floatingAvatarOverlay}
-          pointerEvents="box-none"
-          onLayout={(event) => {
-            const h = Math.round(event.nativeEvent.layout.height);
-            if (h > 0) onFloatingAvatarHeightChange(h);
-          }}
-        >
-          <RureaLiveAvatar
-            variant="hero"
-            size={FLOATING_AVATAR_SIZE}
-            active={running}
-            visible={visible}
-            unconfigured={!configured}
-            avatarValue={activeSession?.buddyId ? activeBuddySession?.avatar : undefined}
-            onTap={onOpenSessionInfo}
-            accessibilityLabel={`${activeSession?.buddyId ? activeBuddySession?.title ?? displayName : displayName}，查看当前对话信息`}
-            accessibilityHint="轻触查看当前对话信息"
-            imageAccessibilityLabel={`${activeSession?.buddyId ? activeBuddySession?.title ?? displayName : displayName} 头像`}
-          />
-        </View>
-      ) : null}
-
       <HorizontalGestureYieldProvider value={markHorizontalChildTouch}>
         <ScrollView
           ref={scrollRef}
@@ -292,8 +273,12 @@ export function AgentButlerFeed({
           maintainVisibleContentPosition={
             !hasAndroidImeInsets && reading && !searchWindow ? { minIndexForVisible: 0 } : undefined
           }
-          style={[styles.scroll, { marginTop: floatingAvatarInset }]}
-          contentContainerStyle={[styles.messages, showWelcome ? styles.messagesWelcome : null]}
+          style={styles.scroll}
+          contentContainerStyle={[
+            styles.messages,
+            showFloatingAvatar ? { paddingTop: tv.space.sm + floatingAvatarInset } : null,
+            showWelcome ? styles.messagesWelcome : null,
+          ]}
           keyboardShouldPersistTaps="handled"
           scrollEventThrottle={32}
           onLayout={(event) => {
@@ -318,7 +303,7 @@ export function AgentButlerFeed({
             </View>
           ) : null}
 
-          {progress === 'done' && onboardingState ? (
+          {showResume && onboardingState ? (
             <OnboardingResumeCard
               state={onboardingState}
               onContinue={onContinueOnboarding}
@@ -388,6 +373,7 @@ export function AgentButlerFeed({
               buddySession={activeSession?.buddyId ? activeSession : null}
               welcomeCache={welcomeCache}
               viewportHeight={chatBoundsHeight}
+              hasTopCard={Boolean(showResume || recovery || storageNotice)}
               sessionKey={activeSession?.id ?? ''}
               scrollOffsetRef={scrollOffsetRef}
               onSelectPrompt={onSelectPrompt}
@@ -800,6 +786,45 @@ export function AgentButlerFeed({
           ))}
         </ScrollView>
       </HorizontalGestureYieldProvider>
+
+      {showFloatingAvatar || showWelcome ? (
+          <View
+            testID={showFloatingAvatar ? "floating-avatar-fade-mask" : "welcome-fade-mask"}
+            pointerEvents="none"
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              styles.floatingAvatarFadeMask,
+              {
+                height: showFloatingAvatar ? floatingAvatarInset + FLOATING_AVATAR_FEATHER_TAIL : 22,
+                experimental_backgroundImage: buildAvatarFadeGradient(tv.colors.bg),
+              },
+            ]}
+          />
+      ) : null}
+      {showFloatingAvatar ? (
+          <View
+            style={styles.floatingAvatarOverlay}
+            pointerEvents="box-none"
+            onLayout={(event) => {
+              const h = Math.round(event.nativeEvent.layout.height);
+              if (h > 0) onFloatingAvatarHeightChange(h);
+            }}
+          >
+            <RureaLiveAvatar
+              variant="hero"
+              size={FLOATING_AVATAR_SIZE}
+              active={running}
+              visible={visible}
+              unconfigured={!configured}
+              avatarValue={activeSession?.buddyId ? activeBuddySession?.avatar : undefined}
+              onTap={onOpenSessionInfo}
+              accessibilityLabel={`${activeSession?.buddyId ? activeBuddySession?.title ?? displayName : displayName}，查看当前对话信息`}
+              accessibilityHint="轻触查看当前对话信息"
+              imageAccessibilityLabel={`${activeSession?.buddyId ? activeBuddySession?.title ?? displayName : displayName} 头像`}
+            />
+          </View>
+      ) : null}
 
       <JumpToBottomFab
         visible={showJumpFab}

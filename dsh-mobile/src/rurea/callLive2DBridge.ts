@@ -167,7 +167,7 @@ export function shouldUseLive2DPortrait(opts: {
   failed: boolean;
 }): boolean {
   if (opts.platform !== 'android' || !opts.hasNativeView || opts.failed) return false;
-  if (opts.background?.kind === 'custom') return false;
+  if (opts.background?.kind === 'custom' || opts.background?.renderMode === 'static') return false;
   const portraitBrand = opts.background?.kind === 'builtin' ? opts.background.brand : opts.brand;
   return portraitBrand === 'rurea';
 }
@@ -177,9 +177,12 @@ export function resolveVoiceCallDarkChrome(opts: {
   brand: BrandId;
   background?: CallBackgroundSelection;
   live2dReady: boolean;
-  activeScene: ResolvedRureaScene;
+  live2dFailed?: boolean;
+  activeScene: ResolvedRureaScene | null;
 }): boolean {
-  if (!opts.live2dReady || opts.background?.kind === 'custom') return opts.isDark;
+  if (!opts.live2dReady || opts.live2dFailed || !opts.activeScene || opts.background?.kind === 'custom' || opts.background?.renderMode === 'static') {
+    return opts.isDark;
+  }
   const portraitBrand = opts.background?.kind === 'builtin' ? opts.background.brand : opts.brand;
   if (portraitBrand !== 'rurea') return opts.isDark;
   return opts.activeScene !== 'daylight';

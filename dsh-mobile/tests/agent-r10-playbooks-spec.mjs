@@ -81,6 +81,7 @@ function playbooksHarness(bridge, initial = {}) {
       '../components/Header': { Header: 'Header' },
       '../components/AppPlaybookIcon': { AppPlaybookIcon: 'AppPlaybookIcon' },
       '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/CollapsibleDrawer': { CollapsibleDrawer: 'CollapsibleDrawer' },
       '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
       '../design/theme': { useTheme: () => ({ ...theme }) },
     }).AgentPlaybooksScreen;

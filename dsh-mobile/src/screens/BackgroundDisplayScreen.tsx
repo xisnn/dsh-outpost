@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { AgentTouchFeedbackOverlay } from '../components/AgentTouchFeedbackOverlay';
@@ -106,6 +107,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
   const [busy, setBusy] = useState(false);
   const [autoStart, setAutoStart] = useState(false);
   const [savingKeepalive, setSavingKeepalive] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [pairCode, setPairCode] = useState('');
   const [pairPortInput, setPairPortInput] = useState('');
   const [connectPortInput, setConnectPortInput] = useState('');
@@ -267,6 +269,8 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
       let next = await agentClient.backgroundPairWireless(cleaned, parseOptionalPort(pairPortInput));
       setStatus(next);
       setPairCode('');
+      setPairPortInput('');
+      setManualOpen(false);
       const connectPort = parseOptionalPort(connectPortInput);
       if (next.builtinPaired && (next.connectPort && next.connectPort > 0 || connectPort > 0) && !next.connected) {
         next = await agentClient.backgroundConnectBuiltin(connectPort);
@@ -299,6 +303,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
       if (status.notificationsEnabled === false) {
         await requestOrOpenNotificationPermission(false).catch(() => undefined);
       }
+      setManualOpen(true);
       const guideStatus = await agentClient.backgroundStartPairingGuide().catch(() => null);
       if (guideStatus) setStatus(guideStatus);
       const result = await agentClient.openWirelessDebuggingSettings();
@@ -442,9 +447,19 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
   const recheck = useCallback(() => { void refresh(); onRecheck?.(); }, [refresh, onRecheck]);
   const guideItems = [
     ['打开无线调试', '连接 Wi-Fi，在「开发者选项」里打开「无线调试」。找不到开发者选项时，在「关于手机」里连续点版本号。'],
-    ['输入 6 位配对码', '点「使用配对码配对设备」。保留系统弹窗，下拉通知栏，在 Rurea 的通知里输入 6 位配对码。'],
+    ['输入 6 位配对码', '点「使用配对码配对设备」，保留弹窗，在顶部输入或核对 6 位码，再点「确认配对」。'],
     ['打开无障碍开关', '在系统无障碍设置里选择 Rurea，打开「使用 Rurea」。需要代点或读屏时再开启也可以。'],
   ];
+  const manualForm = <>
+    <View style={styles.inputRow}>
+      <TextInput value={pairCode} onChangeText={setPairCode} placeholder="6 位配对码" placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={6} accessibilityLabel="无线调试 6 位配对码" style={[styles.input, styles.inputFlex]} />
+      <TextInput value={pairPortInput} onChangeText={setPairPortInput} placeholder={(status.pairingPort ?? -1) > 0 ? `端口 ${status.pairingPort}` : '配对端口（自动）'} placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={5} accessibilityLabel="无线调试配对端口" style={[styles.input, styles.portInput]} />
+    </View>
+    <View style={styles.advancedActions}>
+      <Pressable onPress={() => void pairWireless()} disabled={busy} accessibilityRole="button" accessibilityLabel="完成无线调试配对" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>完成配对</Text></Pressable>
+      {status.pairingGuideActive ? <Pressable onPress={() => void stopPairingGuide()} disabled={busy} accessibilityRole="button" accessibilityLabel="关闭配对引导" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>关闭配对引导</Text></Pressable> : null}
+    </View>
+  </>;
   const wizard = <View style={styles.card}>
     <Text style={styles.heroTitle}>手机操作向导</Text>
     {guideItems.map(([title, body], i) => {
@@ -464,6 +479,23 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
         </>}
       </View>;
     })}
+    {!paired && <>
+      <Text style={styles.guideActiveHint}>允许悬浮窗后，系统设置页顶部会显示步骤和填码卡。无障碍已开启时可预填配对码，仍需你确认。也可点 Rurea 配对通知手填。</Text>
+      <View style={styles.advancedActions}>
+        <Pressable accessibilityRole="button" accessibilityLabel="设置悬浮窗权限" style={styles.secondaryBtn}
+          onPress={() => void agentClient.openOverlaySettings().catch(e => setError(failureText(e)))}>
+          <Text style={styles.secondaryText}>设置悬浮窗权限</Text>
+        </Pressable>
+      </View>
+      <CollapsibleDrawer title="手填配对码" open={manualOpen} onToggle={() => setManualOpen(open => !open)}
+        style={styles.inlineDrawer}>
+        <View style={styles.inlineContent}>
+        <Text style={styles.hint}>分屏时可在这里填写。请保留系统弹窗，未发现端口时填写地址冒号后的数字。</Text>
+        {manualForm}
+        {errorSource.current === 'pairing' && <Text style={styles.error}>{error}</Text>}
+        </View>
+      </CollapsibleDrawer>
+    </>}
     {onFinish && phoneReady && <Pressable accessibilityRole="button" accessibilityLabel="进入对话（手机已就绪）" style={styles.primaryBtn} onPress={onFinish}><Text style={styles.primaryText}>进入对话</Text></Pressable>}
     {onChatOnly && !phoneReady && <Pressable accessibilityRole="button" accessibilityLabel="暂时只聊天" style={styles.secondaryBtn} onPress={onChatOnly}><Text style={styles.secondaryText}>暂时只聊天</Text></Pressable>}
     {!onFinish && !paired && <Pressable accessibilityRole="button" accessibilityLabel="重新检查配对状态" style={styles.secondaryBtn} onPress={recheck}><Text style={styles.secondaryText}>重新检查配对状态</Text></Pressable>}
@@ -482,7 +514,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
     </View>
   ) : null;
 
-  if (guideOnly) return <ScrollView contentContainerStyle={styles.content}>{wizard}{error && <Text style={styles.error}>暂时无法打开，请在系统设置中手动操作。</Text>}</ScrollView>;
+  if (guideOnly) return <ScrollView contentContainerStyle={styles.content}>{wizard}{error && errorSource.current !== 'pairing' && <Text style={styles.error}>暂时无法打开，请在系统设置中手动操作。</Text>}</ScrollView>;
   const Container = embedded ? View : ScrollView;
   return (
     <View style={styles.root}>
@@ -567,16 +599,6 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
               <>
                 <View style={styles.previewToolbar}>
                   <Pressable
-                    onPress={() => setPreviewExpanded((open) => !open)}
-                    accessibilityRole="button"
-                    accessibilityLabel={previewExpanded ? '收起实时画面预览' : '展开实时画面预览'}
-                    style={styles.previewToggleBtn}
-                  >
-                    <Text style={styles.previewToggleText}>
-                      {previewExpanded ? '收起画面' : '看画面'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
                     onPress={() => setFullscreenOpen(true)}
                     accessibilityRole="button"
                     accessibilityLabel="全屏缩放与操控后台屏"
@@ -585,7 +607,9 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
                     <Text style={styles.fullscreenEntryText}>全屏查看 (1–6×)</Text>
                   </Pressable>
                 </View>
-                {previewExpanded ? (
+                <CollapsibleDrawer title="实时画面预览" open={previewExpanded} style={styles.inlineDrawer}
+                  onToggle={() => setPreviewExpanded(open => !open)}
+                  accessibilityLabel={previewExpanded ? '收起实时画面预览' : '展开实时画面预览'}>
                   <Pressable
                     onPress={() => setFullscreenOpen(true)}
                     accessibilityRole="button"
@@ -612,7 +636,7 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
                     )}
                     <AgentTouchFeedbackOverlay events={touchEvents} width={previewSize.width} height={previewSize.height} />
                   </Pressable>
-                ) : null}
+                </CollapsibleDrawer>
                 {/* 只保留真正功能入口：停止后台屏。
                     开发期遗留的「在副屏打开设置 / 打开联系人」冒烟按钮已移除 ——
                     副屏上打开什么应用由任务里的工具决定，不是这个页面的手动入口。 */}
@@ -686,27 +710,15 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
           </View>
         ) : null}
 
-        <View style={[styles.card, styles.advancedCard]}>
-          <Pressable onPress={() => setAdvancedOpen((open) => !open)} accessibilityRole="button" accessibilityLabel={advancedOpen ? '收起高级选项与诊断' : '展开高级选项与诊断'} accessibilityState={{ expanded: advancedOpen }} style={styles.advancedToggle}>
-            <View style={styles.advancedHeading}>
-              <Text style={styles.sectionTitle}>高级选项与诊断</Text>
-              <Text style={styles.advancedSubtitle}>{needsAttention ? '有需要处理的问题' : '手动配对、连接与底层状态'}</Text>
-            </View>
-            <Text style={[styles.chevron, advancedOpen ? styles.chevronOpen : null]}>⌄</Text>
-          </Pressable>
-          {advancedOpen ? (
+        <CollapsibleDrawer title="高级选项与诊断" open={advancedOpen} onToggle={() => setAdvancedOpen(open => !open)}
+          accessibilityLabel={advancedOpen ? '收起高级选项与诊断' : '展开高级选项与诊断'}
+          subtitle={needsAttention ? '有需要处理的问题' : '手动配对、连接与底层状态'}
+          style={[styles.card, styles.advancedCard]}>
             <View style={styles.advancedContent}>
               <Text style={styles.advancedSectionTitle}>手动配对与连接</Text>
-              <Text style={styles.hint}>分屏时可直接输入系统弹窗中的信息；通常优先使用通知栏配对。</Text>
-              <View style={styles.inputRow}>
-                <TextInput value={pairCode} onChangeText={setPairCode} placeholder="6 位配对码" placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={6} accessibilityLabel="无线调试 6 位配对码" style={[styles.input, styles.inputFlex]} />
-                <TextInput value={pairPortInput} onChangeText={setPairPortInput} placeholder={(status.pairingPort ?? -1) > 0 ? `端口 ${status.pairingPort}` : '配对端口（自动）'} placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={5} accessibilityLabel="无线调试配对端口" style={[styles.input, styles.portInput]} />
-              </View>
-              <View style={styles.advancedActions}>
-                <Pressable onPress={() => void pairWireless()} disabled={busy} accessibilityRole="button" accessibilityLabel="完成无线调试配对" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>完成配对</Text></Pressable>
-                <Pressable onPress={() => void openWirelessSettings()} disabled={busy} accessibilityRole="button" accessibilityLabel="打开无线调试设置" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>打开无线调试设置</Text></Pressable>
-                {status.pairingGuideActive ? <Pressable onPress={() => void stopPairingGuide()} disabled={busy} accessibilityRole="button" accessibilityLabel="关闭配对通知" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>关闭配对通知</Text></Pressable> : null}
-              </View>
+              <Text style={styles.hint}>保留系统配对弹窗，在顶部悬浮窗或通知中填码。分屏时也可在这里输入。</Text>
+              {(!manualOpen || paired) && manualForm}
+              <Pressable onPress={() => void openWirelessSettings()} disabled={busy} accessibilityRole="button" accessibilityLabel="打开无线调试设置" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>打开无线调试设置</Text></Pressable>
               <View style={styles.inputRow}>
                 <TextInput value={connectPortInput} onChangeText={setConnectPortInput} placeholder={(status.connectPort ?? -1) > 0 ? `连接端口 ${status.connectPort}` : keepaliveEnabled ? '连接端口（自动 / 5555）' : '无线调试连接端口（自动）'} placeholderTextColor={tv.colors.textFaint} keyboardType="number-pad" maxLength={5} accessibilityLabel="无线调试连接端口" style={[styles.input, styles.inputFlex]} />
                 <Pressable onPress={() => void connectBuiltin()} disabled={busy} accessibilityRole="button" accessibilityLabel="使用指定端口连接后台虚拟屏" style={[styles.secondaryBtn, busy ? styles.muted : null]}><Text style={styles.secondaryText}>{busy ? '连接中…' : '自定义连接'}</Text></Pressable>
@@ -726,14 +738,13 @@ export function BackgroundDisplayScreen({ diagnostics = false, embedded = false,
               <Row styles={styles} label="5G 保活端口（本机 5555）" value={status.tcpKeepaliveActive ? '仍在监听' : keepaliveEnabled ? '待激活' : '未检测到监听'} good={offlineReady} />
               <Text style={styles.advancedSectionTitle}>兼容与准备</Text>
               {status.installed && !status.shizukuRunning ? <Pressable onPress={() => void openShizuku()} disabled={busy} accessibilityRole="button" accessibilityLabel="打开外置 Shizuku" style={[styles.secondaryBtn, styles.shizukuButton, busy ? styles.muted : null]}><Text style={styles.secondaryText}>打开外置 Shizuku</Text></Pressable> : null}
-              <Text style={styles.hint}>1. 首次激活先连接 Wi-Fi 或热点，使用通知栏完成一次配对。</Text>
+              <Text style={styles.hint}>1. 首次激活先连接 Wi-Fi 或热点，使用悬浮窗或通知完成一次配对。</Text>
               <Text style={styles.hint}>2. Rurea 会完成配对并启动副屏。开启 5G 保活时，手机重启后需再连接一次 Wi-Fi 并开启无线调试以恢复保活。</Text>
               <Text style={styles.hint}>3. 小米 / 澎湃 OS 请同时开启「USB 调试（安全设置）」，以允许副屏注入点击与输入。</Text>
               <Text style={styles.hint}>4. 系统授权让位：跳转无线调试、无障碍等系统敏感页前，Rurea 会自动暂停空闲副屏，避免小米/澎湃 OS 把「USB 安装确认 / 权限授权」弹窗路由到看不见的副屏；任务进行中会提示先停止。Rurea 绝不会自动点击或绕过任何系统确认弹窗。</Text>
               <Text style={styles.hint}>后台屏未连接或授权失效时，聊天与常用功能照常可用，绝不会悄悄切回主屏抢占控制。</Text>
             </View>
-          ) : null}
-        </View>
+        </CollapsibleDrawer>
       </Container>
       {fullscreenOpen ? (
         <BackgroundScreenFullscreenModal
@@ -794,8 +805,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     taskSummaryTitle: { flex: 1, color: C.text, fontSize: tv.type.xs, fontWeight: '600' },
     taskSummaryPhase: { color: C.success, fontSize: tv.type.micro, fontWeight: '600' },
     previewToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: tv.space.md, gap: tv.space.sm },
-    previewToggleBtn: { minHeight: 40, paddingHorizontal: 12, borderRadius: tv.radius.pill, backgroundColor: C.fillControl, justifyContent: 'center' },
-    previewToggleText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600' },
+    inlineDrawer: { marginHorizontal: -tv.space.lg, marginTop: tv.space.sm },
+    inlineContent: { paddingHorizontal: tv.space.lg, paddingBottom: tv.space.md },
     fullscreenEntryBtn: { minHeight: 40, paddingHorizontal: 14, borderRadius: tv.radius.pill, backgroundColor: C.brandWash, justifyContent: 'center' },
     fullscreenEntryText: { color: C.brand, fontSize: tv.type.xs, fontWeight: '600' },
     previewCard: { marginTop: tv.space.sm, height: 260, paddingVertical: 8, borderRadius: tv.radius.lg, backgroundColor: C.bgOverlay, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
@@ -823,13 +834,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     wifiBannerTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600' },
     wifiBannerBody: { color: C.textSecondary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.6, marginTop: tv.space.xs },
     wifiButton: { alignSelf: 'flex-start', marginTop: tv.space.md },
-    advancedCard: { paddingVertical: tv.space.sm },
-    advancedToggle: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: tv.space.md, paddingVertical: tv.space.sm },
-    advancedHeading: { flex: 1 },
-    advancedSubtitle: { color: C.textTertiary, fontSize: tv.type.xs, marginTop: tv.space.xs },
-    chevron: { color: C.textTertiary, fontSize: tv.type.xl, lineHeight: tv.type.xl },
-    chevronOpen: { transform: [{ rotate: '180deg' }] },
-    advancedContent: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingTop: tv.space.md, paddingBottom: tv.space.sm },
+    advancedCard: { padding: 0 },
+    advancedContent: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingHorizontal: tv.space.lg, paddingBottom: tv.space.lg },
     advancedSectionTitle: { color: C.text, fontSize: tv.type.sm, fontWeight: '600', marginTop: tv.space.md, marginBottom: tv.space.sm },
     hint: { color: C.textTertiary, fontSize: tv.type.xs, lineHeight: tv.type.xs * 1.65, marginTop: tv.space.sm },
     inputRow: { flexDirection: 'row', alignItems: 'center', gap: tv.space.sm, marginTop: tv.space.sm },

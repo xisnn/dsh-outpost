@@ -804,6 +804,7 @@ export function AgentSidebarDrawer({
                           accessibilityRole="button"
                           accessibilityLabel={'进入伙伴 ' + item.title}
                           onPress={() => onSelect(item.id)}
+                          feedback="row"
                           style={[styles.sessionItemMain, styles.buddyRowMain]}
                         >
                           <BuddyAvatar value={item.avatar} size={34} />
@@ -1018,7 +1019,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderBottomRightRadius: tv.radius.sheet,
       borderRightWidth: StyleSheet.hairlineWidth,
       borderRightColor: C.border,
-      elevation: 18,
       shadowColor,
       shadowOpacity: tv.isDark ? 0.45 : 0.16,
       shadowRadius: 22,
@@ -1105,6 +1105,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingBottom: 6,
     },
     quickInboxRow: {
+      overflow: 'hidden',
       minHeight: 52,
       flexDirection: 'row',
       alignItems: 'center',
@@ -1197,6 +1198,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontWeight: '600',
     },
     liveScreenBanner: {
+      overflow: 'hidden',
       flexDirection: 'row',
       alignItems: 'center',
       gap: 9,
@@ -1227,6 +1229,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 6,
     },
     sessionRow: {
+      overflow: 'hidden',
       borderRadius: tv.radius.md,
       backgroundColor: C.bgRaised,
       paddingHorizontal: 10,
@@ -1242,10 +1245,13 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     },
     sessionItemMain: {
       flex: 1,
-      minHeight: 44,
+      minHeight: 54,
       justifyContent: 'center',
+      marginLeft: -10,
+      paddingLeft: 10,
+      marginVertical: -5,
+      paddingVertical: 5,
       paddingRight: 4,
-      borderRadius: tv.radius.xs,
     },
     sessionTitleRow: {
       flexDirection: 'row',
@@ -1344,7 +1350,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingHorizontal: tv.space.lg,
       paddingTop: tv.space.sm + 2,
       gap: 6,
-      elevation: 16,
       shadowColor,
       shadowOpacity: tv.isDark ? 0.4 : 0.16,
       shadowRadius: 18,
@@ -1372,6 +1377,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 8,
     },
     menuActionRow: {
+      overflow: 'hidden',
       minHeight: 48,
       borderRadius: tv.radius.md,
       backgroundColor: C.bgRaised,
@@ -1435,6 +1441,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       gap: 8,
     },
     settingsEntry: {
+      overflow: 'hidden',
       minHeight: 46,
       borderRadius: 14,
       flexDirection: 'row',

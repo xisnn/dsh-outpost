@@ -1,3 +1,4 @@
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { ThemedTextInput as TextInput } from '../components/ThemedTextInput';
 import { useDialog } from '../components/RureaDialog';
 import { switchColors } from '../design/switchColors';
@@ -291,8 +292,10 @@ export function QuickPassScreen({ active = true }: { active?: boolean }) {
             <Text style={[styles.body, styles.flex]}>{pkg}</Text>
             {action('移除', () => void perform(() => quickPassClient.setExcluded(pkg, false)), { id: '移除排除应用 ' + pkg })}
           </View>)}
-          {action(showProtected ? '收起系统排除项' : '查看系统排除项', () => setShowProtected(!showProtected))}
-          {showProtected ? <Text style={styles.body}>{state.protectedPackages.join('\n')}</Text> : null}
+          <CollapsibleDrawer open={showProtected} onToggle={() => setShowProtected(!showProtected)}
+            title={showProtected ? '收起系统排除项' : '查看系统排除项'} style={styles.protectedDrawer}>
+            <Text style={[styles.body, styles.protectedList]}>{state.protectedPackages.join('\n') || '暂无系统排除项'}</Text>
+          </CollapsibleDrawer>
         </View>
       </> : null}
     </ScrollView>
@@ -303,7 +306,9 @@ function makeStyles({ colors, layout, radius, space, type, weight }: ReturnType<
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bg },
     content: { padding: HIG_INSET_MARGIN, paddingBottom: space.xxxl, gap: space.md },
-    card: { backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
+    protectedDrawer: { marginHorizontal: -space.lg, marginBottom: -space.lg },
+    protectedList: { paddingHorizontal: space.lg, paddingBottom: space.lg },
+    card: { overflow: 'hidden', backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
       borderRadius: HIG_GROUP_RADIUS, padding: space.lg, gap: space.md },
     hero: { borderColor: colors.brand },
     row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },

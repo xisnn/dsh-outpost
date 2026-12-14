@@ -9,7 +9,7 @@ import { Linking, StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
 import { useDialog } from './RureaDialog';
-import { Collapse } from './ui';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { copyTextToClipboard } from './clipboard';
 import { useTheme } from '../design/theme';
 import { useMotionPreference } from '../design/motion';
@@ -84,44 +84,35 @@ export function AgentExecutionTimeline({
   return (
     <View style={styles.wrap}>
       <View style={styles.card}>
-        <Pressable
-          onPress={() => setUserExpanded(!expanded)}
-          accessibilityRole="button"
+        <CollapsibleDrawer open={expanded} onToggle={() => setUserExpanded(!expanded)}
           accessibilityLabel={expanded ? '收起执行步骤' : '展开执行步骤'}
-          accessibilityState={{ expanded }}
-          style={({ pressed }: { pressed: boolean }) => [
-            styles.head,
-            pressed ? { backgroundColor: tv.colors.bgCard } : null,
-          ]}
-        >
-          {running ? (
-            <View style={styles.dotsRow}>
-              {[0, 1, 2].map((idx) => (
-                <View
-                  key={idx}
-                  style={[
-                    styles.waveDot,
-                    { backgroundColor: idx === 1 ? tv.colors.gold : tv.colors.brand },
-                    idx === activeDot ? styles.waveDotActive : null,
-                  ]}
-                />
-              ))}
+          headerStyle={styles.head}
+          header={<>
+            {running ? (
+              <View style={styles.dotsRow}>
+                {[0, 1, 2].map((idx) => (
+                  <View
+                    key={idx}
+                    style={[
+                      styles.waveDot,
+                      { backgroundColor: idx === 1 ? tv.colors.gold : tv.colors.brand },
+                      idx === activeDot ? styles.waveDotActive : null,
+                    ]}
+                  />
+                ))}
+              </View>
+            ) : (
+              <View style={[styles.statusDot, { backgroundColor: toneDotColor }]} />
+            )}
+
+            <Text style={styles.title} numberOfLines={1}>
+              {summary.title}
+            </Text>
+
+            <View style={styles.countPill}>
+              <Text style={styles.countText}>{summary.stepCount} 步</Text>
             </View>
-          ) : (
-            <View style={[styles.statusDot, { backgroundColor: toneDotColor }]} />
-          )}
-
-          <Text style={styles.title} numberOfLines={1}>
-            {summary.title}
-          </Text>
-
-          <View style={styles.countPill}>
-            <Text style={styles.countText}>{summary.stepCount} 步</Text>
-          </View>
-          <Text style={styles.chevron}>{expanded ? '⌃' : '⌄'}</Text>
-        </Pressable>
-
-        <Collapse open={expanded}>
+          </>}>
           <View style={styles.body}>
             {visibleSteps.map((step, idx) => {
               const meta = describeAgentTool(step.toolName);
@@ -137,6 +128,22 @@ export function AgentExecutionTimeline({
               const hasDetail = Boolean(step.argsPreview || step.fullOutput);
               const stepOpen = Boolean(openStepIds[step.id]);
               const durationText = formatStepDuration(step.durationMs);
+              const stepHeader = (
+                <View style={{ flexGrow: 1, flexShrink: 1 }}>
+                  <View style={styles.stepTitleLine}>
+                    <Text style={styles.stepIcon}>{meta.icon}</Text>
+                    <Text style={styles.stepTool} numberOfLines={1}>
+                      {meta.title}
+                    </Text>
+                    {durationText ? (
+                      <Text style={styles.stepDuration}>{durationText}</Text>
+                    ) : null}
+                  </View>
+                  <Text style={styles.stepDetail} numberOfLines={stepOpen ? undefined : 2}>
+                    {step.label}
+                  </Text>
+                </View>
+              );
 
               return (
                 <View key={step.id} style={styles.stepRow}>
@@ -145,39 +152,10 @@ export function AgentExecutionTimeline({
                     {!isLast ? <View style={styles.railLine} /> : null}
                   </View>
                   <View style={styles.stepMain}>
-                    <Pressable
-                      disabled={!hasDetail}
-                      onPress={() => toggleStep(step.id)}
-                      accessibilityRole={hasDetail ? 'button' : undefined}
-                      accessibilityLabel={
-                        hasDetail
-                          ? stepOpen
-                            ? `收起步骤详情 ${meta.title}`
-                            : `展开步骤详情 ${meta.title}`
-                          : undefined
-                      }
-                      accessibilityState={hasDetail ? { expanded: stepOpen } : undefined}
-                      style={styles.stepRowTrigger}
-                    >
-                      <View style={styles.stepTitleLine}>
-                        <Text style={styles.stepIcon}>{meta.icon}</Text>
-                        <Text style={styles.stepTool} numberOfLines={1}>
-                          {meta.title}
-                        </Text>
-                        {durationText ? (
-                          <Text style={styles.stepDuration}>{durationText}</Text>
-                        ) : null}
-                        {hasDetail ? (
-                          <Text style={styles.stepChevron}>{stepOpen ? '⌃' : '⌄'}</Text>
-                        ) : null}
-                      </View>
-                      <Text style={styles.stepDetail} numberOfLines={stepOpen ? undefined : 2}>
-                        {step.label}
-                      </Text>
-                    </Pressable>
-
-                    {hasDetail ? (
-                      <Collapse open={stepOpen}>
+                    {!hasDetail ? stepHeader : (
+                      <CollapsibleDrawer open={stepOpen} onToggle={() => toggleStep(step.id)}
+                        accessibilityLabel={(stepOpen ? '收起步骤详情 ' : '展开步骤详情 ') + meta.title}
+                        headerStyle={styles.stepRowTrigger} header={stepHeader}>
                         <View style={styles.disclosureBox}>
                           {step.argsPreview ? (
                             <View style={styles.disclosureSection}>
@@ -210,14 +188,14 @@ export function AgentExecutionTimeline({
                             </View>
                           ) : null}
                         </View>
-                      </Collapse>
-                    ) : null}
+                      </CollapsibleDrawer>
+                    )}
                   </View>
                 </View>
               );
             })}
           </View>
-        </Collapse>
+        </CollapsibleDrawer>
 
         {permissionAction ? (
           <View style={styles.footerBar}>
@@ -286,7 +264,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
-    chevron: { color: C.textTertiary, fontSize: 12 },
     body: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.border,
@@ -305,7 +282,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginBottom: 1,
     },
     stepMain: { flex: 1, paddingBottom: 10, paddingLeft: 6 },
-    stepRowTrigger: { minHeight: 36, justifyContent: 'center' },
+    stepRowTrigger: { minHeight: 36, paddingHorizontal: 0, paddingVertical: 4 },
     stepTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     stepIcon: { color: C.textTertiary, fontSize: tv.type.xs },
     stepTool: { flex: 1, color: C.text, fontSize: tv.type.xs, fontWeight: '600' },
@@ -314,7 +291,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       fontSize: tv.type.micro,
       fontVariant: ['tabular-nums'],
     },
-    stepChevron: { color: C.textTertiary, fontSize: 11 },
     stepDetail: {
       color: C.textSecondary,
       fontSize: tv.type.micro + 0.5,

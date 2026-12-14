@@ -315,6 +315,7 @@ export function AgentWelcomeCanvas({
   buddySession = null,
   welcomeCache = null,
   viewportHeight = 0,
+  hasTopCard = false,
   sessionKey = '',
   scrollOffsetRef,
   onSelectPrompt,
@@ -324,6 +325,7 @@ export function AgentWelcomeCanvas({
   buddySession?: AgentSessionSummary | null;
   welcomeCache?: WelcomeCachePayload | null;
   viewportHeight?: number;
+  hasTopCard?: boolean;
   sessionKey?: string;
   scrollOffsetRef?: React.RefObject<number>;
   onSelectPrompt: (goal: string) => void;
@@ -566,13 +568,9 @@ export function AgentWelcomeCanvas({
 
   // Optical vertical centering (~45% golden midpoint) in collapsed state
   const estimatedCollapsedHeight = hasMemoryDeck ? 272 : 236;
-  const effectiveCollapsedHeight =
-    collapsedContentHeight > 0 && !expanded && !dragging
-      ? collapsedContentHeight
-      : estimatedCollapsedHeight;
-  const collapsedTopPadding = computeWelcomeOpticalTopPadding(
+  const collapsedTopPadding = hasTopCard ? WELCOME_EXPANDED_TOP_PX : computeWelcomeOpticalTopPadding(
     viewportHeight,
-    effectiveCollapsedHeight,
+    collapsedContentHeight || estimatedCollapsedHeight,
   );
 
   // Smooth 1:1 hero avatar retreat (fade + scale + height collapse) on swipe-up expand
@@ -670,12 +668,7 @@ export function AgentWelcomeCanvas({
   });
 
   const collapsedOpacity = progress.interpolate({
-    inputRange: [0, 0.48],
-    outputRange: [1, 0],
-    extrapolate: 'clamp',
-  });
-  const collapsedReducedOpacity = progress.interpolate({
-    inputRange: [0, 1],
+    inputRange: [0.08, 0.38],
     outputRange: [1, 0],
     extrapolate: 'clamp',
   });
@@ -685,7 +678,7 @@ export function AgentWelcomeCanvas({
     extrapolate: 'clamp',
   });
   const expandedOpacity = progress.interpolate({
-    inputRange: [0.16, 1],
+    inputRange: [0.38, 0.84],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
@@ -841,9 +834,9 @@ export function AgentWelcomeCanvas({
               style={[
                 styles.collapsedWrap,
                 hasMemoryDeck && memoryCards.length > 1 ? styles.collapsedWrapStacked : null,
-                expanded && dragging ? styles.collapsedOverlay : null,
+                dragging || settlingClosed ? styles.collapsedOverlay : null,
                 {
-                  opacity: reduceMotion ? collapsedReducedOpacity : collapsedOpacity,
+                  opacity: collapsedOpacity,
                   transform: reduceMotion ? [] : [{ translateY: collapsedLift }],
                 },
               ]}
@@ -960,7 +953,7 @@ export function AgentWelcomeCanvas({
               style={[
                 styles.expandedWrap,
                 {
-                  opacity: reduceMotion ? progress : expandedOpacity,
+                  opacity: expandedOpacity,
                   transform: reduceMotion
                     ? []
                     : [{ translateY: expandedTranslateY }, { scale: expandedScale }],
@@ -1054,7 +1047,10 @@ export function AgentWelcomeCanvas({
 
 function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
-  const shadowColor = tv.isDark ? '#09070E' : '#2E243B';
+  const paperShadow = (shadowOpacity: number, shadowRadius: number, height: number) =>
+    Platform.OS === 'ios' && !tv.isDark
+      ? { shadowColor: '#2E243B', shadowOpacity, shadowRadius, shadowOffset: { width: 0, height } }
+      : {};
   // 雾底光学胶囊（CTA 按钮）：保留柔和品牌/气泡淡色，让按钮在白色卡片上仍读得出可点。
   const mistCapsuleBg = tv.isDark ? C.brandWash : C.bubbleUser;
   const mistCapsuleBorder = C.bubbleUserBorder;
@@ -1169,10 +1165,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: stackBackBg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
-      shadowColor,
-      shadowOpacity: tv.isDark ? 0 : 0.035,
-      shadowRadius: 6,
-      shadowOffset: { width: 0, height: -1 },
+      ...paperShadow(0.035, 6, -1),
     },
     // 下缘第一层背卡露出
     deckPeekBottom1: {
@@ -1185,10 +1178,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: stackBackBg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.borderStrong,
-      shadowColor,
-      shadowOpacity: tv.isDark ? 0 : 0.04,
-      shadowRadius: 8,
-      shadowOffset: { width: 0, height: 2 },
+      ...paperShadow(0.04, 8, 2),
     },
     // 下缘第二层更深折页露出（3 张卡时强化叠层景深）
     deckPeekBottom2: {
@@ -1213,11 +1203,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       backgroundColor: C.surfaceElevated,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
-      elevation: tv.isDark ? 0 : 1,
-      shadowColor,
-      shadowOpacity: tv.isDark ? 0 : 0.055,
-      shadowRadius: 12,
-      shadowOffset: { width: 0, height: 3 },
+      ...paperShadow(0.055, 12, 3),
     },
     collapsedIconBox: {
       width: 36,
@@ -1265,11 +1251,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       gap: 10,
-      elevation: tv.isDark ? 0 : 1,
-      shadowColor,
-      shadowOpacity: tv.isDark ? 0 : 0.045,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 3 },
+      ...paperShadow(0.045, 10, 3),
     },
     memoryCardHead: {
       flexDirection: 'row',

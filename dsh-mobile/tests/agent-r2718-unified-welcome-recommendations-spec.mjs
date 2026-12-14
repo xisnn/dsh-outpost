@@ -385,3 +385,22 @@ test('unified region source invariants: one selector, no stacked decks, no exter
   assert.ok(welcomeSrc.includes('{!expanded || dragging ? ('), 'collapsed entry must be gated on the shared expanded state');
   assert.ok(welcomeSrc.includes('[resetKey, progress]'), 'dismissed cards must reset on session/buddy/cache switch');
 });
+test('visible resume card reserves space and animated Android cards have no elevated shadow', () => {
+  const h = componentHarness('components/AgentWelcomeCanvas.tsx', 'AgentWelcomeCanvas', {
+    configured: true, viewportHeight: 800, welcomeCache: baseCache, onSelectPrompt() {},
+  });
+  const centered = h.render().props.style.at(-1).paddingTop;
+  const compact = h.render({hasTopCard: true}).props.style.at(-1).paddingTop;
+  assert.ok(compact <= 16 && centered > compact);
+  for (const state of ['collapsed', 'expanded']) {
+    for (const node of h.nodes()) {
+      for (const style of [node.props?.style].flat().filter(Boolean)) {
+        assert.ok(!style.elevation && !style.shadowOpacity, state);
+      }
+    }
+    if (state === 'collapsed') {
+      h.button('展开推荐主题：聊聊「周末京都行程」').props.onPress();
+      h.render();
+    }
+  }
+});

@@ -5,6 +5,7 @@ import { MotionPressable as Pressable } from '../components/MotionPressable';
 import { useDialog } from '../components/RureaDialog';
 import { ThemedTextInput } from '../components/ThemedTextInput';
 import { SectionLabel } from '../components/ui';
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { HIG_ACTION_ROW } from '../design/higLayout';
 import { useTheme } from '../design/theme';
 import {
@@ -297,22 +298,10 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
           ))}
         </View>
 
-        <Pressable
-          feedback="button"
-          accessibilityRole="button"
-          accessibilityLabel={advancedOpen ? '高级 ▾' : '高级 ▸'}
-          accessibilityState={{ expanded: advancedOpen }}
-          onPress={() => setAdvancedOpen((open) => !open)}
-          style={styles.advancedToggle}
-        >
-          <Text style={styles.advancedToggleText}>{advancedOpen ? '高级 ▾' : '高级 ▸'}</Text>
-          <Text style={styles.hint}>{advancedOpen ? '清单、导入、自检与卸载' : '自定义清单、本地导入、自检与卸载'}</Text>
-        </Pressable>
-        <View
-          accessibilityElementsHidden={!advancedOpen}
-          importantForAccessibility={advancedOpen ? 'auto' : 'no-hide-descendants'}
-          style={!advancedOpen ? styles.advancedHidden : undefined}
-        >
+        <CollapsibleDrawer title="高级" open={advancedOpen} onToggle={() => setAdvancedOpen(open => !open)}
+          accessibilityLabel={advancedOpen ? "收起高级" : "展开高级"}
+          subtitle="自定义清单、本地导入、自检与卸载"
+          style={styles.advancedToggle}>
         <SectionLabel text="扩展包" />
         <View style={styles.card}>
           <View style={styles.row}>
@@ -494,7 +483,7 @@ export function AgentSandboxScreen({ active = true }: { active?: boolean }) {
             })
           )}
         </View>
-        </View>
+        </CollapsibleDrawer>
       </ScrollView>
     </View>
   );
@@ -670,9 +659,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     timeoutLabelSelected: { color: C.brand, fontWeight: weight.semibold },
     recentRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border },
     recentRowLast: { borderBottomWidth: 0 },
-    advancedToggle: { marginHorizontal: layout.screenPadding, marginTop: space.sm, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, paddingHorizontal: space.md, borderRadius: radius.md },
-    advancedToggleText: { color: C.text, fontSize: type.sm + 0.5, fontWeight: weight.semibold },
-    advancedHidden: { display: 'none' },
+    advancedToggle: { marginHorizontal: layout.screenPadding, marginTop: space.sm, borderRadius: radius.md, backgroundColor: C.surfaceElevated },
     error: {
       marginHorizontal: layout.screenPadding,
       marginTop: space.md,

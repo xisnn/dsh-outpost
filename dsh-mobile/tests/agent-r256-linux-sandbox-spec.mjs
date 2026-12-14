@@ -107,6 +107,8 @@ test('AgentSandboxScreen renders uninstalled state and runs self-test without cr
   assert.doesNotMatch(text, /原生自检或扩展包检查未通过/);
   assert.match(text, /x86_64/);
   assert.match(text, /0 B/);
+  screen.button('展开高级').props.onPress();
+  screen.render();
   screen.button('一键自检').props.onPress();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls.at(-1), ['selfTest']);
@@ -129,6 +131,8 @@ test('AgentSandboxScreen renders installed state, logs, and requires destructive
     { installed: true, abi: 'arm64-v8a', version: '3.21.0', sizeBytes: 12582912, usedBytes: 12582912 },
     [{ id: '1', command: '沙箱任务', exitCode: 0, durationMs: 42, outputCount: 1 }],
   );
+  screen.button('展开高级').props.onPress();
+  screen.render();
   const text = screen.text();
   assert.match(text, /沙箱已就绪/);
   assert.match(text, /12\.00 MB/);

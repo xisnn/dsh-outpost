@@ -54,7 +54,7 @@ export const MotionPressable = wrapRef<View, MotionPressableProps>(function Moti
   const animate = (next: boolean) => {
     if (styleIsFn) setPressed(next);
     running.current?.stop();
-    if (!canAnimate) { progress.setValue(0); return; }
+    if (!canAnimate) { progress.setValue(mode === 'row' && next && !props.disabled ? 1 : 0); return; }
     running.current = next ? Animated.timing(progress, {
       toValue: 1, duration: 65, useNativeDriver: true,
     }) : Animated.spring(progress, {
@@ -92,7 +92,7 @@ export const MotionPressable = wrapRef<View, MotionPressableProps>(function Moti
     return { transform: [{ scale }] };
   }, [hasMotion, mode, multipliedBrightness, multipliedOpacity, scale]);
 
-  const motionStyle: Animated.WithAnimatedObject<ViewStyle> | undefined = !hasMotion
+  const motionStyle: Animated.WithAnimatedObject<ViewStyle> | undefined = !hasMotion || mode === 'row'
     ? undefined
     : !hasCustomTransform && !baseTransformIsString
       ? staticMotionStyle
@@ -112,7 +112,7 @@ export const MotionPressable = wrapRef<View, MotionPressableProps>(function Moti
     [brandColor, mode],
   );
 
-  const showNativeOverlay = hasMotion && (mode === 'icon' || mode === 'row');
+  const showNativeOverlay = mode === 'row' || (hasMotion && mode === 'icon');
   const content = showNativeOverlay && typeof children !== 'function'
     ? (
       <>

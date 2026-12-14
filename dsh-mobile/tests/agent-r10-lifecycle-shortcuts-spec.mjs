@@ -57,6 +57,7 @@ test('stale state and version are visible and HTTPS shortcuts can be edited or r
     '../components/Header': { Header: 'Header' },
     '../components/AppPlaybookIcon': { AppPlaybookIcon: 'AppPlaybookIcon' },
     '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/CollapsibleDrawer': { CollapsibleDrawer: 'CollapsibleDrawer' },
     '../components/SlideSegmented': { SlideSegmented: 'SlideSegmented' },
     '../design/theme': { useTheme: () => ({ ...theme, colors: theme.lightPalette }) },
   }).AgentPlaybooksScreen);

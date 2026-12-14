@@ -10,6 +10,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AgentDeliverableList } from '../components/AgentDeliverableCard';
 import { Header } from '../components/Header';
 import { MotionPressable as Pressable } from '../components/MotionPressable';
+import { CollapsibleDrawer } from '../components/CollapsibleDrawer';
 import { useTheme } from '../design/theme';
 import { useNav } from '../nav/NavHost';
 import {
@@ -302,21 +303,14 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
 
               {events.length > 0 ? (
                 <View style={styles.eventsWrap}>
-                  <Pressable
-                    onPress={() => toggleExpanded(item.runId)}
-                    accessibilityRole="button"
+                  <CollapsibleDrawer open={expanded} onToggle={() => toggleExpanded(item.runId)}
+                    title={expanded ? `收起执行记录（${events.length}）` : `查看执行记录（${events.length}）`}
                     accessibilityLabel={
                       expanded
                         ? `收起执行记录 ${item.runId}`
                         : `查看执行记录 ${item.runId}`
                     }
-                    style={styles.eventsToggle}
-                  >
-                    <Text style={styles.eventsToggleText}>
-                      {expanded ? `收起执行记录（${events.length}） ⌃` : `查看执行记录（${events.length}） ⌄`}
-                    </Text>
-                  </Pressable>
-                  {expanded ? (
+                    headerStyle={styles.eventsToggle}>
                     <View style={styles.eventsList}>
                       {events.map((evt) => {
                         const formatted = formatTimelineEvent(evt);
@@ -331,7 +325,7 @@ export function AgentHistoryScreen({ active = true }: { active?: boolean }) {
                         );
                       })}
                     </View>
-                  ) : null}
+                  </CollapsibleDrawer>
                 </View>
               ) : null}
             </View>
@@ -373,6 +367,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     card: {
       marginHorizontal: tv.layout.screenPadding,
       marginTop: tv.space.md,
+      overflow: 'hidden',
       padding: tv.space.lg,
       borderRadius: tv.radius.lg,
       backgroundColor: C.surfaceElevated,
@@ -442,10 +437,9 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: 6,
       fontVariant: ['tabular-nums'],
     },
-    eventsWrap: { marginTop: tv.space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingTop: 6 },
-    eventsToggle: { alignSelf: 'flex-start', paddingVertical: 4 },
-    eventsToggleText: { color: C.accentBright, fontSize: tv.type.xs, fontWeight: '600' },
-    eventsList: { marginTop: 4, gap: 4 },
+    eventsWrap: { marginHorizontal: -tv.space.lg, marginBottom: -tv.space.lg, marginTop: tv.space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, paddingTop: 6 },
+    eventsToggle: { paddingVertical: 6 },
+    eventsList: { paddingHorizontal: tv.space.lg, paddingBottom: tv.space.lg, gap: 4 },
     eventLine: { color: C.textSecondary, fontSize: tv.type.micro + 0.5, lineHeight: (tv.type.micro + 0.5) * 1.45 },
     checkpointBox: {
       marginTop: tv.space.sm,

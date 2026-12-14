@@ -27,7 +27,7 @@ import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { radius, space, type, weight, toolMeta } from '../design/tokens';
-import { Collapse } from './ui';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { ToolOutputViewer } from './ToolOutputViewer';
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -120,16 +120,12 @@ function DetailSection({ title, open, onToggle, detail, children, styles }: {
   children: React.ReactNode;
   styles: Styles;
 }) {
-  return <View style={styles.section}>
-    <Pressable onPress={onToggle} style={styles.sectionHead} accessibilityRole="button"
-      accessibilityLabel={`工具${title}`} accessibilityState={{ expanded: open }}
-      accessibilityHint="展开或收起这个分区">
-      <Text style={styles.sectionTitle}>{title}</Text>
-      <View style={styles.sectionDetail}>{detail}</View>
-      <Text style={styles.chevron}>{open ? '⌃' : '⌄'}</Text>
-    </Pressable>
-    <Collapse open={open}><View style={styles.sectionContent}>{children}</View></Collapse>
-  </View>;
+  return <CollapsibleDrawer open={open} onToggle={onToggle} accessibilityLabel={`工具${title}`}
+    accessibilityHint="展开或收起这个分区"
+    header={<><Text style={styles.sectionTitle}>{title}</Text><View style={styles.sectionDetail}>{detail}</View></>}
+    headerStyle={styles.sectionHead} style={styles.section}>
+    <View style={styles.sectionContent}>{children}</View>
+  </CollapsibleDrawer>;
 }
 
 export function ToolCard({ block }: { block: ToolBlock }) {
@@ -162,45 +158,34 @@ export function ToolCard({ block }: { block: ToolBlock }) {
   return (
     <View style={[styles.card, status === 'failed' && styles.cardError]}>
       {/* 只有头部负责展开/收起：卡片正文里还有按钮，整卡 Pressable 会抢点击 */}
-      <Pressable
-        onPress={toggle}
-        style={({ pressed }: { pressed: boolean }) => [
-          styles.head,
-          pressed ? { backgroundColor: tv.colors.bgCard } : null,
-        ]}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+      <CollapsibleDrawer open={open} onToggle={toggle} headerStyle={styles.head}
         accessibilityLabel={`${meta.label}，${statusText}`}
         accessibilityHint="展开或收起工具详情"
-      >
-        <View style={styles.iconCol}>
-          {status === 'running' ? (
-            <PulseDot color={tv.colors.textTertiary} styles={styles} />
-          ) : (
-            <View style={[styles.iconBadge, { borderColor: statusColor + '44' }]}>
-              <Text style={[styles.iconChar, { color: statusColor }]}>{meta.icon}</Text>
-            </View>
-          )}
-        </View>
-
-        <View style={styles.main}>
-          <View style={styles.titleLine}>
-            <Text style={styles.toolName} numberOfLines={1}>
-              {meta.label}
-            </Text>
-            <Text style={[styles.status, { color: statusColor }]}>{statusText}</Text>
+        header={<>
+          <View style={styles.iconCol}>
+            {status === 'running' ? (
+              <PulseDot color={tv.colors.textTertiary} styles={styles} />
+            ) : (
+              <View style={[styles.iconBadge, { borderColor: statusColor + '44' }]}>
+                <Text style={[styles.iconChar, { color: statusColor }]}>{meta.icon}</Text>
+              </View>
+            )}
           </View>
-          {summary ? (
-            <Text style={styles.summary} numberOfLines={1}>
-              {summary}
-            </Text>
-          ) : null}
-        </View>
 
-        <Text style={styles.chevron}>{open ? '⌃' : '⌄'}</Text>
-      </Pressable>
-
-      <Collapse open={open}>
+          <View style={styles.main}>
+            <View style={styles.titleLine}>
+              <Text style={styles.toolName} numberOfLines={1}>
+                {meta.label}
+              </Text>
+              <Text style={[styles.status, { color: statusColor }]}>{statusText}</Text>
+            </View>
+            {summary ? (
+              <Text style={styles.summary} numberOfLines={1}>
+                {summary}
+              </Text>
+            ) : null}
+          </View>
+        </>}>
         <View style={styles.body}>
           <DetailSection title={diff ? '参数与变更' : '参数'} open={inputOpen}
             onToggle={() => setInputOpen(value => !value)} styles={styles}
@@ -240,7 +225,7 @@ export function ToolCard({ block }: { block: ToolBlock }) {
             ) : null}
           </DetailSection>
         </View>
-      </Collapse>
+      </CollapsibleDrawer>
 
       {/* 全屏查看器：完整内容 + 复制全部（卡片上没有复制按钮） */}
       <ToolOutputViewer
@@ -297,7 +282,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: 3,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
-    chevron: { color: C.textFaint, fontSize: 12, marginLeft: space.sm },
     body: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.toolBorder,
@@ -305,12 +289,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingBottom: space.md,
       paddingTop: space.sm,
     },
-    section: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.toolBorder },
-    sectionHead: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
+    section: { marginHorizontal: -space.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.toolBorder },
+    sectionHead: { minHeight: 44, paddingHorizontal: space.md, paddingVertical: 6 },
     sectionTitle: { color: C.textSecondary, fontSize: type.xs, fontWeight: weight.semibold },
     sectionDetail: { flex: 1, alignItems: 'flex-end', marginLeft: space.sm },
     sectionHint: { color: C.textFaint, fontSize: type.micro },
-    sectionContent: { paddingBottom: space.md },
+    sectionContent: { paddingHorizontal: space.md, paddingBottom: space.md },
     code: {
       color: C.textSecondary,
       fontSize: type.xs,

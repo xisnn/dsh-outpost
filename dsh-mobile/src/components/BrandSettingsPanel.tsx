@@ -336,6 +336,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
   const C = tv.colors;
   return StyleSheet.create({
     card: {
+      overflow: 'hidden',
       marginHorizontal: HIG_INSET_MARGIN,
       padding: tv.space.md,
       borderRadius: HIG_GROUP_RADIUS,
@@ -344,6 +345,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       borderColor: C.border,
     },
     brandCard: {
+      overflow: 'hidden',
       flexDirection: 'row',
       gap: tv.space.md,
       alignItems: 'flex-start',

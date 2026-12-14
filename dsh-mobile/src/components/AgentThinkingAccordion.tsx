@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from './MotionPressable';
-import { Collapse } from './ui';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { copyTextToClipboard } from './clipboard';
 import { useTheme } from '../design/theme';
 import { formatThinkingDuration } from '../core/agentR4';
@@ -61,46 +61,37 @@ export function AgentThinkingAccordion({
   return (
     <View style={styles.wrap}>
       <View style={styles.card}>
-        <Pressable
-          onPress={() => setUserExpanded(!expanded)}
-          accessibilityRole="button"
+        <CollapsibleDrawer open={expanded} onToggle={() => setUserExpanded(!expanded)}
           accessibilityLabel={expanded ? '收起思考过程' : '展开思考过程'}
-          accessibilityState={{ expanded }}
-          style={({ pressed }: { pressed: boolean }) => [
-            styles.head,
-            pressed ? { backgroundColor: tv.colors.bgCard } : null,
-          ]}
-        >
-          <View style={styles.headLeft}>
-            {live ? (
-              <View style={styles.dotsRow}>
-                {[0, 1, 2].map((idx) => (
-                  <View
-                    key={idx}
-                    style={[
-                      styles.dot,
-                      {
-                        backgroundColor: idx === 1 ? tv.colors.gold : tv.colors.brand,
-                        opacity: pulseStep === idx ? 1 : 0.35,
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
-            ) : (
-              <View style={[styles.doneDot, { backgroundColor: tv.colors.textTertiary }]} />
-            )}
-            <Text style={styles.title}>{live ? '正在思考' : '思考过程'}</Text>
-            {durationLabel ? (
-              <View style={styles.durationBadge}>
-                <Text style={styles.durationText}>{durationLabel}</Text>
-              </View>
-            ) : null}
-          </View>
-          <Text style={styles.chevron}>{expanded ? '收起 ▴' : '展开 ▾'}</Text>
-        </Pressable>
-
-        <Collapse open={expanded}>
+          headerStyle={styles.head}
+          header={<>
+            <View style={styles.headLeft}>
+              {live ? (
+                <View style={styles.dotsRow}>
+                  {[0, 1, 2].map((idx) => (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.dot,
+                        {
+                          backgroundColor: idx === 1 ? tv.colors.gold : tv.colors.brand,
+                          opacity: pulseStep === idx ? 1 : 0.35,
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              ) : (
+                <View style={[styles.doneDot, { backgroundColor: tv.colors.textTertiary }]} />
+              )}
+              <Text style={styles.title}>{live ? '正在思考' : '思考过程'}</Text>
+              {durationLabel ? (
+                <View style={styles.durationBadge}>
+                  <Text style={styles.durationText}>{durationLabel}</Text>
+                </View>
+              ) : null}
+            </View>
+          </>}>
           <View style={styles.body}>
             <ScrollView nestedScrollEnabled style={styles.bodyScroll}>
               <Text selectable style={styles.bodyText}>
@@ -120,7 +111,7 @@ export function AgentThinkingAccordion({
               </View>
             ) : null}
           </View>
-        </Collapse>
+        </CollapsibleDrawer>
       </View>
     </View>
   );
@@ -186,11 +177,6 @@ const makeStyles = (tv: ReturnType<typeof useTheme>) => {
       color: C.textTertiary,
       fontSize: tv.type.micro,
       fontFamily: 'monospace',
-    },
-    chevron: {
-      color: C.textTertiary,
-      fontSize: tv.type.micro + 0.5,
-      fontWeight: '500',
     },
     body: {
       borderTopWidth: StyleSheet.hairlineWidth,

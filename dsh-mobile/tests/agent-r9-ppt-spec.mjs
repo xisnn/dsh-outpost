@@ -154,6 +154,7 @@ function previewHarness(readWorkspacePptOutline, options = {}) {
     '../design/theme': { useTheme: () => ({ ...palettes, colors }) },
     '../design/useReduceMotion': { useReduceMotion: () => Boolean(options.reducedMotion) },
     './MotionPressable': { MotionPressable: 'Pressable' },
+    './CollapsibleDrawer': { CollapsibleDrawer: 'CollapsibleDrawer' },
   }).AgentPptPreviewModal, {
     name: deliverable.name,
     relativePath: deliverable.relativePath,

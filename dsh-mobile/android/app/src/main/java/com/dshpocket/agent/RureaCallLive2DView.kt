@@ -27,6 +27,7 @@ import android.widget.FrameLayout
 import androidx.webkit.WebViewAssetLoader
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.SimpleViewManager
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.UIManagerHelper
@@ -106,6 +107,7 @@ class RureaCallLive2DView(private val react: ThemedReactContext) : FrameLayout(r
     private var webView: PassThroughWebView? = null
     private var loaded = false
     private var bridgeReady = false
+    private var messageId = 0
 
     private var desiredCallState: String = "idle"
     private var desiredBackgroundMode: String = "courtyard"
@@ -194,6 +196,7 @@ class RureaCallLive2DView(private val react: ThemedReactContext) : FrameLayout(r
         try {
             val web = PassThroughWebView(react)
             webView = web
+            web.alpha = 0f
             web.setBackgroundColor(Color.TRANSPARENT)
             web.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             web.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -318,12 +321,17 @@ class RureaCallLive2DView(private val react: ThemedReactContext) : FrameLayout(r
 
     fun release() {
         if (!alive.compareAndSet(true, false)) return
-        bridgeReady = false
         destroyWebViewOnly()
     }
 
-    private fun destroyWebViewOnly() {
+    private fun hidePortrait() {
         bridgeReady = false
+        webView?.animate()?.cancel()
+        webView?.alpha = 0f
+    }
+
+    private fun destroyWebViewOnly() {
+        hidePortrait()
         val web = webView ?: run {
             removeAllViews()
             return
@@ -346,6 +354,7 @@ class RureaCallLive2DView(private val react: ThemedReactContext) : FrameLayout(r
         when (type) {
             "ready" -> {
                 bridgeReady = true
+                webView?.animate()?.alpha(1f)?.setDuration(if (desiredReducedMotion) 0L else 240L)?.start()
                 Log.i(
                     TAG,
                     "ready loadMs=${parsed?.optInt("loadMs", -1)} renderer=${parsed?.optString("renderer", "")} " +
@@ -363,6 +372,7 @@ class RureaCallLive2DView(private val react: ThemedReactContext) : FrameLayout(r
                 )
             }
             "error" -> {
+                hidePortrait()
                 Log.w(
                     TAG,
                     "renderer error code=${parsed?.optString("code", "")} msg=${parsed?.optString("message", "")}",
@@ -399,13 +409,24 @@ class RureaCallLive2DView(private val react: ThemedReactContext) : FrameLayout(r
             .put("recoverable", false)
             .toString()
         post {
-            if (alive.get()) emitToReact(raw)
+            handleBridgeMessage(raw)
         }
     }
 
     private fun emitToReact(raw: String) {
-        val dispatcher = UIManagerHelper.getEventDispatcherForReactTag(react, id) ?: return
-        dispatcher.dispatchEvent(Live2DBridgeMessageEvent(UIManagerHelper.getSurfaceId(this), id, raw))
+        // Bridgeless may drop direct events. Both routes share an id, even when delivered out of order.
+        val seq = ++messageId
+        runCatching {
+            react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit("RureaCallLive2DEvent", Arguments.createMap().apply {
+                    putInt("viewTag", id)
+                    putInt("seq", seq)
+                    putString("data", raw)
+                })
+        }.onFailure { Log.w(TAG, "Device event unavailable", it) }
+        UIManagerHelper.getEventDispatcherForReactTag(react, id)?.dispatchEvent(
+            Live2DBridgeMessageEvent(UIManagerHelper.getSurfaceId(this), id, raw, seq),
+        )
     }
 
     companion object {
@@ -466,10 +487,13 @@ private class Live2DBridgeMessageEvent(
     surfaceId: Int,
     viewTag: Int,
     private val data: String,
+    private val seq: Int,
 ) : Event<Live2DBridgeMessageEvent>(surfaceId, viewTag) {
     override fun getEventName(): String = NAME
 
     override fun getEventData() = Arguments.createMap().apply {
+        putInt("viewTag", viewTag)
+        putInt("seq", seq)
         putString("data", data)
     }
 

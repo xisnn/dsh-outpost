@@ -102,7 +102,7 @@ test('saving one speech card sends its own credentials and preserves the other d
     await tick(); h.render();
   }
   const press = label => { h.button(label).props.onPress(); h.render(); };
-  press('展开拟人好听音色设置');
+  assert.equal(h.button('收起拟人好听音色设置').props.accessibilityState.expanded, true);
   press('展开拟人音色高级参数');
   press('展开低延迟实时通话设置');
   press('展开实时通话高级参数');

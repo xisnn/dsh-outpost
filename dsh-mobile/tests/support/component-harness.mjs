@@ -69,6 +69,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     useContext: (ctx) => ctx?._currentValue,
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
     useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => effects.push(fn),
+    useLayoutEffect: fn => effects.push(fn),
     memo: component => component,
     useRef(value) { const index = activeState.refCursor++; return activeState.refs[index] ??= { current: value }; },
     useState(initial) {
@@ -122,7 +123,7 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     useWindowDimensions: () => ({ width: 360, height: 800 }),
     setInterval: () => 0,
   };
-  const modules = { react: wrappedReact, 'react-native': native, '../design/theme': { useTheme: () => theme },
+  const modules = { react: wrappedReact, '../design/theme': { useTheme: () => theme },
     '../design/motion': { useMotionPreference: () => true, animateListEdit: () => undefined, MOTION: { toggle: 200 } },
     '../design/useReduceMotion': { useReduceMotion: () => false },
     './MotionCollapse': { MotionCollapse: 'Collapse' },
@@ -130,6 +131,8 @@ export function componentHarness(file, exported, initialProps, extraModules = {}
     './MotionPressable': { MotionPressable: 'Pressable' },
     './ui': { Collapse: 'Collapse' }, './ToolOutputViewer': { ToolOutputViewer: 'ToolOutputViewer' },
     ...extraModules,
+    'react-native': { ...native, ...extraModules['react-native'],
+      Animated: { ...native.Animated, ...extraModules['react-native']?.Animated } },
   };
   modules['./FileTypeBadge'] = loadSource('components/FileTypeBadge.tsx', modules);
   const Component = loadSource(file, modules)[exported];

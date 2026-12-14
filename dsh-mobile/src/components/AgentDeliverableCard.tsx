@@ -10,6 +10,7 @@ import { useTheme } from '../design/theme';
 import { AgentPptPreviewModal } from './AgentPptPreviewModal';
 import { openDocument, workspaceDocument } from '../core/useDocumentViewer';
 import { MotionPressable as Pressable } from './MotionPressable';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { useNavigationInput } from '../nav/NavigationPane';
 import { useOptionalNav } from '../nav/NavHost';
 
@@ -96,11 +97,8 @@ function AgentFileDeliverableCard({deliverable, onPreview, onDelete, library = f
       void localConfiguration.preview(relativePath).then(setContent).catch(e => dialog('预览文件', String(e))).finally(() => setLoading(false));
     }
   };
-  return <View style={styles.card}>
-    <Target accessibilityRole="button" accessibilityLabel={'预览 ' + name} accessibilityState={{busy: loading, expanded: html ? undefined : !!content}} {...(Target === Pressable ? {feedback: 'row' as const} : {})}
-      android_ripple={library ? {color: tv.colors.brandWash} : undefined} style={styles.previewIdentity}
-      onPress={previewFile}>
-      <View style={styles.header}>
+  const header = (
+      <>
         <View style={[styles.badge, styles.pptBadge]}>
           <Text numberOfLines={1} style={[styles.badgeText, styles.pptBadgeText]}>{name.includes('.') ? name.split('.').pop()?.toUpperCase() : '文件'}</Text>
         </View>
@@ -108,12 +106,25 @@ function AgentFileDeliverableCard({deliverable, onPreview, onDelete, library = f
           <Text style={styles.name} numberOfLines={2}>{name}</Text>
           <Text style={styles.detail}>{formatFileSize(sizeBytes)}{html ? ' · 在内置浏览器打开' : loading ? ' · 正在打开…' : content ? ' · 点此收起' : ' · 点此预览'}</Text>
         </View>
-        <Text accessible={false} style={styles.chevron}>{html ? '›' : content ? '⌃' : '⌄'}</Text>
-      </View>
-    </Target>
-    {content?.image && <Image accessibilityLabel={name} resizeMode="contain" source={{uri: content.image}} style={styles.filePreviewImage} />}
-    {content?.text != null && <View style={styles.filePreviewBox}><Text selectable style={styles.filePreviewText}>{content.text || '空文件'}</Text></View>}
-    {onDelete && <View style={styles.actions}>
+      </>
+  );
+  return <View style={[styles.card, { padding: 0, overflow: 'hidden' }]}>
+    {html ? (
+      <Target accessibilityRole="button" accessibilityLabel={'预览 ' + name} {...(Target === Pressable ? {feedback: 'row' as const} : {})}
+        android_ripple={library ? {color: tv.colors.brandWash} : undefined} style={[styles.header, styles.fileHeader]} onPress={previewFile}>
+        {header}<Text accessible={false} style={styles.chevron}>›</Text>
+      </Target>
+    ) : (
+      <CollapsibleDrawer open={!!content} onToggle={previewFile} disabled={loading}
+        accessibilityLabel={'预览 ' + name} headerStyle={styles.fileHeader}
+        header={header}>
+        <View style={{ paddingHorizontal: tv.space.lg, paddingBottom: tv.space.lg }}>
+          {content?.image && <Image accessibilityLabel={name} resizeMode="contain" source={{uri: content.image}} style={styles.filePreviewImage} />}
+          {content?.text != null && <View style={styles.filePreviewBox}><Text selectable style={styles.filePreviewText}>{content.text || '空文件'}</Text></View>}
+        </View>
+      </CollapsibleDrawer>
+    )}
+    {onDelete && <View style={[styles.actions, { paddingHorizontal: tv.space.lg, paddingBottom: tv.space.lg }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={'删除 ' + name} feedback="button" style={[styles.button, styles.deleteButton]} onPress={onDelete}>
         <Text style={[styles.buttonLabel, styles.error]}>删除文件</Text>
       </Pressable>
@@ -381,8 +392,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     pdfBadge: { backgroundColor: C.dangerWash },
     pdfBadgeText: { color: C.danger },
     identity: { flex: 1, minWidth: 0, gap: 2 },
+    fileHeader: { minHeight: 44, padding: tv.space.lg },
     previewIdentity: { minHeight: 44, justifyContent: 'center' },
-    // 与全站折叠箭头统一用 ⌃/⌄（实心三角在卡片右侧会被读成孤立墨点）。
     chevron: { color: C.textTertiary, fontSize: 15, lineHeight: 18, textAlign: 'center' },
     name: { color: C.text, fontSize: tv.type.base, lineHeight: 22, fontWeight: tv.weight.semibold },
     detail: { color: C.textSecondary, fontSize: tv.type.xs + 1, lineHeight: 18 },

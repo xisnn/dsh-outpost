@@ -5,7 +5,7 @@ import type {MiniAppSummary} from '../core/miniApps';
 import { DataBriefCard } from './DataBriefCard';
 import { AgentDeliverableList } from './AgentDeliverableCard';
 import { AgentMessageAttachments } from './AgentMessageAttachments';
-import { MotionCollapse } from './MotionCollapse';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { MarkdownView } from './MarkdownView';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { type AgentButlerStyles } from './AgentButlerStyles';
@@ -125,14 +125,11 @@ export function QueuedMessageRow({task, styles, onAction}: {
   return <View style={styles.userRow}>
     {task.attachments?.length ? <AgentMessageAttachments attachments={task.attachments} /> : null}
     {task.goal ? <View style={styles.userBubble}><Text selectable style={styles.userText}>{task.goal}</Text></View> : null}
-    {task.scheduled ? <View style={styles.queuePill}><Text style={styles.queueStatus}>定时任务 · 已排队</Text></View> : <>
-      <Pressable accessibilityRole="button" accessibilityLabel="排队消息操作" accessibilityState={{expanded: open}}
-        feedback="button" haptic="tick" onPress={() => setOpen(previous => !previous)} style={styles.queuePill}>
-        <Text style={styles.queueStatus}>已排队 · 下一轮 {open ? '▴' : '▾'}</Text>
-      </Pressable>
-      <View style={styles.queueMenu}>
-        <MotionCollapse open={open}>
-          <View style={[styles.userActions, {justifyContent: 'flex-end', gap: 8}]}>
+    {task.scheduled ? <View style={styles.queuePill}><Text style={styles.queueStatus}>定时任务 · 已排队</Text></View> : (
+      <CollapsibleDrawer open={open} onToggle={() => setOpen(previous => !previous)}
+        accessibilityLabel="排队消息操作" header={<Text style={[styles.queueStatus, { flex: 1 }]}>已排队 · 下一轮</Text>}
+        style={styles.queueMenu} headerStyle={{ minHeight: 44, paddingVertical: 6 }}>
+          <View style={[styles.userActions, {justifyContent: 'flex-end', gap: 8, paddingHorizontal: 8, paddingBottom: 8}]}>
             <Pressable accessibilityRole="button" accessibilityLabel="修改排队消息" feedback="button" onPress={() => act('edit')} style={styles.queueTarget}>
               <Text style={styles.secondaryText}>修改</Text>
             </Pressable>
@@ -140,9 +137,8 @@ export function QueuedMessageRow({task, styles, onAction}: {
               <Text style={styles.smallActionText}>插话</Text>
             </Pressable>
           </View>
-        </MotionCollapse>
-      </View>
-    </>}
+      </CollapsibleDrawer>
+    )}
   </View>;
 }
 

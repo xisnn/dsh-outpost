@@ -254,7 +254,7 @@ const styles = StyleSheet.create({
   arc: { position: 'absolute', top: 8, width: 16, height: 10, borderWidth: 2, borderTopWidth: 0, borderBottomLeftRadius: 8, borderBottomRightRadius: 8 },
   stem: { position: 'absolute', top: 17, width: 2, height: 4 },
   foot: { position: 'absolute', bottom: 0, width: 10, height: 2, borderRadius: 1 },
-  feedback: { position: 'absolute', bottom: 54, right: 0, width: 236, padding: 12, borderRadius: 16, borderWidth: 1, elevation: 8 },
+  feedback: { position: 'absolute', bottom: 54, right: 0, width: 236, padding: 12, borderRadius: 16, borderWidth: 1, zIndex: 8 },
   feedbackPill: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   feedbackDot: { width: 6, height: 6, borderRadius: 3 },
   progressTrack: { height: 3, borderRadius: 1.5, marginTop: 8, overflow: 'hidden' },
