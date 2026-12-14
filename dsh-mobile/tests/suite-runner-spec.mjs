@@ -177,6 +177,41 @@ check(
     planLines.every((c) => !/["'`|;&><$*?[\](){}\\]/.test(c)),
     '计划里没有含 shell 元字符的命令（所以 spawnSync(shell:false) 与旧链语义相同）',
   );
+  // Node 20（CI 固定版本）不支持裸 node 直接执行 .ts/.tsx：凡是 node / node --test
+  // 跑的 spec，如果直接或传递 import 了 .ts/.tsx，必须在 package.json 里改为 tsx。
+  const scanTsImports = (absFile, chain, visited) => {
+    if (visited.has(absFile) || !existsSync(absFile)) return [];
+    visited.add(absFile);
+    const src = readFileSync(absFile, 'utf8');
+    const hits = [];
+    const re = /(?:from\s+['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|require\s*\(\s*['"]([^'"]+)['"]\s*\))/g;
+    let m;
+    while ((m = re.exec(src))) {
+      const spec = m[1] || m[2] || m[3];
+      if (!spec.startsWith('.')) continue;
+      if (/\.(ts|tsx)$/.test(spec)) {
+        hits.push(chain.concat(spec).join(' -> '));
+      } else {
+        const next = path.resolve(path.dirname(absFile), spec);
+        if (existsSync(next) && /\.(mjs|cjs|js)$/.test(next)) {
+          hits.push(...scanTsImports(next, chain.concat(spec), visited));
+        }
+      }
+    }
+    return hits;
+  };
+  const nodeTsViolations = [];
+  for (const cmd of planLines.filter((c) => /^node\b/.test(c))) {
+    for (const token of cmd.split(/\s+/).filter((t) => /^tests\/.+\.mjs$/.test(t))) {
+      const hits = scanTsImports(path.join(mobileDir, token), [token], new Set());
+      if (hits.length > 0) nodeTsViolations.push(`${token}: ${hits.join(', ')}`);
+    }
+  }
+  check(
+    nodeTsViolations.length === 0,
+    '所有裸 node / node --test 命令均未直接或传递导入 .ts/.tsx（兼容 CI Node 20）',
+    nodeTsViolations.join(' | '),
+  );
 }
 
 
