@@ -359,7 +359,21 @@ class OfficeEditAndPdfToolsTest {
             ZipFile(fixtureDir.resolve(output.fileName).toFile()).use { fixture ->
                 val parts = actual.entries().toList().map { it.name }.sorted()
                 assertEquals(parts, fixture.entries().toList().map { it.name }.sorted())
-                for (part in parts) assertArrayEquals(part, fixture.read(part), actual.read(part))
+                for (part in parts) {
+                    val expectedBytes = fixture.read(part)
+                    val actualBytes = actual.read(part)
+                    if (part.endsWith(".xml") || part.endsWith(".rels")) {
+                        // JDK Xalan Transformer emits host System.lineSeparator() in serialized XML text nodes,
+                        // so Windows fixtures (\r\n) and Linux CI (\n) differ only on XML line endings.
+                        assertEquals(
+                            part,
+                            expectedBytes.toString(Charsets.UTF_8).replace("\r\n", "\n"),
+                            actualBytes.toString(Charsets.UTF_8).replace("\r\n", "\n"),
+                        )
+                    } else {
+                        assertArrayEquals(part, expectedBytes, actualBytes)
+                    }
+                }
             }
         }
     }
