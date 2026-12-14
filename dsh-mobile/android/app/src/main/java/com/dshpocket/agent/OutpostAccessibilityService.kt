@@ -1688,8 +1688,12 @@ class OutpostAccessibilityService : AccessibilityService() {
             fun collect(current: AccessibilityNodeInfo?, depth: Int) {
                 if (current == null || depth > MAX_DEPTH) return
                 if (current.isPassword) return
-                // 第一张 lyt_card 是用户问题，长问题的 text 和 contentDescription 都可能被截断。
-                if (current.viewIdResourceName == "com.miui.voiceassist:id/template_query_text") return
+                // 问题回显可能被截断，加载文案也会轮换。按节点排除两者，避免靠猜测文案判断正文。
+                when (current.viewIdResourceName) {
+                    "com.miui.voiceassist:id/template_query_text",
+                    "com.miui.voiceassist:id/loading_text_view",
+                    "com.miui.voiceassist:id/loading_text" -> return
+                }
                 current.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
                 current.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
                 for (index in 0 until current.childCount) collect(current.getChild(index), depth + 1)

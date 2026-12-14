@@ -246,7 +246,7 @@ object SystemAssistantMcp {
 
     // ── 结果卡片清洗 ────────────────────────────────────────────
     /** 超级小爱联网/深度思考期间展示的进行中占位文案。 */
-    private const val PROGRESS_ACTION = "(?:深度思考|思考|联网搜索|搜索|查询|生成)"
+    private const val PROGRESS_ACTION = "(?:持续思考|深度思考|思考|联网搜索|搜索|查询|生成)"
     private val PENDING = Regex("(?:正在(?:为[您你])?${PROGRESS_ACTION}中?|${PROGRESS_ACTION}中)[\\s\\p{P}~～⋯]*")
     private val SEARCH_SUMMARY = Regex("搜索到\\s*\\d+\\s*篇参考信息")
     private val SEARCH_PREFIX = Regex("^搜索一下\\s*[:：]\\s*")

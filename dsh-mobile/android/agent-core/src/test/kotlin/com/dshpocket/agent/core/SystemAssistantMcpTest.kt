@@ -258,8 +258,10 @@ class SystemAssistantMcpTest {
         val tracker = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L)
         assertNull(tracker.update("正在思考...", nowMs = 0L))
         assertNull(tracker.update("正在思考...", nowMs = 2_000L))
+        assertNull(tracker.update("持续思考中...", nowMs = 2_400L))
+        assertNull(tracker.update("持续思考中...", nowMs = 60_000L))
         for (line in listOf(
-            "正在思考……", "思考中...", "正在深度思考…", "搜索中", "正在搜索...", "联网搜索中",
+            "正在思考……", "思考中...", "持续思考中…", "正在深度思考…", "搜索中", "正在搜索...", "联网搜索中",
             "正在联网搜索", "正在为您查询。", "查询中 · · ·", "正在生成", "生成中！", "正在生成中",
         )) {
             assertEquals(line, "", SystemAssistantMcp.cleanCardText("$line\n复制"))
