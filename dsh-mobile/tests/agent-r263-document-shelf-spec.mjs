@@ -246,6 +246,59 @@ test('chat top bar keeps only the left menu and a pure centered title; right sid
   assert.match(src, /styles\.topBarSpacer/);
 });
 
+function titleBar() {
+  let session = { id: 'a', title: '新对话' };
+  let editing = false;
+  const changes = [];
+  const bar = componentHarness('screens/AgentButlerTopBar.tsx', 'AgentButlerTopBar', {
+    styles: {}, insetsTop: 0, activeSession: session, sessions: [session],
+    onRenameActiveSession: async title => { session = { ...session, title }; },
+  }, {
+    '../components/MotionPressable': { MotionPressable: 'Pressable' },
+    '../components/PhoneSeatNotice': { PhoneSeatNotice: 'PhoneSeatNotice' },
+    '../design/haptics': { haptic() {} },
+  });
+  // Model a parent render with a fresh session object and callback on every pass.
+  function render(next = session) {
+    session = next;
+    bar.render({
+      activeSession: { ...session }, titleEditing: editing,
+      onTitleEditingChange(value) { changes.push(value); editing = value; },
+    });
+    for (const effect of bar.effects) effect();
+  }
+  render();
+  bar.button('当前对话：新对话，点击修改标题').props.onPress();
+  render();
+  return { bar, changes, render, input: () => bar.button('编辑当前对话标题') };
+}
+
+test('title editing survives parent renders and saves the trimmed draft', () => {
+  const { bar, changes, render, input } = titleBar();
+  assert.deepEqual(changes, [true]);
+  assert.equal(input().props.value, '新对话');
+  input().props.onChangeText('  周末散步  ');
+  render();
+  assert.equal(input().props.value, '  周末散步  ');
+  bar.button('保存当前对话标题').props.onPress();
+  render();
+  assert.deepEqual(changes, [true, false]);
+  assert.equal(input(), undefined);
+  assert.ok(bar.button('当前对话：周末散步，点击修改标题'));
+});
+
+test('switching sessions closes title editing once and discards the old draft', () => {
+  const { bar, changes, render, input } = titleBar();
+  input().props.onChangeText('未提交');
+  render({ id: 'b', title: '读书笔记' });
+  render();
+  assert.deepEqual(changes, [true, false]);
+  assert.equal(input(), undefined);
+  bar.button('当前对话：读书笔记，点击修改标题').props.onPress();
+  render();
+  assert.equal(input().props.value, '读书笔记');
+});
+
 test('floating avatar is 76-84dp, follows brand/custom avatar, and yields to the welcome page', () => {
   const src = `${read('src/screens/AgentButlerScreen.tsx')}\n${read('src/screens/AgentButlerFeed.tsx')}`;
   const size = Number(/const FLOATING_AVATAR_SIZE = (\d+);/.exec(src)?.[1]);
