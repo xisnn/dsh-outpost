@@ -79,8 +79,16 @@ class BackgroundDisplayBinderProvider : ContentProvider() {
             if (!initial && !resume) throw SecurityException("Invalid or retired daemon registration")
             val token = if (initial) generateUrlSafeToken() else requireNotNull(saved)
             if (initial) check(mode.setDaemonResumeToken(token)) { "Cannot save daemon registration" }
-            IBackgroundDisplayService.Stub.asInterface(rawBinder)
-                .setAccessibilityRepairEnabled(AgentSettingsStore(app).accessibilityRepairEnabled())
+            val settings = AgentSettingsStore(app)
+            if (OutpostAccessibilityService.systemGrantPresent(app)) {
+                settings.setAccessibilityEverAuthorized(true)
+            }
+            val shell = IBackgroundDisplayService.Stub.asInterface(rawBinder)
+            shell.setAccessibilityRepairConfig(
+                settings.accessibilityRepairEnabled(),
+                settings.accessibilityEverAuthorized(),
+                mode.tcpKeepaliveEnabled(),
+            )
             activeBinder = rawBinder
             pendingSession = null
             if (initial) pending?.deliver(rawBinder)
@@ -179,11 +187,47 @@ class BackgroundDisplayBinderProvider : ContentProvider() {
 
         fun setAccessibilityRepairEnabled(context: Context, enabled: Boolean): Boolean = synchronized(lock) {
             val settings = AgentSettingsStore(context)
+            val mode = BackgroundModeStore(context)
+            if (enabled && OutpostAccessibilityService.systemGrantPresent(context)) {
+                settings.setAccessibilityEverAuthorized(true)
+            }
             val shell = activeBinder?.let(IBackgroundDisplayService.Stub::asInterface)
-            if (!enabled) runCatching { shell?.setAccessibilityRepairEnabled(false) }
+            if (!enabled) {
+                runCatching {
+                    shell?.setAccessibilityRepairConfig(
+                        false,
+                        settings.accessibilityEverAuthorized(),
+                        mode.tcpKeepaliveEnabled(),
+                    )
+                }
+            }
             val saved = settings.setAccessibilityRepairEnabled(enabled)
-            if (saved && enabled) runCatching { shell?.setAccessibilityRepairEnabled(true) }
+            if (saved && enabled) {
+                runCatching {
+                    shell?.setAccessibilityRepairConfig(
+                        true,
+                        settings.accessibilityEverAuthorized(),
+                        mode.tcpKeepaliveEnabled(),
+                    )
+                }
+            }
             saved
+        }
+
+        fun syncAccessibilityRepairConfig(context: Context) {
+            val shell = synchronized(lock) { activeBinder }?.let(IBackgroundDisplayService.Stub::asInterface) ?: return
+            val settings = AgentSettingsStore(context)
+            val mode = BackgroundModeStore(context)
+            if (OutpostAccessibilityService.systemGrantPresent(context)) {
+                settings.setAccessibilityEverAuthorized(true)
+            }
+            runCatching {
+                shell.setAccessibilityRepairConfig(
+                    settings.accessibilityRepairEnabled(),
+                    settings.accessibilityEverAuthorized(),
+                    mode.tcpKeepaliveEnabled(),
+                )
+            }
         }
 
         fun armPendingToken(context: Context): PendingRegistration? {

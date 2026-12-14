@@ -51,6 +51,7 @@ class AgentSettingsStore private constructor(context: Context) {
         private const val KEY_APPROVAL_MODE = "approvalMode"
         private const val KEY_WECHAT_FILE_TRANSFER = "allowWeChatFileTransfer"
         private const val KEY_ACCESSIBILITY_REPAIR = "accessibilityRepair"
+        private const val KEY_ACCESSIBILITY_EVER_AUTHORIZED = "accessibilityEverAuthorized"
         private val appAccessLock = Any()
         private const val KEY_AUTO_MUTE = "backgroundAutoMute"
         private const val KEY_BLOCKED_PACKAGES = "blockedPackages"
@@ -77,6 +78,8 @@ class AgentSettingsStore private constructor(context: Context) {
 
     fun accessibilityRepairEnabled(): Boolean = prefs.getBoolean(KEY_ACCESSIBILITY_REPAIR, false)
     fun setAccessibilityRepairEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_ACCESSIBILITY_REPAIR, value).commit()
+    fun accessibilityEverAuthorized(): Boolean = prefs.getBoolean(KEY_ACCESSIBILITY_EVER_AUTHORIZED, false)
+    fun setAccessibilityEverAuthorized(value: Boolean) = prefs.edit().putBoolean(KEY_ACCESSIBILITY_EVER_AUTHORIZED, value).commit()
 
     // ── R27.9.8 本机系统助手 MCP ────────────────────────────────
     /** 总开关。默认关闭 —— 涉及系统特权与家居控制，必须用户显式开启。 */

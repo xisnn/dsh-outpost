@@ -50,6 +50,7 @@ const testRoot = path.join(androidDir, 'agent-core', 'src', 'test', 'kotlin', 'c
 
 /** agent-core 各测试类及其预期 @Test 数量。 */
 const EXPECTED = {
+  'AccessibilityKeepalivePolicyTest.kt': 9,
   'AccessibilityRepairMonitorTest.kt': 5,
   'AccessibilityRepairPolicyTest.kt': 3,
   'AppAccessPolicyTest.kt': 3,
