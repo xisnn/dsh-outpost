@@ -122,6 +122,17 @@ const unauthorized = /401|unauthorized|invalid|expired/i.test(why);
 
 ---
 
+## 5. Rurea 当前平台边界与已知阻塞（R24 清账）
+
+| 项目 | 状态 | 说明与缓解 |
+|---|---|---|
+| **API 36 `FGS dataSync` 实机限时** | `BLOCKED`（缺真机） | Android 36 模拟器已验通保活与有界唤醒锁，但尚无 Android 16 真机长时实测，留待真机到位复验。 |
+| **`#37 libproot.so` 端侧本地模型运行时** | `BLOCKED`（缺二进制资源） | 缺少预编译 `libproot.so`，本地离线模型运行链路维持关闭，主路径走用户自配云模型。 |
+| **小米 HyperOS 覆盖安装/强杀清空无障碍** | 平台行为（已缓解） | HyperOS 在 `install -r` 或 `am force-stop` 后会清空 `enabled_accessibility_services`；R18 已落地用户同意边界内的有界自愈（保留第三方服务）与健康卡一键重开引导。 |
+| **vivo `am instrument` 启动 D 状态死锁** | 平台行为（已规避） | 严禁对真机使用 `am instrument`；统一走正常进程隔离验收入口（见 `docs/rurea-acceptance-runbook.md`）。 |
+
+---
+
 ## 记录格式
 
 发现新问题时按这个结构写：

@@ -1,6 +1,5 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
-import type { AttachmentDraft } from './pendingSend/types';
-import type { SharedMessage } from './sharedComposer';
+import type { AttachmentDraft, SharedMessage } from './sharedComposer';
 
 interface ShareNative {
   listPending(): Promise<string>;

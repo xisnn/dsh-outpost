@@ -7,11 +7,10 @@
       - 计划任务的 /SC ONLOGON 需要管理员权限，普通用户会拿到「访问被拒绝」
       - 启动文件夹对当前用户无需提权，登录即运行
 
-    会创建三个快捷方式：
+    会创建一个快捷方式：
       DSH-Web.lnk              → 启动 DSH Web（自动挑当前 WLAN 地址）
-      DSH-Tunnel-Service.lnk   → 启动隧道控制服务（127.0.0.1:3199）
 
-    两个快捷方式都指向 powershell.exe 并带 -WindowStyle Hidden 参数。
+    快捷方式指向 powershell.exe 并带 -WindowStyle Hidden 参数。
     注意不能把 TargetPath 直接设成 .ps1 —— Windows 会用记事本打开它。
 
 .PARAMETER Remove
@@ -42,12 +41,6 @@ $Items = @(
         Script  = Join-Path $RepoRoot 'start-dsh-web.ps1'
         Args    = '-Bind lan -Port 3095 -NoQr'
         Desc    = 'DSH Web 服务（手机连接用）'
-    },
-    @{
-        Name    = 'DSH-Tunnel-Service'
-        Script  = Join-Path $RepoRoot 'start-tunnel-service.ps1'
-        Args    = ''
-        Desc    = '隧道控制服务（插件「启动隧道」按钮的后端）'
     }
 )
 

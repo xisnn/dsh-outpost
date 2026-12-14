@@ -26,28 +26,47 @@ import { StyleSheet, Text, View } from 'react-native';
 import { MotionPressable as Pressable } from './MotionPressable';
 
 import { useTheme } from '../design/theme';
+import { typography } from '../design/typography';
 
 import { parseMarkdown, parseInline, type Block, type Inline } from '../core/markdown';
+import { useHorizontalGestureYield } from '../core/horizontalGestureYield';
 import { CopyTextButton } from './CopyTextButton';
 
 export { parseMarkdown, parseInline };
 
 // ── 渲染 ────────────────────────────────────────────────────────────
 
+function normalizeReplyFences(text: string) {
+  if (!text.includes('```')) return text;
+  let inCode = false;
+  return text.replace(/^[^\S\r\n]*```(.*)$/gm, (line, info: string) => {
+    if (inCode) {
+      if (!info.trim()) inCode = false;
+      return line;
+    }
+    inCode = true;
+    return /^\w*\s*$/.test(info) ? line : '```';
+  });
+}
+
 export function MarkdownView({
   text,
   /** 嵌在卡片里时传 false，避免双重内边距 */
   inset = true,
+  reading = false,
+  reply = false,
   onLongPress,
 }: {
   text: string;
   inset?: boolean;
+  reading?: boolean;
+  reply?: boolean;
   /** 长按正文（标题/段落/列表/引用/表格）→ 聊天页弹「复制全文」面板 */
   onLongPress?: () => void;
 }) {
   const tv = useTheme();
-  const styles = useMemo(() => makeStyles(tv), [tv]);
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const styles = useMemo(() => makeStyles(tv, reading, reply), [tv, reading, reply]);
+  const blocks = useMemo(() => parseMarkdown(reply ? normalizeReplyFences(text) : text), [text, reply]);
 
   /*
     长按菜单挂在**非代码块**外层的 Pressable 上，而不是包住整个 MarkdownView：
@@ -60,11 +79,13 @@ export function MarkdownView({
   return (
     <View style={inset ? styles.wrap : null}>
       {blocks.map((b, i) => {
-        const node = <BlockView key={i} block={b} />;
-        if (!onLongPress || b.kind === 'code' || b.kind === 'hr') return node;
+        const node = <BlockView key={i} block={b} styles={styles} reply={reply} />;
+        const gap = !reply || i === 0 ? 0 : b.kind === 'heading' ? 16 : blocks[i - 1].kind === 'heading' ? 8 : 12;
+        const content = gap ? <View key={i} style={{ marginTop: gap }}>{node}</View> : node;
+        if (!onLongPress || b.kind === 'code' || b.kind === 'hr') return content;
         return (
           <Pressable onLongPress={onLongPress} delayLongPress={400} key={i}>
-            {node}
+            {content}
           </Pressable>
         );
       })}
@@ -84,19 +105,28 @@ function bodyTextProps(_onLongPress?: () => void) {
   return { selectable: true as const };
 }
 
-function BlockView({ block }: { block: Block }) {
-  const tv = useTheme();
-  const styles = useMemo(() => makeStyles(tv), [tv]);
+function BlockView({
+  block,
+  styles,
+  reply,
+}: {
+  block: Block;
+  styles: ReturnType<typeof makeStyles>;
+  reply: boolean;
+}) {
   const textProps = bodyTextProps();
+  const notifyHorizontalChild = useHorizontalGestureYield();
 
   switch (block.kind) {
     case 'heading': {
       // 1~6 级压成三档，手机上字号差异太大反而乱
-      const size =
-        block.level === 1 ? tv.type.xl : block.level === 2 ? tv.type.lg : tv.type.base;
+      const size = reply
+        ? block.level <= 2 ? typography.replyHeading : typography.replySubheading
+        : block.level === 1 ? typography.heading : block.level === 2 ? styles.subheading : styles.smallHeading;
       return (
         <Text
-          style={[styles.heading, { fontSize: size, lineHeight: size * 1.4 }]}
+          accessibilityRole="header"
+          style={[styles.heading, size]}
           {...textProps}
         >
           {inlineText(parseInline(block.text), styles)}
@@ -111,7 +141,7 @@ function BlockView({ block }: { block: Block }) {
       );
     case 'code':
       return (
-        <View style={styles.codeBox}>
+        <View style={styles.codeBox} onTouchStart={() => notifyHorizontalChild?.()}>
           {/* 标题栏：左边语言名，右边一键复制。
               复制按钮是无描边的次要动作，保留独立触摸区域（见 CopyTextButton） */}
           <View style={styles.codeHead}>
@@ -216,36 +246,36 @@ function inlineText(
   });
 }
 
-function makeStyles(tv: ReturnType<typeof useTheme>) {
+function makeStyles(tv: ReturnType<typeof useTheme>, reading: boolean, reply: boolean) {
   const C = tv.colors;
+  const body = reply ? typography.reply : reading ? typography.reading : typography.body;
   return StyleSheet.create({
     wrap: { paddingHorizontal: tv.layout.screenPadding },
     heading: {
       color: C.text,
-      fontWeight: tv.weight.semibold,
-      marginTop: tv.space.md,
-      marginBottom: tv.space.xs,
+      marginTop: reply ? 0 : tv.space.lg,
+      marginBottom: reply ? 0 : tv.space.xs,
     },
-    body: {
-      color: C.text,
-      fontSize: tv.type.base,
-      lineHeight: tv.type.base * 1.55,
-      marginVertical: tv.space.xs,
-    },
+    subheading: { ...typography.heading, fontSize: 18, lineHeight: 27 },
+    smallHeading: typography.reading,
+    body: { ...body, color: C.text, marginBottom: reply ? 0 : tv.space.sm },
     bold: { fontWeight: tv.weight.semibold },
     italic: { fontStyle: 'italic' },
     inlineCode: {
       fontFamily: 'monospace',
       fontSize: tv.type.sm,
-      color: C.accentBright,
-      backgroundColor: C.bgCard,
+      color: C.brand,
+      backgroundColor: C.brandWash,
+      borderRadius: 4,
     },
     link: { color: C.accent, textDecorationLine: 'underline' },
     codeBox: {
       backgroundColor: C.bgCard,
-      borderRadius: tv.radius.sm,
+      borderRadius: tv.radius.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.border,
       overflow: 'hidden',
-      marginVertical: tv.space.sm,
+      marginVertical: reply ? 0 : tv.space.sm,
     },
     codeHead: {
       flexDirection: 'row',
@@ -266,46 +296,45 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     codeText: {
       padding: tv.space.md,
       fontFamily: 'monospace',
-      fontSize: tv.type.xs,
-      lineHeight: tv.type.xs * 1.5,
+      fontSize: reply ? 13 : tv.type.xs,
+      lineHeight: reply ? 19 : tv.type.xs * 1.5,
       color: C.text,
     },
-    list: { marginVertical: tv.space.xs },
-    listRow: { flexDirection: 'row', marginVertical: 2 },
+    list: { marginBottom: reply ? 0 : tv.space.sm, ...(reply ? { gap: 4 } : {}) },
+    listRow: { flexDirection: 'row', ...(reply ? {} : { marginVertical: 2 }) },
     bullet: {
       color: C.textSecondary,
-      fontSize: tv.type.base,
-      lineHeight: tv.type.base * 1.55,
-      width: 20,
+      ...(reply ? typography.reply : { fontSize: body.fontSize, lineHeight: body.lineHeight }),
+      minWidth: 22,
+      paddingRight: tv.space.xs,
     },
     listText: {
+      ...body,
       flex: 1,
+      minWidth: 0,
       color: C.text,
-      fontSize: tv.type.base,
-      lineHeight: tv.type.base * 1.55,
     },
     quote: {
-      borderLeftWidth: 3,
-      borderLeftColor: C.border,
-      paddingLeft: tv.space.sm,
-      marginVertical: tv.space.sm,
+      borderLeftWidth: 2,
+      borderLeftColor: C.accentDim,
+      paddingLeft: tv.space.md,
+      marginVertical: reply ? 0 : tv.space.sm,
     },
     quoteText: {
+      ...body,
       color: C.textSecondary,
-      fontSize: tv.type.sm,
-      lineHeight: tv.type.sm * 1.55,
     },
     hr: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: C.border,
-      marginVertical: tv.space.md,
+      marginVertical: reply ? 0 : tv.space.md,
     },
     table: {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.border,
       borderRadius: tv.radius.sm,
       overflow: 'hidden',
-      marginVertical: tv.space.sm,
+      marginVertical: reply ? 0 : tv.space.sm,
     },
     tr: { flexDirection: 'row' },
     thead: { backgroundColor: C.bgCard },

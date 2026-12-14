@@ -129,20 +129,12 @@ Write-Host ''
 Write-Host '运行状态' -ForegroundColor White
 
 $webPort = if ($env:DSH_WEB_PORT) { [int]$env:DSH_WEB_PORT } else { 3095 }
-$svcPort = if ($env:DSH_TUNNEL_PORT) { [int]$env:DSH_TUNNEL_PORT } else { 3199 }
 
 $web = Get-NetTCPConnection -LocalPort $webPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($web) {
     Line $true "DSH Web (:${webPort})" "$($web.LocalAddress)"
 } else {
     Line 'warn' "DSH Web (:${webPort})" '没在跑。启动：.\start-dsh-web.ps1 -Bind lan'
-}
-
-$svc = Get-NetTCPConnection -LocalPort $svcPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($svc) {
-    Line $true "隧道服务 (:${svcPort})" "PID $($svc.OwningProcess)"
-} else {
-    Line 'warn' "隧道服务 (:${svcPort})" '没在跑。启动：.\start-tunnel-service.ps1'
 }
 
 $gw = Get-NetTCPConnection -LocalPort 3081 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -152,28 +144,10 @@ if ($gw) {
     Line 'warn' '移动网关 (:3081)' '没开 —— 手机不能回答审批。配置：.\setup-gateway.ps1'
 }
 
-# ── 宿主任务运行器（v0.19）──
-$dshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }
-$profilePkg = Join-Path $dshHome 'profiles\web\package.json'
-$butlerInstalled = $false
-if (Test-Path $profilePkg) {
-    try {
-        $pkg = Get-Content $profilePkg -Raw | ConvertFrom-Json
-        $bundles = @($pkg.dsh.profile.bundles)
-        if ($bundles -contains '@local/dsh-outpost-butler') { $butlerInstalled = $true }
-    } catch {}
-}
-if ($butlerInstalled) {
-    Line 'warn' '宿主任务运行器' 'web profile 已声明 bundle；尚未验证 compose、运行进程或 TaskApi 健康状态'
-} else {
-    Line 'warn' '宿主任务运行器' 'web profile 未声明 bundle —— 需要持续执行时配置：.\setup-butler.ps1'
-}
 Write-Host ''
 
 # ── 管家工具 ──
 # 这些是 DSH 自带的子代理工具，默认 disabled。
-# 不启用的话 butler.ts 里的「先 list_agents、用 send_message 复用队员」
-# 全部落空 —— 模型找不到工具，只能自己干。
 Write-Host '管家工具' -ForegroundColor White
 $profileYml = Join-Path $env:USERPROFILE '.dsh\profiles\web\cordis.patch.yml'
 $enabledCount = 0
@@ -230,8 +204,6 @@ if (-not $dsh) {
     Write-Host '  1. 先装 DeepSeek Harness' -ForegroundColor White
 } elseif (-not $web) {
     Write-Host '  1. 启动 DSH Web：.\start-dsh-web.ps1 -Bind lan' -ForegroundColor White
-} elseif (-not $svc) {
-    Write-Host '  1. 启动隧道服务：.\start-tunnel-service.ps1' -ForegroundColor White
 } else {
     Write-Host '  1. 基本就绪，手机可以配对了' -ForegroundColor Green
     if (Test-Path $pair) {

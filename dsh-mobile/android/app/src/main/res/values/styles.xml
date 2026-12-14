@@ -6,20 +6,26 @@
     -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
-        <item name="android:windowBackground">#ffffff</item>
-        <item name="android:statusBarColor">#ffffff</item>
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:statusBarColor">@color/splash_background</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#ffffff</item>
+        <item name="android:navigationBarColor">@color/splash_background</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
 
-    <!-- 启动页：全屏、无 ActionBar，先铺一层品牌深蓝，避免白闪 -->
+    <!-- 启动页：全屏、无 ActionBar，铺一层 Rurea 宣纸粉白，与系统闪屏无缝衔接 -->
     <style name="SplashTheme" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:windowBackground">@color/splash_background</item>
         <item name="android:statusBarColor">@color/splash_background</item>
         <item name="android:navigationBarColor">@color/splash_background</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <!-- 系统级灵动岛与后台确认卡悬浮窗：禁用默认窗口进出过渡动画，防止切换前后台时残留 animation-leash -->
+    <style name="RureaOverlayNoAnimation">
+        <item name="android:windowEnterAnimation">@null</item>
+        <item name="android:windowExitAnimation">@null</item>
     </style>
 
 </resources>

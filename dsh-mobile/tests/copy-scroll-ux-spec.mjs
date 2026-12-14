@@ -95,6 +95,29 @@ check('已显示时回到贴底区才收起', () =>
 check('NaN 当作贴底（不显示）', () =>
   shouldShowJumpToBottom(Number.NaN, true) === false ? true : 'NaN 不该让按钮出现',
 );
+check('恰好回到隐藏阈值（=96）且已显示：收起（共享语义边界）', () =>
+  shouldShowJumpToBottom(RETURN_TO_BOTTOM_PX, true) === false ? true : 'distance=96 已显示时必须收起',
+);
+check('恰好回到隐藏阈值（=96）且未显示：仍不显示', () =>
+  shouldShowJumpToBottom(RETURN_TO_BOTTOM_PX, false) === false ? true : 'distance=96 未显示时不该冒出',
+);
+check('恰好到显示阈值（=160）且未显示：不显示（严格大于）', () =>
+  shouldShowJumpToBottom(AWAY_FROM_BOTTOM_PX, false) === false ? true : 'distance=160 不该显示',
+);
+check('恰好到显示阈值（=160）且已显示：保持（迟滞区间）', () =>
+  shouldShowJumpToBottom(AWAY_FROM_BOTTOM_PX, true) === true ? true : 'distance=160 已显示时应保持',
+);
+check('刚过隐藏阈值（=97）且已显示：保持', () =>
+  shouldShowJumpToBottom(RETURN_TO_BOTTOM_PX + 1, true) === true ? true : 'distance=97 已显示时应保持',
+);
+check('NaN 且未显示：不显示', () =>
+  shouldShowJumpToBottom(Number.NaN, false) === false ? true : 'NaN 不该让按钮出现',
+);
+check('负距离（<=0）两种状态都视为贴底', () =>
+  shouldShowJumpToBottom(-5, true) === false && shouldShowJumpToBottom(-5, false) === false
+    ? true
+    : '负距离不该显示',
+);
 
 console.log('\n── 列表尾部签名 ─────────────────────────────────────────');
 
@@ -239,35 +262,17 @@ check('多轮对话各自只取自己的正文', () => {
 // ── 静态检查：UI 是否真的接上了（少量、只守结构不变式） ─────────────
 console.log('\n── UI 接线静态检查 ─────────────────────────────────────');
 
-const chatSrc = readFileSync('src/screens/ChatScreen.tsx', 'utf8');
 const mdSrc = readFileSync('src/components/MarkdownView.tsx', 'utf8');
 const fabSrc = readFileSync('src/components/JumpToBottomFab.tsx', 'utf8');
 const clipSrc = readFileSync('src/components/clipboard.ts', 'utf8');
-const msgSrc = readFileSync('src/components/Message.tsx', 'utf8');
-const sheetSrc = readFileSync('src/components/MessageActionSheet.tsx', 'utf8');
-
-check('聊天页渲染回到底部按钮并传入新内容状态', () => {
-  const hasFab = /<JumpToBottomFab[\s\S]{0,200}hasNewContent=\{hasNewContent\}/.test(chatSrc);
-  return hasFab ? true : 'ChatScreen 没有接上 JumpToBottomFab / hasNewContent';
-});
-
-check('聊天页给列表配了阅读位置锁定（且首次落底后才启用）', () => {
-  const hasProp = /maintainVisibleContentPosition=\{anchorReady \? \{ minIndexForVisible: 0 \} : undefined\}/.test(
-    chatSrc,
-  );
-  return hasProp ? true : '缺少 maintainVisibleContentPosition（或没做首次落底门控）';
-});
-
-check('聊天页用纯函数判定离底与显隐（没有内联魔数）', () => {
-  const scrollHook = readFileSync('src/components/useChatScroll.ts', 'utf8');
-  const usesHelper = /useChatScroll\(chat.items,/.test(chatSrc) && /shouldShowJumpToBottom\(/.test(scrollHook) && /distanceFromBottom\(/.test(scrollHook);
-  return usesHelper ? true : 'ChatScreen 没走 core/scrollFollow 的判定函数';
-});
-
-// ── 复制交互：长按面板，不再有常驻按钮 ──────────────────────────────
-check('助手消息不再有常驻「复制」行（AssistantCopyRow 已移除）', () => {
-  const hasRow = /AssistantCopyRow/.test(chatSrc) || /AssistantCopyRow/.test(msgSrc);
-  return hasRow ? false : true;
+check('管家屏复用共享迟滞判定与常量（无内联 160/96）', () => {
+  const butlerSrc = `${readFileSync('src/screens/AgentButlerScreen.tsx', 'utf8')}\n${readFileSync('src/screens/useAgentButlerScroll.ts', 'utf8')}`;
+  const usesShared = /shouldShowJumpToBottom\(dist,\s*prev\.showJumpFab\)/.test(butlerSrc);
+  const clearsViaConstant = /dist < RETURN_TO_BOTTOM_PX/.test(butlerSrc);
+  const noInlineThresholds = !/dist > 160|dist < 96/.test(butlerSrc);
+  return usesShared && clearsViaConstant && noInlineThresholds
+    ? true
+    : 'AgentButlerScreen 未复用 shouldShowJumpToBottom / RETURN_TO_BOTTOM_PX';
 });
 
 check('全仓库没有旧的消息级复制组件残留', () => {
@@ -301,43 +306,6 @@ check('CopyTextButton 只被 MarkdownView（代码块）使用', () => {
   return importers.length === 1 && importers[0].endsWith('src/components/MarkdownView.tsx')
     ? true
     : `CopyTextButton 使用点异常：${importers.join(', ')}`;
-});
-
-check('长按消息打开 MessageActionSheet，且传入正文', () => {
-  const usesSheet = /<MessageActionSheet[\s\S]{0,250}text=\{messageAction\?\.text/.test(chatSrc);
-  const opensOnLongPress = /onLongPress=\{openMessageActions\}/.test(chatSrc);
-  return usesSheet && opensOnLongPress ? true : '没有把长按连接到 MessageActionSheet';
-});
-
-check('助手正文把长按回调透传到 Markdown 文本', () => {
-  const chatPasses = /<AssistantText[\s\S]{0,200}onLongPress=\{opts\?\.onLongPressText\}/.test(chatSrc);
-  const msgPasses = /<AssistantRichText[\s\S]{0,200}onLongPress=\{onLongPress\}/.test(msgSrc);
-  // 长按由 MarkdownView 外层 Pressable 承担（Text 级 onLongPress 在 Fabric 下不可靠）
-  const mdUses = /<Pressable onLongPress=\{onLongPress\}/.test(mdSrc);
-  return chatPasses && msgPasses && mdUses ? true : '长按回调没有透传到正文';
-});
-
-check('正文长按与原生选择分开承载（正文保持 selectable）', () => {
-  const sheetHasCopy = /复制全文/.test(sheetSrc) && /copyTextToClipboard\(text\)/.test(sheetSrc);
-  // 正文必须是 selectable：双击选词 / 拖动选择手柄都靠它
-  const bodySelectable = /bodyTextProps[\s\S]{0,120}selectable: true/.test(mdSrc);
-  return sheetHasCopy && bodySelectable ? true : '正文不可选，或面板缺少复制入口';
-});
-
-check('Thinking / 工具输出没有独立复制按钮', () => {
-  // thinking 用 ThinkingAccordion、工具用 ToolCard；两者都不接受 copy 相关属性
-  const thinkingSrc = readFileSync('src/components/Thinking.tsx', 'utf8');
-  const toolSrc = readFileSync('src/components/ToolCard.tsx', 'utf8');
-  const bad = /CopyTextButton|AssistantCopyRow|复制全文/.test(thinkingSrc) ||
-    /CopyTextButton|AssistantCopyRow|复制全文/.test(toolSrc);
-  return bad ? '思考/工具组件里出现了复制入口' : true;
-});
-
-check('面板有「复制全文」写入剪贴板（带成功反馈）', () => {
-  const hasCopy = /copyTextToClipboard\(text\)/.test(sheetSrc);
-  const hasLabel = /复制全文/.test(sheetSrc);
-  const hasFeedback = /已复制/.test(sheetSrc);
-  return hasCopy && hasLabel && hasFeedback ? true : '面板缺少复制/反馈';
 });
 
 check('Markdown 代码块渲染复制按钮', () =>

@@ -21,13 +21,13 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { ToolBlock } from '../core/fold';
+import { type ToolBlock, toolStatus, TOOL_STATUS_LABEL } from '../core/toolStatus';
 import { buildOutputPreview, parseToolDiff, toolPath, type DiffLine, type ToolDiff } from '../core/toolDiff';
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
 import { MotionPressable as Pressable } from './MotionPressable';
 import { radius, space, type, weight, toolMeta } from '../design/tokens';
-import { Collapse } from './ui';
+import { CollapsibleDrawer } from './CollapsibleDrawer';
 import { ToolOutputViewer } from './ToolOutputViewer';
 
 type Styles = ReturnType<typeof makeStyles>;
@@ -92,7 +92,7 @@ function PulseDot({ color, styles }: { color: string; styles: Styles }) {
 }
 
 /** 一行 diff：前缀 + 文本，底色区分增删 */
-function DiffPreviewRow({ line, styles }: { line: DiffLine; styles: Styles }) {
+export function DiffPreviewRow({ line, styles }: { line: DiffLine; styles: Pick<Styles, 'diffRow' | 'diffRowAdd' | 'diffRowDel' | 'diffPrefix' | 'diffText'> }) {
   const prefix = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ';
   return (
     <View
@@ -120,16 +120,12 @@ function DetailSection({ title, open, onToggle, detail, children, styles }: {
   children: React.ReactNode;
   styles: Styles;
 }) {
-  return <View style={styles.section}>
-    <Pressable onPress={onToggle} style={styles.sectionHead} accessibilityRole="button"
-      accessibilityLabel={`工具${title}`} accessibilityState={{ expanded: open }}
-      accessibilityHint="展开或收起这个分区">
-      <Text style={styles.sectionTitle}>{title}</Text>
-      <View style={styles.sectionDetail}>{detail}</View>
-      <Text style={styles.chevron}>{open ? '⌃' : '⌄'}</Text>
-    </Pressable>
-    <Collapse open={open}><View style={styles.sectionContent}>{children}</View></Collapse>
-  </View>;
+  return <CollapsibleDrawer open={open} onToggle={onToggle} accessibilityLabel={`工具${title}`}
+    accessibilityHint="展开或收起这个分区"
+    header={<><Text style={styles.sectionTitle}>{title}</Text><View style={styles.sectionDetail}>{detail}</View></>}
+    headerStyle={styles.sectionHead} style={styles.section}>
+    <View style={styles.sectionContent}>{children}</View>
+  </CollapsibleDrawer>;
 }
 
 export function ToolCard({ block }: { block: ToolBlock }) {
@@ -149,57 +145,47 @@ export function ToolCard({ block }: { block: ToolBlock }) {
   const inputText = useMemo(() => typeof block.input === 'string' ? block.input : JSON.stringify(block.input, null, 2) ?? '(无参数)', [block.input]);
   const inputPreview = useMemo(() => buildOutputPreview(inputText, 12, 1200, '参数'), [inputText]);
 
-  const statusColor = block.pending
+  const status = toolStatus(block);
+  const statusColor = status === 'running' || status === 'unconfirmed'
     ? tv.colors.textTertiary
-    : block.isError
+    : status === 'failed'
       ? tv.colors.danger
       : tv.colors.success;
-  const statusText = block.pending ? '执行中' : block.isError ? '失败' : '完成';
+  const statusText = TOOL_STATUS_LABEL[status];
 
   const toggle = () => setOpen((v) => !v);
 
   return (
-    <View style={[styles.card, block.isError && styles.cardError]}>
+    <View style={[styles.card, status === 'failed' && styles.cardError]}>
       {/* 只有头部负责展开/收起：卡片正文里还有按钮，整卡 Pressable 会抢点击 */}
-      <Pressable
-        onPress={toggle}
-        style={({ pressed }: { pressed: boolean }) => [
-          styles.head,
-          pressed ? { backgroundColor: tv.colors.bgCard } : null,
-        ]}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+      <CollapsibleDrawer open={open} onToggle={toggle} headerStyle={styles.head}
         accessibilityLabel={`${meta.label}，${statusText}`}
         accessibilityHint="展开或收起工具详情"
-      >
-        <View style={styles.iconCol}>
-          {block.pending ? (
-            <PulseDot color={tv.colors.textTertiary} styles={styles} />
-          ) : (
-            <View style={[styles.iconBadge, { borderColor: statusColor + '44' }]}>
-              <Text style={[styles.iconChar, { color: statusColor }]}>{meta.icon}</Text>
-            </View>
-          )}
-        </View>
-
-        <View style={styles.main}>
-          <View style={styles.titleLine}>
-            <Text style={styles.toolName} numberOfLines={1}>
-              {meta.label}
-            </Text>
-            <Text style={[styles.status, { color: statusColor }]}>{statusText}</Text>
+        header={<>
+          <View style={styles.iconCol}>
+            {status === 'running' ? (
+              <PulseDot color={tv.colors.textTertiary} styles={styles} />
+            ) : (
+              <View style={[styles.iconBadge, { borderColor: statusColor + '44' }]}>
+                <Text style={[styles.iconChar, { color: statusColor }]}>{meta.icon}</Text>
+              </View>
+            )}
           </View>
-          {summary ? (
-            <Text style={styles.summary} numberOfLines={1}>
-              {summary}
-            </Text>
-          ) : null}
-        </View>
 
-        <Text style={styles.chevron}>{open ? '⌃' : '⌄'}</Text>
-      </Pressable>
-
-      <Collapse open={open}>
+          <View style={styles.main}>
+            <View style={styles.titleLine}>
+              <Text style={styles.toolName} numberOfLines={1}>
+                {meta.label}
+              </Text>
+              <Text style={[styles.status, { color: statusColor }]}>{statusText}</Text>
+            </View>
+            {summary ? (
+              <Text style={styles.summary} numberOfLines={1}>
+                {summary}
+              </Text>
+            ) : null}
+          </View>
+        </>}>
         <View style={styles.body}>
           <DetailSection title={diff ? '参数与变更' : '参数'} open={inputOpen}
             onToggle={() => setInputOpen(value => !value)} styles={styles}
@@ -227,10 +213,10 @@ export function ToolCard({ block }: { block: ToolBlock }) {
           </DetailSection>
 
           <DetailSection title="输出" open={outputOpen} onToggle={() => setOutputOpen(value => !value)} styles={styles}
-            detail={<Text style={styles.sectionHint}>{block.output === undefined && block.pending ? '等待返回' : `${outputPreview.totalLines} 行`}</Text>}>
-            {outputPreview.text ? <Text style={[styles.code, block.isError && { color: tv.colors.danger }]} selectable>
+            detail={<Text style={styles.sectionHint}>{block.output === undefined && status === 'unconfirmed' ? '未收到结果' : block.output === undefined && status === 'running' ? '等待返回' : `${outputPreview.totalLines} 行`}</Text>}>
+            {outputPreview.text ? <Text style={[styles.code, status === 'failed' && { color: tv.colors.danger }]} selectable>
               {outputPreview.text}
-            </Text> : <Text style={styles.emptyText}>{block.pending && block.output === undefined ? '等待工具返回输出…' : '(无输出)'}</Text>}
+            </Text> : <Text style={styles.emptyText}>{status === 'unconfirmed' ? '本轮已结束，但没有收到这个工具的结果' : status === 'running' ? '等待工具返回输出…' : '(无输出)'}</Text>}
             {outputPreview.truncated ? (
               <Pressable onPress={() => setViewer('output')} style={styles.linkBtn}
                 accessibilityRole="button" accessibilityLabel="查看完整输出">
@@ -239,7 +225,7 @@ export function ToolCard({ block }: { block: ToolBlock }) {
             ) : null}
           </DetailSection>
         </View>
-      </Collapse>
+      </CollapsibleDrawer>
 
       {/* 全屏查看器：完整内容 + 复制全部（卡片上没有复制按钮） */}
       <ToolOutputViewer
@@ -261,7 +247,7 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginHorizontal: space.lg + 2,
       marginBottom: space.sm,
       backgroundColor: C.toolBg,
-      borderRadius: radius.md,
+      borderRadius: radius.lg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: C.toolBorder,
       overflow: 'hidden',
@@ -270,8 +256,8 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
     head: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: space.md + 2,
-      paddingVertical: 11,
+      paddingHorizontal: space.lg,
+      paddingVertical: space.md,
     },
     iconCol: { width: 24, alignItems: 'center', justifyContent: 'center' },
     iconBadge: {
@@ -296,7 +282,6 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       marginTop: 3,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
-    chevron: { color: C.textFaint, fontSize: 12, marginLeft: space.sm },
     body: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: C.toolBorder,
@@ -304,12 +289,12 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       paddingBottom: space.md,
       paddingTop: space.sm,
     },
-    section: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.toolBorder },
-    sectionHead: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
+    section: { marginHorizontal: -space.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.toolBorder },
+    sectionHead: { minHeight: 44, paddingHorizontal: space.md, paddingVertical: 6 },
     sectionTitle: { color: C.textSecondary, fontSize: type.xs, fontWeight: weight.semibold },
     sectionDetail: { flex: 1, alignItems: 'flex-end', marginLeft: space.sm },
     sectionHint: { color: C.textFaint, fontSize: type.micro },
-    sectionContent: { paddingBottom: space.md },
+    sectionContent: { paddingHorizontal: space.md, paddingBottom: space.md },
     code: {
       color: C.textSecondary,
       fontSize: type.xs,

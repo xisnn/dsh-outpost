@@ -8,6 +8,13 @@
  * 对「在手机上看一眼文档内容」够用，不是做完整 Docx 渲染引擎。
  */
 
+export const workspaceDocxStyleMap = [
+  "p[style-name='Title'] => h1:fresh",
+  "p[style-name='Subtitle'] => p:fresh",
+  "p[style-name='Quote'] => p:fresh",
+  "p[style-name='Caption'] => p:fresh",
+];
+
 export type DocxBlock =
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'para'; text: string }
@@ -37,9 +44,9 @@ export function docxHtmlToBlocks(html: string): DocxBlock[] {
     return `\u0000T${tables.length - 1}\u0000`;
   });
 
-  const chunks = src.split(/(?=<h[1-6][^>]*>|<p[^>]*>|<ul[^>]*>|<ol[^>]*>)/i);
+  const chunks = src.split(/(\u0000T\d+\u0000)|(?=<h[1-6][^>]*>|<p[^>]*>|<ul[^>]*>|<ol[^>]*>)/i);
   for (const chunk of chunks) {
-    const t = chunk.trim();
+    const t = chunk?.trim();
     if (!t) continue;
 
     const tIdx = /^\u0000T(\d+)\u0000$/.exec(t);
@@ -82,7 +89,7 @@ export type DocKind = 'md' | 'text' | 'docx' | 'sheet' | 'unsupported';
 export function docKindOf(name: string): DocKind {
   const ext = name.toLowerCase().split('.').pop() ?? '';
   if (['md', 'markdown'].includes(ext)) return 'md';
-  if (['txt', 'json', 'jsonc', 'log', 'yaml', 'yml', 'toml', 'ini', 'xml', 'html', 'htm', 'css', 'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'py', 'sh', 'ps1', 'sql'].includes(ext)) return 'text';
+  if (['txt', 'json', 'jsonc', 'log', 'yaml', 'yml', 'toml', 'ini', 'xml', 'html', 'htm', 'css', 'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'py', 'sh', 'ps1', 'sql', 'kt', 'kts', 'java', 'c', 'cpp', 'h', 'go', 'rs', 'rb', 'php', 'swift', 'gradle', 'properties', 'tsv'].includes(ext)) return 'text';
   if (ext === 'docx') return 'docx';
   if (['xlsx', 'xls', 'csv'].includes(ext)) return 'sheet';
   return 'unsupported';

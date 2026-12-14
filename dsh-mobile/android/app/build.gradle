@@ -50,6 +50,19 @@ react {
     //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
     // hermesFlags = ["-O", "-output-source-map"]
 
+    // Verification entry is compiled only into an explicitly isolated test application.
+    if (project.hasProperty('DSH_TEST_ENTRY_FILE')) {
+        if (!project.hasProperty('DSH_TEST_APPLICATION_ID')) {
+            throw new GradleException('A verification entry requires an isolated application id')
+        }
+        entryFile = file(project.property('DSH_TEST_ENTRY_FILE'))
+        if (project.hasProperty('DSH_TEST_METRO_CONFIG')) {
+            bundleConfig = file(project.property('DSH_TEST_METRO_CONFIG'))
+        }
+        // Isolated verification APKs must be self-contained: bundle the JS
+        // even for the debug variant so acceptance never depends on Metro.
+        debuggableVariants = []
+    }
     /* Autolinking */
     autolinkLibrariesWithApp()
 }
@@ -78,8 +91,51 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.dshpocket"
+    compileOptions { coreLibraryDesugaringEnabled true }
+    buildFeatures { aidl true }
+    if (project.hasProperty('DSH_TEST_BUILD_TYPE')) {
+        def isolatedType = project.property('DSH_TEST_BUILD_TYPE').toString()
+        if (!project.hasProperty('DSH_TEST_APPLICATION_ID') || !(isolatedType in ['debug', 'release'])) {
+            throw new GradleException('Test build type requires an isolated test application')
+        }
+        testBuildType isolatedType
+    }
+    packagingOptions { jniLibs { useLegacyPackaging = true } }
+    // Optional isolated instrumentation sources (comma-separated paths under tests/acceptance/).
+    // Replaces per-round hardcoded applicationId branches; requires an isolated test applicationId.
+    if (project.hasProperty('DSH_TEST_INSTRUMENTATION_DIR')) {
+        if (!project.hasProperty('DSH_TEST_APPLICATION_ID')) {
+            throw new GradleException('DSH_TEST_INSTRUMENTATION_DIR requires an isolated DSH_TEST_APPLICATION_ID')
+        }
+        def acceptanceRoot = file('../../tests/acceptance').canonicalFile
+        def dirs = project.property('DSH_TEST_INSTRUMENTATION_DIR').toString()
+            .split(',')
+            .collect { it.trim() }
+            .findAll { it }
+        dirs.each { rel ->
+            def dir = file(rel).canonicalFile
+            if (!dir.path.startsWith(acceptanceRoot.path + File.separator) || !dir.isDirectory()) {
+                throw new GradleException("DSH_TEST_INSTRUMENTATION_DIR must point inside tests/acceptance/: ${rel}")
+            }
+            sourceSets.androidTest.java.srcDir(dir)
+            def customManifest = new File(dir, 'AndroidManifest.xml')
+            if (customManifest.isFile()) {
+                sourceSets.androidTest.manifest.srcFile(customManifest)
+            }
+        }
+    }
+    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/speechJniLibs'))
     defaultConfig {
         applicationId "com.dshpocket"
+        buildConfigField 'boolean', 'BUNDLED_TEST_ENTRY', project.hasProperty('DSH_TEST_ENTRY_FILE').toString()
+        // Explicit isolated package for native/RN lifecycle verification; never a release fallback.
+        if (project.hasProperty('DSH_TEST_APPLICATION_ID')) {
+            def testId = project.property('DSH_TEST_APPLICATION_ID').toString()
+            if (!(testId ==~ 'com\\.dshoutpost\\.[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*')) {
+                throw new GradleException('Invalid isolated P1 test application id')
+            }
+            applicationId testId
+        }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // versionCode 必须单调递增，否则 Android 拒绝覆盖安装（应用内更新靠它判断）。
@@ -146,8 +202,8 @@ android {
                 signingConfig signingConfigs.release
             } else if (allowDebugSigning) {
                 logger.warn(
-                    '⚠️ release 变体正在使用 debug 签名（DSH_ALLOW_DEBUG_RELEASE_SIGNING=true）。' +
-                    ' 这个包**不能**作为正式发布包，也不应交给用户。'
+                    'release variant is using debug signing (DSH_ALLOW_DEBUG_RELEASE_SIGNING=true). ' +
+                    'This package is for smoke testing and must not be shipped to users.'
                 )
                 signingConfig signingConfigs.debug
             } else {
@@ -160,6 +216,41 @@ android {
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }
     }
+}
+
+def buildSpeechDecoder = tasks.register('buildSpeechDecoder', Exec) {
+    def runtimeOutput = layout.buildDirectory.dir('generated/speechJniLibs')
+    def runtimeAbis = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
+    inputs.file(file('src/main/cpp/speech-decoder.c'))
+    inputs.file(file('../../scripts/build-speech-decoder.mjs'))
+    inputs.property('abis', runtimeAbis)
+    outputs.dir(runtimeOutput)
+    commandLine 'node', file('../../scripts/build-speech-decoder.mjs').absolutePath,
+        new File(android.sdkDirectory, 'ndk/' + rootProject.ext.ndkVersion).absolutePath,
+        runtimeOutput.get().asFile.absolutePath, runtimeAbis
+}
+
+// Stage only the ABI packs requested by this APK variant.
+def stageBuiltinSandboxAssets = tasks.register('stageBuiltinSandboxAssets', Sync) {
+    def requested = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
+        .split(',')
+        .collect { it.trim() }
+        .findAll { it }
+    def supported = ['arm64-v8a', 'x86_64']
+    def selected = requested.findAll { it in supported }.unique()
+    if (selected.isEmpty()) selected = ['arm64-v8a']
+    inputs.property('abis', selected)
+    selected.each { abi ->
+        from(file("src/main/sandbox-packs/${abi}")) {
+            into("sandbox-packs/${abi}")
+        }
+    }
+    into(layout.buildDirectory.dir('generated/builtinSandboxAssets'))
+}
+android.sourceSets.main.assets.srcDir(stageBuiltinSandboxAssets)
+tasks.named('preBuild').configure {
+    dependsOn(buildSpeechDecoder)
+    dependsOn(stageBuiltinSandboxAssets)
 }
 
 // ── release 签名强制检查（执行阶段）────────────────────────────────
@@ -204,14 +295,33 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = uri('https://jitpack.io') } }
+        filter { includeGroup 'cz.adaptech.tesseract4android' }
+    }
+}
+
 dependencies {
+    implementation("androidx.webkit:webkit:1.14.0")
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    // Native engine only. Bundled tessdata_fast 4.1.0 (65727574), license in assets/ocr.
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("com.facebook.fresco:animated-webp:3.6.0")
+    implementation("com.facebook.fresco:webpsupport:3.6.0")
+    implementation project(':agent-core')
+    implementation project(':adb-pairing')
+    implementation "org.conscrypt:conscrypt-android:2.9.0"
+    implementation "dev.rikka.shizuku:api:13.1.5"
+    implementation "dev.rikka.shizuku:provider:13.1.5"
 
     // Android 安全存储验证（只进 androidTest APK，不进入正式包）
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
@@ -219,4 +329,3 @@ dependencies {
         implementation jscFlavor
     }
 }
-

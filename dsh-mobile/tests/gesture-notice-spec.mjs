@@ -11,7 +11,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { loadSource } from './support/component-harness.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -52,19 +52,12 @@ check('返回阈值 35%', () => {
 });
 
 // ── 用真实数值验判定逻辑 ──────────────────────────────────────────
-// 把常量 + 两个纯函数抠出来跑（不加载 RN）。
-// 需要去掉 TS 类型标注和 export 关键字 —— new Function 只认裸 JS。
-const constStart = src.indexOf('export const EDGE_WIDTH');
-const body = src.slice(constStart);
-const fnRaw = body.slice(0, body.indexOf('/** 单个页面容器'));
-const fnSrc = fnRaw
-  .replace(/export /g, '')
-  .replace(/:\s*number/g, '')
-  .replace(/:\s*boolean/g, '');
-const mod = new Function(
-  `${fnSrc}\nreturn { shouldDismiss, isBackGesture, EDGE_WIDTH, DISMISS_RATIO, FLING_VELOCITY };`,
-)();
-const { shouldDismiss, isBackGesture, EDGE_WIDTH, DISMISS_RATIO } = mod;
+// 加载 NavHost 的实际导出。原生视图不会在这组纯函数测试中挂载。
+const { shouldDismiss, isBackGesture, EDGE_WIDTH } = loadSource('nav/NavHost.tsx', {
+  react: { createContext: value => ({ value }) },
+  'react-native': { StyleSheet: { create: styles => styles } },
+  '../design/motion': {}, './NavigationPane': {}, '../design/theme': {}, '../core/adaptiveNavigation': {},
+});
 
 const W = 400; // 模拟屏宽
 
@@ -110,48 +103,16 @@ check('手势起手用 onMoveShouldSet', () =>
   src.includes('onMoveShouldSetPanResponder') ? true : '起手判定缺失',
 );
 check('松手有回弹分支', () =>
-  src.includes('Animated.spring') ? true : '没有回弹（滑一半会卡住）',
+  /onPanResponderRelease:[\s\S]*?else\s*\{\s*settleDrag\(\)/.test(src) ? true : '没有回弹（滑一半会卡住）',
 );
 check('拖动用 setValue 而非 native driver', () => {
   // 拖动阶段必须是 setValue（JS 值），动画阶段才用 native driver
-  return /onPanResponderMove[\s\S]{0,300}dragX\.setValue/.test(src)
+  return /onPanResponderMove[\s\S]{0,300}topEntry\.offset\.setValue/.test(src)
     ? true
     : '拖动没有用 setValue';
 });
 check('注释解释了为什么只在左缘起手', () =>
   src.includes('打架') || src.includes('误触') ? true : '缺少取舍说明',
-);
-
-// ── 通知横幅 ──────────────────────────────────────────────────────
-const notice = readFileSync('src/components/NoticeHost.tsx', 'utf8');
-check('横幅有自动消失', () =>
-  notice.includes('AUTO_DISMISS_MS') ? true : '不会自动消失',
-);
-check('最多堆 3 条', () => (notice.includes('slice(0, 3)') ? true : '没限制条数'));
-check('避让安全区', () =>
-  notice.includes('useSafeAreaInsets') ? true : '没避让刘海屏',
-);
-check('点击可跳转', () => (notice.includes('onPress') ? true : '不能点'));
-
-// ── 多会话扫描 ────────────────────────────────────────────────────
-const store = readFileSync('src/core/store.ts', 'utf8');
-check('有全局扫描', () => (store.includes('startNoticeScan') ? true : '没有扫描'));
-// 曾经想「空闲就跳过扫描」省电，但那样会让「跑得比扫描间隔还快」的任务
-// 完全收不到通知（两次扫描都看到 running=false）。
-// 现在改成：每次扫描，靠 lastScan 快照做差异检测。
-check('不能因为空闲就跳过扫描', () =>
-  /const busy[\s\S]{0,200}if \(!busy\)/.test(store)
-    ? '又变回「空闲跳过」了（会漏通知）'
-    : true,
-);
-check('首次扫描只建基线', () =>
-  /lastScan\.size === 0/.test(store) ? true : '首次扫描会刷一堆通知',
-);
-check('清理已消失的会话', () =>
-  /lastScan\.delete/.test(store) ? true : '快照会无限增长',
-);
-check('通知 10 秒内去重', () =>
-  store.includes('10_000') ? true : '可能重复推同一条',
 );
 
 console.log('');

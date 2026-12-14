@@ -3,4 +3,23 @@ plugins { id("com.facebook.react.settings") }
 extensions.configure(com.facebook.react.ReactSettingsExtension){ ex -> ex.autolinkLibrariesFromCommand() }
 rootProject.name = 'DshPocket'
 include ':app'
+include ':agent-core'
+include ':adb-pairing'
 includeBuild('../node_modules/@react-native/gradle-plugin')
+
+// Optional isolated acceptance fixture module(s) under ../tests/acceptance/<name> (comma-separated).
+def testFixtureModules = providers.gradleProperty('DSH_TEST_FIXTURE_MODULE').orNull
+if (testFixtureModules != null && !testFixtureModules.trim().isEmpty()) {
+    def acceptanceRoot = file('../tests/acceptance').canonicalFile
+    testFixtureModules.split(',').collect { it.trim() }.findAll { it }.each { modName ->
+        if (!(modName ==~ '[a-z0-9][a-z0-9_-]*')) {
+            throw new GradleException("Invalid DSH_TEST_FIXTURE_MODULE name: ${modName}")
+        }
+        def modDir = new File(acceptanceRoot, modName).canonicalFile
+        if (!modDir.path.startsWith(acceptanceRoot.path + File.separator) || !modDir.isDirectory()) {
+            throw new GradleException("DSH_TEST_FIXTURE_MODULE directory not found under tests/acceptance/: ${modName}")
+        }
+        include ":${modName}"
+        project(":${modName}").projectDir = modDir
+    }
+}

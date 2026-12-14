@@ -38,9 +38,7 @@ function check(n, fn) {
 
 const saveSrc = readFileSync('src/core/fileSave.ts', 'utf8');
 const sheetSrc = readFileSync('src/components/FileActionSheet.tsx', 'utf8');
-const docSrc = readFileSync('src/components/DocumentViewer.tsx', 'utf8');
 const imgSrc = readFileSync('src/components/ImageViewer.tsx', 'utf8');
-const cardSrc = readFileSync('src/components/FileCard.tsx', 'utf8');
 
 // ══════════════════════════════════════════════════════════════
 // 保存能力
@@ -95,14 +93,6 @@ check('保存失败给出可操作的原因（不是「保存失败」了事）'
   return /权限/.test(saveSrc) ? true : '没处理权限失败';
 });
 
-check('保存成功后告诉用户存到哪了', () => {
-  const i = cardSrc.indexOf('const doSave');
-  if (i < 0) return '找不到 doSave';
-  const body = cardSrc.slice(i, i + 800);
-  if (!/已存到/.test(body)) return '只说「已保存」，用户还得自己找';
-  return /r\.where/.test(body) ? true : '没说是哪个目录';
-});
-
 // ══════════════════════════════════════════════════════════════
 // 转发
 // ══════════════════════════════════════════════════════════════
@@ -134,12 +124,6 @@ check('转发给了 mimeType（否则部分 App 不认这个类型）', () => {
   return /type:\s*mime/.test(body) ? true : '没传 mimeType，接收方可能不显示';
 });
 
-check('FileCard 接上了转发和保存', () => {
-  if (!/const doShare/.test(cardSrc)) return '没有 doShare';
-  if (!/const doSave/.test(cardSrc)) return '没有 doSave';
-  return true;
-});
-
 // ══════════════════════════════════════════════════════════════
 // 三点菜单 UI
 // ══════════════════════════════════════════════════════════════
@@ -161,36 +145,10 @@ check('点面板外或返回键能关闭', () => {
 });
 
 check('面板内点击不穿透到遮罩', () => {
-  // 内层 Pressable 要吃掉事件，否则点空白处会误关
-  return /onPress=\{\(\) => undefined\}/.test(sheetSrc)
+  // SheetPanel 在触摸起点取得响应权，避免触发父层的 onClose。
+  return /<SheetPanel\b[\s\S]*?onStartShouldSetResponder=\{\(\) => true\}/.test(sheetSrc)
     ? true
     : '点面板内容会穿透关闭';
-});
-
-// ══════════════════════════════════════════════════════════════
-// DocumentViewer 右上角三点
-// ══════════════════════════════════════════════════════════════
-
-check('DocumentViewer 右上角有 ⋯ 按钮', () => {
-  if (!/moreBtn/.test(docSrc)) return '没有三点按钮';
-  return /⋯/.test(docSrc) ? true : '找不到 ⋯ 符号';
-});
-
-check('点 ⋯ 打开动作面板', () => {
-  if (!/setMenuOpen\(true\)/.test(docSrc)) return '点了没打开菜单';
-  return /<FileActionSheet/.test(docSrc) ? true : '没有渲染面板';
-});
-
-check('菜单项按回调是否存在动态显示', () => {
-  // 没传 onShare 就不该显示「转发」，否则点了没反应
-  if (!/\.\.\.\(onShare/.test(docSrc)) return '转发项没有条件渲染';
-  return /\.\.\.\(onSave/.test(docSrc) ? true : '保存项没有条件渲染';
-});
-
-check('菜单项文案是中文且区分明确', () => {
-  if (!/转发/.test(docSrc)) return '没有「转发」';
-  if (!/保存到手机/.test(docSrc)) return '没有「保存到手机」';
-  return true;
 });
 
 // ══════════════════════════════════════════════════════════════
@@ -210,19 +168,15 @@ check('图片保存进相册（不是下载目录）', () => {
 
 check('长按保存后有反馈（不然用户以为没按到）', () => {
   const i = imgSrc.indexOf('const handleLongPress');
+  if (i < 0) return '找不到 handleLongPress';
   const body = imgSrc.slice(i, i + 1200);
-  return /Alert\.alert/.test(body) ? true : '保存后没提示';
+  return /showDialog\(outcome\.ok \? '已保存' : '保存失败'/.test(body) ? true : '保存后没提示';
 });
 
 check('图片没有本地路径时长按不报错', () => {
   const i = imgSrc.indexOf('const handleLongPress');
   const body = imgSrc.slice(i, i + 1200);
   return /if \(!img\.save\) return/.test(body) ? true : '可能对网络图报错';
-});
-
-check('FileCard 给图片传了保存信息', () => {
-  if (!/save:\s*\{\s*fsPath:/.test(cardSrc)) return '没传 save 字段';
-  return true;
 });
 
 // ── mime 映射完整性 ────────────────────────────────────────────

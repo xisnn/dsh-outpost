@@ -7,4 +7,10 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# Add any project specific keep options here:
+# Keep standalone UID-2000 shell daemon entrypoint, UserService, AIDL, and provider.
+-keep class com.dshpocket.agent.background.BackgroundDisplayDaemon {
+    public static void main(java.lang.String[]);
+}
+-keep class com.dshpocket.agent.background.BackgroundDisplayUserService { *; }
+-keep class com.dshpocket.agent.background.BackgroundDisplayBinderProvider { *; }
+-keep class com.dshpocket.agent.background.IBackgroundDisplayService** { *; }

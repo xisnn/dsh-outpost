@@ -6,7 +6,9 @@
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { HIG_INSET_MARGIN, HIG_SECTION_HEADER_SIZE } from '../design/higLayout';
 import { useTheme } from '../design/theme';
+import { capsuleContainerStyle, capsuleTextStyle } from '../rurea/capsuleOptics';
 
 /** Shared measured collapse; omitted `open` preserves initially open callers. */
 export { MotionCollapse as Collapse } from './MotionCollapse';
@@ -135,7 +137,7 @@ export function Card({
       style={[
         {
           backgroundColor: t.colors.toolBg,
-          borderRadius: t.radius.md,
+          borderRadius: t.radius.lg,
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: border,
         },
@@ -156,7 +158,7 @@ export function Dot({ color, size = 6 }: { color: string; size?: number }) {
   );
 }
 
-/** 胶囊标签 */
+/** 胶囊标签（应用全站光学对齐规则） */
 export function Pill({
   text,
   color,
@@ -167,22 +169,29 @@ export function Pill({
   bg?: string;
 }) {
   const t = useTheme();
+  const containerOptics = capsuleContainerStyle({
+    height: 22,
+    kind: 'text-only',
+    fontSize: t.type.micro,
+  });
   return (
     <View
-      style={{
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-        borderRadius: t.radius.sm,
-        alignSelf: 'flex-start',
-        backgroundColor: bg ?? t.colors.bgOverlay,
-      }}
+      style={[
+        containerOptics,
+        {
+          alignSelf: 'flex-start',
+          backgroundColor: bg ?? t.colors.bgOverlay,
+        },
+      ]}
     >
       <Text
-        style={{
-          color: color ?? t.colors.textSecondary,
-          fontSize: t.type.micro,
-          fontWeight: t.weight.medium,
-        }}
+        style={[
+          capsuleTextStyle(t.type.micro),
+          {
+            color: color ?? t.colors.textSecondary,
+            fontWeight: t.weight.medium,
+          },
+        ]}
       >
         {text}
       </Text>
@@ -203,32 +212,44 @@ export function Divider({ style }: { style?: object }) {
   );
 }
 
-/** 带标题的区块分隔 */
-export function SectionLabel({ text }: { text: string }) {
+/** 带标题的分组外上方轻标题（Apple HIG Inset Grouped：13sp 轻置卡片外上方，去横线噪音） */
+export function SectionLabel({ text, right }: { text: string; right?: string }) {
   const t = useTheme();
   return (
     <View
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: t.layout.screenPadding,
+        justifyContent: 'space-between',
+        paddingHorizontal: HIG_INSET_MARGIN + 4,
         marginTop: t.space.xl,
         marginBottom: t.space.sm,
       }}
     >
       <Text
+        accessibilityRole="header"
         style={{
-          color: t.colors.textTertiary,
-          fontSize: t.type.micro,
-          fontWeight: t.weight.semibold,
-          letterSpacing: 0.8,
-          textTransform: 'uppercase',
-          marginRight: 10,
+          color: t.colors.textSecondary,
+          fontSize: HIG_SECTION_HEADER_SIZE,
+          lineHeight: 19,
+          fontWeight: t.weight.medium,
+          letterSpacing: 0.2,
         }}
       >
         {text}
       </Text>
-      <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: t.colors.border }} />
+      {right ? (
+        <Text
+          style={{
+            color: t.colors.textTertiary,
+            fontSize: HIG_SECTION_HEADER_SIZE,
+            fontWeight: t.weight.medium,
+            fontVariant: ['tabular-nums'],
+          }}
+        >
+          {right}
+        </Text>
+      ) : null}
     </View>
   );
 }

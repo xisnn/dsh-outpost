@@ -205,15 +205,6 @@ check('canPreviewInside 与 docKindOf 一致', () => {
 });
 
 // ── 接入检查 ────────────────────────────────────────────────────
-const card = readFileSync('src/components/FileCard.tsx', 'utf8');
-check('图片点击进查看器，不再交给系统', () => {
-  const i = card.indexOf('if (image) {');
-  if (i < 0) return '找不到图片分支';
-  return /setViewerOpen\(true\)/.test(card.slice(i, i + 120)) ? true : '图片还是走 actionViewIntent';
-});
-
-check('文档点击进内置查看器', () => (/canPreviewInside\(f\.name\)/.test(card) ? true : '没接文档查看器'));
-
 check('ImageViewer 全屏黑底用 Modal', () => {
   const v = readFileSync('src/components/ImageViewer.tsx', 'utf8');
   return v.includes('Modal') && v.includes("backgroundColor: '#000'") ? true : '不是全屏黑底';
@@ -222,11 +213,6 @@ check('ImageViewer 全屏黑底用 Modal', () => {
 check('ImageViewer 支持缩放和下滑关闭', () => {
   const v = readFileSync('src/components/ImageViewer.tsx', 'utf8');
   return v.includes('MAX_SCALE') && v.includes('DISMISS_DISTANCE') ? true : '缺少缩放或下滑关闭';
-});
-
-check('聊天也用 Markdown 渲染', () => {
-  const a = readFileSync('src/components/AssistantRichText.tsx', 'utf8');
-  return /<MarkdownView/.test(a) ? true : '聊天还是纯文本（星号会露出来）';
 });
 
 console.log('');

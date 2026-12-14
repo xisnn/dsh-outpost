@@ -2,71 +2,7 @@
 
 > v0.18.2 新增。目标：手机交代目标，电脑持续执行，保存进度，中断后恢复，必要时手机审批，最后交付结果。
 
-## 组成
-
-| 部分 | 作用 |
-|---|---|
-| `dsh-outpost-butler` | DSH web profile 里的 Host bundle：任务状态机、串行 lane、持久 journal、TaskApi |
-| DSH 自带 `dsh-goal-round-driver` | 宿主空闲时自动续轮，不需要手机在线 |
-| 手机 App「任务」页 | 创建/查看/取消/恢复任务；任务详情里打开对应会话 |
-
-一个任务 = 一个 DSH 会话 + 一个持久 goal。任务执行不依赖手机 WebSocket：
-手机锁屏、退出 App、甚至卸载 App，只要 DSH 宿主进程还在，goal 就会继续。
-
-## 安装
-
-要求：DSH `0.2.x`，web profile 已包含 `@deepseek-ai/dsh-base`（默认包含 goal 与 goal-round-driver）。
-
-### Windows 一键安装（推荐）
-
-```powershell
-.\setup-butler.ps1
-```
-
-脚本会找到 `dsh`，备份所选 profile 的清单、锁文件和配置，执行本地 bundle 安装，确保
-`dsh.profile.bundles` 中只有一个管家 bundle，再检查 CLI 退出码与 `--dump-config` 的启用条目。
-安装或组合失败时恢复已备份文件，并保留恢复目录；依赖目录内容无法完整回滚，需检查后重新安装依赖。
-
-源码安装需要 Node.js/npm；脚本先运行 `npm pack --ignore-scripts`，再将归档交给 DSH CLI，
-使模块留在所选 profile 内。不要直接安装外部源码目录的链接，否则 DSH 内置模块可能无法解析。
-
-安装成功后，空闲端口可启动所选 profile；已占用端口的进程保持运行，脚本会提示手动重启。
-自定义 `DSH_HOME` 会传给 CLI 和启动器。`--dump-config` 只证明配置组合成功，运行状态仍需检查 `/health`。
-
-常用参数：
-
-```powershell
-.\setup-butler.ps1 -NoRestart          # 只安装，不重启
-.\setup-butler.ps1 -Profile web -Port 3095
-```
-
-> 审批仍然需要 `.\setup-gateway.ps1` 安装移动网关；两个脚本互不替代。
-
-### 手动安装
-
-```bash
-npm pack ./dsh-outpost-butler --ignore-scripts
-```
-
-然后用下方的归档安装命令。保留该归档，profile 的依赖清单会记录它的位置。
-
-Release 中的 `local-dsh-outpost-butler-<bundle-version>.tgz` 也可安装：
-
-```bash
-dsh plugin --profile web add ./local-dsh-outpost-butler-0.1.0.tgz
-```
-
-bundle 自身版本与 App 版本分别管理。升级时停止所选 profile 的唯一 Host，备份 profile，
-重新安装 bundle，检查 `dsh.profile.bundles` 中包含 `@local/dsh-outpost-butler`，
-再重新启动。不要同时运行多个 Host。安装包 SHA-256 可用 Release 的 `SHA256SUMS.txt` 核对。
-
-安装后重启 DSH Web。验证：
-
-```bash
-# 用 DSH 的 launch token 换 cookie 后
-curl -b cookies.txt http://127.0.0.1:<port>/api/outpost/butler/health
-# {"ok":true,"service":"dsh-outpost-butler","lane":null,"queued":0}
-```
+此文保留旧版协议记录。宿主任务运行器和配套客户端已移除，以下操作仅适用于历史版本。
 
 ## 手机使用
 

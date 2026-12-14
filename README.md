@@ -1,13 +1,19 @@
-# DSH Outpost
+# Rurea
+
+Android 应用从 [dsh-mobile/index.js](dsh-mobile/index.js) 启动。可选的电脑节点位于 [rurea-mcp-node](rurea-mcp-node/)。
+
+在 dsh-mobile 目录执行以下命令，运行应用的本地检查。
+
+    npm ci
+    npm test
+
+详见 [测试说明](dsh-mobile/tests/README.md)、[Android 验收规程](docs/rurea-acceptance-runbook.md) 和 [发布与签名验证](docs/release-verification.md)。
+
+## DSH Outpost 历史资料
+
+以下内容记录旧版客户端及其协议。当前源码已移除旧版手机入口、桌面助手、网页连接插件和宿主任务运行器。下文的配对和网络说明仅适用于旧版本。
 
 **DeepSeek Harness 的非官方客户端 —— 把电脑上的 AI 团队装进口袋。**
-
-两个部分：
-
-| | 说明 |
-|---|---|
-| **手机 App**（Android） | 原生 RN 应用，不是网页套壳。看会话、发消息带附件、切模型，还能**回答审批**、**收系统通知**。凭据存 Keystore，**发送重试不会重复执行任务** |
-| **桌面助手**（Windows） | 托盘程序。扫码连接手机、管理隧道、IP 变了自动修复。**替代原来的网页插件** |
 
 核心玩法是**「管家模式」**：你只跟管家说话，它拆任务、派队员去干，
 你可以在手机上看着每个队员在干什么。
@@ -48,9 +54,6 @@
 - 独立**任务看板**，按 进行中 / 待办 / 已完成 分组
 - 队员全干完后自动唤醒管家做汇总
 - 按项目复用队员，不重复创建
-- **宿主任务运行器（v0.18.2）**：交代目标后由电脑持续执行，手机退出也不停；
-  任务进度、恢复和交付在「任务」页。需要在 DSH web profile 安装
-  `dsh-outpost-butler`，见 [docs/butler-tasks.md](docs/butler-tasks.md)
 
 ### 会话管理
 
@@ -158,20 +161,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-dsh-web.ps1
 > macOS / Linux 用户：直接用 `dsh --profile web --host <你的IP> --port 3095`，
 > 然后把终端打印的 URL 拿到手机上。一键脚本目前只有 Windows 版。
 
-### 3. 装客户端
-
-从 [Releases](../../releases) 下载最新版：
-
-| 平台 | 文件 | 说明 |
-|---|---|---|
-| **Android** | `dsh-outpost-v*.apk` | 允许「安装未知来源应用」后装上 |
-| **Windows** | `DSH-Outpost-Desktop-*-win-x64.zip` | 解压即用，双击 `DSH Outpost.exe` |
-
-> ⚠️ Windows 首次运行可能弹 SmartScreen「已保护你的电脑」——
-> 这是因为 exe 没有代码签名。点「更多信息 → 仍要运行」即可。
-> 详见 [桌面助手 README](dsh-outpost-desktop/README.md#-第一次运行会被-windows-拦)。
-
-### 4. 配对
+### 3. 配对
 
 打开 App，三种方式任选：
 
@@ -218,48 +208,10 @@ Tailscale 要在手机上装 App，Cloudflare 隧道不用——就是一个普�
 > 通过隧道访问时 Host 是 `xxx.trycloudflare.com`，不在信任列表里就会 **403 forbidden**。
 > 它只做精确匹配、不支持通配符，所以必须拿到域名之后再重启服务。
 
-### 桌面助手（Windows）—— 推荐
-
-**[`dsh-outpost-desktop`](dsh-outpost-desktop/)** 是一个托盘程序，把「手机连接」从网页侧边栏里独立出来：
-
-- 托盘常驻，**点一下图标就出面板**（不用开浏览器找侧边栏）
-- 局域网 / 隧道两个二维码并排，扫哪个都行
-- 启动 / 停止隧道，不用记 PowerShell 命令
-- **IP 变了会弹黄条，点「一键修复」自动重启 DSH 和隧道**
-- 设备列表（哪些手机配过对、最后活跃时间）
-- 开机自启（静默，不弹窗）
-
-```
-启动方式：解压 zip → 双击 DSH Outpost.exe
-或者：  cd dsh-outpost-desktop && npm install && npm start
-```
-
-> ⚠️ **Windows 可能弹 SmartScreen「已保护你的电脑」** —— 这是因为 exe 没有
-> 代码签名（签名证书要钱，个人项目没买）。点「更多信息 → 仍要运行」即可。
->
-> 不想每次都点的话：右键 exe → 属性 → 常规 → 勾选「解除锁定」。
-
-### 旧方案：网页插件
-
-装了 [`dsh-plugin-connect`](dsh-plugin-connect/) 之后，DSH 网页侧边栏底部会出现「📱 手机连接」：
-
-- 显示局域网 / Cloudflare 两个地址，各带二维码
-- 点「启动隧道」直接起 cloudflared（需要先跑一次 `start-tunnel-service.ps1`）
-- IP 变了会显眼提示并给「一键修复」
-
-**桌面助手和它功能重合**，二选一即可。桌面助手更好用（不用开浏览器），
-插件保留是为了兼容已经装了的用户。
-
-```
-http://192.168.x.x:3095  ─┐
-                          ├─→  📱 手机连接  →  两种方式 + 二维码 + [启动隧道]
-https://xxx.trycloudflare ─┘
-```
-
 ### 开机自启
 
 ```powershell
-.\setup-autostart.ps1          # 配置（DSH Web + 隧道服务）
+.\setup-autostart.ps1          # 配置 DSH Web
 .\setup-autostart.ps1 -Show    # 查看
 .\setup-autostart.ps1 -Remove  # 取消
 ```
@@ -288,21 +240,6 @@ https://xxx.trycloudflare ─┘
 > 监听器的**返回值**回传，没有 HTTP RPC 可调（12 个候选端点名全部 not found）。
 > 这个插件在 Host 内部接入 waterfall，再用独立 WebSocket 投影给手机。
 
-### 管家任务（v0.18.2，宿主持续执行）
-
-v0.18.2 新增宿主侧任务运行器：手机交代目标后，由电脑上的 DSH 持续执行；
-手机退出、锁屏都不影响，重启后可以恢复，交付物在「任务」页查看。
-
-```powershell
-.\setup-butler.ps1
-```
-
-它会把 `dsh-outpost-butler` 装进 DSH web profile 并验证配置组合。
-端口空闲时可启动 DSH Web；已有进程会保持运行，按提示手动重启后再检查 TaskApi。
-详细说明、TaskApi 和限制见 [docs/butler-tasks.md](docs/butler-tasks.md)。
-
-> 审批仍由 `setup-gateway.ps1` 安装的移动网关负责；两个脚本可以都装。
->
 > **真机排查**：如果「审批通道」显示未连通，把后面那行原因发出来。
 > 常见的是 `连接被关闭 1006 ... 401 Unauthorized`（凭据失效，App 会自动重新配对）
 > 或 `400`（请求头没发出去）。
@@ -381,78 +318,6 @@ v0.18.2 新增宿主侧任务运行器：手机交代目标后，由电脑上的
 > 拿到就能操作你电脑上的 DSH。别提交、别外传。
 
 ---
-
-## 开发
-
-```bash
-# 手机端
-cd dsh-mobile
-npm install
-npm test                  # 770 项静态检查 + 单测 + typecheck
-npm run test:integration  # 61 项集成测试（本地起模拟 DSH，不需要真服务）
-npm run android           # 需要 Android SDK + JDK 21
-
-# 桌面端
-cd dsh-outpost-desktop
-npm install
-npm test                  # 45 项（启动健壮性、打包配置、安全边界）
-npm start                 # 开发模式直接跑
-npm run pack              # 打包成 zip
-```
-
-### 测试分四层
-
-| 层 | 数量 | 依赖 | 测什么 |
-|---|---|---|---|
-| **静态检查 + 单测** | 770 | 无 | 纯函数行为、配置正确性、危险写法 |
-| **协议集成** | 39 | 本地端口 | 手搓请求，验证协议形状 |
-| **产品集成** | 16 | 本地端口 | **import 真实产品代码**，验证它能不能正确对接 |
-| **端到端** | 手工 | 真实 DSH | 完整链路 |
-
-桌面端另有 **45 项**，重点守「启动健壮性」—— 每一轮「双击没反应」
-的修复都固化成了一条测试（崩溃日志、窗口显示、单实例、完整性修复）。
-
-集成测试用一个**模拟 DSH 服务端**（`tests/support/fake-dsh.mjs`）：
-真 HTTP + 手写 RFC 6455 WebSocket，验证配对、重连、审批、长会话分页。
-
-> **为什么分「协议」和「产品」两层**：协议测试只能验证「服务端返回 401」，
-> 产品测试才能验证「我的代码收到 401 后有没有清 token 重连」。
-> 后者才是用户真正遇到的 —— 它抓到了两个真实缺陷，
-> 见 [docs/known-issues.md](docs/known-issues.md)。
-
-相关文档：
-
-- 测试体系说明 —— [dsh-mobile/tests/README.md](dsh-mobile/tests/README.md)
-- 已知问题 —— [docs/known-issues.md](docs/known-issues.md)
-- 协议依赖与兼容性 —— [docs/protocol-compat.md](docs/protocol-compat.md)
-- 运行环境（Node 版本）兼容性 —— [docs/runtime-compat.md](docs/runtime-compat.md)
-
-- 应用代码在 [`dsh-mobile/`](dsh-mobile/)，架构与实现细节见 [dsh-mobile/README.md](dsh-mobile/README.md)
-- DSH 内部协议（RPC 形状、投影字段、踩过的坑）见 [docs/protocol-notes.md](docs/protocol-notes.md)
-- 宿主任务运行器（持续执行、恢复、TaskApi）见 [docs/butler-tasks.md](docs/butler-tasks.md)
-- **真机验证清单**（124 项 + 16 项快速回归）见 [docs/device-checklist.md](docs/device-checklist.md)
-
-### 目录
-
-```
-.
-├── dsh-mobile/              # 手机 App（React Native + TypeScript）
-│   ├── src/
-│   │   ├── core/            # 协议层：transport / rpc / fold / store（不依赖 UI）
-│   │   ├── nav/             # 手写导航栈 + 边缘手势
-│   │   ├── screens/         # 页面
-│   │   ├── components/      # 组件
-│   │   └── design/          # 主题 token
-│   └── tests/               # Node 单测（770 项）
-├── dsh-outpost-desktop/     # Windows 桌面助手（Electron 托盘程序）
-├── dsh-outpost-butler/      # v0.18.2 宿主侧任务运行器（DSH bundle）
-├── dsh-plugin-connect/      # 隧道服务 + 旧版网页插件
-├── docs/                    # 协议笔记、安全模型、真机验证清单、截图
-├── start-dsh-web.ps1        # Windows 一键启动脚本
-├── start-tunnel.ps1         # Cloudflare 隧道
-├── setup-gateway.ps1        # 安装移动网关（手机端审批）
-└── setup-butler.ps1         # 安装宿主任务运行器（v0.18.2）
-```
 
 ---
 

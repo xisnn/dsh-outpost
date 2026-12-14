@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Rurea · Zero-SDK WebGL2 2.5D Preview</title>
+    <script type="module" crossorigin src="./assets/index-Cvl6HFR2.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DztHnUvI.css">
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <main class="stage-column">
+        <div class="stage-toolbar">
+          <div class="brand-title">
+            <span class="brand-name">Rurea</span>
+            <span class="brand-badge">WebGL2 2.5D · Zero-SDK MVP</span>
+          </div>
+          <div class="toolbar-pills">
+            <button type="button" id="btn-fit-phone" class="pill-btn active" aria-pressed="true">
+              Phone 411×890
+            </button>
+            <button type="button" id="btn-fit-full" class="pill-btn" aria-pressed="false">
+              Full 2:3
+            </button>
+            <button type="button" id="btn-bg-courtyard" class="pill-btn active" aria-pressed="true" data-bg="courtyard">
+              庭院廊下
+            </button>
+            <button type="button" id="btn-bg-daylight" class="pill-btn" aria-pressed="false" data-bg="daylight">
+              柔光窗边
+            </button>
+            <button type="button" id="btn-bg-auto" class="pill-btn" aria-pressed="false" data-bg="auto">
+              自动昼夜
+            </button>
+            <button type="button" id="btn-bg-dark" class="pill-btn" aria-pressed="false" data-bg="dark">
+              纯暗底
+            </button>
+            <button type="button" id="btn-ambient" class="pill-btn active" aria-pressed="true">
+              自然微风
+            </button>
+            <button type="button" id="btn-wireframe" class="pill-btn" aria-pressed="false">
+              Mesh Wireframe
+            </button>
+            <button type="button" id="btn-anime-polish" class="pill-btn active" aria-pressed="true">
+              Anime Polish
+            </button>
+          </div>
+          <div class="metrics-pill" aria-live="polite">
+            <span id="fps-readout">60.0 FPS</span>
+            <span class="sep">·</span>
+            <span id="drawcall-readout">-- calls</span>
+          </div>
+        </div>
+
+        <div class="viewport-host">
+          <div id="stage-frame" class="stage-frame mode-phone backdrop-courtyard ambient-on">
+            <div class="backdrop-scene backdrop-scene-courtyard" aria-hidden="true"></div>
+            <div class="backdrop-scene backdrop-scene-daylight" aria-hidden="true"></div>
+            <div class="backdrop-vignette" aria-hidden="true"></div>
+            <canvas id="ambient-canvas" class="ambient-canvas" width="411" height="890" aria-hidden="true"></canvas>
+            <div class="phone-safe-header" aria-hidden="true">
+              <div class="call-wordmark">Rurea <span>✧</span></div>
+              <div id="phone-state-label" class="call-state-caption">静谧待机 · Idle</div>
+            </div>
+            <canvas id="portrait-canvas" width="822" height="1780"></canvas>
+            <div class="phone-safe-footer" aria-hidden="true">
+              <div class="call-caption-pill" id="call-caption-text">
+                轻点右侧状态或拖动参数，实时预览柔和慢节奏 WebGL2 2.5D 效果
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <aside class="control-column" aria-label="Rig Controls">
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>通话状态机 · Call State</h2>
+            <button type="button" id="btn-auto-motion" class="mini-btn active" aria-pressed="true">
+              Auto: ON
+            </button>
+          </div>
+          <div class="state-grid" role="group" aria-label="Voice call state presets">
+            <button type="button" class="state-btn active" data-mode="idle">Idle 待机</button>
+            <button type="button" class="state-btn" data-mode="listening">Listening 倾听</button>
+            <button type="button" class="state-btn" data-mode="thinking">Thinking 思考</button>
+            <button type="button" class="state-btn" data-mode="speaking">Speaking 说话</button>
+            <button type="button" class="state-btn accent-interrupt" data-mode="interrupted">
+              Interrupted 打断回看
+            </button>
+          </div>
+          <div class="quick-actions">
+            <button type="button" id="btn-demo-interrupt" class="action-btn">
+              演示：说话 → 突然打断
+            </button>
+            <button type="button" id="btn-trigger-blink" class="action-btn">自然眨眼</button>
+            <button type="button" id="btn-reset-neutral" class="action-btn">回归中立</button>
+          </div>
+        </section>
+
+        <section class="panel-section sliders-section">
+          <div class="section-head">
+            <h2>参数滑杆 · Parameters</h2>
+            <span class="hint-text">拖动即切换手动控制</span>
+          </div>
+          <div id="sliders-container" class="sliders-container"></div>
+        </section>
+      </aside>
+    </div>
+
+  </body>
+</html>

@@ -17,17 +17,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../design/theme';
 import { useReduceMotion } from '../design/useReduceMotion';
 
-const ACCENT = '#5AC8FA';
-
 export function ScanSheet({
   visible,
   onClose,
   onScanned,
+  title = '扫描二维码',
+  subtitle = '配对 DSH · 扫一次 30 天免登录',
 }: {
   visible: boolean;
   onClose: () => void;
   /** 拿到二维码文本（调用方负责解析/连接） */
   onScanned: (text: string) => void;
+  title?: string;
+  subtitle?: string;
 }) {
   const tv = useTheme();
   const insets = useSafeAreaInsets();
@@ -153,8 +155,8 @@ export function ScanSheet({
 
         {/* 顶部标题 */}
         <View style={[styles.top, { paddingTop: insets.top + 14 }]}>
-          <Text style={styles.title}>扫描二维码</Text>
-          <Text style={styles.subtitle}>配对 DSH · 扫一次 30 天免登录</Text>
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.subtitle}>{subtitle}</Text>
         </View>
 
         {state !== 'ready' ? (
@@ -214,12 +216,11 @@ function makeStyles(tv: ReturnType<typeof useTheme>) {
       position: 'absolute',
       height: 2.5,
       borderRadius: 2,
-      backgroundColor: ACCENT,
-      shadowColor: ACCENT,
+      backgroundColor: tv.colors.brand,
+      shadowColor: tv.colors.brand,
       shadowOpacity: 0.9,
       shadowRadius: 8,
       shadowOffset: { width: 0, height: 0 },
-      elevation: 6,
     },
     frameHint: {
       position: 'absolute',

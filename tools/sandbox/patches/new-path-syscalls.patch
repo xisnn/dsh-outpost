@@ -1,0 +1,157 @@
+--- a/src/syscall/sysnum.c
++++ b/src/syscall/sysnum.c
+@@ -92,7 +92,7 @@
+ 	index = sysnum - sysnums.offset;
+ 
+ 	/* Sanity checks.  */
+-	if (index > sysnums.length)
++	if (index >= sysnums.length)
+ 		return PR_void;
+ 
+ 	return sysnums.table[index];
+--- a/src/syscall/sysnums.list
++++ b/src/syscall/sysnums.list
+@@ -431,3 +431,20 @@
+ SYSNUM(x32_writev)
+ SYSNUM(statx)
+ SYSNUM(utimensat_time64)
++SYSNUM(execveat)
++SYSNUM(io_uring_setup)
++SYSNUM(open_tree)
++SYSNUM(move_mount)
++SYSNUM(fsopen)
++SYSNUM(fsconfig)
++SYSNUM(fsmount)
++SYSNUM(fspick)
++SYSNUM(openat2)
++SYSNUM(mount_setattr)
++SYSNUM(fchmodat2)
++SYSNUM(statmount)
++SYSNUM(listmount)
++SYSNUM(setxattrat)
++SYSNUM(getxattrat)
++SYSNUM(listxattrat)
++SYSNUM(removexattrat)
+--- a/src/syscall/sysnums-arm64.h
++++ b/src/syscall/sysnums-arm64.h
+@@ -264,4 +264,22 @@
+ 	[ 275 ] = PR_sched_getattr,
+ 	[ 276 ] = PR_renameat2,
+ 	[ 291 ] = PR_statx,
++	[ 281 ] = PR_execveat,
++	[ 425 ] = PR_io_uring_setup,
++	[ 428 ] = PR_open_tree,
++	[ 429 ] = PR_move_mount,
++	[ 430 ] = PR_fsopen,
++	[ 431 ] = PR_fsconfig,
++	[ 432 ] = PR_fsmount,
++	[ 433 ] = PR_fspick,
++	[ 437 ] = PR_openat2,
++	[ 439 ] = PR_faccessat2,
++	[ 442 ] = PR_mount_setattr,
++	[ 452 ] = PR_fchmodat2,
++	[ 457 ] = PR_statmount,
++	[ 458 ] = PR_listmount,
++	[ 463 ] = PR_setxattrat,
++	[ 464 ] = PR_getxattrat,
++	[ 465 ] = PR_listxattrat,
++	[ 466 ] = PR_removexattrat,
+ };
+--- a/src/syscall/sysnums-x86_64.h
++++ b/src/syscall/sysnums-x86_64.h
+@@ -320,4 +320,21 @@
+ 	[ 316 ] = PR_renameat2,
+ 	[ 332 ] = PR_statx,
+ 	[ 439 ] = PR_faccessat2,
++	[ 322 ] = PR_execveat,
++	[ 425 ] = PR_io_uring_setup,
++	[ 428 ] = PR_open_tree,
++	[ 429 ] = PR_move_mount,
++	[ 430 ] = PR_fsopen,
++	[ 431 ] = PR_fsconfig,
++	[ 432 ] = PR_fsmount,
++	[ 433 ] = PR_fspick,
++	[ 437 ] = PR_openat2,
++	[ 442 ] = PR_mount_setattr,
++	[ 452 ] = PR_fchmodat2,
++	[ 457 ] = PR_statmount,
++	[ 458 ] = PR_listmount,
++	[ 463 ] = PR_setxattrat,
++	[ 464 ] = PR_getxattrat,
++	[ 465 ] = PR_listxattrat,
++	[ 466 ] = PR_removexattrat,
+ };
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -392,6 +392,23 @@
+ 	{ PR_socketcall,	FILTER_SYSEXIT },
+ 	{ PR_stat,		0 },
+ 	{ PR_statx,		0 },
++	{ PR_execveat, 0 },
++	{ PR_io_uring_setup, 0 },
++	{ PR_open_tree, 0 },
++	{ PR_move_mount, 0 },
++	{ PR_fsopen, 0 },
++	{ PR_fsconfig, 0 },
++	{ PR_fsmount, 0 },
++	{ PR_fspick, 0 },
++	{ PR_openat2, 0 },
++	{ PR_mount_setattr, 0 },
++	{ PR_fchmodat2, 0 },
++	{ PR_statmount, 0 },
++	{ PR_listmount, 0 },
++	{ PR_setxattrat, 0 },
++	{ PR_getxattrat, 0 },
++	{ PR_listxattrat, 0 },
++	{ PR_removexattrat, 0 },
+ 	{ PR_faccessat2,	0 },
+ 	{ PR_stat64,		0 },
+ 	{ PR_statfs,		0 },
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -119,6 +119,25 @@
+ 	default:
+ 		/* Nothing to do. */
+ 		status = 0;
++		break;
++
++	case PR_execveat:
++	case PR_io_uring_setup:
++	case PR_open_tree:
++	case PR_move_mount:
++	case PR_fsopen:
++	case PR_fsconfig:
++	case PR_fsmount:
++	case PR_fspick:
++	case PR_openat2:
++	case PR_mount_setattr:
++	case PR_statmount:
++	case PR_listmount:
++	case PR_setxattrat:
++	case PR_getxattrat:
++	case PR_listxattrat:
++	case PR_removexattrat:
++		status = -ENOSYS;
+ 		break;
+ 
+ 	case PR_execve:
+@@ -417,9 +436,18 @@
+ 			status = translate_path2(tracee, dirfd, path, SYSARG_2, REGULAR);
+ 		break;
+ 
++	case PR_fchmodat2:
++	case PR_faccessat2:
++		dirfd = peek_reg(tracee, CURRENT, SYSARG_1);
++		flags = peek_reg(tracee, CURRENT, SYSARG_4);
++		status = get_sysarg_path(tracee, path, SYSARG_2);
++		if (status >= 0 && path[0] != 0)
++			status = translate_path2(tracee, dirfd, path, SYSARG_2,
++				(flags & AT_SYMLINK_NOFOLLOW) ? SYMLINK : REGULAR);
++		break;
++
+ 	case PR_fchmodat:
+ 	case PR_faccessat:
+-	case PR_faccessat2:
+ 	case PR_futimesat:
+ 	case PR_mknodat:
+ 		dirfd = peek_reg(tracee, CURRENT, SYSARG_1);

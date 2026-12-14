@@ -1,0 +1,9 @@
+{
+  "id": "alpine-python3",
+  "version": "3.21.10-python3.12",
+  "abi": "x86_64",
+  "sha256": "19c81217557de4aa972c1b62dfa80118103794457ae3b5af8a5f15bc77d98d73",
+  "sizeBytes": 14666058,
+  "entrypoint": "/bin/sh",
+  "rootfs": "rootfs"
+}

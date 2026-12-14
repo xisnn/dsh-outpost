@@ -12,7 +12,6 @@
 | `DSH_CLI` | 自动查找 | `dsh.cmd` 的完整路径 |
 | `DSH_CLOUDFLARED` | 自动查找 | `cloudflared.exe` 的完整路径 |
 | `DSH_WEB_PORT` | `3095` | DSH Web 端口 |
-| `DSH_TUNNEL_PORT` | `3199` | 隧道控制服务端口 |
 | `DSH_PERMISSION_MODE` | `workspace-write` | DSH 权限模式 |
 
 ### dsh 的自动查找顺序
@@ -54,9 +53,7 @@ mkdir "$env:LOCALAPPDATA\cloudflared"
 ├── pairing.json         # 配对信息（局域网地址 + token）
 ├── tunnel.log           # cloudflared 输出
 ├── tunnel.log.err
-├── tunnel.pid
-├── tunnel-service.log   # 控制服务输出
-└── tunnel-service.pid
+└── tunnel.pid
 ```
 
 > **注意**：`tunnel.json` 和 `pairing.json` 里**有 token**，
@@ -68,15 +65,7 @@ mkdir "$env:LOCALAPPDATA\cloudflared"
 ```powershell
 # DSH Web 用 8080
 .\start-dsh-web.ps1 -Port 8080
-
-# 隧道控制服务跟着改（两个必须一致）
-$env:DSH_WEB_PORT = 8080
-$env:DSH_TUNNEL_PORT = 3299
-.\start-tunnel-service.ps1
 ```
-
-插件面板读的是控制服务的 `/tunnel/status`，
-所以只要服务端配置对，插件不用改。
 
 ## 放到别的盘 / 别的机器
 
@@ -96,9 +85,6 @@ cd D:\tools\dsh-outpost
 ```powershell
 # 看服务实际用的路径
 node -e "console.log(process.env.LOCALAPPDATA + '\\dsh-outpost')"
-
-# 看服务状态（含诊断字段）
-curl http://127.0.0.1:3199/tunnel/status
 
 # 看 DSH 找没找到
 .\start-dsh-web.ps1 -Bind lan   # 找不到会明说
