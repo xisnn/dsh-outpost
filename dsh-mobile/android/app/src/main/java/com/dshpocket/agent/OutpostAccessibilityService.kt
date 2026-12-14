@@ -1608,6 +1608,8 @@ class OutpostAccessibilityService : AccessibilityService() {
             val name = node.viewIdResourceName?.trim().orEmpty()
             if (!node.isPassword && name.isNotEmpty() && (name == wanted || name.substringAfterLast('/') == short)) {
                 matches += node
+                // 文本采集会遍历整棵子树，嵌套的同名节点不能遮住同卡的其他正文。
+                return
             }
             for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
         }
@@ -1683,9 +1685,9 @@ class OutpostAccessibilityService : AccessibilityService() {
             collect(node, 0)
             return parts.joinToString("\n").takeIf { it.isNotBlank() }
         }
-        val visible = matches.filter { it.isVisibleToUser }
-        val ordered = (if (visible.isNotEmpty()) visible else matches).asReversed()
-        return ordered.firstNotNullOfOrNull(::collectText)
+        // 新卡还没文字时继续等，不能退回到上一轮的卡片。
+        val latest = matches.lastOrNull { it.isVisibleToUser } ?: matches.last()
+        return collectText(latest)
     }
 
     /** 某个 resource-id 节点当前是否存在且可见 —— 用于判断系统助手悬浮窗是否真的拉起。 */

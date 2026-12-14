@@ -1,6 +1,7 @@
 package com.dshpocket.agent
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.dshpocket.agent.background.BackgroundDisplayController
 import com.dshpocket.agent.core.SystemAssistantMcp
@@ -32,6 +33,7 @@ object SystemAssistantBridge {
     private const val LOG_FILE = "r2798-system-assistant-log.json"
     private const val MAX_LOG_ENTRIES = 50
     private const val RESULT_TIMEOUT_MS = 15_000L
+    private const val SEARCH_RESULT_TIMEOUT_MS = 60_000L
     private const val RESULT_STABLE_MS = 1_200L
     private const val POLL_INTERVAL_MS = 400L
     private const val WINDOW_TIMEOUT_MS = 8_000L
@@ -155,15 +157,14 @@ object SystemAssistantBridge {
         return condition()
     }
 
-    /** 读取并清洗当前 `lyt_card` 文本快照，用于发送前基线对比。 */
+    /** 发送前和轮询时都读取完整卡片，统一由跟踪器清洗。 */
     private fun currentCardText(
         service: OutpostAccessibilityService,
         vendor: Vendor,
         displayId: Int,
     ): String {
         val cardId = vendor.cardId ?: return ""
-        val raw = runCatching { service.resourceText(cardId, displayId, vendor.packages) }.getOrNull().orEmpty()
-        return SystemAssistantMcp.cleanCardText(raw)
+        return runCatching { service.resourceText(cardId, displayId, vendor.packages) }.getOrNull().orEmpty()
     }
 
     /**
@@ -172,14 +173,14 @@ object SystemAssistantBridge {
      * 超级小爱是流式吐字且副屏可能残留上一轮（或唤醒词「你好」）的旧卡片，
      * 因此必须先确认内容相对发送前快照发生变化，再等文本稳定才返回。
      */
-    private fun awaitCard(vendor: Vendor, displayId: Int, beforeCard: String): String {
-        val service = OutpostAccessibilityService.instance ?: return ""
-        val cardId = vendor.cardId ?: return ""
-        val tracker = SystemAssistantMcp.CardReplyTracker(beforeCard, RESULT_STABLE_MS)
-        val waitStartedAt = System.currentTimeMillis()
-        while (System.currentTimeMillis() - waitStartedAt < RESULT_TIMEOUT_MS) {
-            val raw = runCatching { service.resourceText(cardId, displayId, vendor.packages) }.getOrNull().orEmpty()
-            tracker.update(raw, System.currentTimeMillis())?.let { return it }
+    private fun awaitCard(vendor: Vendor, displayId: Int, beforeCard: String, searchQuery: String?): String {
+        val tracker = SystemAssistantMcp.CardReplyTracker(beforeCard, RESULT_STABLE_MS, searchQuery)
+        val timeout = if (searchQuery != null) SEARCH_RESULT_TIMEOUT_MS else RESULT_TIMEOUT_MS
+        val deadline = SystemClock.elapsedRealtime() + timeout
+        while (SystemClock.elapsedRealtime() < deadline && !PhoneBridge.isCancelled()) {
+            val service = OutpostAccessibilityService.instance ?: return ""
+            val raw = currentCardText(service, vendor, displayId)
+            tracker.update(raw, SystemClock.elapsedRealtime())?.let { return it }
             Thread.sleep(POLL_INTERVAL_MS)
         }
         return tracker.resultOrEmpty()
@@ -313,9 +314,13 @@ object SystemAssistantBridge {
             // 叠加 tts_mute，确保全程不朗读（与副屏自动静音账本双保险）。
             vendor.muteId?.let { runCatching { service.tapResource(it, displayId, vendor.packages) } }
 
-            val answer = awaitCard(vendor, displayId, beforeCard)
+            val answer = awaitCard(vendor, displayId, beforeCard, command.takeIf { toolName == "assistant_search" })
+            if (PhoneBridge.isCancelled()) return finish(ToolStatus.ERROR, "CANCELLED")
             if (answer.isBlank()) {
-                return finish(ToolStatus.ERROR, "ASSISTANT_NO_RESULT: 系统助手未返回可读结果")
+                if (OutpostAccessibilityService.instance == null) {
+                    return finish(ToolStatus.ERROR, "ACCESSIBILITY_NOT_CONNECTED: 无障碍服务已断开")
+                }
+                return finish(ToolStatus.ERROR, "${SystemAssistantMcp.NO_RESULT}: 等待系统助手回复超时，未取得稳定的新正文。")
             }
             finish(ToolStatus.OK, answer)
         } catch (error: Exception) {
