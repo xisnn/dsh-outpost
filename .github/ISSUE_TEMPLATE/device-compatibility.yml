@@ -1,0 +1,86 @@
+name: Device Compatibility Report / 机型兼容性实测反馈
+description: Report how Rurea runs on your Android device & ROM (Level 1-3, 5555 keepalive, recovery) / 提交你的真机型号、系统版本与分级功能实测结果
+title: "[Device]: "
+labels:
+  - compatibility
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping expand the Rurea Device Compatibility Matrix!
+        感谢提交实测报告，帮助我们共同完善真机兼容性矩阵！
+
+        > **Privacy / Redaction Reminder（脱敏提醒）**: Please do **not** include API keys, wireless debugging pairing codes, personal chat histories, or unredacted screenshots containing sensitive data.
+        > 请**不要**粘贴任何模型密钥、无线调试配对码、私人对话内容或未脱敏的敏感截图。
+
+  - type: input
+    id: device_model
+    attributes:
+      label: Device Model / 设备型号
+      description: Exact phone model (e.g., Redmi K70, Pixel 9 Pro, Galaxy S25, OnePlus 13).
+      placeholder: "e.g. Pixel 9 Pro"
+    validations:
+      required: true
+
+  - type: input
+    id: rom_android
+    attributes:
+      label: ROM & Android Version / 系统 ROM 与 Android 版本
+      description: Include OEM ROM version and Android version / API level if known.
+      placeholder: "e.g. HyperOS 2.0 / Android 15 (API 35)"
+    validations:
+      required: true
+
+  - type: input
+    id: rurea_version
+    attributes:
+      label: Rurea Version / Rurea 版本
+      description: Release tag or build commit you tested (e.g., v0.19.0).
+      placeholder: "e.g. v0.19.0"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: tested_levels
+    attributes:
+      label: Feature Checklist / 分级功能实测勾选
+      description: "Check every capability that worked on your device (note: wireless debugging & virtual display require Android 11+ / API 30+)."
+      options:
+        - label: "Level 1 — Install signed APK, chat & offline WebGL2 2.5D portrait voice call / 安装签名包、聊天与离线 2.5D 立绘语音通话"
+        - label: "Level 2 — Built-in rootless Linux sandbox, SKILL.md & in-app PDF/Office preview / 内置免 Root Linux 沙箱、技能与文档预览"
+        - label: "Level 3a — Accessibility Service & foreground screen control / 无障碍服务与前台控屏"
+        - label: "Level 3b — On-device Wireless Debugging pairing & background virtual display (Android 11+) / 本机无线调试配对与后台虚拟副屏（Android 11+）"
+        - label: "Level 3c — Local port 5555 keepalive on 5G & auto-reconnect Accessibility after recents swipe / 5G 下 5555 保活与划后台自动恢复无障碍"
+        - label: "Optional — Floating capsule context-aware reply drafting / 悬浮胶囊读屏拟回复"
+        - label: "Optional — System assistant collaboration (e.g. Xiaomi Super XiaoAi) / 系统助手协同（如超级小爱）"
+
+  - type: dropdown
+    id: overall_status
+    attributes:
+      label: Overall Result / 总体结论
+      options:
+        - "✅ Fully Working / 全部正常"
+        - "⚠️ Partially Working (details below) / 部分正常（见下方说明）"
+        - "❌ Blocked / 无法运行"
+    validations:
+      required: true
+
+  - type: textarea
+    id: observations
+    attributes:
+      label: Observations, Battery/Permission Tweaks & Redacted Notes / 现象说明、厂商省电或权限设置心得
+      description: Share any ROM-specific settings needed (e.g. autostart, battery unrestricted, USB/wireless debugging toggles) or issues encountered.
+      placeholder: |
+        - What worked smoothly:
+        - What failed or needed extra OEM settings:
+        - Steps to reproduce (if any):
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy_confirm
+    attributes:
+      label: Redaction Check / 脱敏确认
+      options:
+        - label: "I have removed all API keys, pairing codes, tokens, and private personal info / 我已确认不含任何密钥、配对码、令牌或私人敏感信息"
+          required: true

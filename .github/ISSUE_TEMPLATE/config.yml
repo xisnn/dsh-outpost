@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Download Latest Signed APK / 下载最新签名安装包
+    url: https://github.com/xisnn/Rurea/releases/latest
+    about: Get the ready-to-install signed release APK and SHA256SUMS.txt / 获取开箱即用的正式签名 APK 与校验和。
+  - name: Release & Signature Verification / 安装包签名与校验说明
+    url: https://github.com/xisnn/Rurea/blob/main/docs/release-verification.md
+    about: How to verify APK checksums, certificates, and upgrade continuity / 核验 APK 哈希、证书指纹与覆盖升级规范。
+  - name: Known Issues & Platform Boundaries / 已知问题与平台边界
+    url: https://github.com/xisnn/Rurea/blob/main/docs/known-issues.md
+    about: Check documented OEM quirks and current platform limits before filing / 提单前先查已记录的厂商行为与平台限制。
