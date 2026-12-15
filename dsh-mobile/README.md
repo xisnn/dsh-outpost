@@ -59,7 +59,6 @@ npm run android   # 需要 Android SDK + JDK 21
 | Hermes 没有 `TextDecoder`，mammoth 会崩，要装 polyfill | `core/textdecoder.ts` |
 | xlsx 主入口在 Metro 下报 `Requiring unknown module "867"`，要用 `xlsx.mini.min.js` | `components/DocumentViewer.tsx` |
 
-## 协议
+## 历史归档
 
-DSH 内部 RPC 是逆向出来的，没有版本协商。形状、投影字段、更多坑见
-[../docs/protocol-notes.md](../docs/protocol-notes.md)。
+早期 DSH Outpost（`v0.18.3` 及旧版桌面助手 / 远程协议记录）已只读归档至 [xisnn/dsh-outpost-archive](https://github.com/xisnn/dsh-outpost-archive)。

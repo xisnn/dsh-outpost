@@ -1,27 +1,16 @@
 /**
- * 安全修复回归测试（第一批）。
+ * 安全修复回归测试（Rurea 核心安全门禁）。
  *
- * 覆盖本轮确认并修复的 7 个问题：
- *   P0-2  网关配对码生成：脚本默认不再写 adminLoopbackOnly:false
- *   P1-1  APK 完整性：SHA256SUMS / body 哈希解析 + 不匹配即拒绝
- *   P1-2  隧道服务：CORS 只认 DSH 自身页面，不再回显私网 origin
+ * 覆盖：
+ *   P1-1  APK 完整性：SHA256SUMS / body 哈希解析 + 不匹配即拒绝 + 签名门禁
  *   P1-4  明文 HTTP：http 公网地址在连接构造期就被拒
- *   P1-10 doctor.ps1：输出里不出现真实 token
- *   P2-13 tunnel.json：写入后有 ACL 收紧调用
- *   P2-15 start-tunnel.ps1：权限模式不再从环境继承
- *
- * ## 为什么大多是「静态 + 可执行片段」两层
- *
- * 这些问题里有一半是 PowerShell / CI 配置 / 打包行为，Node 侧没法直接
- * import。但**只做字符串匹配是不够的** —— 正则改对了但漏改某条输出路径，
- * 静态检查看不出来。所以能执行的（parseSumsFile、checkBaseUrlSecurity、
- * doctor.ps1、tunnel-service 的 origin 判定）都真跑一遍。
+ *   脚本  活跃 PowerShell 运维脚本（build-signed-apk.ps1 / start-rurea-mcp-node.ps1）语法可解析
  */
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { parsePowerShellFile, runPowerShellFile } from './support/powershell.mjs';
+import { parsePowerShellFile } from './support/powershell.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -42,46 +31,6 @@ function check(cond, name, detail) {
 // 不能用 process.cwd()：CI 和本地都可能在不同目录下调用。
 const repo = path.resolve(import.meta.dirname, '..', '..');
 const read = (p) => readFileSync(path.join(repo, p), 'utf8');
-
-console.log('');
-console.log('── P0-2 网关配对：默认安全 ──');
-//
-// ⚠️ 第二轮变更：原来的「靠 -AllowLanManagement 显式打开风险面」已被
-// 管理接口认证补丁取代（patches/mobile-gateway-mgmt-auth/）。
-// 补丁把 /mgw/* 的访问控制交给 DSH 会话认证，因此 adminLoopbackOnly
-// 可以安全地设为 false（配对可用），而未认证请求仍被 401 拦下。
-//
-// 这里断言的是**新的安全契约**：脚本必须先确认补丁就绪，否则拒绝写配置。
-
-const setupGw = read('setup-gateway.ps1');
-check(
-  !/\[switch\]\$AllowLanManagement/.test(setupGw),
-  '已移除 -AllowLanManagement（不再用「接受风险」换取功能）',
-);
-check(
-  /patches\\mobile-gateway-mgmt-auth\\apply\.mjs/.test(setupGw),
-  '脚本引用管理接口认证补丁',
-);
-check(
-  /& node \$patchScript --check/.test(setupGw),
-  '写配置前先检查补丁状态',
-);
-check(
-  /& node \$patchScript --apply/.test(setupGw),
-  '补丁未应用时自动应用',
-);
-check(
-  /if \(-not \$patchOk\) \{[\s\S]{0,900}?exit 1/.test(setupGw),
-  '补丁失败时**拒绝继续**写开放配置（exit 1）',
-);
-check(
-  /adminLoopbackOnly: \$adminLoopback/.test(setupGw),
-  'YAML 配置块引用了计算出的变量（不是硬编码 false）',
-);
-check(
-  /\$adminLoopback = 'false'/.test(setupGw),
-  '补丁就绪后写 adminLoopbackOnly: false（配对可用，认证由补丁提供）',
-);
 
 console.log('');
 console.log('── P1-1 APK 完整性校验 ──');
@@ -218,61 +167,10 @@ check(
 check(shouldReject.length === 2 && privOk.length === 4, '校验用例集完备');
 
 console.log('');
-console.log('── P1-10 doctor.ps1 脱敏 ──');
-//
-// ⚠️ 这里以前是 `catch { check(true, '...') }` —— 无条件 PASS。
-// 那意味着「PowerShell 不存在」「脚本语法错误」「执行超时」全都被
-// 判成通过，等于这两个脱敏断言从来没真正生效过。改成三态处理：
-{
-  const doc = runPowerShellFile(path.join(repo, 'doctor.ps1'), { cwd: repo });
-  if (doc.status === 'missing') {
-    if (process.env.CI) bad(`doctor.ps1 无法验证（CI 必须有 PowerShell）：${doc.detail}`);
-    else console.log('  SKIP  doctor.ps1 脱敏行为（本机无 PowerShell）');
-  } else if (doc.status === 'error') {
-    bad(`doctor.ps1 执行异常：${doc.detail}`);
-  } else {
-    // 脚本跑了（退出码非 0 是自检结论，不影响输出解析）
-    ok(`doctor.ps1 执行并产生输出（${doc.output.length} 字节）`);
-    const longTokens = doc.output.match(/\b[A-Za-z0-9_-]{43,}\b/g) || [];
-    check(longTokens.length === 0, 'doctor.ps1 输出不含 43+ 位 token');
-    const tokenParams = doc.output.match(/[?&]token=([^&\s"']*)/g) || [];
-    const leaked = tokenParams.filter((t) => !/^[?&]token=\*\*\*$/.test(t));
-    check(leaked.length === 0, 'token 参数全部打码');
-  }
-}
-
-console.log('');
-console.log('── P2-13 / P2-15 脚本加固 ──');
-
-const tunnelPs1 = read('start-tunnel.ps1');
-check(/function Protect-StateFile/.test(tunnelPs1), '新增 Protect-StateFile');
-check(
-  /Protect-StateFile \$StateFile/.test(tunnelPs1),
-  'tunnel.json 写入后收紧 ACL',
-);
-check(
-  /Protect-StateFile \$pairFile/.test(tunnelPs1),
-  'pairing.json 重写后也收紧 ACL',
-);
-check(
-  /\[ValidateSet\('read-only', 'workspace-write', 'danger-full-access'\)\]/.test(tunnelPs1),
-  '新增受约束的 -PermissionMode 参数',
-);
-check(
-  /\$env:DSH_PERMISSION_MODE = \$PermissionMode/.test(tunnelPs1),
-  '权限模式来自参数，不再继承环境变量',
-);
-check(
-  !/\$env:DSH_PERMISSION_MODE = if \(\$env:DSH_PERMISSION_MODE\)/.test(tunnelPs1),
-  '旧的「继承已有环境变量」写法已移除',
-);
-check(
-  /if \(\$PermissionMode -eq 'danger-full-access'\)/.test(tunnelPs1),
-  'danger-full-access 时打印警告',
-);
+console.log('── 活跃 PowerShell 脚本语法校验 ──');
 
 // PowerShell 语法必须可解析（跨平台：Windows 用 powershell，Linux CI 用 pwsh）
-for (const f of ['start-tunnel.ps1', 'doctor.ps1', 'setup-gateway.ps1']) {
+for (const f of ['build-signed-apk.ps1', 'start-rurea-mcp-node.ps1']) {
   const r = parsePowerShellFile(path.join(repo, f));
   if (r.status === 'ok') {
     ok(`${f} 语法可解析`);

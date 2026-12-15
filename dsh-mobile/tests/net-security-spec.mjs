@@ -1,14 +1,13 @@
 /**
  * 网络通信安全测试。
  *
- * 覆盖四件事：
+ * 覆盖三件事：
  *   1. 明文 HTTP 只允许私有地址（公网必须 https）
  *   2. token 脱敏（不出现在错误信息 / 日志文本里）
  *   3. Android 侧配置没有「全局放开明文」还能保留局域网能力
- *   4. 日志和 pairing.json 落在加固过的目录
  */
 
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import {
   checkBaseUrlSecurity,
   isPlainHttp,
@@ -150,56 +149,6 @@ check('release 段不信任用户证书', () => {
   const m = /<base-config[\s\S]*?<\/base-config>/.exec(nsc);
   if (!m) return '找不到 base-config';
   return !m[0].includes('src="user"') ? true : 'release 也信任用户证书，有 MITM 风险';
-});
-
-// ── 5. 日志与凭据落盘位置 ───────────────────────────────────────
-const startWeb = readFileSync('../start-dsh-web.ps1', 'utf8');
-
-check('日志不再放 %TEMP%', () => {
-  // 允许注释里提到 TEMP，但不能有实际的 Join-Path $env:TEMP 写日志
-  const code = startWeb
-    .split('\n')
-    .filter((l) => !l.trim().startsWith('#'))
-    .join('\n');
-  return /Join-Path \$env:TEMP \("dsh-web-/.test(code)
-    ? '日志还是写在 %TEMP%，含 token 且权限宽松'
-    : true;
-});
-
-check('日志落在状态目录的 logs/ 下', () =>
-  startWeb.includes("Join-Path $stateDir 'logs'") ? true : '日志目录不在状态目录下',
-);
-
-check('日志文件收紧了 ACL', () => {
-  const i = startWeb.indexOf("Join-Path $logDir");
-  if (i < 0) return '找不到日志路径';
-  const after = startWeb.slice(i, i + 1800);
-  return after.includes('Set-Acl') ? true : '日志含 token 但没收紧权限';
-});
-
-check('pairing.json 收紧了 ACL', () => {
-  const i = startWeb.indexOf("$pairFile = Join-Path $stateDir 'pairing.json'");
-  if (i < 0) return '找不到 pairing.json 写入处';
-  const after = startWeb.slice(i, i + 2000);
-  return after.includes('Set-Acl') ? true : 'pairing.json 含 token 但没收紧权限';
-});
-
-check('$stateDir 在日志段之前定义', () => {
-  const stateIdx = startWeb.indexOf('$stateDir = if ($env:DSH_STATE_DIR)');
-  const logIdx = startWeb.indexOf("Join-Path $stateDir 'logs'");
-  return stateIdx > 0 && logIdx > stateIdx ? true : '$stateDir 用在了定义之前（会拿到 $null）';
-});
-
-check('$stateDir 只定义一次', () => {
-  const count = (startWeb.match(/\$stateDir = if/g) || []).length;
-  return count === 1 ? true : `定义了 ${count} 次，后面的会覆盖前面`;
-});
-
-check('PS 脚本带 BOM（否则 5.1 会乱码）', () => {
-  const b = readFileSync('../start-dsh-web.ps1');
-  return b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf
-    ? true
-    : '无 BOM，PowerShell 5.1 会把中文读成乱码并报语法错';
 });
 
 console.log('');

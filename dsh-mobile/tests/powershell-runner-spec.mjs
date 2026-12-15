@@ -25,7 +25,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -82,7 +82,7 @@ if (ps.ok) {
 console.log('');
 console.log('── 2. 合法 .ps1 必须真的被解析（不得跳过）──');
 
-for (const f of ['start-tunnel.ps1', 'doctor.ps1', 'setup-gateway.ps1']) {
+for (const f of ['build-signed-apk.ps1', 'start-rurea-mcp-node.ps1']) {
   const r = parsePowerShellFile(path.join(repo, f));
   if (r.status === 'ok') {
     ok(`${f} 解析通过`);
@@ -140,7 +140,6 @@ console.log('');
 console.log('── 5. 源码里不允许「catch 后无条件 PASS」──');
 
 const secSpec = read('dsh-mobile/tests/security-remediation-spec.mjs');
-const docSpec = read('dsh-mobile/tests/doctor-redaction-spec.mjs');
 
 // 只看**可执行代码**：剥掉注释行，避免把「说明以前是 check(true)」的注释误判
 const stripComments = (src) =>
@@ -150,7 +149,6 @@ const stripComments = (src) =>
     .join('\n');
 
 const secCode = stripComments(secSpec);
-const docCode = stripComments(docSpec);
 
 check(
   !/catch\s*(\([^)]*\))?\s*\{\s*check\(true/.test(secCode),
@@ -161,38 +159,57 @@ check(
   'security spec 不再硬编码 powershell（改用跨平台运行器）',
 );
 check(
-  !/execFileSync\(\s*'powershell'/.test(docSpec),
-  'doctor spec 不再硬编码 powershell',
-);
-check(
   /parsePowerShellFile/.test(secSpec),
   'security spec 使用跨平台解析函数',
 );
-check(
-  /runPowerShellFile/.test(docSpec),
-  'doctor spec 使用跨平台执行函数',
-);
+
+// 全仓库测试不再硬编码 powershell / powershell.exe（自 gateway-startup-gate-spec 迁入保留）
+{
+  const testsDir = path.join(repo, 'dsh-mobile', 'tests');
+  const offenders = [];
+  const walk = (dir) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(p);
+        continue;
+      }
+      if (!ent.name.endsWith('.mjs')) continue;
+      if (p.endsWith(path.join('support', 'powershell.mjs'))) continue;
+      const body = readFileSync(p, 'utf8');
+      const codeOnly = stripComments(body);
+      const hasHardcoded =
+        /(?:execFileSync|execFile|spawnSync|spawn)\(\s*['"](?:powershell\.exe|powershell)['"]\s*,/.test(codeOnly);
+      if (hasHardcoded) offenders.push(path.relative(repo, p));
+    }
+  };
+  walk(testsDir);
+  check(offenders.length === 0, '没有测试再直接硬编码 powershell/powershell.exe', offenders.join(', '));
+}
 
 console.log('');
-console.log('── 6. 行为：doctor.ps1 真跑并检查脱敏 ──');
+console.log('── 6. 行为：runPowerShellFile 真实执行跨平台脚本 ──');
 
-{
-  const r = runPowerShellFile(path.join(repo, 'doctor.ps1'), { cwd: repo });
-  if (r.status === 'missing') {
-    if (process.env.CI) bad('doctor.ps1 无法执行（CI 缺 PowerShell）');
-    else console.log('  SKIP  doctor.ps1 执行（本机无 PowerShell）');
-  } else if (r.status === 'error') {
-    bad('doctor.ps1 执行异常', r.detail);
-  } else {
-    ok(`doctor.ps1 执行并产生输出（${r.output.length} 字节）`);
-    // 非零退出码是 doctor 的自检结论，属正常；只要有输出就能做脱敏断言
-    const longTokens = r.output.match(/\b[A-Za-z0-9_-]{43,}\b/g) || [];
-    check(longTokens.length === 0, '输出不含 43+ 位 token 形态字符串');
-    // 不打印任何疑似令牌内容，只报数量
-    const tokenParams = r.output.match(/[?&](?:token|key|secret)=([^&\s"']*)/g) || [];
-    const leaked = tokenParams.filter((t) => !/\*{3}/.test(t));
-    check(leaked.length === 0, `查询参数中的凭据已打码（检查了 ${tokenParams.length} 处）`);
+if (ps.ok) {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'psrun-'));
+  try {
+    const sample = path.join(tmp, 'sample.ps1');
+    writeFileSync(sample, 'Write-Output "RUREA_PS_OK"\n', 'utf8');
+    const r = runPowerShellFile(sample, { cwd: tmp });
+    if (r.status === 'missing') {
+      if (process.env.CI) bad('runPowerShellFile 无法执行（CI 缺 PowerShell）');
+      else console.log('  SKIP  runPowerShellFile 执行（本机无 PowerShell）');
+    } else if (r.status === 'error') {
+      bad('runPowerShellFile 执行异常', r.detail);
+    } else {
+      check(/RUREA_PS_OK/.test(r.output), 'runPowerShellFile 能真实执行脚本并捕获输出', r.output.trim());
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
+} else {
+  if (process.env.CI) bad('CI 必须有 PowerShell');
+  else console.log('  SKIP  无 PowerShell，跳过 runPowerShellFile 行为用例');
 }
 
 console.log('');
