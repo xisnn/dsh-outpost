@@ -181,7 +181,7 @@ const EXPECTED = {
   'FloatingReplyAndPeopleContextTest.kt': 19,
   // R27.9.8 / R27.9.8.1：本机系统助手 MCP（5 工具契约与固定顺序 / Prompt Cache 前缀稳定 / 高危硬拒含完全访问与入参藏词 /
   // 厂商探测与精准候选包名 / 结果卡片清洗与防读旧卡片跟踪器 / 指令拼装 / 审批分级与无人值守护栏）。
-  'SystemAssistantMcpTest.kt': 16,
+  'SystemAssistantMcpTest.kt': 21,
   // R27.11：总结要点 / 提炼待办结构化解析与纯文本回退。
   'FloatingQuickCardEngineTest.kt': 3,
   'SelfStyleDreamTest.kt': 6,

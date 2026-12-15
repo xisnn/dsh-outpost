@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, Text, View } from 'react-native';
 
 import { MotionPressable as Pressable } from '../components/MotionPressable';
@@ -51,8 +51,11 @@ export function AgentButlerTopBar({
 }: AgentButlerTopBarProps) {
   const tv = useTheme();
   const [titleDraft, setTitleDraft] = useState('');
+  const previousSessionId = useRef(activeSession?.id);
 
   useEffect(() => {
+    if (previousSessionId.current === activeSession?.id) return;
+    previousSessionId.current = activeSession?.id;
     onTitleEditingChange(false);
   }, [activeSession?.id, onTitleEditingChange]);
 

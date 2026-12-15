@@ -275,6 +275,9 @@ export function AgentButlerScreen({
   const patchUi = useCallback((patch: Partial<typeof uiFlags>) => {
     setUiFlags((prev) => ({ ...prev, ...patch }));
   }, []);
+  const onTitleEditingChange = useCallback((titleEditing: boolean) => {
+    patchUi({ titleEditing });
+  }, [patchUi]);
   const bumpComposerFocus = useCallback(() => {
     setUiFlags((prev) => ({ ...prev, composerFocus: (prev.composerFocus ?? 0) + 1 }));
   }, []);
@@ -1023,7 +1026,7 @@ export function AgentButlerScreen({
         floatingAvatar={floatingAvatar}
         showWelcome={showWelcome}
         titleEditing={uiFlags.titleEditing}
-        onTitleEditingChange={(titleEditing) => patchUi({ titleEditing })}
+        onTitleEditingChange={onTitleEditingChange}
         onTopBarHeightChange={(h) => setLayout((prev) => (prev.topBarHeight === h ? prev : { ...prev, topBarHeight: h }))}
         onOpenSidebar={openSidebar}
         onOpenSessionInfo={openSessionInfo}

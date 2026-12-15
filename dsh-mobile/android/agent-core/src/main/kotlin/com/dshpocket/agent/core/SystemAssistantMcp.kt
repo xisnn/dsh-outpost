@@ -245,6 +245,12 @@ object SystemAssistantMcp {
     fun searchShareText(query: String): String = query.trim()
 
     // ── 结果卡片清洗 ────────────────────────────────────────────
+    /** 超级小爱联网/深度思考期间展示的进行中占位文案。 */
+    private const val PROGRESS_ACTION = "(?:持续思考|深度思考|思考|联网搜索|搜索|查询|生成)"
+    private val PENDING = Regex("(?:正在(?:为[您你])?${PROGRESS_ACTION}中?|${PROGRESS_ACTION}中)[\\s\\p{P}~～⋯]*")
+    private val SEARCH_SUMMARY = Regex("搜索到\\s*\\d+\\s*篇参考信息")
+    private val SEARCH_PREFIX = Regex("^搜索一下\\s*[:：]\\s*")
+
     private val NOISE = listOf(
         "发消息或按住说话", "按住说话", "点击说话", "正在聆听", "正在识别", "请再说一遍",
         "有什么可以帮你", "我可以帮你", "小爱同学", "超级小爱", "语音输入", "键盘输入",
@@ -254,20 +260,23 @@ object SystemAssistantMcp {
     /**
      * 把 `lyt_card` 里读到的原始文本清洗成可回传给模型的正文。
      *
-     * 去掉按钮/提示类噪声、去重相邻重复行、合并空白，并截断到 [maxChars]。
+     * 仅过滤整行的进度提示和本次搜索回显，再去除按钮、合并空白和重复行。
      */
-    fun cleanCardText(raw: String, maxChars: Int = 2000): String {
+    fun cleanCardText(raw: String, maxChars: Int = 2000, searchQuery: String? = null): String {
         if (raw.isBlank()) return ""
         val seen = linkedSetOf<String>()
         for (line in raw.replace(" ", " ").split(Regex("\\R"))) {
             val text = line.replace(Regex("[ \\t]+"), " ").trim()
-            if (text.isEmpty()) continue
+            if (text.isEmpty() || PENDING.matches(text) || SEARCH_SUMMARY.matches(text)) continue
+            if (searchQuery != null && SEARCH_PREFIX.replaceFirst(text, "") == searchQuery) continue
             if (NOISE.any { text == it || (text.length <= it.length + 4 && text.contains(it)) }) continue
             seen += text
         }
-        val joined = seen.joinToString("\n").trim()
-        return if (joined.length <= maxChars) joined else joined.take(maxChars - 1).trimEnd() + "…"
+        return limitCardText(seen.joinToString("\n"), maxChars)
     }
+
+    private fun limitCardText(text: String, maxChars: Int): String =
+        if (text.length <= maxChars) text else text.take(maxChars - 1).trimEnd() + "…"
 
     /**
      * R27.9.8.1 防读旧卡片的状态跟踪器（纯 JVM，供 `SystemAssistantBridge.awaitCard` 使用）。
@@ -279,36 +288,36 @@ object SystemAssistantMcp {
     class CardReplyTracker(
         beforeCard: String,
         private val stableMs: Long,
+        private val searchQuery: String? = null,
     ) {
-        private val baseline: String = cleanCardText(beforeCard)
+        private fun body(raw: String) = cleanCardText(raw, Int.MAX_VALUE, searchQuery)
+
+        private val baseline = body(beforeCard)
         private var sawChange: Boolean = baseline.isBlank()
         private var latest: String = ""
-        private var stableSince: Long = -1L
+        private var stableResult: String = ""
+        private var stableSince = 0L
 
         /** 喂入当前 `lyt_card` 原始文本与时间戳；已变化且稳定时返回新回复，否则返回 null。 */
         fun update(raw: String, nowMs: Long): String? {
-            val cleaned = cleanCardText(raw)
+            // 按完整正文比较，避免长文前缀达到输出上限后误判稳定。
+            val cleaned = body(raw)
             if (!sawChange) {
                 if (cleaned == baseline) return null
                 sawChange = true
             }
-            if (cleaned.isBlank()) {
-                latest = ""
-                stableSince = -1L
-                return null
-            }
-            if (cleaned == latest) {
-                if (stableSince < 0L) stableSince = nowMs
-                if (nowMs - stableSince >= stableMs) return cleaned
-            } else {
+            if (cleaned != latest) {
                 latest = cleaned
-                stableSince = nowMs
+                stableResult = ""
+                if (cleaned.isNotEmpty()) stableSince = nowMs
             }
-            return null
+            if (cleaned.isEmpty() || nowMs - stableSince < stableMs) return null
+            stableResult = limitCardText(cleaned, AgentLoop.MAX_TOOL_RESULT_CHARS)
+            return stableResult
         }
 
-        /** 超时兜底：仅在确认发生变化且已有非空新回复时返回，绝不回传旧卡片。 */
-        fun resultOrEmpty(): String = if (sawChange) latest else ""
+        /** 超时兜底：仅返回已稳定的真实正文，绝不回传占位、半截流或旧卡片。 */
+        fun resultOrEmpty(): String = stableResult
     }
 }
 

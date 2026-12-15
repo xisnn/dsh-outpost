@@ -71,8 +71,8 @@ mkdir "$env:LOCALAPPDATA\cloudflared"
 
 ```powershell
 # clone 到任意位置
-git clone https://github.com/xisnn/dsh-outpost.git D:\tools\dsh-outpost
-cd D:\tools\dsh-outpost
+git clone https://github.com/xisnn/Rurea.git D:\tools\Rurea
+cd D:\tools\Rurea
 
 # 直接跑就行，路径会从脚本位置推导
 .\start-dsh-web.ps1 -Bind lan

@@ -254,6 +254,72 @@ class SystemAssistantMcpTest {
         assertTrue(bounded.endsWith("…"))
     }
 
+    @Test fun pendingPlaceholderDoesNotBecomeStableAnswer() {
+        val tracker = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L)
+        assertNull(tracker.update("正在思考...", nowMs = 0L))
+        assertNull(tracker.update("正在思考...", nowMs = 2_000L))
+        assertNull(tracker.update("持续思考中...", nowMs = 2_400L))
+        assertNull(tracker.update("持续思考中...", nowMs = 60_000L))
+        for (line in listOf(
+            "正在思考……", "思考中...", "持续思考中…", "正在深度思考…", "搜索中", "正在搜索...", "联网搜索中",
+            "正在联网搜索", "正在为您查询。", "查询中 · · ·", "正在生成", "生成中！", "正在生成中",
+        )) {
+            assertEquals(line, "", SystemAssistantMcp.cleanCardText("$line\n复制"))
+        }
+        assertEquals("", tracker.resultOrEmpty())
+    }
+
+    @Test fun searchReferenceCountAloneNeverCompletesTheReply() {
+        val tracker = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L, searchQuery = "嫦娥六号")
+        val summary = "搜索到10篇参考信息"
+        assertNull(tracker.update("正在思考...", 0L))
+        assertNull(tracker.update(summary, 1_400L))
+        assertNull(tracker.update(summary, 5_500L))
+        assertEquals("", tracker.resultOrEmpty())
+
+        val body = "嫦娥六号任务历时53天。\n本次搜索到10篇参考信息，其中两篇来自国家航天局。"
+        assertNull(tracker.update("$summary\n嫦娥六号", 6_000L))
+        assertNull(tracker.update("$summary\n$body", 6_800L))
+        assertNull(tracker.update(body, 7_999L))
+        assertEquals(body, tracker.update("搜索到 10 篇参考信息\n$body", 8_000L))
+    }
+
+    @Test fun pendingPlaceholderThenStreamingLongReplyReturnsCompleteStableText() {
+        val tracker = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L, searchQuery = "上海天气")
+        val header = "搜索一下：上海天气\n正在思考..."
+        val first = "今天上海晴转多云，最高气温 26 度。".repeat(160)
+        val full = "$first\n明天午后有雨。\n出门请带伞。"
+
+        assertNull(tracker.update(header, nowMs = 0L))
+        assertNull(tracker.update(header, nowMs = 20_000L))
+        assertNull(tracker.update("$header\n$first", nowMs = 20_400L))
+        assertNull(tracker.update("$header\n$first\n明天午后有雨。", nowMs = 21_200L))
+        assertNull(tracker.update("$header\n$full\n生成中…", nowMs = 21_600L))
+        assertNull(tracker.update(full, nowMs = 22_799L))
+        assertEquals(full, tracker.update(full, nowMs = 22_800L))
+    }
+
+    @Test fun streamingReplyDropsPendingLinesAtBothEnds() {
+        val body = "正在思考如何出行时，可以先查天气。\n‘生成中’是进度提示。"
+        val tracker = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L)
+        assertNull(tracker.update("正在思考……\n$body\n生成中。", nowMs = 0L))
+        assertEquals(body, tracker.update("思考中...\n$body\n正在联网搜索", nowMs = 1_200L))
+    }
+
+    @Test fun pendingOnlyTimeoutReturnsNoPlaceholderOrUnstablePartial() {
+        val tracker = SystemAssistantMcp.CardReplyTracker("旧卡片", stableMs = 1_200L)
+
+        assertNull(tracker.update("旧卡片\n正在为您查询...", nowMs = 0L))
+        assertNull(tracker.update("旧卡片\n正在思考...", nowMs = 2_000L))
+        assertNull(tracker.update("正在思考...", nowMs = 2_400L))
+        assertNull(tracker.update("正在思考...", nowMs = 60_000L))
+        assertEquals("", tracker.resultOrEmpty())
+
+        val partial = SystemAssistantMcp.CardReplyTracker("", stableMs = 1_200L)
+        assertNull(partial.update("尚未写完", nowMs = 59_600L))
+        assertEquals("", partial.resultOrEmpty())
+    }
+
     // ── 6. 指令拼装 ──────────────────────────────────────────────
     @Test fun composedCommandsAreNetWithoutSearchPrefixAndCollapseWhitespace() {
         assertEquals("今天天气", SystemAssistantMcp.composeCommand("assistant_search", mapOf("query" to "  今天天气  ")))

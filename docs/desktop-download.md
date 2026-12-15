@@ -4,7 +4,7 @@
 
 ## v0.18.2
 
-从 [v0.18.2 发布页](https://github.com/xisnn/dsh-outpost/releases/tag/v0.18.2) 下载
+从 [v0.18.2 发布页](https://github.com/xisnn/Rurea/releases/tag/v0.18.2) 下载
 `DSH-Outpost-Desktop-0.18.2-win-x64.zip`，解压到一个新目录后运行桌面助手。
 这是完整 ZIP，无需合并分卷。更新前先退出旧版桌面助手。
 
@@ -31,7 +31,7 @@
 
 ## 下载
 
-从 [Releases](https://github.com/xisnn/dsh-outpost/releases) 下载全部 6 个文件：
+从 [Releases](https://github.com/xisnn/Rurea/releases) 下载全部 6 个文件：
 
 ```
 DSH-Outpost-Desktop-0.15.5-win-x64.zip.part01
