@@ -7,7 +7,7 @@
 ## 一、环境前置
 
 1. 安装 JDK 21（Windows 默认探测 `D:\Jdk21`）与 Android SDK（包含 NDK `27.1.12297006`、`platform-tools/adb`）。
-2. 已在 `dsh-mobile/` 执行过 `npm install`（或 `npm ci`）。
+2. 已在 `rurea-mobile/` 执行过 `npm install`（或 `npm ci`）。
 3. 连接一台已解锁屏幕、开启 USB 调试的 Android 真机或启动一台模拟器（API 31+；C3 跨重启套件支持 API 26+）。
 4. `b2` 支持两条通道。Android 12+ 优先使用内置免 Shizuku（`BUILTIN`），首次激活需要连接 Wi-Fi 并由操作者完成系统无线调试配对。选择 Shizuku 兜底时，先启动 Shizuku 管理器和服务，由操作者授予验收包权限。
 
@@ -15,7 +15,7 @@
 
 ## 二、统一执行入口（`scripts/run-rurea-acceptance.mjs`）
 
-在 `dsh-mobile/` 目录执行以下任一套件：
+在 `rurea-mobile/` 目录执行以下任一套件：
 
 ### 1. `c3` — 持久化深度与 4 次冷重启迁移验收
 覆盖 v1→v2 Stop-the-World 迁移、`fd.sync` 备份、重复 key 去重与编辑重名拦截、置顶注入预算、多会话上下文、工具事件落盘、二次冷重启未核对恢复（`pendingReconciliation`）及未来 v99 清单降级 fail-closed（`STORAGE_DOWNGRADE_BLOCKED`）：

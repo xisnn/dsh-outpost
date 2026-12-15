@@ -12,10 +12,14 @@
     "维护方式：每次正式发布后，把 minVersionCode 抬到刚发布的那个值。",
     "只增不减。"
   ],
-  "minVersionCode": 180300,
-  "publishedVersion": "0.18.3",
+  "minVersionCode": 190000,
+  "publishedVersion": "0.19.0",
   "note": [
-    "当前水位线来自 GitHub 正式版 v0.18.3 的 APK，已用 aapt2 核验 versionCode=180300。",
+    "当前水位线来自 GitHub 正式版 v0.19.0 的 APK（rurea-v0.19.0.apk），versionCode=190000。",
+    "  APK SHA-256 : 8c79463fc438702a36efe6c3139f6c31e1214f5229d7bd24dc741a673667ef3d",
+    "  签名证书    : 191b16cebd6f39f64f8cbbe3fcbdd90e2d845a9d7b1fbe19ccdcd819293a736a",
+    "",
+    "上一水位线来自 GitHub 正式版 v0.18.3（versionCode=180300，历史源码已归档至 xisnn/dsh-outpost-archive）。",
     "",
     "以下为早期 16200 水位线的历史依据：",
     "",

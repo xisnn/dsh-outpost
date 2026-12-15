@@ -29,25 +29,25 @@ _emulator.log.err
 # React Native / Metro
 .metro-health-check*
 *.tsbuildinfo
-dsh-mobile/.bundle/
+rurea-mobile/.bundle/
 
 # Android 构建产物与本机配置
-dsh-mobile/android/.gradle/
-dsh-mobile/android/build/
-dsh-mobile/android/app/build/
-dsh-mobile/android/local.properties
-dsh-mobile/android/.cxx/
+rurea-mobile/android/.gradle/
+rurea-mobile/android/build/
+rurea-mobile/android/app/build/
+rurea-mobile/android/local.properties
+rurea-mobile/android/.cxx/
 *.apk
 *.aab
 *.jks
 *.keystore
-!dsh-mobile/android/app/debug.keystore
+!rurea-mobile/android/app/debug.keystore
 release.keystore
 
 # iOS
-dsh-mobile/ios/Pods/
-dsh-mobile/ios/build/
-dsh-mobile/ios/**/xcuserdata/
+rurea-mobile/ios/Pods/
+rurea-mobile/ios/build/
+rurea-mobile/ios/**/xcuserdata/
 
 # 本机临时产物
 _extract/
@@ -113,7 +113,7 @@ pairing.json
 _msg.txt
 _commitmsg.txt
 
-# ��Ŀ¼�󽨵� package.json���������� dsh-mobile/��
+# ��Ŀ¼�󽨵� package.json���������� rurea-mobile/��
 /package.json
 
 # ��ʱ��֤�ű������ݣ�ģ���������ã�
@@ -158,7 +158,7 @@ _acceptance-apk/
 /GIT-PUSH-READINESS.md
 /RELEASE-ACCEPTANCE-CHECKLIST.md
 /RELEASE-READINESS-REPORT.md
-/dsh-mobile/APK-BUILD-REPORT.md
-/dsh-mobile/FIX-REPORT.md
+/rurea-mobile/APK-BUILD-REPORT.md
+/rurea-mobile/FIX-REPORT.md
 /_st.mjs
 

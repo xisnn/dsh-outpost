@@ -186,7 +186,7 @@ gatewayId 不共享、跨进程吊销权威、跨进程并发不回滚、跨进�
 G1 幂等 / G2 未知版本拒绝 / G3 指纹不符拒绝 / G4 锚点缺失拒绝 /
 G5 精确回滚（逐字节）/ G7 与 mgmt-auth 组合且回滚不伤认证 —— **全部 PASS**。
 
-### 4.3 仓库回归（`dsh-mobile/tests/mobile-gateway-home-isolation-spec.mjs`）
+### 4.3 仓库回归（`rurea-mobile/tests/mobile-gateway-home-isolation-spec.mjs`）
 
 **55 项断言全通过**，已挂入 `npm test`（`test:mgwHomeIsolation`）。
 覆盖锚点完整性、fail-closed、语法有效、解析器语义、锁语义、apply.mjs 门禁、组合与回滚。

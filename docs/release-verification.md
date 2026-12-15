@@ -39,7 +39,7 @@
    - `npm run test:agentChain` 与 `npm run test:shared`
 2. **版本号与水位线校验**：
    - 执行 `node scripts/version-code.mjs --tag vX.Y.Z`，确认推导出的 `versionCode` 严格大于 `.github/release-floor.json` 中的 `minVersionCode`。
-   - 同步核对 `dsh-mobile/package.json` 与 `dsh-mobile/package-lock.json` 版本一致。
+   - 同步核对 `rurea-mobile/package.json` 与 `rurea-mobile/package-lock.json` 版本一致。
    - 正式发布完成后，及时将 `.github/release-floor.json` 的 `minVersionCode` 与 `publishedVersion` 抬升至刚发布的版本（只增不减）。
 3. **只读签名预演**：
    - 触发 `.github/workflows/signing-verify.yml`（`permissions: contents: read`，不发 Release），确认 Secrets、keystore、v2 签名、`EXPECTED_CERT_SHA256`、`SHA256SUMS.txt` 解析链路与缺签名负向测试全绿。

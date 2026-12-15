@@ -1,38 +1,26 @@
 # 安全说明
 
-## token 等于你电脑的钥匙
+## 凭据与隐私保护
 
-App 用 DSH Web 服务打印的 token 换取一个 30 天的 cookie。**token 和 cookie 都能完全控制那台机器上的 DSH**，
-请当密码对待：
+Rurea 是独立端侧 Android AI 助手，模型服务商的 API Key、语音服务密钥、对话与记忆数据均保存在用户自己的设备本地。请妥善保管敏感凭据：
 
-- 不要把带 token 的链接发到群里、贴到截图里、提交进仓库
-- 二维码同理（它里面就是 token）
-- 不要把带 token 的二维码图片提交进仓库
+- 不要把 API Key、MCP 节点配对令牌、私人对话或包含这些信息的截图发到公开 Issue、群聊或提交进仓库
+- 使用可选的电脑 MCP 节点（`rurea-mcp-node` / `start-rurea-mcp-node.ps1`）时，建议在可信局域网或 USB `adb reverse` 下运行，并按需开启 `--read-only` 模式，仅暴露指定工作区目录
 
-## 网络暴露面
+## 设备控屏与自动化边界
 
-`start-dsh-web.ps1` 会把服务绑到某个具体网卡地址：
+Rurea 在「设置 → 安全与审批」提供严格模式、均衡模式与完全访问三档自动化控制：
 
-| 绑定 | 谁能访问 |
-|---|---|
-| 局域网 IP | **同一个 WiFi 下的所有人**（如果他们知道地址和 token） |
-| Tailscale IP | 只有你 tailnet 内的设备，且 WireGuard 加密 |
-| `0.0.0.0` | 所有能路由到这台机器的地址，风险最高 |
+- 所有模式均硬性禁止真实付款、操作银行应用、填写密码框以及通过控屏改写 Rurea 自身界面
+- 在可信网络上使用无线调试配对功能，使用完毕后及时关闭不必要的调试开关
 
-建议：
+## 签名与升级验证
 
-- 家里/自己的网络：局域网模式足够
-- 咖啡馆、公司、机场等不信任的网络：**用 Tailscale**，不要直接开局域网
-- 用公网域名时务必套 HTTPS（App 本身走明文 HTTP）
-
-## 权限模式
-
-启动脚本的 `-PermissionMode` 默认 `workspace-write`，意味着 agent 只能在项目目录里写文件。
-
-`danger-full-access` 会**关闭审批**，agent 可以直接执行任意命令。除非你完全清楚后果，
-否则不要在开放网络上用这个模式。
+正式版 APK（`com.dshpocket`）使用受保护的私有发布证书签名，并在发布页附带 `SHA256SUMS.txt` 与证书指纹，详见 [docs/release-verification.md](docs/release-verification.md)。
 
 ## 报告漏洞
 
 如果你发现了安全问题，请**不要**开公开 Issue，直接通过 GitHub 的
 [私密漏洞报告](../../security/advisories/new) 功能联系维护者。
+
+> 早期 DSH Outpost（`v0.18.3`）远程服务端脚本与安全说明已只读归档至 [xisnn/dsh-outpost-archive](https://github.com/xisnn/dsh-outpost-archive)。

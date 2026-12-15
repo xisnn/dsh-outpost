@@ -1,6 +1,6 @@
 # 参与开发
 
-欢迎提 Issue 和 PR。改动前建议先看 [dsh-mobile/README.md](dsh-mobile/README.md) 和 [测试说明](dsh-mobile/tests/README.md)，了解项目结构、运行方式和测试约定。
+欢迎提 Issue 和 PR。改动前建议先看 [rurea-mobile/README.md](rurea-mobile/README.md) 和 [测试说明](rurea-mobile/tests/README.md)，了解项目结构、运行方式和测试约定。
 
 ## 环境
 
@@ -14,7 +14,7 @@
 ## 本地跑起来
 
 ```bash
-cd dsh-mobile
+cd rurea-mobile
 npm install
 npm test          # 单测 + typecheck，提交前请确保通过
 npm run android   # 需要连着模拟器或真机

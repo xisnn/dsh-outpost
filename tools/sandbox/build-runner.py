@@ -16,7 +16,7 @@ def main():
     system = platform.system()
     host = {"Linux": "linux-x86_64", "Windows": "windows-x86_64", "Darwin": "darwin-x86_64"}[system]
     clang = args.ndk / "toolchains/llvm/prebuilt" / host / "bin" / ("clang.exe" if system == "Windows" else "clang")
-    main_dir = Path(__file__).resolve().parents[2] / "dsh-mobile/android/app/src/main"
+    main_dir = Path(__file__).resolve().parents[2] / "rurea-mobile/android/app/src/main"
     for abi, triple in [("arm64-v8a", "aarch64"), ("x86_64", "x86_64")]:
         out = main_dir / "jniLibs" / abi / "librurea_sandbox_runner.so"
         out.parent.mkdir(parents=True, exist_ok=True)

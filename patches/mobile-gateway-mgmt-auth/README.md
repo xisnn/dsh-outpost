@@ -200,7 +200,7 @@ node patches/mobile-gateway-mgmt-auth/apply.mjs --revert   # 从 .orig 备份还
 
 ## 5. 已验证 / 待验证
 
-### 已通过自动化验证（`dsh-mobile/tests/mobile-gateway-patch-spec.mjs`）
+### 已通过自动化验证（`rurea-mobile/tests/mobile-gateway-patch-spec.mjs`）
 
 - 补丁幂等（重复 apply 不叠加）
 - 锚点缺失 / 重复 → 拒绝打补丁（fail-closed）

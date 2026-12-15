@@ -75,29 +75,22 @@ Remove-Item Env:DSH_BUILD_STORE_PASSWORD, Env:DSH_BUILD_KEY_PASSWORD
 手动复核：
 ```powershell
 & 'E:\Android\Sdk\build-tools\36.0.0\apksigner.bat' verify --print-certs `
-  "dsh-mobile\android\app\build\outputs\apk\release\app-release.apk"
+  "rurea-mobile\android\app\build\outputs\apk\release\app-release.apk"
 ```
 
 ---
 
-## 四、真机验收 12 项
+## 四、真机签名与升级验收要点
 
 | # | 步骤 | 预期 |
 |---|---|---|
 | 1 | 旧 debug 签名版上直接装新包 | 系统弹「应用未安装」/ `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。**这是系统报错，不是 App 提示** |
 | 2 | 卸载旧版 → 装新包 | 安装成功 |
-| 3 | 启动，扫码配对 | 配对成功，进入会话列表 |
-| 4 | 电脑运行 `setup-gateway.ps1` | 自动打补丁并报「补丁已就绪」 |
-| 5 | **重启 DSH**（`start-dsh-web.ps1`） | 显示「网关认证补丁：已生效」 |
-| 6 | 触发需审批的工具调用 | 手机收到审批卡片，可允许/拒绝 |
-| 7 | 同网段另一设备 `POST /mgw/pair` | **401**，拿不到配对码 |
-| 8 | 断网 10 秒再恢复 | 出现可读断开提示（**不会自动重连**，需手动重进会话） |
-| 9 | 面板启动 → 停止 → 再启动隧道 | 三个按钮都生效 |
-| 10 | 启动隧道后退出程序 | 面板显示已停；`Get-Process cloudflared` 为空 |
-| 11 | 我的 → 设备管理 → 撤销旧设备 | 撤销成功，旧设备无法再连 |
-| 12 | （可选）App 内更新器遇签名不一致 | 显示中文 `SignatureMismatchError` 文案 |
+| 3 | 启动应用并配置模型服务商 | 正常进入 Rurea 对话界面并可完成基础问答 |
+| 4 | （可选）开启无障碍与后台副屏 | 按 `docs/rurea-acceptance-runbook.md` 与 `docs/rurea-dual-device-acceptance.md` 完成真机回归 |
+| 5 | （可选）App 内更新器遇签名不一致 | 显示中文 `SignatureMismatchError` 文案 |
 
-**注意步骤 1 和步骤 12 是两条不同代码路径**：直接装 APK 走系统安装器
+**注意步骤 1 和步骤 5 是两条不同代码路径**：直接装 APK 走系统安装器
 （报错由 Android 生成，App 改不了）；App 内点更新才走 `SignatureMismatchError`。
 
 ---
@@ -125,9 +118,9 @@ adb shell pm list packages | Select-String dshpocket   # 应无输出
 
 | 内容 | 路径 |
 |---|---|
-| 交付 APK | `E:\work\dsBot\_acceptance-apk\DSH-Outpost-TEST-0.0.0-verify.local-<时间戳>.apk` |
+| 交付 APK | `E:\work\dsBot\_acceptance-apk\rurea-verify-0.0.0-verify.local-<时间戳>.apk` |
 | 哈希文件 | `E:\work\dsBot\_acceptance-apk\SHA256SUMS-<时间戳>.txt` |
-| 原始构建产物 | `E:\work\dsBot\dsh-mobile\android\app\build\outputs\apk\release\app-release.apk` |
+| 原始构建产物 | `E:\work\dsBot\rurea-mobile\android\app\build\outputs\apk\release\app-release.apk` |
 
 `_acceptance-apk\` 已在 `.gitignore` 中忽略，不会误提交。
 
