@@ -1,0 +1,86 @@
+name: Skill / Playbook / Quick Pass Share · 技能与自动化规则分享
+description: Share a reusable SKILL.md, app Playbook, or Quick Pass local rule / 分享可复用的技能、应用手册或快捷通过规则
+title: "[Share]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share your custom `SKILL.md`, app **Playbook**, or **Quick Pass** rule with the Rurea community!
+        欢迎向社区分享你整理的 `SKILL.md` 技能、应用手册（Playbook）或快捷通过（Quick Pass）规则！
+
+        > **Safety Boundary（安全红线提醒）**: Shared skills and rules must respect Rurea's safety policy — **no** automated real payments, banking actions, password entry, or credential harvesting. Please redact any personal tokens or private data before posting.
+
+  - type: dropdown
+    id: contribution_type
+    attributes:
+      label: Contribution Type / 分享类型
+      options:
+        - "SKILL.md (On-demand workflow / 按需技能)"
+        - "Playbook (Per-app step guide / 应用操作手册)"
+        - "Quick Pass (Local popup/skip rule / 快捷通过本地规则)"
+    validations:
+      required: true
+
+  - type: input
+    id: target_scenario
+    attributes:
+      label: Target App or Scenario / 适用应用或使用场景
+      description: Which app, workflow, or daily task does this cover?
+      placeholder: "e.g. Distill arXiv PDFs into structured Markdown notes / 整理会议录音与笔记"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: permission_level
+    attributes:
+      label: Required Permission Level / 所需权限层级
+      options:
+        - "Level 1 — Chat / Prompt only (零权限)"
+        - "Level 2 — Rootless Linux Sandbox / Local Files & Docs (本地沙箱与文档)"
+        - "Level 3 — Accessibility Service / Background Virtual Display (无障碍与后台副屏)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Overview & How to Use / 场景简介与使用方式
+      description: Briefly explain what problem this solves, expected inputs/outputs, and any prerequisites.
+      placeholder: |
+        - Goal / 目标:
+        - Trigger phrase or setup / 触发词或配置方式:
+        - Expected output / 预期结果:
+    validations:
+      required: true
+
+  - type: textarea
+    id: content_payload
+    attributes:
+      label: Content or Configuration / 技能正文或规则配置
+      description: "Paste your SKILL.md (including YAML frontmatter with name, description, disclosure: on-demand), Playbook steps, or Quick Pass rule JSON/summary."
+      render: markdown
+      placeholder: |
+        ---
+        name: example-skill
+        description: Short description of what this skill does
+        metadata:
+          trigger: keyword1;keyword2
+          disclosure: on-demand
+        ---
+
+        # Instructions
+        ...
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety_checklist
+    attributes:
+      label: Safety & Privacy Self-Check / 安全与脱敏自查
+      options:
+        - label: "Contains no API keys, tokens, pairing codes, or private personal data / 不含密钥、配对码或私人敏感数据"
+          required: true
+        - label: "Respects Rurea safety guardrails (no automated payments, banking actions, or password entry) / 遵守 Rurea 安全红线（不涉及自动付款、银行操作或代输密码）"
+          required: true

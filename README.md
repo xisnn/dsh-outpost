@@ -1,71 +1,145 @@
+<div align="center">
+
+**English** | [简体中文](README_CN.md)
+
 # Rurea
 
-**在 Android 上和伙伴聊天、通话，也可以请它操作手机、整理资料、交付文档。**
+**An on-device Android AI Agent & companion that runs without a PC and doesn't hijack your main screen.**
 
-An Android AI assistant for conversations, voice calls, phone automation and document creation. No desktop companion required.
+Native UI control + background virtual display · Rootless local Linux sandbox · Offline WebGL2 2.5D portrait · Code-level payment & password guardrails
 
-[下载最新版本](https://github.com/xisnn/Rurea/releases/latest) · [验证安装包](docs/release-verification.md) · [源码](https://github.com/xisnn/Rurea) · [参与贡献](CONTRIBUTING.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/xisnn/Rurea?label=Release&color=6d28d9)](https://github.com/xisnn/Rurea/releases/latest)
+[![Android](https://img.shields.io/badge/Android-7.0%2B%20%28API%2024%2B%29-3DDC84?logo=android&logoColor=white)](rurea-mobile/android/build.gradle)
+[![Stack](https://img.shields.io/badge/Stack-Kotlin%20%2B%20React%20Native-7F52FF)](rurea-mobile)
+[![No Root](https://img.shields.io/badge/Root-Not%20Required-10b981)](#progressive-onboarding)
 
-Rurea 在手机上管理会话、记忆和任务。你可以给不同伙伴设定各自的性格，把阅读笔记和出行计划分开聊。需要动手时，再让它查资料、操作应用，或把结果整理成一份能直接打开的文件。日常使用无需连接电脑。
+[Download APK (`v0.19.0`)](https://github.com/xisnn/Rurea/releases/latest) · [Verify APK](docs/release-verification.md) · [Device Matrix](#device-compatibility-matrix) · [Contributing](CONTRIBUTING.md)
 
-## 界面一览
+</div>
 
-| 对话 | 语音通话 · 庭院廊下 | 伙伴与会话 |
+---
+
+## Live Demos
+
+| Offline WebGL2 2.5D Portrait | Floating Capsule Context-Aware Reply | On-Device Sandbox & Document Preview |
 | :---: | :---: | :---: |
-| ![河岸散步的示例对话](docs/screenshots/chat.png) | ![庭院廊下的实时立绘与通话控制](docs/screenshots/call.png) | ![侧栏里的不同伙伴与会话](docs/screenshots/sessions.png) |
-| **设置** | **手机与副屏** | **编辑会话标题** |
-| ![设置分组与审批模式](docs/screenshots/settings.png) | ![手机与副屏的控制和状态](docs/screenshots/phone.png) | ![在头像上方编辑当前会话名](docs/screenshots/rename.png) |
+| ![Offline WebGL2 2.5D portrait switching from moonlit courtyard to sunlit window](docs/demos/webgl2-portrait.gif) | ![Floating capsule recognizing contact, drafting 3 tone options, and filling input without sending](docs/demos/capsule-reply.gif) | ![Generating a 3-slide PPT on device and inspecting slides and speaker notes in-app](docs/demos/sandbox-doc-preview.gif) |
+| Real-time breathing, blinking, and day/night lighting (`Courtyard` ↔ `Sunlit Window`), rendered locally with zero third-party character SDKs. | Reads the active chat screen, recognizes the contact & relationship, drafts 3 reply styles in an isolated channel, and fills the input box on tap without auto-sending. | Runs `doc_create_ppt` right on the phone, renders slide previews in-app, and opens structured outlines with speaker notes in Mobile Workbench. |
 
-截图来自未配置模型、未授予控屏权限的 Android 36 模拟器。伙伴和对话均为虚构示例。通话状态由测试数据驱动，立绘由应用在设备上实时渲染。
+---
 
-## 从第一次对话开始
+## Why Rurea?
 
-1. 在 [Releases](https://github.com/xisnn/Rurea/releases/latest) 下载 APK，按[签名与校验说明](docs/release-verification.md)核对文件后安装。
-2. 打开「设置 → 模型与搜索」，选择服务并完成配置。可以先只聊天，等需要控屏时再授权。
-3. 试试说「把这几条读书笔记整理成一页提纲，保留原句和出处」。点击头像上方的标题就能改名，之后从侧栏切换伙伴或回到这次对话。
-4. 想让 Rurea 操作应用时，打开「设置 → 手机与副屏」，按引导开启无障碍服务并检查状态。先用一次只读任务确认它能看见目标页面，再按需配置后台副屏。
+Most mobile automation agents either tether your phone to a desktop controller or freeze your main screen while tapping through apps. Rurea is built as a standalone daily-driver Android app from the ground up:
 
-## 在手机上能做什么
+| Capability | Traditional Phone Automation Agents (PC-driven / Foreground-only) | Rurea |
+| --- | --- | --- |
+| **Runs without a PC** | Requires a PC or server to run the main controller loop | Runs standalone on Android; optional zero-dependency desktop MCP node is only started when you want to reach PC files |
+| **Keeps your main screen free** | Takes over the foreground display; you cannot use your phone while it works | Supports a **background virtual display** on Android 11+ (API 30+) so tasks run off-screen while your main screen stays usable |
+| **Beyond tapping UI** | Limited to GUI clicks and text entry | Built-in **rootless local Linux sandbox** + `SKILL.md` workflows to run scripts and deliver/preview PDF & Office files in-app |
+| **Safe on a daily-driver phone** | Often built as developer test harnesses with minimal consumer guardrails | **3-tier approval modes** plus code-level hard blocks on real payments, banking apps, password fields, and self-UI edits |
+| **Companion & lightweight replies** | Command runner only | Multi-companion personas & long-term memory, offline WebGL2 2.5D voice calls, and contact-isolated floating reply drafting |
 
-### 和伙伴相处
+---
 
-- **文字对话**采用悬浮顶栏、边缘羽化的圆形头像和中文衬线排版。按伙伴组织会话，在「人格与记忆」中管理希望伙伴记住的内容。
-- **语音通话**用 WebGL2 在本机绘制 2.5D 立绘。角色渲染可离线运行，无需第三方角色 SDK。场景可选「庭院廊下」「柔光窗边」或「随昼夜自动」。模型推理、语音识别和合成是否联网，取决于所选服务。
+## Progressive Onboarding
 
-### 让应用在前台或后台工作
+You do not need to grant high-privilege permissions on day one. Unlock capabilities at your own pace:
 
-- **原生控屏**通过 Android 无障碍服务读取界面、点击、滚动和输入。需要保留主屏时，可以让兼容应用在后台虚拟副屏运行。
-- **后台连接**支持在手机上直接完成无线调试配对。首次配对需要在可信 Wi-Fi 下确认系统授权。切换到 5G 前，可按需启用本机 `5555` 端口保活。开启「自动重连无障碍服务」后，即使从最近任务中划走应用，仍在运行的后台服务也会尝试恢复已授权的连接。若授权失效，需要手动确认。具体效果取决于系统版本和厂商的省电策略。
-- **系统助手协同**可在兼容的小米设备上通过副屏向超级小爱提问。`assistant_search` 等待本轮正文稳定后再把结果带回对话。只有「正在思考…」等提示时会继续等待，超时会说明尚未取得正文。
+### Level 1 — 1-Minute Zero-Permission Start (Android 7.0+ / API 24+)
 
-### 整理资料，复用操作
+1. Download the signed `rurea-v0.19.0.apk` from [Releases](https://github.com/xisnn/Rurea/releases/latest) and verify its SHA-256 checksum via [docs/release-verification.md](docs/release-verification.md).
+2. Open **Settings → Model & Search** and configure your preferred LLM API key (or OpenAI-compatible endpoint).
+3. Start chatting with multi-companion personas & memory, or tap into **Voice Call** for the offline WebGL2 2.5D portrait right away — no Accessibility or ADB permissions required.
 
-- **手机工作台**可以在免 Root 的本地 Linux 沙箱运行脚本、处理文件。生成的 Office 文档和 PDF 可在应用内预览，核对后再导出或分享。
-- **应用手册（Playbook）**保存特定应用的操作步骤，支持学习和手动编辑。**快捷通过（Quick Pass）**按本地规则处理重复出现的引导和跳过按钮，可限制为仅在任务期间生效。
-- **技能**用 `SKILL.md` 描述可复用的任务流程。可以从[内置技能](rurea-mobile/android/app/src/main/assets/skills)了解结构化笔记、交叉比对等示例，也能导入自己的技能文件或 ZIP 包。
+### Level 2 — 3-Minute On-Device Productivity
 
-## 权限与隐私
+1. Use **Mobile Workbench** (built-in rootless Linux sandbox) to run scripts, transform local files, and assemble deliverables directly on your phone.
+2. Trigger reusable `SKILL.md` workflows — explore the [built-in skills](rurea-mobile/android/app/src/main/assets/skills) for structured notes, cross-platform comparisons, and video/post digests, or import your own `SKILL.md` / ZIP packs.
+3. Generate PowerPoint, Word, Excel, or PDF files and inspect rendered pages plus speaker notes directly inside Rurea before saving or sharing.
 
-在「设置 → 安全与审批」中选择自动化程度。首次使用建议保留默认的均衡模式。
+### Level 3 — 5-Minute Full Autonomy (Android 11+ / API 30+)
 
-| 模式 | 哪些操作需要你参与 |
+1. Open **Settings → Phone & Virtual Display** and enable the Android **Accessibility Service**. Start with a read-only check to confirm Rurea can inspect the target screen.
+2. Complete on-device **Wireless Debugging** pairing on trusted Wi-Fi to enable the **background virtual display**.
+3. Optionally enable local port `5555` keepalive before switching to 5G, and turn on **Auto-reconnect Accessibility** so the background service attempts to restore authorized connections even after swiping the app away from Recents.
+4. Unlock the **Floating Capsule** (context-aware reply drafting), **Playbooks** (learnable app step guides), **Quick Pass** (local UI skip rules), and system assistant collaboration (such as Xiaomi Super XiaoAi).
+
+> **Version note:** Rurea installs and runs on **Android 7.0+ (API 24+)** (`targetSdk 36`). On-device Wireless Debugging pairing and the background virtual display require **Android 11+ (API 30+)**; background keepalive and recovery behavior also depend on OEM power-management policies.
+
+---
+
+## Core Capabilities
+
+### Companions & Offline Voice Calls
+
+- **Multi-Companion Workspace**: Organize threads by companion with independent personas (`SOUL.md`), memories, and editable conversation titles.
+- **Offline WebGL2 2.5D Portrait**: Real-time breathing, blinking, and scene lighting (`Courtyard`, `Sunlit Window`, or `Auto Day/Night`) rendered locally via WebGL2 with no third-party avatar SDK. Online traffic is only used for the LLM, ASR, or TTS providers you choose.
+
+### Foreground & Background Phone Control
+
+- **Native Screen Automation**: Uses Android Accessibility Service to read UI hierarchies, tap, scroll, and type — or delegates compatible apps to a **background virtual display** (Android 11+) so your foreground screen stays uninterrupted.
+- **Resilient Local Wireless Bridge**: Supports on-device Wireless Debugging pairing over trusted Wi-Fi, optional local port `5555` keepalive across Wi-Fi → 5G handoffs, and bounded auto-recovery after recents swipe (re-confirmation is required if the OS revokes authorization).
+- **Floating Capsule Reply Drafting**: Reads the current chat on screen, identifies the contact and relationship preset, drafts 3 tone options in an isolated lightweight channel without polluting your main thread, and fills the input box on tap without ever auto-sending.
+- **System Assistant Collaboration**: On compatible Xiaomi devices, `assistant_search` queries Super XiaoAi via the virtual display and waits for the final response body before returning it to the conversation.
+
+### Sandbox, Playbooks, Quick Pass & Skills
+
+- **Rootless Linux Sandbox**: Execute scripts and process workspace files on-device without Root, then preview generated Office & PDF documents in-app before exporting.
+- **Playbooks & Quick Pass**: Save and edit per-app automation steps in **Playbooks**; handle repetitive onboarding popups and skip buttons via local **Quick Pass** rules (optionally scoped to active tasks only) to save tokens and latency.
+- **Open `SKILL.md` Ecosystem**: Progressive-disclosure (`on-demand`) skill files in plain Markdown + YAML frontmatter. Browse [built-in skills](rurea-mobile/android/app/src/main/assets/skills) or import custom `.md` / `.zip` packs.
+
+---
+
+## Safety, Approval Modes & Privacy
+
+Configure automation autonomy under **Settings → Safety & Approval**. **Balanced** is recommended for first-time use:
+
+| Mode | What Requires Your Confirmation |
 | --- | --- |
-| 严格模式 | 点击、输入、写入工作区和保存长期记忆等动作逐次确认。 |
-| 均衡模式 | 常规浏览、短搜索和可逆的本地操作可自动执行。外发、发布、删除等敏感操作通常需要确认。 |
-| 完全访问 | 允许自动执行更多操作，包括分享和外发。仅在充分信任任务与目标应用时开启。 |
+| **Strict** | Step-by-step confirmation for taps, text input, workspace writes, and long-term memory saves. |
+| **Balanced** *(Default)* | Routine browsing, short searches, and reversible local actions run automatically; outbound messaging, publishing, and destructive actions prompt for approval. |
+| **Full Access** | Allows broader automation including sharing and outbound actions. Enable only when you trust the task and target app. |
 
-**所有模式都禁止真实付款、操作银行应用、填写密码框，以及通过控屏改写 Rurea 自身界面。** 遇到系统敏感页面，请亲自接管。
+**Hardcoded across all modes (`ActionSafetyPolicy`):** Rurea strictly blocks **real payments**, **banking apps**, **password input fields**, and **automated writes to Rurea's own UI**. Always take over manually on sensitive system or financial screens.
 
-使用在线模型、语音服务或系统助手时，相关请求会交给对应服务处理。请按任务需要开放应用和文件访问权限，在可信网络上使用调试功能，用完及时关闭。不要把密钥、配对码、私人对话或含有这些信息的截图贴进公开问题和日志。
+When using online LLMs, speech services, or system assistants, those requests are sent to the providers you configured. Grant app and file permissions on a least-privilege basis, use Wireless Debugging only on trusted networks, and never post API keys, pairing codes, private chats, or unredacted screenshots in public issues or logs. See [SECURITY.md](SECURITY.md) for reporting guidelines.
 
-## 仓库与本地开发
+---
 
-| 目录 | 内容 |
+## Device Compatibility Matrix
+
+Android OEMs differ significantly in Accessibility persistence, Wireless Debugging (`5555`) keepalive, and background power policies. Below is our verified baseline — **community test reports are warmly welcomed!**
+
+| Device / Brand | OS / ROM | Level 1–2 (Chat / WebGL2 / Sandbox) | Level 3 (Accessibility / Virtual Display / 5555) | Status & Notes |
+| --- | --- | :---: | :---: | --- |
+| **Redmi K70** | HyperOS (Android 15–16) | ✅ Verified | ✅ Verified | Wireless ADB `5555` keepalive, bounded Accessibility recovery, and Super XiaoAi sub-display verified. |
+| **Android 36 Emulator** | AOSP Android 16 (API 36) | ✅ Verified | ✅ Verified | Full CI & acceptance baseline (WebGL2 portrait, floating capsule, sandbox & PPT preview). |
+| **Google Pixel** | Stock Android (11–16) | 🧪 Community Testing Needed | 🧪 Community Testing Needed | Looking for Pixel 7–9 real-device feedback. |
+| **Samsung Galaxy** | One UI | 🧪 Community Testing Needed | 🧪 Community Testing Needed | Looking for One UI battery & virtual display feedback. |
+| **OPPO / OnePlus** | ColorOS / OxygenOS | 🧪 Community Testing Needed | 🧪 Community Testing Needed | Looking for background keepalive feedback. |
+| **vivo / iQOO** | OriginOS / FuntouchOS | 🧪 Community Testing Needed | 🧪 Community Testing Needed | Developer note: avoid `am instrument` on vivo (see [known-issues.md](docs/known-issues.md)). |
+| **Huawei / Honor** | HarmonyOS / MagicOS | 🧪 Community Testing Needed | 🧪 Community Testing Needed | Looking for wireless debugging & Accessibility feedback. |
+
+- 🧪 **Tested Rurea on your phone?** [Submit a Device Compatibility Report](https://github.com/xisnn/Rurea/issues/new?template=device-compatibility.yml) to help light up your brand in the matrix.
+- 🧩 **Built a useful `SKILL.md`, Playbook, or Quick Pass rule?** [Share it with the community](https://github.com/xisnn/Rurea/issues/new?template=skill-playbook-share.yml).
+
+---
+
+## Repository Structure & Building from Source
+
+| Directory | Description |
 | --- | --- |
-| [rurea-mobile](rurea-mobile) | Android 应用。React Native 负责界面，Kotlin 实现端侧代理、控屏、配对和系统集成。 |
-| [rurea-mcp-node](rurea-mcp-node) | 可选的电脑 MCP 节点。只在需要访问电脑上的指定工作区时启动，支持只读模式。 |
+| [rurea-mobile](rurea-mobile) | Android application. React Native powers the UI; Kotlin implements the on-device agent runtime, screen control, ADB pairing, sandbox, and OS integration (`minSdkVersion 24`, `targetSdkVersion 36`). |
+| [rurea-mcp-node](rurea-mcp-node) | Optional zero-dependency desktop MCP node. Start only when you want Rurea to access a designated folder on your computer; supports `--read-only`. |
 
-准备 Node.js 20 或更高版本、JDK 21 和 Android SDK 36，安装 Build Tools 36.0.0 与 NDK 27.1.12297006，并设置 `ANDROID_HOME`。从仓库根目录依次执行以下命令。Windows 上可用 `gradlew.bat` 调用 Gradle。
+### Prerequisites
+
+- **Node.js 20+**, **JDK 21**, **Android SDK 36** (`Build Tools 36.0.0`, `NDK 27.1.12297006`), with `ANDROID_HOME` configured.
+- On Windows, invoke `gradlew.bat` instead of `./gradlew`.
+
+### Build & Test Android App (`rurea-mobile`)
 
 ```sh
 cd rurea-mobile
@@ -76,9 +150,9 @@ cd android
 ./gradlew :app:assembleDebug -PDSH_TEST_APPLICATION_ID=com.dshoutpost.dev.rurea
 ```
 
-上面的调试包使用独立包名。开发时在 `rurea-mobile` 目录运行 `npm start` 启动 Metro。正式版使用受保护的发布证书，请勿用调试包覆盖正式安装。
+The debug APK above uses an isolated application ID (`com.dshoutpost.dev.rurea`). Run `npm start` inside `rurea-mobile` to start Metro during development. Official releases use a protected signing certificate (`com.dshpocket`) — do not overwrite an official installation with a debug build.
 
-电脑节点没有第三方运行时依赖。从仓库根目录运行其测试，也可以在可信局域网内用一个专门的空目录试用只读节点。
+### Run Optional Desktop MCP Node (`rurea-mcp-node`)
 
 ```sh
 cd rurea-mcp-node
@@ -87,9 +161,12 @@ mkdir demo-workspace
 npm start -- --workspace demo-workspace --read-only
 ```
 
-## 测试、验收与许可
+---
 
-- [移动端测试说明](rurea-mobile/tests/README.md) · [Android 自动化工作流](.github/workflows/android.yml)
-- [设备验收步骤](docs/rurea-acceptance-runbook.md) · [双机回归表](docs/rurea-dual-device-acceptance.md)
-- [发布与签名验证](docs/release-verification.md) · [MIT 许可证](LICENSE)
-- 早期 DSH Outpost `v0.18.3` 历史代码归档见 [xisnn/dsh-outpost-archive](https://github.com/xisnn/dsh-outpost-archive)。
+## Testing, Verification & License
+
+- [Mobile Test Suite Guide](rurea-mobile/tests/README.md) · [Android CI Workflow](.github/workflows/android.yml)
+- [Device Acceptance Runbook](docs/rurea-acceptance-runbook.md) · [Dual-Device Regression Checklist](docs/rurea-dual-device-acceptance.md)
+- [Release & Signing Verification](docs/release-verification.md) · [Known Issues & Platform Boundaries](docs/known-issues.md)
+- [Security Policy](SECURITY.md) · [Contributing Guide](CONTRIBUTING.md) · [MIT License](LICENSE)
+- Early **DSH Outpost `v0.18.3`** historical source code is archived read-only at [xisnn/dsh-outpost-archive](https://github.com/xisnn/dsh-outpost-archive).
