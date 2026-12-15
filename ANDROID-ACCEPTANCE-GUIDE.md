@@ -75,7 +75,7 @@ Remove-Item Env:DSH_BUILD_STORE_PASSWORD, Env:DSH_BUILD_KEY_PASSWORD
 手动复核：
 ```powershell
 & 'E:\Android\Sdk\build-tools\36.0.0\apksigner.bat' verify --print-certs `
-  "dsh-mobile\android\app\build\outputs\apk\release\app-release.apk"
+  "rurea-mobile\android\app\build\outputs\apk\release\app-release.apk"
 ```
 
 ---
@@ -120,7 +120,7 @@ adb shell pm list packages | Select-String dshpocket   # 应无输出
 |---|---|
 | 交付 APK | `E:\work\dsBot\_acceptance-apk\rurea-verify-0.0.0-verify.local-<时间戳>.apk` |
 | 哈希文件 | `E:\work\dsBot\_acceptance-apk\SHA256SUMS-<时间戳>.txt` |
-| 原始构建产物 | `E:\work\dsBot\dsh-mobile\android\app\build\outputs\apk\release\app-release.apk` |
+| 原始构建产物 | `E:\work\dsBot\rurea-mobile\android\app\build\outputs\apk\release\app-release.apk` |
 
 `_acceptance-apk\` 已在 `.gitignore` 中忽略，不会误提交。
 

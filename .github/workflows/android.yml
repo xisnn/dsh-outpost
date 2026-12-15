@@ -68,7 +68,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: dsh-mobile/package-lock.json
+          cache-dependency-path: rurea-mobile/package-lock.json
 
       # signing-gates spec 会真实调用 gradlew dry-run。Ubuntu 26 runner 默认 JDK
       # 过新（Groovy: Unsupported class file major version 69），配置阶段即挂，
@@ -80,11 +80,11 @@ jobs:
           java-version: 21
 
       - name: Install dependencies
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm ci
 
       - name: Rurea mobile test suite and typecheck (run-suite)
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm test
 
       - name: Rurea MCP node unit tests
@@ -107,7 +107,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: dsh-mobile/package-lock.json
+          cache-dependency-path: rurea-mobile/package-lock.json
 
       - uses: actions/setup-java@v5
         with:
@@ -135,25 +135,25 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('dsh-mobile/android/**/*.gradle*', 'dsh-mobile/android/gradle.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('rurea-mobile/android/**/*.gradle*', 'rurea-mobile/android/gradle.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
       # 必需，不是可选：settings.gradle 有
       #   includeBuild('../node_modules/@react-native/gradle-plugin')
       # 没有 node_modules，Gradle 连配置阶段都过不去。
       - name: Install dependencies
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm ci
 
       - name: Android JVM unit tests
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --console=plain :agent-core:test :adb-pairing:testDebugUnitTest
 
       # Validate the reports so a successful Gradle invocation cannot hide an empty suite.
       - name: Validate Android JVM test counts
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -177,7 +177,7 @@ jobs:
           PY
 
       - name: Compile debug App Kotlin
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         run: ./gradlew --no-daemon --console=plain :app:compileDebugKotlin
 
       - name: Upload Android JVM test reports
@@ -186,10 +186,10 @@ jobs:
         with:
           name: android-jvm-test-reports
           path: |
-            dsh-mobile/android/agent-core/build/reports/tests/
-            dsh-mobile/android/agent-core/build/test-results/
-            dsh-mobile/android/adb-pairing/build/reports/tests/
-            dsh-mobile/android/adb-pairing/build/test-results/
+            rurea-mobile/android/agent-core/build/reports/tests/
+            rurea-mobile/android/agent-core/build/test-results/
+            rurea-mobile/android/adb-pairing/build/reports/tests/
+            rurea-mobile/android/adb-pairing/build/test-results/
           if-no-files-found: ignore
 
   # ══════════════════════════════════════════════════════════════
@@ -206,7 +206,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: dsh-mobile/package-lock.json
+          cache-dependency-path: rurea-mobile/package-lock.json
 
       - uses: actions/setup-java@v5
         with:
@@ -233,17 +233,17 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('dsh-mobile/android/**/*.gradle*', 'dsh-mobile/android/gradle.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('rurea-mobile/android/**/*.gradle*', 'rurea-mobile/android/gradle.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Install dependencies
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm ci
 
       # 测试构建用合成版本号，避免与真实发布版本混淆
       - name: Derive synthetic version for test build
         id: ver
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: |
           # 用一个远高于水位线的合成版本，保证测试包一定能覆盖安装，
           # 且明显不属于任何正式版本（900xxxx）。
@@ -251,7 +251,7 @@ jobs:
           echo "code=900000${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - name: Build debug APK (test only)
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :app:assembleDebug \
@@ -263,7 +263,7 @@ jobs:
         with:
           name: rurea-test-apk
           path: |
-            dsh-mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            rurea-mobile/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
   # ══════════════════════════════════════════════════════════════
@@ -284,7 +284,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: dsh-mobile/package-lock.json
+          cache-dependency-path: rurea-mobile/package-lock.json
 
       - uses: actions/setup-java@v5
         with:
@@ -345,11 +345,11 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('dsh-mobile/android/**/*.gradle*', 'dsh-mobile/android/gradle.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('rurea-mobile/android/**/*.gradle*', 'rurea-mobile/android/gradle.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Install dependencies
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm ci
 
       # ── 门禁 2：版本号推导 + 单调递增校验 ────────────────────
@@ -361,7 +361,7 @@ jobs:
       # .github/release-floor.json 比对，不递增就失败。
       - name: Gate 2 — derive and verify versionCode
         id: ver
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: |
           node scripts/version-code.mjs --tag "$GITHUB_REF_NAME" --github-output >> "$GITHUB_OUTPUT"
           echo "--- 推导结果 ---"
@@ -372,8 +372,8 @@ jobs:
       # ⚠️ 路径问题（旧 workflow 的真实 bug）：
       #   app/build.gradle 里是 `storeFile file(project.property('DSH_STORE_FILE'))`
       #   Gradle 的 `file()` 在模块目录下解析相对路径，而我们在
-      #   `dsh-mobile/android` 下执行 → `app/release.keystore` 实际指向
-      #   `dsh-mobile/android/app/release.keystore`（这个是对的），
+      #   `rurea-mobile/android` 下执行 → `app/release.keystore` 实际指向
+      #   `rurea-mobile/android/app/release.keystore`（这个是对的），
       #   但为了彻底消除歧义，这里改用**绝对路径**。
       - name: Gate 3 — materialize and validate keystore
         env:
@@ -404,7 +404,7 @@ jobs:
 
       # ── 构建（使用绝对值签名路径，避免相对路径歧义）──────────
       - name: Build signed release APK
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -427,7 +427,7 @@ jobs:
         id: verify
         run: |
           set -euo pipefail
-          APK="dsh-mobile/android/app/build/outputs/apk/release/app-release.apk"
+          APK="rurea-mobile/android/app/build/outputs/apk/release/app-release.apk"
 
           if [ ! -f "$APK" ]; then
             echo "::error::构建产物不存在：$APK"
@@ -459,7 +459,7 @@ jobs:
           #
           # 为什么必须单独有：如果只比对 EXPECTED_CERT_SHA256，那么管理员
           # 把这个变量误设成 debug 证书的指纹（fac61745…）时，门禁会**通过** ——
-          # 而那个证书的私钥就提交在仓库里（dsh-mobile/android/app/debug.keystore），
+          # 而那个证书的私钥就提交在仓库里（rurea-mobile/android/app/debug.keystore），
           # 任何拿到仓库的人都能签出一个 Android 会当正式更新接受的包。
           #
           # 指纹是公开信息，写死在这里没有保密问题。
@@ -467,7 +467,7 @@ jobs:
           NORM_ACTUAL_LC=$(echo "$ACTUAL" | tr -d ':' | tr 'A-F' 'a-f')
           if [ "$NORM_ACTUAL_LC" = "$DEBUG_CERT_SHA256" ]; then
             echo "::error::APK 使用的是仓库内公开的 Android Debug 证书，绝对不允许发布"
-            echo "  该证书私钥随仓库分发（dsh-mobile/android/app/debug.keystore），"
+            echo "  该证书私钥随仓库分发（rurea-mobile/android/app/debug.keystore），"
             echo "  任何人都能用它签出 Android 会接受的「更新」。"
             echo "  请生成私有 keystore 并配置 KEYSTORE_BASE64 等 Secrets 后重试。"
             exit 1
@@ -528,7 +528,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.tag }}"
           mkdir -p out
-          APK="dsh-mobile/android/app/build/outputs/apk/release/app-release.apk"
+          APK="rurea-mobile/android/app/build/outputs/apk/release/app-release.apk"
           cp "$APK" "out/rurea-${VERSION}.apk"
           ( cd out && sha256sum *.apk > SHA256SUMS.txt )
           cat out/SHA256SUMS.txt

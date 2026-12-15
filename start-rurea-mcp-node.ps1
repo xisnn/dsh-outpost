@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 function Resolve-AdbPath {
   $cmd = Get-Command adb.exe -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
-  $localProps = Join-Path $PSScriptRoot 'dsh-mobile\android\local.properties'
+  $localProps = Join-Path $PSScriptRoot 'rurea-mobile\android\local.properties'
   if (Test-Path $localProps) {
     $line = Get-Content $localProps | Where-Object { $_ -match '^\s*sdk\.dir\s*=' } | Select-Object -First 1
     if ($line) {

@@ -97,7 +97,7 @@ Write-Host '══════════════════════�
 Write-Step '检查构建环境'
 
 $repo = $PSScriptRoot
-$androidDir = Join-Path $repo 'dsh-mobile\android'
+$androidDir = Join-Path $repo 'rurea-mobile\android'
 $gradlew = Join-Path $androidDir 'gradlew.bat'
 
 if (-not (Test-Path $gradlew)) {

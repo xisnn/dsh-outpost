@@ -57,7 +57,7 @@ Node 24 原生支持 `.ts`（类型剥离），Node 20 不支持。
 
 ## 在本地复查
 
-在目标 Node.js 版本下进入 dsh-mobile，执行 `npm ci` 和 `npm test`。涉及 TypeScript 源文件的测试使用 tsx 加载。上面的两个案例来自旧版 DSH 集成测试，相关套件已移除。
+在目标 Node.js 版本下进入 rurea-mobile，执行 `npm ci` 和 `npm test`。涉及 TypeScript 源文件的测试使用 tsx 加载。上面的两个案例来自旧版 DSH 集成测试，相关套件已移除。
 
 ## 历史
 

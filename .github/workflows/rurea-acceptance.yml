@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: dsh-mobile/package-lock.json
+          cache-dependency-path: rurea-mobile/package-lock.json
 
       - uses: actions/setup-java@v5
         with:
@@ -63,11 +63,11 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('dsh-mobile/android/**/*.gradle*', 'dsh-mobile/android/gradle.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('rurea-mobile/android/**/*.gradle*', 'rurea-mobile/android/gradle.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Install dependencies
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm ci
 
       - name: Run C3 isolated acceptance on emulator
@@ -79,7 +79,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          working-directory: dsh-mobile
+          working-directory: rurea-mobile
           script: node scripts/run-rurea-acceptance.mjs --suite c3 --abi x86_64 --report-out acceptance-c3-report.json
 
       - name: Run C1+C2+C4 isolated acceptance on emulator
@@ -91,7 +91,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          working-directory: dsh-mobile
+          working-directory: rurea-mobile
           script: node scripts/run-rurea-acceptance.mjs --suite c1c2c4 --abi x86_64 --report-out acceptance-c1c2c4-report.json
 
       - name: Upload acceptance reports
@@ -99,6 +99,6 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: rurea-acceptance-reports
-          path: dsh-mobile/acceptance-*-report.json
+          path: rurea-mobile/acceptance-*-report.json
           if-no-files-found: ignore
           retention-days: 14

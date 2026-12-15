@@ -42,7 +42,7 @@ Rurea 在手机上管理会话、记忆和任务。你可以给不同伙伴设�
 
 - **手机工作台**可以在免 Root 的本地 Linux 沙箱运行脚本、处理文件。生成的 Office 文档和 PDF 可在应用内预览，核对后再导出或分享。
 - **应用手册（Playbook）**保存特定应用的操作步骤，支持学习和手动编辑。**快捷通过（Quick Pass）**按本地规则处理重复出现的引导和跳过按钮，可限制为仅在任务期间生效。
-- **技能**用 `SKILL.md` 描述可复用的任务流程。可以从[内置技能](dsh-mobile/android/app/src/main/assets/skills)了解结构化笔记、交叉比对等示例，也能导入自己的技能文件或 ZIP 包。
+- **技能**用 `SKILL.md` 描述可复用的任务流程。可以从[内置技能](rurea-mobile/android/app/src/main/assets/skills)了解结构化笔记、交叉比对等示例，也能导入自己的技能文件或 ZIP 包。
 
 ## 权限与隐私
 
@@ -62,13 +62,13 @@ Rurea 在手机上管理会话、记忆和任务。你可以给不同伙伴设�
 
 | 目录 | 内容 |
 | --- | --- |
-| [dsh-mobile](dsh-mobile) | Android 应用。React Native 负责界面，Kotlin 实现端侧代理、控屏、配对和系统集成。 |
+| [rurea-mobile](rurea-mobile) | Android 应用。React Native 负责界面，Kotlin 实现端侧代理、控屏、配对和系统集成。 |
 | [rurea-mcp-node](rurea-mcp-node) | 可选的电脑 MCP 节点。只在需要访问电脑上的指定工作区时启动，支持只读模式。 |
 
 准备 Node.js 20 或更高版本、JDK 21 和 Android SDK 36，安装 Build Tools 36.0.0 与 NDK 27.1.12297006，并设置 `ANDROID_HOME`。从仓库根目录依次执行以下命令。Windows 上可用 `gradlew.bat` 调用 Gradle。
 
 ```sh
-cd dsh-mobile
+cd rurea-mobile
 npm ci
 npm test
 cd android
@@ -76,7 +76,7 @@ cd android
 ./gradlew :app:assembleDebug -PDSH_TEST_APPLICATION_ID=com.dshoutpost.dev.rurea
 ```
 
-上面的调试包使用独立包名。开发时在 `dsh-mobile` 目录运行 `npm start` 启动 Metro。正式版使用受保护的发布证书，请勿用调试包覆盖正式安装。
+上面的调试包使用独立包名。开发时在 `rurea-mobile` 目录运行 `npm start` 启动 Metro。正式版使用受保护的发布证书，请勿用调试包覆盖正式安装。
 
 电脑节点没有第三方运行时依赖。从仓库根目录运行其测试，也可以在可信局域网内用一个专门的空目录试用只读节点。
 
@@ -89,6 +89,7 @@ npm start -- --workspace demo-workspace --read-only
 
 ## 测试、验收与许可
 
-- [移动端测试说明](dsh-mobile/tests/README.md) · [Android 自动化工作流](.github/workflows/android.yml)
+- [移动端测试说明](rurea-mobile/tests/README.md) · [Android 自动化工作流](.github/workflows/android.yml)
 - [设备验收步骤](docs/rurea-acceptance-runbook.md) · [双机回归表](docs/rurea-dual-device-acceptance.md)
 - [发布与签名验证](docs/release-verification.md) · [MIT 许可证](LICENSE)
+- 早期 DSH Outpost `v0.18.3` 历史代码归档见 [xisnn/dsh-outpost-archive](https://github.com/xisnn/dsh-outpost-archive)。

@@ -60,7 +60,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: dsh-mobile/package-lock.json
+          cache-dependency-path: rurea-mobile/package-lock.json
 
       - uses: actions/setup-java@v5
         with:
@@ -114,11 +114,11 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-verify-${{ runner.os }}-${{ hashFiles('dsh-mobile/android/**/*.gradle*', 'dsh-mobile/android/gradle.properties') }}
+          key: gradle-verify-${{ runner.os }}-${{ hashFiles('rurea-mobile/android/**/*.gradle*', 'rurea-mobile/android/gradle.properties') }}
           restore-keys: gradle-verify-${{ runner.os }}-
 
       - name: Install dependencies
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm ci
 
       # ── PowerShell 可用性（部分测试会真跑 .ps1）────────────────
@@ -145,7 +145,7 @@ jobs:
 
       # ── 单元测试与构建门禁（签名验证不能脱离功能正确性）──────────
       - name: Unit tests
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: npm test
 
       # ── 材料化 keystore（不打印任何密码）──────────────────────
@@ -190,15 +190,15 @@ jobs:
       # 且版本号里带 `-verify` 字样，一眼能看出不是正式版本。
       - name: Derive synthetic version for verification
         id: ver
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: |
           set -euo pipefail
 
           # ⚠️ 不能用 `require('../../.github/release-floor.json')`：
-          #    cwd 是 dsh-mobile，`../../` 会跑到仓库外，文件不存在。
+          #    cwd 是 rurea-mobile，`../../` 会跑到仓库外，文件不存在。
           #
           # 正确做法：复用仓库自己的 version-code.mjs —— 它的 FLOOR_FILE
-          # 是按 `__dirname`（= dsh-mobile/scripts）解析的，与 cwd 无关。
+          # 是按 `__dirname`（= rurea-mobile/scripts）解析的，与 cwd 无关。
           # 这样水位线的读取方式与正式发布流程**完全一致**，不会两边分叉。
           FLOOR=$(node -e "import('./scripts/version-code.mjs').then(m => console.log(m.readFloor().minVersionCode))")
 
@@ -224,7 +224,7 @@ jobs:
       # ── 构建正式签名的 release APK ────────────────────────────
       - name: Build release APK with REAL signing
         id: build
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -248,7 +248,7 @@ jobs:
         id: cert
         run: |
           set -euo pipefail
-          APK="dsh-mobile/android/app/build/outputs/apk/release/app-release.apk"
+          APK="rurea-mobile/android/app/build/outputs/apk/release/app-release.apk"
           [ -f "$APK" ] || { echo "::error::构建产物不存在"; exit 1; }
 
           BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/36.0.0 2>/dev/null || ls -d "$ANDROID_SDK_ROOT"/build-tools/* | tail -1)
@@ -299,7 +299,7 @@ jobs:
         id: pkg
         run: |
           set -euo pipefail
-          APK="dsh-mobile/android/app/build/outputs/apk/release/app-release.apk"
+          APK="rurea-mobile/android/app/build/outputs/apk/release/app-release.apk"
           BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/36.0.0 2>/dev/null || ls -d "$ANDROID_SDK_ROOT"/build-tools/* | tail -1)
           AAPT2="$BT/aapt2"
 
@@ -358,11 +358,11 @@ jobs:
       # 校验它 —— 证明「客户端能不能正确验证我们发布的哈希」。
       - name: Verify update-integrity chain
         id: sums
-        working-directory: dsh-mobile
+        working-directory: rurea-mobile
         run: |
           set -euo pipefail
-          # working-directory 已经是 dsh-mobile，直接用相对它的路径。
-          # （之前写成 ../dsh-mobile/android/... 虽然绕回来也对，但极易看错。）
+          # working-directory 已经是 rurea-mobile，直接用相对它的路径。
+          # （之前写成 ../rurea-mobile/android/... 虽然绕回来也对，但极易看错。）
           APK="android/app/build/outputs/apk/release/app-release.apk"
           [ -f "$APK" ] || { echo "::error::找不到 release APK：$APK"; exit 1; }
           OUT="$RUNNER_TEMP/out"
@@ -389,7 +389,7 @@ jobs:
       - name: Verify debug build still works
         id: debugbuild
         if: ${{ inputs.verify_debug_too }}
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         run: |
           set -euo pipefail
           chmod +x gradlew
@@ -403,7 +403,7 @@ jobs:
       # ── 负向验证：没签名材料时 release 必须被拒 ───────────────
       - name: Negative test - release must fail without signing material
         id: negative
-        working-directory: dsh-mobile/android
+        working-directory: rurea-mobile/android
         run: |
           set -euo pipefail
           chmod +x gradlew
@@ -489,7 +489,7 @@ jobs:
         if: ${{ steps.cert.outcome == 'success' && steps.vis.outputs.can_upload == 'true' }}
         run: |
           set -euo pipefail
-          APK="dsh-mobile/android/app/build/outputs/apk/release/app-release.apk"
+          APK="rurea-mobile/android/app/build/outputs/apk/release/app-release.apk"
           OUT="$RUNNER_TEMP/out"
           mkdir -p "$OUT"
 

@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
-DEST = HERE.parents[1] / 'dsh-mobile/android/app/src/main/jniLibs'
+DEST = HERE.parents[1] / 'rurea-mobile/android/app/src/main/jniLibs'
 PATCHES = ['exitkill', 'seccomp-trap-enosys', 'new-path-syscalls', 'link2symlink-fstat-nonfile', 'native-loader']
 
 
